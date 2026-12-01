@@ -36,8 +36,11 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <new>
+#include <vector>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -220,8 +223,9 @@ bool qore_fork_child_exits_quickly() {
 }
 
 void qore_fork_child_quick_exit(int rc) {
-    // a JIT compile left running in LLVM at exit would use LLVM's static objects while exit() destroys them
-    if (qore_fork_child_exits_quickly() || qore_jit_exit_quickly()) {
+    // a JIT compile left running in LLVM at exit would use LLVM's static objects while exit() destroys them; so would
+    // threads still using a library left allocated for handed-over work or for a foreign call (qore#7239, qore#7340).
+    if (qore_fork_child_exits_quickly() || qore_jit_exit_quickly() || qore_cleanup_left_library()) {
         // no atexit() handler and no static destructor runs; the buffered output of the standard I/O streams is
         // written, as exit() would
         fflush(nullptr);
@@ -291,15 +295,54 @@ void qore_unregister_fork_handler(QoreForkHandlerRegistration* reg) {
     delete reg;
 }
 
+namespace {
+//! the locks that qore_fork_prepare_thread_lock() acquired in the forking thread for the current fork()
+/** Only the forking thread uses it, with the registry lock held from the prepare handlers to the parent or the child
+    handlers
+*/
+std::vector<void*>& qore_fork_prepared_thread_locks() {
+    // never destroyed: fork() can be called while static objects are destroyed
+    static std::vector<void*>* v = new std::vector<void*>;
+    return *v;
+}
+
+//! removes \a lock from the locks acquired by qore_fork_prepare_thread_lock(); returns true if it was there
+bool qore_fork_take_prepared_thread_lock(void* lock) {
+    std::vector<void*>& v = qore_fork_prepared_thread_locks();
+    for (std::vector<void*>::iterator i = v.begin(), e = v.end(); i != e; ++i) {
+        if (*i == lock) {
+            v.erase(i);
+            return true;
+        }
+    }
+    return false;
+}
+}
+
 void qore_fork_prepare_thread_lock(void* lock) {
     static_cast<QoreThreadLock*>(lock)->lock();
+    // reserved in advance would be better, but a prepare handler cannot fail: without memory, the child initializes
+    // the lock again instead of releasing it
+    try {
+        qore_fork_prepared_thread_locks().push_back(lock);
+    } catch (const std::bad_alloc&) {
+    }
 }
 
 void qore_fork_parent_thread_lock(void* lock) {
+    qore_fork_take_prepared_thread_lock(lock);
     static_cast<QoreThreadLock*>(lock)->unlock();
 }
 
 void qore_fork_child_thread_lock(void* lock) {
+    // a lock that qore_fork_prepare_thread_lock() acquired in this thread is released, so that the release is seen (by
+    // ThreadSanitizer, which otherwise considers it held for the rest of the child's life; issue #6817), as
+    // QoreForkThreadLock::child() does; one that a prepare handler did not acquire here can be held by a thread that
+    // does not exist in the child, and is initialized again
+    if (qore_fork_take_prepared_thread_lock(lock)) {
+        static_cast<QoreThreadLock*>(lock)->unlock();
+        return;
+    }
     static_cast<QoreThreadLock*>(lock)->reinitAfterFork();
 }
 
@@ -403,5 +446,68 @@ void QoreForkCounter::parent() noexcept {
 }
 
 void QoreForkCounter::child() noexcept {
-    qore_counter_ops(c).reinitAfterFork();
+    // held by this thread since prepare(): released, as QoreForkThreadLock::child() releases its lock
+    qore_counter_ops(c).releaseAfterFork();
 }
+
+namespace {
+//! One lock per cache line, so that objects hashed to different stripes do not share one
+struct alignas(64) CacheStripe {
+    std::mutex m;
+};
+
+//! the number of stripes of the locks of the per-object caches of generics; a power of two
+constexpr size_t CacheStripeCount = 64;
+
+//! the locks of the caches of generics that belong to one object each; see qore_cache_stripe_lock()
+CacheStripe cache_stripes[CacheStripeCount];
+
+//! the fork handler of the cache stripes, which are leaf locks never held together (see QoreForkHandlers.h)
+class CacheStripesForkHandler : public QoreForkHandler {
+public:
+    CacheStripesForkHandler() : QoreForkHandler(QFLR_CACHE_STRIPES, "cache_stripes") {
+    }
+
+    void prepare() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (CacheStripe& s : cache_stripes) {
+                s.m.lock();
+            }
+        }
+    }
+
+    void parent() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (size_t i = CacheStripeCount; i; --i) {
+                cache_stripes[i - 1].m.unlock();
+            }
+        }
+    }
+
+    void child() noexcept override {
+        // a stripe that this thread acquired in prepare() is released first, so that the release is seen (by
+        // ThreadSanitizer); then every stripe is created again, as one that another thread held is held forever
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (size_t i = CacheStripeCount; i; --i) {
+                cache_stripes[i - 1].m.unlock();
+            }
+        }
+        for (CacheStripe& s : cache_stripes) {
+            new (&s.m) std::mutex();
+        }
+    }
+};
+
+CacheStripesForkHandler cache_stripes_fork_handler;
+}
+
+std::mutex& qore_cache_stripe_lock(const void* obj) {
+    // the low bits only reflect the allocation granularity
+    return cache_stripes[(reinterpret_cast<uintptr_t>(obj) >> 6) % CacheStripeCount].m;
+}
+
+#ifdef DEBUG
+std::mutex* qore_cache_stripe_dbg_lock(size_t i) {
+    return i < CacheStripeCount ? &cache_stripes[i].m : nullptr;
+}
+#endif

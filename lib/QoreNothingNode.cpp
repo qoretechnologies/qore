@@ -31,7 +31,11 @@
 #include <qore/Qore.h>
 #include "qore/intern/qore_string_private.h"
 
-QoreString YamlNullString("null");
+// ASCII text without an encoding, which is the text of every default encoding (they are compatible with ASCII): a
+// static QoreString otherwise takes the default encoding of the time of its initialization, which depends on the order
+// of the initialization of the translation units, and which is not the default encoding of the process when it is set
+// with --charset or QORE_CHARSET (qore#6722)
+QoreString YamlNullString("null", nullptr);
 
 QoreNothingNode::QoreNothingNode() : UniqueValueQoreNode(NT_NOTHING) {
 }
@@ -51,8 +55,8 @@ QoreValue QoreNothingNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) con
 // use the QoreNodeAsStringHelper class (defined in QoreStringNode.h) instead of using these functions directly
 // returns -1 for exception raised, 0 = OK
 int QoreNothingNode::getAsString(QoreString &str, int foff, ExceptionSink *xsink) const {
-    qore_string_private::get(str)->concat(
-        (foff == FMT_YAML_SHORT || foff <= FMT_YAML_LONG) ? &YamlNullString : &NothingTypeString);
+    qore_string_private::get(str)->concatAsciiName(
+        (foff == FMT_YAML_SHORT || foff <= FMT_YAML_LONG) ? YamlNullString : NothingTypeString);
     return 0;
 }
 

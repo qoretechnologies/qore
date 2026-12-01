@@ -33,8 +33,10 @@
 #include <qore/intern/qore_encoding_private.h>
 #include <qore/intern/qore_string_private.h>
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreUtf8.h"
 #include "qore/intern/QoreUtf16.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 #include <cctype>
 #include <cstdint>
@@ -78,7 +80,10 @@ static unsigned UTF16BE_getUnicode(const char* p);
 
 static unsigned UTF32BE_getUnicode(const char* p);
 
+struct dbcs_bytes;
+template <const dbcs_bytes* B>
 static qore_offset_t DBCS_get_char_len(const char* p, size_t len);
+extern const dbcs_bytes gbk_bytes;
 template <mbcs_charlen_t CharLen>
 static size_t mb_getLength(const char* p, const char* end, bool& invalid);
 template <mbcs_charlen_t CharLen>
@@ -534,11 +539,13 @@ QoreEncodingManager::QoreEncodingManager() {
     addAlias(QCS_WINDOWS_874, "CP874");
 
     {
-        // Windows 936 (GBK) has double-byte characters whose second byte can be an ASCII character
+        // Windows 936 (GBK) has double-byte characters whose second byte can be an ASCII character, and the euro sign
+        // 0x80
         QoreEncoding* qcs = new QoreEncoding("WINDOWS-936", "Windows 936: Simplified Chinese", 1, 2,
-            mb_getLength<DBCS_get_char_len>, mb_getByteLen<DBCS_get_char_len>, mb_getCharPos<DBCS_get_char_len>,
-            DBCS_get_char_len);
+            mb_getLength<DBCS_get_char_len<&gbk_bytes>>, mb_getByteLen<DBCS_get_char_len<&gbk_bytes>>,
+            mb_getCharPos<DBCS_get_char_len<&gbk_bytes>>, DBCS_get_char_len<&gbk_bytes>);
         qore_encoding_private::get(*qcs)->needs_boundary_check = true;
+        qore_encoding_private::get(*qcs)->defined_multibyte = true;
         emap[qcs->getCode()] = qcs;
         QCS_WINDOWS_936 = qcs;
     }
@@ -640,10 +647,17 @@ static bool validateEncoding(const char* encoding) {
       printed and UTF-8 is used, as for an encoding name in LANG that iconv does not know, so that Qore still runs in
       a locale with such an encoding (ex: ja_JP.SJIS)
 */
-void QoreEncodingManager::init(const char* def) {
+void qore_encoding_manager_ops::init(const char* def) {
+    // ends the process for a default encoding that cannot be used; ARGV and QORE_ARGV are made before the library is
+    // initialized, and exit() does not release them (qore#7000)
+    auto refuse = []() {
+        qore_release_argv();
+        exit(1);
+    };
+
     // returns the encoding for a valid name that is compatible with ASCII, otherwise prints an error
     auto get_default = [](const char* name, const char* source) -> const QoreEncoding* {
-        const QoreEncoding* enc = findCreate(name);
+        const QoreEncoding* enc = QoreEncodingManager::findCreate(name);
         if (!enc->isAsciiCompat()) {
             fprintf(stderr, "qore: error: character encoding '%s' from %s is not compatible with ASCII and cannot be "
                 "the default character encoding; use an ASCII-compatible encoding such as UTF-8\n", name, source);
@@ -658,11 +672,11 @@ void QoreEncodingManager::init(const char* def) {
         if (!validateEncoding(def)) {
             fprintf(stderr, "qore: error: invalid character encoding '%s'\n", def);
             fprintf(stderr, "Use 'qore --show-charsets' to list known encodings\n");
-            exit(1);
+            refuse();
         }
         QCS_DEFAULT = get_default(def, "--charset");
         if (!QCS_DEFAULT) {
-            exit(1);
+            refuse();
         }
         return;
     }
@@ -673,7 +687,7 @@ void QoreEncodingManager::init(const char* def) {
         if (validateEncoding(estr)) {
             QCS_DEFAULT = get_default(estr, "QORE_CHARSET");
             if (!QCS_DEFAULT) {
-                exit(1);
+                refuse();
             }
         } else {
             fprintf(stderr, "qore: warning: invalid encoding '%s' in QORE_CHARSET, using UTF-8\n", estr);
@@ -713,26 +727,126 @@ void QoreEncodingManager::addAlias(const QoreEncoding* qcs, const char* alias) {
     mutex.unlock();
 }
 
+// the private implementation of the registration of encodings, with access to the tables of QoreEncodingManager
+class qore_encoding_manager_private {
+public:
+    //! finds or creates an encoding as findCreate() does for trusted code: any name that is not known is registered
+    DLLLOCAL static const QoreEncoding* findCreateTrusted(const char* name);
+
+    //! returns the encoding whose name or alias has the given key (its letters and digits in upper case), if any
+    DLLLOCAL static const QoreEncoding* findByNameKey(const char* key);
+};
+
 // returns the canonical name of an encoding that Qore does not know, defined after the table of character set labels
 static std::string qore_canonical_charset_name(const char* name);
 
-const QoreEncoding* QoreEncodingManager::findUnlocked(const char* name) {
+const QoreEncoding* qore_encoding_manager_ops::findUnlocked(const char* name) {
     {
-        encoding_map_t::const_iterator i = emap.find(name);
-        if (i != emap.end())
+        encoding_map_t::const_iterator i = QoreEncodingManager::emap.find(name);
+        if (i != QoreEncodingManager::emap.end())
             return i->second;
     }
 
-    const_encoding_map_t::const_iterator i = amap.find(name);
-    if (i != amap.end())
+    const_encoding_map_t::const_iterator i = QoreEncodingManager::amap.find(name);
+    if (i != QoreEncodingManager::amap.end())
         return i->second;
 
     return 0;
 }
 
+// the name of the encoding that untrusted code gets for a name that it may not register (qore#6826)
+static constexpr const char* QORE_UNREGISTERED_ENCODING = "X-QORE-UNREGISTERED";
+
+// returns true if untrusted code may register an encoding of the given name that Qore does not know: a plain name of
+// an encoding that iconv converts both ways; iconv also accepts names with any conversion suffix ("//...", or a
+// trailing "/") and with leading whitespace, so that such names, and names with control characters or beyond a
+// length that no encoding name has, would let it register names without bound (qore#6826)
+static bool qore_untrusted_may_register_encoding(const char* name) {
+    size_t len = strlen(name);
+    if (!len || len > 64) {
+        return false;
+    }
+    for (const char* p = name; *p; ++p) {
+        unsigned char c = static_cast<unsigned char>(*p);
+        if (c <= 0x20 || c >= 0x7f || c == '/' || c == '\\') {
+            return false;
+        }
+    }
+    iconv_t to = iconv_open(name, "UTF-8");
+    if (to == reinterpret_cast<iconv_t>(-1)) {
+        return false;
+    }
+    iconv_close(to);
+    iconv_t from = iconv_open("UTF-8", name);
+    if (from == reinterpret_cast<iconv_t>(-1)) {
+        return false;
+    }
+    iconv_close(from);
+    return true;
+}
+
+// returns the letters and digits of an encoding name in upper case: iconv ignores punctuation in names (glibc some
+// of it, musl all of it), so that the names that it accepts for an encoding are unbounded but their keys are not
+static std::string qore_encoding_name_key(const char* name) {
+    std::string key;
+    for (const char* p = name; *p; ++p) {
+        char c = *p;
+        if (c >= 'a' && c <= 'z') {
+            key += static_cast<char>(c - 'a' + 'A');
+        } else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+            key += c;
+        }
+    }
+    return key;
+}
+
+const QoreEncoding* qore_encoding_manager_private::findByNameKey(const char* key) {
+    AutoLocker al(QoreEncodingManager::mutex);
+    for (const auto& i : QoreEncodingManager::emap) {
+        if (qore_encoding_name_key(i.first) == key) {
+            return i.second;
+        }
+    }
+    for (const auto& i : QoreEncodingManager::amap) {
+        if (qore_encoding_name_key(i.first) == key) {
+            return i.second;
+        }
+    }
+    return nullptr;
+}
+
 const QoreEncoding* QoreEncodingManager::findCreate(const char* name) {
-    AutoLocker al(mutex);
-    const QoreEncoding* rv = findUnlocked(name);
+    {
+        AutoLocker al(mutex);
+        if (const QoreEncoding* rv = qore_encoding_manager_ops::findUnlocked(name)) {
+            return rv;
+        }
+    }
+    // a name that is not known: code that is not trusted registers only a bounded set of names, as data that is not
+    // trusted does (qore_find_untrusted_encoding()), and the encodings that iconv converts by their plain names
+    // code that a trusted (governed) sandbox governs is trusted (qore#7737)
+    if (qore_caller_is_restricted_or_untrusted()) {
+        if (const QoreEncoding* rv = qore_find_untrusted_encoding(name)) {
+            return rv;
+        }
+        // another spelling of a known name, which iconv accepts in unbounded spellings, gives its encoding; this
+        // registers nothing
+        std::string key = qore_encoding_name_key(name);
+        if (!key.empty()) {
+            if (const QoreEncoding* rv = qore_encoding_manager_private::findByNameKey(key.c_str())) {
+                return rv;
+            }
+        }
+        if (key.empty() || !qore_untrusted_may_register_encoding(name)) {
+            return qore_encoding_manager_private::findCreateTrusted(QORE_UNREGISTERED_ENCODING);
+        }
+    }
+    return qore_encoding_manager_private::findCreateTrusted(name);
+}
+
+const QoreEncoding* qore_encoding_manager_private::findCreateTrusted(const char* name) {
+    AutoLocker al(QoreEncodingManager::mutex);
+    const QoreEncoding* rv = qore_encoding_manager_ops::findUnlocked(name);
     if (rv) {
         return rv;
     }
@@ -742,12 +856,12 @@ const QoreEncoding* QoreEncodingManager::findCreate(const char* name) {
     std::string code = qore_canonical_charset_name(name);
     std::unique_ptr<QoreEncoding> qcs(new QoreEncoding(code.c_str()));
     qore_encoding_private::get(*qcs)->probe();
-    emap[qcs->getCode()] = qcs.get();
+    QoreEncodingManager::emap[qcs->getCode()] = qcs.get();
     return qcs.release();
 }
 
-const QoreEncoding* QoreEncodingManager::find(const char* name) {
-    AutoLocker al(mutex);
+const QoreEncoding* qore_encoding_manager_ops::find(const char* name) {
+    AutoLocker al(QoreEncodingManager::mutex);
     return findUnlocked(name);
 }
 
@@ -830,11 +944,11 @@ const QoreEncoding* qore_find_untrusted_encoding(const char* name, size_t len) {
     // that used "x-sjis" as a name registered an encoding of that name, which a later lookup of the label gave)
     for (const auto& label : qore_untrusted_charset_labels) {
         if (!strcasecmp(name, label.label)) {
-            const QoreEncoding* enc = QoreEncodingManager::find(label.name);
-            return enc ? enc : QEM.findCreate(label.name);
+            const QoreEncoding* enc = qore_encoding_manager_ops::find(label.name);
+            return enc ? enc : qore_encoding_manager_private::findCreateTrusted(label.name);
         }
     }
-    return QoreEncodingManager::find(name);
+    return qore_encoding_manager_ops::find(name);
 }
 
 const QoreEncoding* qore_find_untrusted_encoding(const char* name) {
@@ -1167,49 +1281,152 @@ static size_t mb_getCharPos(const char* p, const char* end, bool& invalid) {
 // variable-width multi-byte encodings that are compatible with ASCII (or Shift_JIS, which is not); the length of a
 // character is given by its first byte (in GB18030, by its first two bytes)
 
-// EUC encodings (EUC-JP, EUC-KR, EUC-CN / GB2312): two bytes 0xa1 - 0xfe, 0x8e and one byte (JIS X 0201 kana in
-// EUC-JP), or 0x8f and two bytes (JIS X 0212 in EUC-JP)
+// EUC encodings (EUC-JP, EUC-KR, EUC-CN / GB2312): ASCII, and code set 1 in two bytes 0xa1 - 0xfe; a byte that is
+// not a character of the encoding is invalid (issue #6665):
+// - SS2 and SS3 (the code sets 2 and 3 of EUC-JP): 0x8e and one byte 0xa1 - 0xdf (JIS X 0201 kana), and 0x8f and two
+//   bytes 0xa1 - 0xfe (JIS X 0212); an EUC encoding without them has no character starting with 0x8e or 0x8f
+// - C1: the C1 control characters 0x80 - 0x9f (other than SS2 and SS3 when they are used) are characters of the EUC
+//   encodings that the standards of EUC-JP (JIS X 0208:1997 Annex 1) and EUC-KR (KS X 2901) define with them; the
+//   others (EUC-CN, and the EUC encodings that Qore finds by probing) have no character 0x80 - 0xa0
+template <bool C1, bool SS>
 static qore_offset_t EUC_get_char_len(const char* p, size_t len) {
     assert(len);
     const unsigned char* u = reinterpret_cast<const unsigned char*>(p);
     if (u[0] < 0x80) {
         return 1;
     }
-    size_t l;
-    if (u[0] == 0x8e) {
-        l = 2;
-    } else if (u[0] == 0x8f) {
-        l = 3;
-    } else if (u[0] >= 0xa1 && u[0] <= 0xfe) {
-        l = 2;
-    } else {
-        return 0;
+    if (u[0] >= 0xa1 && u[0] <= 0xfe) {
+        if (len < 2) {
+            return -2;
+        }
+        return (u[1] >= 0xa1 && u[1] <= 0xfe) ? 2 : 0;
     }
-    // the following bytes that are there are checked first: a sequence is incomplete only if they can be part of a
-    // character
-    for (size_t i = 1; i < l && i < len; ++i) {
-        if (u[i] < 0xa1 || u[i] > 0xfe) {
+    if (SS && u[0] == 0x8e) {
+        if (len < 2) {
+            return -2;
+        }
+        return (u[1] >= 0xa1 && u[1] <= 0xdf) ? 2 : 0;
+    }
+    if (SS && u[0] == 0x8f) {
+        // the following bytes that are there are checked first: a sequence is incomplete only if they can be part of
+        // a character
+        if (len >= 2 && (u[1] < 0xa1 || u[1] > 0xfe)) {
             return 0;
         }
+        if (len < 3) {
+            return -3;
+        }
+        return (u[2] >= 0xa1 && u[2] <= 0xfe) ? 3 : 0;
     }
-    if (len < l) {
-        return -static_cast<qore_offset_t>(l);
-    }
-    return l;
+    return (C1 && u[0] <= 0x9f) ? 1 : 0;
 }
 
-// double-byte encodings with a first byte 0x81 - 0xfe and a second byte 0x40 - 0xfe (GBK / CP936, Big5 / CP950,
-// UHC / CP949); 0x80 and 0xff are single bytes (ex: the euro sign 0x80 in CP936)
+// the bytes of a double-byte encoding (issue #6665): for each byte, lead is 1 for a character of its own, 0 for a byte
+// that is not a character or the first byte of one, and 2 + n for the first byte of a character whose second byte
+// has bit n set in its entry of trail; the character functions of the double-byte encodings below are these tables
+struct dbcs_bytes {
+    unsigned char lead[256];
+    unsigned char trail[256];
+};
+
+// a range of bytes
+struct byte_range {
+    unsigned first;
+    unsigned last;
+};
+
+// returns the tables of a double-byte encoding whose first bytes in lead_ranges have second bytes in trail_ranges,
+// and whose first bytes in lead_ranges2 (if any) have second bytes in trail_ranges2; 0x00 - 0x7f, and 0x80 if
+// euro, are characters of their own
+template <size_t L, size_t T, size_t L2 = 0, size_t T2 = 0>
+constexpr dbcs_bytes make_dbcs_bytes(bool euro, const byte_range (&lead_ranges)[L], const byte_range (&trail_ranges)[T],
+        const byte_range* lead_ranges2 = nullptr, const byte_range* trail_ranges2 = nullptr) {
+    dbcs_bytes b{};
+    for (unsigned i = 0; i < 0x80; ++i) {
+        b.lead[i] = 1;
+    }
+    if (euro) {
+        b.lead[0x80] = 1;
+    }
+    for (const byte_range& r : lead_ranges) {
+        for (unsigned i = r.first; i <= r.last; ++i) {
+            b.lead[i] = 2;
+        }
+    }
+    for (const byte_range& r : trail_ranges) {
+        for (unsigned i = r.first; i <= r.last; ++i) {
+            b.trail[i] |= 1;
+        }
+    }
+    for (size_t j = 0; j < L2; ++j) {
+        for (unsigned i = lead_ranges2[j].first; i <= lead_ranges2[j].last; ++i) {
+            b.lead[i] = 3;
+        }
+    }
+    for (size_t j = 0; j < T2; ++j) {
+        for (unsigned i = trail_ranges2[j].first; i <= trail_ranges2[j].last; ++i) {
+            b.trail[i] |= 2;
+        }
+    }
+    return b;
+}
+
+constexpr byte_range dbcs_leads[] = {{0x81, 0xfe}};
+// the second bytes of GBK / CP936 and of the double-byte encodings that Qore finds by probing
+constexpr byte_range gbk_trails[] = {{0x40, 0x7e}, {0x80, 0xfe}};
+// the second bytes of Big5 and its forms
+constexpr byte_range big5_trails[] = {{0x40, 0x7e}, {0xa1, 0xfe}};
+constexpr byte_range big5_leads[] = {{0xa1, 0xf9}};
+constexpr byte_range big5hkscs_leads[] = {{0x87, 0xfe}};
+// the second bytes of UHC (CP949)
+constexpr byte_range uhc_trails[] = {{0x41, 0x5a}, {0x61, 0x7a}, {0x81, 0xfe}};
+// Johab (KS X 1001 Annex 3, CP1361): Hangul, and the other characters
+constexpr byte_range johab_hangul_leads[] = {{0x84, 0xd3}};
+constexpr byte_range johab_hangul_trails[] = {{0x41, 0x7e}, {0x81, 0xfe}};
+constexpr byte_range johab_other_leads[] = {{0xd8, 0xde}, {0xe0, 0xf9}};
+constexpr byte_range johab_other_trails[] = {{0x31, 0x7e}, {0x91, 0xfe}};
+
+// a double-byte encoding that Qore finds by probing: 0xff is not a character, and nor is 0x80
+constexpr dbcs_bytes dbcs_probed_bytes = make_dbcs_bytes(false, dbcs_leads, gbk_trails);
+// GBK / CP936, and a probed double-byte encoding with the euro sign 0x80 as a character of its own
+constexpr dbcs_bytes gbk_bytes = make_dbcs_bytes(true, dbcs_leads, gbk_trails);
+constexpr dbcs_bytes big5_bytes = make_dbcs_bytes(false, big5_leads, big5_trails);
+constexpr dbcs_bytes cp950_bytes = make_dbcs_bytes(false, dbcs_leads, big5_trails);
+constexpr dbcs_bytes big5hkscs_bytes = make_dbcs_bytes(false, big5hkscs_leads, big5_trails);
+constexpr dbcs_bytes uhc_bytes = make_dbcs_bytes(false, dbcs_leads, uhc_trails);
+constexpr dbcs_bytes johab_bytes = make_dbcs_bytes<1, 2, 2, 2>(false, johab_hangul_leads, johab_hangul_trails,
+    johab_other_leads, johab_other_trails);
+
+// the character function of a double-byte encoding with the given tables
+template <const dbcs_bytes* B>
 static qore_offset_t DBCS_get_char_len(const char* p, size_t len) {
     assert(len);
     const unsigned char* u = reinterpret_cast<const unsigned char*>(p);
-    if (u[0] < 0x81 || u[0] == 0xff) {
+    unsigned c = B->lead[u[0]];
+    if (c < 2) {
+        return c;
+    }
+    if (len < 2) {
+        return -2;
+    }
+    return (B->trail[u[1]] & (1u << (c - 2))) ? 2 : 0;
+}
+
+// ISO 6937 (ISO 6937-2, T.61, ANSI X3.110 / NAPLPS): a non-spacing diacritical mark (column C, 0xc1 - 0xcf) and the
+// graphic character that follows it (0x20 - 0x7e: a basic letter, or the space, which gives the spacing form of the
+// mark) are one character, and every other byte is a character, also the C1 control characters (0x80 - 0x9f), which
+// the double-byte family that probing finds for these encodings refused (qore#6900); a byte or pair that the encoding
+// does not assign is refused by its conversion, as an undefined byte of a single-byte encoding
+static qore_offset_t ISO6937_get_char_len(const char* p, size_t len) {
+    assert(len);
+    const unsigned char* u = reinterpret_cast<const unsigned char*>(p);
+    if (u[0] < 0xc1 || u[0] > 0xcf) {
         return 1;
     }
     if (len < 2) {
         return -2;
     }
-    return (u[1] < 0x40 || u[1] == 0x7f || u[1] == 0xff) ? 0 : 2;
+    return (u[1] >= 0x20 && u[1] <= 0x7e) ? 2 : 0;
 }
 
 // GB18030: as GBK, and four bytes when the second byte is a digit: 0x81 - 0xfe, 0x30 - 0x39, 0x81 - 0xfe, 0x30 - 0x39
@@ -1241,6 +1458,8 @@ static qore_offset_t GB18030_get_char_len(const char* p, size_t len) {
 
 // JIS X 0201 Roman/control bytes and half-width kana use one byte. JIS X 0208 Appendix 1
 // uses the lead ranges 81-9f and e0-ef. Windows-31J and other extended forms go through fc.
+// The bytes 0x80, 0xa0, and those after the last lead byte are not characters of any form (they are undefined in
+// Microsoft's code page 932 as well), so they are invalid (issue #6665).
 template <bool Extended>
 static qore_offset_t SJIS_get_char_len(const char* p, size_t len) {
     assert(len);
@@ -1250,8 +1469,7 @@ static qore_offset_t SJIS_get_char_len(const char* p, size_t len) {
     }
     constexpr unsigned last_lead = Extended ? 0xfc : 0xef;
     if (!((u[0] >= 0x81 && u[0] <= 0x9f) || (u[0] >= 0xe0 && u[0] <= last_lead))) {
-        // The Windows family also has single-byte extensions outside JIS X 0201.
-        return Extended ? 1 : 0;
+        return 0;
     }
     if (len < 2) {
         return -2;
@@ -1448,8 +1666,12 @@ struct multibyte_family {
 // in the order they are checked: an encoding is decoded as the first family that gives the length of every sample
 // character; the families with fewer multi-byte first bytes come first
 const multibyte_family multibyte_families[] = {
-    QORE_MULTIBYTE_FAMILY("EUC", EUC_get_char_len, 3, false),
-    QORE_MULTIBYTE_FAMILY("DBCS", DBCS_get_char_len, 2, false),
+    QORE_MULTIBYTE_FAMILY("EUC", (EUC_get_char_len<false, false>), 2, false),
+    // with the code sets 2 and 3 of EUC-JP
+    QORE_MULTIBYTE_FAMILY("EUC-SS", (EUC_get_char_len<false, true>), 3, false),
+    QORE_MULTIBYTE_FAMILY("DBCS", DBCS_get_char_len<&dbcs_probed_bytes>, 2, false),
+    // with the euro sign 0x80 (CP936)
+    QORE_MULTIBYTE_FAMILY("DBCS-Euro", DBCS_get_char_len<&gbk_bytes>, 2, false),
     QORE_MULTIBYTE_FAMILY("GB18030", GB18030_get_char_len, 4, false),
     // Shift_JIS is not ASCII-compatible: its bytes 0x5c and 0x7e are the yen sign and overline of JIS X 0201, and
     // iconv implementations and variants (ex: CP932) map them differently, so it is handled the same way on every
@@ -1457,15 +1679,103 @@ const multibyte_family multibyte_families[] = {
     // character boundary checks of all of these families
     QORE_MULTIBYTE_FAMILY("SJIS", SJIS_get_char_len<true>, 2, true),
 };
+
+// the encodings whose definitions Qore knows get the characters of their definitions, once probing has found that
+// they are multi-byte encodings of the same structure (issue #6665)
+const struct {
+    const char* name;
+    multibyte_family family;
+} named_multibyte_families[] = {
+    {"EUC-JP", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"EUC-KR", QORE_MULTIBYTE_FAMILY("EUC-KR", (EUC_get_char_len<true, false>), 2, false)},
+    {"GBK", QORE_MULTIBYTE_FAMILY("GBK", DBCS_get_char_len<&gbk_bytes>, 2, false)},
+    {"CP936", QORE_MULTIBYTE_FAMILY("GBK", DBCS_get_char_len<&gbk_bytes>, 2, false)},
+    {"Big5", QORE_MULTIBYTE_FAMILY("Big5", DBCS_get_char_len<&big5_bytes>, 2, false)},
+    {"CP950", QORE_MULTIBYTE_FAMILY("CP950", DBCS_get_char_len<&cp950_bytes>, 2, false)},
+    {"Big5-HKSCS", QORE_MULTIBYTE_FAMILY("Big5-HKSCS", DBCS_get_char_len<&big5hkscs_bytes>, 2, false)},
+    {"BIG5HKSCS", QORE_MULTIBYTE_FAMILY("Big5-HKSCS", DBCS_get_char_len<&big5hkscs_bytes>, 2, false)},
+    {"CP949", QORE_MULTIBYTE_FAMILY("UHC", DBCS_get_char_len<&uhc_bytes>, 2, false)},
+    {"UHC", QORE_MULTIBYTE_FAMILY("UHC", DBCS_get_char_len<&uhc_bytes>, 2, false)},
+    {"JOHAB", QORE_MULTIBYTE_FAMILY("JOHAB", DBCS_get_char_len<&johab_bytes>, 2, false)},
+    {"CP1361", QORE_MULTIBYTE_FAMILY("JOHAB", DBCS_get_char_len<&johab_bytes>, 2, false)},
+    // other names of these encodings that iconv implementations know (glibc's eucJP-ms is EUC-JP with the user-defined
+    // area, which has the same byte structure) (qore#6796)
+    {"eucJP-ms", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"eucJP-open", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"csEUCPkdFmtJapanese", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"csEUCKR", QORE_MULTIBYTE_FAMILY("EUC-KR", (EUC_get_char_len<true, false>), 2, false)},
+    {"MS936", QORE_MULTIBYTE_FAMILY("GBK", DBCS_get_char_len<&gbk_bytes>, 2, false)},
+    {"Windows-936", QORE_MULTIBYTE_FAMILY("GBK", DBCS_get_char_len<&gbk_bytes>, 2, false)},
+    {"csBig5", QORE_MULTIBYTE_FAMILY("Big5", DBCS_get_char_len<&big5_bytes>, 2, false)},
+    {"BIG-FIVE", QORE_MULTIBYTE_FAMILY("Big5", DBCS_get_char_len<&big5_bytes>, 2, false)},
+    // glibc: eucJP-win (eucJP-ms), UJIS and OSF00030010 (EUC-JP), OSF0004000A (EUC-KR), MSCP1361 (JOHAB)
+    {"eucJP-win", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"UJIS", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"OSF00030010", QORE_MULTIBYTE_FAMILY("EUC-JP", (EUC_get_char_len<true, true>), 3, false)},
+    {"OSF0004000A", QORE_MULTIBYTE_FAMILY("EUC-KR", (EUC_get_char_len<true, false>), 2, false)},
+    {"MSCP1361", QORE_MULTIBYTE_FAMILY("JOHAB", DBCS_get_char_len<&johab_bytes>, 2, false)},
+    // EUC-CN (GB2312): code set 1 only, no C1 character (see EUC_get_char_len())
+    {"GB2312", QORE_MULTIBYTE_FAMILY("EUC-CN", (EUC_get_char_len<false, false>), 2, false)},
+    {"EUC-CN", QORE_MULTIBYTE_FAMILY("EUC-CN", (EUC_get_char_len<false, false>), 2, false)},
+    {"CN-GB", QORE_MULTIBYTE_FAMILY("EUC-CN", (EUC_get_char_len<false, false>), 2, false)},
+    {"csGB2312", QORE_MULTIBYTE_FAMILY("EUC-CN", (EUC_get_char_len<false, false>), 2, false)},
+    {"GB18030", QORE_MULTIBYTE_FAMILY("GB18030", GB18030_get_char_len, 4, false)},
+    // glibc: GB13000 (GBK), CN-BIG5 (Big5), MSCP949 and OSF100203B5 (UHC)
+    {"GB13000", QORE_MULTIBYTE_FAMILY("GBK", DBCS_get_char_len<&gbk_bytes>, 2, false)},
+    {"CN-BIG5", QORE_MULTIBYTE_FAMILY("Big5", DBCS_get_char_len<&big5_bytes>, 2, false)},
+    {"MSCP949", QORE_MULTIBYTE_FAMILY("UHC", DBCS_get_char_len<&uhc_bytes>, 2, false)},
+    {"OSF100203B5", QORE_MULTIBYTE_FAMILY("UHC", DBCS_get_char_len<&uhc_bytes>, 2, false)},
+    // the encodings of ISO 6937 and its forms, whose non-spacing diacritical marks make two-byte characters with the
+    // following character, so that probing found a double-byte family for them (qore#6900); glibc's names
+    {"ISO6937", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO_6937:1992", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO-IR-156", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO_6937-2", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO_6937-2:1983", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO-IR-90", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"CSISO90", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"T.61", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"T.61-8BIT", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO-IR-103", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"CSISO103T618BIT", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"NAPLPS", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"CSISO99NAPLPS", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ANSI_X3.110", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ANSI_X3.110-1983", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"CSA_T500", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"CSA_T500-1983", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+    {"ISO-IR-99", QORE_MULTIBYTE_FAMILY("ISO6937", ISO6937_get_char_len, 2, false)},
+};
 #undef QORE_MULTIBYTE_FAMILY
 
-// the family of a multi-byte encoding that an iconv can decode but not encode, by its name, and a character of the
-// encoding that confirms it: its bytes and its UTF-8 text
+// returns the letters and digits of the name in upper case (qore_encoding_name_key()), without any conversion flags
+// after "//": iconv implementations ignore punctuation in names (ex: "EUCJP" is "EUC-JP" for glibc; musl ignores all
+// of it, so "Shift.JIS" is Shift_JIS there), and every spelling that iconv accepts must find the definition of its
+// family (qore#6796)
+static std::string normalize_multibyte_family_name(const std::string& name) {
+    return qore_encoding_name_key(name.substr(0, name.find("//")).c_str());
+}
+
+// returns the family of the encoding of the given name, if Qore knows its definition; any spelling of the name that
+// iconv accepts is matched (qore#6796: "EUCJP" and "EUCKR" got the generic EUC family, which refuses the C1 bytes
+// of EUC-JP and EUC-KR that iconv decodes)
+const multibyte_family* get_named_multibyte_family(const std::string& code) {
+    std::string name = normalize_multibyte_family_name(code);
+    for (const auto& i : named_multibyte_families) {
+        if (name == normalize_multibyte_family_name(i.name)) {
+            return &i.family;
+        }
+    }
+    return nullptr;
+}
+
+// a multi-byte encoding that an iconv can decode but not encode, by its name: the name of its definition in
+// named_multibyte_families, and a character of the encoding that confirms it: its bytes and its UTF-8 text
 struct decode_only_family {
-    // the name in upper case without "-", "_" and " "
+    // the name, matched in any spelling (normalize_multibyte_family_name())
     const char* name;
-    // the index of the family in multibyte_families
-    unsigned family;
+    // the name of its definition in named_multibyte_families
+    const char* definition;
     const char* bytes;
     const char* utf8;
 };
@@ -1475,41 +1785,36 @@ struct decode_only_family {
 // family
 const decode_only_family decode_only_families[] = {
     // EUC: the bytes of a multi-byte character are all above 0x7f
-    {"EUCKR", 0, "\xb0\xa1", "\xea\xb0\x80"},         // 가
-    {"CSEUCKR", 0, "\xb0\xa1", "\xea\xb0\x80"},
-    {"KSC5601", 0, "\xb0\xa1", "\xea\xb0\x80"},       // musl's names of its EUC-KR decoder
-    {"KSX1001", 0, "\xb0\xa1", "\xea\xb0\x80"},
-    {"EUCJP", 0, "\xc6\xfc", "\xe6\x97\xa5"},         // 日
-    {"EUCCN", 0, "\xd6\xd0", "\xe4\xb8\xad"},         // 中
-    {"GB2312", 0, "\xd6\xd0", "\xe4\xb8\xad"},
-    {"CSGB2312", 0, "\xd6\xd0", "\xe4\xb8\xad"},
+    {"EUC-KR", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},         // 가
+    {"csEUCKR", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},
+    {"KSC5601", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},        // musl's names of its EUC-KR decoder
+    {"KSX1001", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},
+    {"EUC-JP", "EUC-JP", "\xc6\xfc", "\xe6\x97\xa5"},         // 日
+    {"EUC-CN", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},         // 中
+    {"GB2312", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},
+    {"csGB2312", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},
     // DBCS: the second byte of a double-byte character can be an ASCII byte
-    {"GBK", 1, "\x81\x40", "\xe4\xb8\x82"},           // 丂
-    {"CP949", 1, "\x81\x41", "\xea\xb0\x82"},         // 갂
-    {"UHC", 1, "\x81\x41", "\xea\xb0\x82"},
-    {"BIG5", 1, "\xa4\x40", "\xe4\xb8\x80"},          // 一
-    {"CSBIG5", 1, "\xa4\x40", "\xe4\xb8\x80"},
-    {"BIGFIVE", 1, "\xa4\x40", "\xe4\xb8\x80"},       // musl's name of its Big5 decoder
-    {"CP950", 1, "\xa4\x40", "\xe4\xb8\x80"},
-    {"BIG5HKSCS", 1, "\xa4\x40", "\xe4\xb8\x80"},
+    {"GBK", "GBK", "\x81\x40", "\xe4\xb8\x82"},               // 丂
+    {"CP949", "UHC", "\x81\x41", "\xea\xb0\x82"},             // 갂
+    {"UHC", "UHC", "\x81\x41", "\xea\xb0\x82"},
+    {"Big5", "Big5", "\xa4\x40", "\xe4\xb8\x80"},             // 一
+    {"csBig5", "Big5", "\xa4\x40", "\xe4\xb8\x80"},
+    {"BIGFIVE", "Big5", "\xa4\x40", "\xe4\xb8\x80"},          // musl's name of its Big5 decoder
+    {"CP950", "CP950", "\xa4\x40", "\xe4\xb8\x80"},
+    {"Big5-HKSCS", "Big5-HKSCS", "\xa4\x40", "\xe4\xb8\x80"},
     // GB18030: four-byte characters
-    {"GB18030", 2, "\x81\x30\x81\x30", "\xc2\x80"}, // U+0080
+    {"GB18030", "GB18030", "\x81\x30\x81\x30", "\xc2\x80"},   // U+0080
 };
 
-// returns the multi-byte family of an encoding that the iconv can decode but not encode, by its name, if the decoder
-// confirms it: every ASCII byte is the same character, and a multi-byte character of the family is decoded as one
-// character; returns nullptr otherwise
+// returns the multi-byte family of the definition of an encoding that the iconv can decode but not encode, by its
+// name, if the decoder confirms it: every ASCII byte is the same character, and a multi-byte character of the family
+// is decoded as one character; returns nullptr otherwise
 template <typename F>
 const multibyte_family* get_decode_only_family(const std::string& code, F& decode) {
-    // the name without any conversion flags after "//" (ex: "Big5//TRANSLIT")
-    std::string name;
-    for (char c : code.substr(0, code.find("//"))) {
-        if (c != '-' && c != '_' && c != ' ') {
-            name += static_cast<char>(toupper(static_cast<unsigned char>(c)));
-        }
-    }
+    // the name in any spelling, without any conversion flags after "//" (ex: "Big5//TRANSLIT")
+    std::string name = normalize_multibyte_family_name(code);
     for (const decode_only_family& f : decode_only_families) {
-        if (name != f.name) {
+        if (name != normalize_multibyte_family_name(f.name)) {
             continue;
         }
         std::string out;
@@ -1528,7 +1833,9 @@ const multibyte_family* get_decode_only_family(const std::string& code, F& decod
         if (!decode(std::string(f.bytes), out) || out != f.utf8) {
             return nullptr;
         }
-        return &multibyte_families[f.family];
+        const multibyte_family* family = get_named_multibyte_family(f.definition);
+        assert(family);
+        return family;
     }
     return nullptr;
 }
@@ -1694,7 +2001,12 @@ void qore_encoding_private::setCharFunctions(const form_functions& f) {
       encoding form, is checked with Japanese, Chinese, and Korean sample characters; if it has multi-byte characters
       and one of the families in multibyte_families gives the length of every sample character (EUC, double-byte
       encodings such as GBK, Big5, or CP949, GB18030, Shift_JIS), it gets the character functions of the family, and
-      searches only match at character boundaries, as the second byte of a character can be an ASCII character.
+      searches only match at character boundaries, as the second byte of a character can be an ASCII character; an
+      encoding whose definition Qore knows (by the names of named_multibyte_families in any spelling: EUC-JP, EUC-KR,
+      EUC-CN, GBK, GB18030, Big5 and its forms, UHC, Johab, and ISO 6937 and its forms (T.61, NAPLPS), whose
+      non-spacing diacritical marks make two-byte characters with the letters after them) then gets the bytes of its
+      definition, and the input of
+      its conversions is checked with them (see defined_multibyte).
       Such an encoding stays ASCII-compatible, except for the Shift_JIS family (see multibyte_families).  Code points
       are decoded with iconv (QoreEncoding::getUnicode()).
     - Character width of encodings that are not ASCII-compatible: each character of a sample is converted alone and
@@ -1716,8 +2028,9 @@ void qore_encoding_private::setCharFunctions(const form_functions& f) {
     properties on every platform; see qore_encoding_private::iconvCodeWithoutFlags().
 
     If iconv can decode the encoding but not encode it (musl's for EUC-KR, GBK, GB2312, GB18030 and Big5), the sample
-    text cannot be converted to it: the multi-byte family of a known name is taken from the name and confirmed by
-    decoding (get_decode_only_family()); another such encoding keeps the properties below (qore#6812).
+    text cannot be converted to it: a known name gets the characters of its definition in named_multibyte_families,
+    as where iconv can encode it, once decoding confirms the family (get_decode_only_family()); another such encoding
+    keeps the properties below (qore#6812).
 
     If iconv does not know the encoding, the properties are not changed: no text can be converted to or from the
     encoding, so its strings are handled as single-byte, ASCII-compatible text, as before, rather than raising an
@@ -1736,13 +2049,18 @@ void qore_encoding_private::probe() {
         return from.valid() && (to.valid() || no_encoder);
     });
     // Select the named Shift_JIS forms directly. A probe of the platform converter can accept malformed
-    // pairs or identify the extended Windows repertoire as Shift_JIS.
-    const bool windows_sjis = code == "CP932" || code == "Windows-31J";
-    if (windows_sjis || code == "Shift_JIS" || code == "SHIFT-JIS" || code == "SHIFTJIS" || code == "SJIS"
-            || code == "MS_KANJI" || code == "CSSHIFTJIS") {
+    // pairs or identify the extended Windows repertoire as Shift_JIS.  The name is matched as iconv implementations
+    // match it, also with conversion flags (ex: "SJIS//IGNORE") (qore#6796); a spelling that the platform's iconv
+    // does not know (ex: "S-JIS" on glibc) gets these character functions too, as they are those of the definition,
+    // but its text cannot be converted
+    const std::string name = normalize_multibyte_family_name(code);
+    const bool windows_sjis = name == "CP932" || name == "WINDOWS31J" || name == "MS932" || name == "SJISWIN"
+        || name == "SJISOPEN" || name == "CSWINDOWS31J";
+    if (windows_sjis || name == "SHIFTJIS" || name == "SJIS" || name == "MSKANJI" || name == "CSSHIFTJIS") {
         setCharFunctions(windows_sjis ? form_functions::get<SJIS_get_char_len<true>, nullptr>(1, 2)
             : form_functions::get<SJIS_get_char_len<false>, nullptr>(1, 2));
         needs_boundary_check = true;
+        defined_multibyte = true;
         ascii_compat = false;
         return;
     }
@@ -1768,6 +2086,8 @@ void qore_encoding_private::probe() {
                 minwidth = 1;
                 maxwidth = f->maxwidth;
                 needs_boundary_check = true;
+                // the characters of its definition, as where iconv can encode it (qore#6796)
+                defined_multibyte = true;
             }
         }
         return;
@@ -1878,6 +2198,11 @@ void qore_encoding_private::probeProperties(const probe_convert_t& convert) {
         const multibyte_family* f = get_multibyte_family(convert);
         if (!f) {
             return false;
+        }
+        // an encoding whose definition Qore knows gets the characters of its definition
+        if (const multibyte_family* named = get_named_multibyte_family(code)) {
+            f = named;
+            defined_multibyte = true;
         }
         fcharlen = f->charlen;
         flength = f->length;

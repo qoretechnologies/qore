@@ -20,7 +20,7 @@ Each handler belongs to one rank (the lock order below) and one mode:
 
 | Mode | Before `fork()` | In the parent | In the child |
 |---|---|---|---|
-| `QFLM_ACQUIRE` | acquires the lock (waits for its holder) | releases it | initializes it again (it is held by the forking thread) |
+| `QFLM_ACQUIRE` | acquires the lock (waits for its holder) | releases it | releases it (it is held by the forking thread); a recursive lock is initialized again |
 | `QFLM_TRY` | acquires the lock only if it is free | releases it if acquired | initializes it again; the owner learns from `wasAcquired()` whether the protected data is consistent |
 | `QFLM_RESET` | nothing | nothing | initializes it again; the owner repairs or abandons the protected data |
 
@@ -38,6 +38,14 @@ Each handler belongs to one rank (the lock order below) and one mode:
   unlocked in the child, so that ThreadSanitizer sees the release: a lock that it considers held for the rest of the
   child's life makes it report a lock order inversion for every lock that the child takes after it and that was taken
   before it in the parent (qore#6177's leaf lock, which the parent takes under a Program's options lock, showed it).
+  The handlers with fork code of their own release such locks in the child too (qore#6817: one that they initialized
+  again made TSan report double locks, and races on every access made under the lock afterwards): the thread list's
+  lock, the signal manager's mutex and the lock of its thread count, the process-wide thread counters, the condition
+  waker's and the external thread reaper's locks, the DBI object registry's, the asynchronous I/O controller
+  singleton's, the sandbox watchdog's and the exit hooks' locks, the counters of `QoreForkCounter`
+  (`qore_counter_ops::releaseAfterFork()`), and the locks that `qore_fork_prepare_thread_lock()` acquired, which
+  `qore_fork_child_thread_lock()` releases.  The striped leaf locks are the exception: they are initialized again in the
+  child (TSan builds do not acquire them before `fork()`, so TSan never considers them held; `QFLM_STRIPED`, below).
   Any other lock is initialized again in the child rather than unlocked: a recursive mutex held by the forking thread
   cannot be unlocked there on glibc (its owner is the parent's thread ID), and a lock that the handler did not
   acquire can be held by a thread that does not exist in the child. It is first reset by assigning its static
@@ -64,12 +72,23 @@ cannot deadlock with a thread that keeps to the order.
 | 320 | time zone manager (`QTZM`) | ACQUIRE | thread list (cancellation checks) |
 | 400 | thread counters (`thread_counter`, `tp_thread_counter`) | ACQUIRE | thread list, condition waker (cancellable waits) |
 | 450 | module locks whose holders check for cancellation (`QFR_MODULE_CANCELLABLE`: the sshutil registry) | ACQUIRE | thread list, leaf locks |
+| 470 | the entries of threads into the quiescent waits of type retirement (`qore_type_wait_entry_lock`, debug builds only; its condition is initialized again in the child) | ACQUIRE | thread list |
 | 500 | thread list (`thread_list.lck`) | ACQUIRE | condition waker, stack lock |
 | 510 | condition waker (`cond_waker.lck`) | ACQUIRE | — |
 | 520 | stack lock (`stack_lck`) | ACQUIRE | — (only `pthread_create()`) |
-| 1000 | leaf locks: caches and registries (among them the JIT caches and queue, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the stripe locks of the containers that record the threads of Programs (`program_thread_containers`, held only while one of them is changed, under the Program's lock: a Program's own locks are held across waits and cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the count of thread data of debug builds (`tpd_live_count`), the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, debug output, allocation tracking |
+| 900 | the registry of the tombstones of retired declarations (`QoreTombstoneRegistry`): making a tombstone creates declarations and types | ACQUIRE | leaf locks (complex types, class IDs), the type registries below |
+| 950 | the lock that serializes the member additions of classes with their publication (`qore_class_private::addMemberApi()`) | ACQUIRE | leaf locks, the type registries |
+| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the count of thread data of debug builds (`tpd_live_count`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 1005 | the queue of the JIT's background compiler (`bg_queue_mutex`), taken with the program registry's lock held when a compile is queued for Programs that are still registered (`runWithRegisteredPrograms()`, qore#7814) | ACQUIRE | the type epoch holds (1030) |
+| 1010 | the class data locks (`qore_class_data_locks`, which every construction of an object through a copied class handle takes, qore#6732), taken with the complex types lock held when a class is referenced under it (`QoreTypeDeclRefs::addMortalDecls()`, qore#7812) | ACQUIRE | nothing registered |
+| 1020 | the registry of the generic caches by the types their keys name (`QoreGenericCacheRegistry`), taken with the complex types lock held | ACQUIRE | the locks of the caches (one per object, not registered) |
+| 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held | ACQUIRE | — |
+| 1030 | the registry of the epoch holds of type retirement (`QoreTypeEpochHold`), taken with the JIT's background queue lock held | ACQUIRE | — |
+| 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
-| 1500 | environment (`SystemEnvironment`) | ACQUIRE | debug output, allocation tracking |
+| 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 1600 | the creation of the secret key of the keyed hashes (`hash_process_key`, qore#7750): taken when the key is first needed, under any lock above (an insert into a hash can need it); the random bytes are read before it is taken, so its holder only stores the key | ACQUIRE | — |
+| 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
 
@@ -78,11 +97,12 @@ leaf, and every lock that reads the environment while held (there are hundreds o
 that creates processes or calls libraries that read the environment holds another lock, which the handlers do not
 acquire (see "The environment" below).
 
-The striped leaf lock arrays (the 64 constant value locks, the 64 opaque target shard locks and the 64 stripe locks
-of the Programs' thread containers) are acquired like other leaf locks, except with ThreadSanitizer: its deadlock
-detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan builds only
-initialize them again in the child (`QFLM_STRIPED`).  The child handler of the Programs' thread container stripes
-releases the locks that the forking thread acquired before `fork()`, and initializes them again in TSan builds.
+The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
+and the 64 stripe locks of the records of Programs) are acquired like other leaf locks, except with ThreadSanitizer:
+its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
+builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
+Programs releases the locks that the forking thread acquired before `fork()`, and initializes them again in TSan
+builds.
 
 ### Rules
 
@@ -106,6 +126,17 @@ releases the locks that the forking thread acquired before `fork()`, and initial
 - A `RESET` lock that can be held across `fork()` by the forking thread itself must count its holds per thread, so
   that the child can take it again as often (the AOT lazy constant initialization lock runs compiled initializers,
   which can call `fork()`).
+- Data that other threads change under a lock that cannot be acquired before `fork()` (a lock of each object of a
+  kind, or one held across waits, user code or other locks) and that the child uses must be changed under a leaf
+  lock that is acquired before `fork()` as well, held only around the change itself: the stripe locks of the records
+  of Programs (`qore_program_private_base::recordLock()`, keyed by the object that owns the data).  The owner's lock
+  is then only initialized again in the child.  A lock that is not acquired before `fork()` must be initialized again
+  in the child wherever the child can still reach it (a Program, the Program data of a thread, a debug program), and
+  a counter of holds that something waits on to reach zero keeps only the forking thread's holds
+  (`QoreForkCountedHold`).  Data whose changes are single stores, or ordered so that any prefix of them is
+  consistent, needs no stripe (the lock state of a Program's parse options, its sandbox manager).  A lock that the
+  child initializes again must not be held across user code (which can call `fork()`): a debug program releases
+  the Programs that it removes after its lock.
 - A recursive lock must not be created during static initialization: the recursive mutex attributes are only
   initialized by `qore_init()`, and a `QoreRecursiveThreadLock` created before is not recursive. Locks that a handler
   needs before their first use are created in `qore_init()` (`qore_aot_runtime_init_once()`).
@@ -188,6 +219,34 @@ callbacks run, so it is only reset in the child, which takes it again as often a
 handlers would run before all of the library's, and their handlers cannot be removed when a module is unloaded on
 musl or macOS.
 
+## Type retirement
+
+The freeing of the retired declarations of deleted Programs (`design/derived-type-retirement.md`) keeps its process-wide
+state under the locks of ranks 470, 900, 1020, 1030 and 1040 above, all acquired before `fork()`: a thread that enters
+a quiescent wait, arms or releases an epoch hold, makes a tombstone, registers a generic cache entry, or creates a type
+or a declaration (debug builds) at the moment of `fork()` held one, and the child's first use of it waited forever
+(qore#7549: a `Counter::waitForZero()` in a child of `fork-thread-churn.qtest`). The epochs of the parent's other
+threads leave the child with their entries in the thread list (`ThreadEntry::abandonAfterFork()`), and the epoch hold
+of the work that the JIT's background compile thread was compiling is released by the JIT's child handler
+(`QoreTypeEpochHold::abandonAfterFork()`), since that work is never finished in the child; the holds of the queued
+work stay with the queue. `examples/test/qore/misc/fork-type-retirement-locks.qtest` holds each lock in another thread
+across `fork()` (`dbg_fork_while_type_lock_held()`, debug builds) and forks while a background compile of a specialized
+method is in progress.
+
+## Per-object caches of generics
+
+The lock of the cache of the concrete declarations of a generic hashdecl, the lock of the cache of the specialized IR
+of a user variant and the lock of the extended type counts of an IR type profile belong to one object each, so a
+handler per lock is impossible, and a child of a `fork()` made while another thread held one inherited it held
+(qore#7554). They are the stripes of one lock array (`qore_cache_stripe_lock()`, 64 stripes, the one an object's address
+selects), acquired like the other striped leaf lock arrays. Two objects can share a stripe, so a critical section
+touches only the cache itself and takes no other stripe: a generic hashdecl's loops that call its concrete
+declarations (`setNamespace()`, `namespaceDeleted()`) do not take their locks, as a concrete declaration holds no cache.
+The process-wide name tables of call frames (`function_call_names`, `native_call_names`), the table of the inlined call
+sites of the IR interpreter (`ir_inline_sites`) and the lock of the member additions of classes (`class_member_add`)
+have handlers of their own. `examples/test/qore/misc/fork-leaf-locks.qtest` holds each of them, and each stripe, in
+another thread across `fork()`.
+
 ## Children that exit without exit-time handlers
 
 A child created with `fork()` exits with `exit()`, which runs the `atexit()` handlers and C++ static destructors of
@@ -214,7 +273,8 @@ that code, so it requests a quick exit from its child handler with `qore_fork_ch
     condition waker. No program is torn down there in any process. With other threads running (or from the signal
     thread, for a `SIGTERM` without a handler), it already ends with `_Exit(rc)`, without flushing.
   - The executables that `qcc` compiles call it after `qore_cleanup()` too: the runtime entry points of their
-    generated `main()` (`qore_aot_run()`, `qore_aot_run_v2()` and `qore_aot_run_v3()` in `QoreAOTRuntime.cpp`) and the
+    generated `main()` (`qore_aot_run_v4()` in `QoreAOTRuntime.cpp`; the older entry points only refuse their
+    executables, see design/aot-object-files-and-module-artifacts.md "AOT Module Runtime Identity") and the
     `main()` that `qcc` writes for executables linked from script objects (`qcc-main.cpp`).
   - Embedding programs that return from `main()` call it themselves after `qore_cleanup()`.
 - **What is skipped:** every `atexit()` handler and C++ static destructor, of every library and module, including the
@@ -253,12 +313,36 @@ Besides the locks:
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.
-- **Programs**: each Program's locks are initialized again, its thread counts keep only the forking thread, and
-  parse ownership held by another thread is released; the thread data locks of the other threads that are
-  registered with a Program family are initialized again.  The containers that record a Program's threads (the
-  thread counts, the threads admitted during a commit, the deferred releases, the threads' data in the Program and
-  the thread-local data registry of a family) are changed under the stripe locks that `fork()` waits for, so the
-  child gets them consistent, although the Program's own locks are only initialized again.
+- **Programs**: each Program's locks are initialized again (also its parse options mutex), its thread counts keep only
+  the forking thread, and parse ownership held by another thread is released; the count of the calls in progress into
+  its debug program keeps only those of the forking thread (`QoreForkCountedHold`), and the count of the copies in
+  progress of its external data only the forking thread's copies (`ExtDataCopyFrame`, `getOwnExtDataCopies()`).  The
+  locks of the Program data of every thread (the forking thread's, and those of the
+  other threads that have data in a Program or are registered with a Program family) are initialized again. The
+  records that other threads change at run time are changed under the stripe locks that `fork()` waits for, so the
+  child gets them consistent, although the owners' locks are only initialized again: the containers that record a
+  Program's threads (the thread counts, the threads admitted during a commit, the deferred releases, the threads' data
+  in the Program and the thread-local data registry of a family); the records of a thread's Program data (its Programs
+  and its thread-local data in each family); the records of a Program that change at run time and at module load (its
+  feature lists; its defines and the expressions parsed at run time; its interned strings and locations and its local
+  variables, which lazily loaded AOT code adds, where the locations have no lock of their own: the stripe lock alone
+  protects them, so that a lookup that adds one takes a single lock; the list of its user variants; its IR and plugin
+  fallback records; its external data and saved objects; the statement IDs and the debug blocks that the debugger
+  adds); its breakpoints and their statements and thread IDs.  A record and the references that go with it are one
+  change (a thread's entry into a Program and its references to the Program and to the thread's data, a breakpoint and
+  the Program's reference to it, a saved object and its reference), and a record leaves its container before what it
+  refers to is deleted or released (the data of a thread in a Program being cleared, which runs destructors; the
+  breakpoints of a Program; the value of a define), so that neither the child nor another thread finds a record
+  without its reference or one that refers to deleted data.  The entry of a thread in a Program being cleared stays,
+  without data, while its data is deleted, and leaves the Program right before the references that it records are
+  released; the clearing thread gets new data if it enters the Program again while destructors run.
+- **Debug programs**: every debug program is registered (with the Program registry's lock) and made consistent once,
+  also one attached to no Program: its lock is initialized again, its count of calls in progress keeps only the
+  forking thread's, and its Programs are consistent (they and each Program's debug program are changed together
+  under its stripe lock).  Both counts of calls into a debug program (the Program's and the debug program's) change
+  only through `AutoQoreCounterDec`, which records the hold of the calling thread (`QoreForkCountedHold`, a list on the
+  thread's stack, which allocates nothing) when it increments the count, not when it is created: a caller that
+  increments it only once it has found a debug program (`getDebugProgram()`) is not counted before.
 - **Signal manager**: after a `fork()` other than Qore's (which stops the signal thread before and restarts it
   after), the signal thread does not exist in the child; its state is cleared, and the next signal handler starts a
   new one. A block set by another thread's Qore `fork()` is lifted.
@@ -288,8 +372,13 @@ Besides the locks:
 ## What is not covered
 
 - Per-object locks that a thread of the parent held at the moment of the fork: object r-sections, variable locks,
-  socket, queue and mutex objects, namespaces. A child that uses such an object waits forever, as before. The locks
-  of the DBI objects are the exception (see "What the child repairs").
+  socket, queue and mutex objects, namespaces, the gate of the synchronized static methods of a class.  A child that
+  uses an object whose lock was held then waits forever, as before.  The locks of the DBI objects are the exception
+  (see "What the child repairs").
+- The data of a Program that changes only while it is parsed or torn down (its namespaces and code, the statement
+  index of the debugger): it is not consistent in a child created while another thread parsed or tore down that
+  Program.  The teardown of such a Program does not finish in the child, so the Program, and the references that
+  the records of its threads hold, stay allocated there; the records themselves are consistent.
 - Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
   static that another thread was initializing, for the statics that do not read the environment, and the per-object
   once flags of IR lowering).

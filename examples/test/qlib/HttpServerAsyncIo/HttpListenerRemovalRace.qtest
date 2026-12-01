@@ -30,8 +30,14 @@
     requests.
 
     The race is made deterministic: the server's async target is wrapped, and the wrapper returns the request's
-    result only once the controller has logged the removal of the listener, which another thread runs with
-    HttpServer::stopListenerID() (the stop itself waits for the request).
+    result only once the controller has logged that it closed the connections of the listener, which another thread
+    runs with HttpServer::stopListenerID() (the stop itself waits for the request).
+
+    qore#7692: the stop of a listener now waits for the requests of the listener whose handlers run (and drains its
+    connections first) before it removes the listener, so a request can no longer return after the removal; the race
+    is the same with the close of the listener's connections, which the stop runs before it waits for the requests:
+    the wrapper waits for that close instead of the removal, and the server's drain is turned off (drain_timeout 0) so
+    that the close runs at once.
 
     The SSE case is run over HTTP/1.1, HTTP/2 and HTTP/3: a stream of an HTTP/2 or HTTP/3 connection is added to the
     connection's operation rather than submitted, and that operation, which the removal cancels (HTTP/2) or whose
@@ -56,10 +62,10 @@
 #! Upper bound for any wait that a regression turns into a hang
 const HangTimeout = 30s;
 
-#! Signals the removal of the listeners of a listener ID from the controller's log
-/** An HTTP/3 listener is a TCP listener and the QUIC listener paired with it, which the controller removes one after
-    the other; HttpServer removes each of them twice (when the listener stops and once it has stopped), so the
-    listeners are counted by their hash.
+#! Signals the close of the connections of the listeners of a listener ID from the controller's log
+/** An HTTP/3 listener is a TCP listener and the QUIC listener paired with it, whose connections the controller closes
+    one after the other; the stop of a listener closes them twice (before and after it waits for the requests in
+    progress, qore#7692), so the listeners are counted by their hash.
 */
 class RemovalSignal inherits LoggerAppenderWithLayout {
     public {
@@ -80,7 +86,7 @@ class RemovalSignal inherits LoggerAppenderWithLayout {
         if (type != EVENT_LOG) {
             return;
         }
-        *string lhash = (params =~ x/Removed listener "([0-9a-f]+)"/)[0];
+        *string lhash = (params =~ x/Async HTTP listener "([0-9a-f]+)": closing/)[0];
         if (!lhash) {
             return;
         }
@@ -88,6 +94,21 @@ class RemovalSignal inherits LoggerAppenderWithLayout {
         if (!seen{lhash} && removed.getCount()) {
             seen{lhash} = True;
             removed.dec();
+        }
+    }
+}
+
+#! Writes the warnings and errors of the server to the test's output, so that a failure shows what the server did
+/** For example a bind of the paired QUIC listener of an HTTP/3 listener that failed (qore#7420)
+*/
+class ServerWarnings inherits LoggerAppenderWithLayout {
+    constructor() : LoggerAppenderWithLayout("server-warnings", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /(WARNING|ERROR)/) {
+            stderr.printf("server: %s\n", params);
         }
     }
 }
@@ -152,7 +173,7 @@ class RaceTarget inherits HttpAsyncTarget {
                 s.stopListenerID(l);
             }();
             if (signal.removed.waitForZero(HangTimeout)) {
-                throw "TEST-ERROR", "the listener was not removed";
+                throw "TEST-ERROR", "the connections of the listener were not closed";
             }
         }
         return rv;
@@ -218,7 +239,9 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         RemovalSignal signal(proto == "h3" ? 2 : 1);
         Logger logger("listener-removal-race", LoggerLevel::getLevelInfo());
         logger.addAppender(signal);
-        RaceServer srv(<HttpServerOptionInfo>{"logger": logger});
+        logger.addAppender(new ServerWarnings());
+        # no drain: the stop closes the connections of the listener at once (qore#7692)
+        RaceServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0});
         srv.setHandler("race", path, NOTHING, handler);
         hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
         if (proto != "h1") {
@@ -241,6 +264,11 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         srv.race.lid = li.id;
         srv.race.srv = srv;
         srv.waitForAsyncIo();
+        if (proto == "h3") {
+            # the client connects to the QUIC listener paired with the TCP listener, on the same port (qore#7420)
+            assertEq((li.port, li.port), (map $1.port, srv.getListeners().values()),
+                "the HTTP/3 listener has its QUIC listener on its port");
+        }
         return {"srv": srv, "port": li.port};
     }
 

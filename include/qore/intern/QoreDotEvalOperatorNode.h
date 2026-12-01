@@ -89,9 +89,49 @@ protected:
     DLLLOCAL QoreValue evalCommon(bool& needs_deref, ExceptionSink* xsink) const;
     template <bool Lexical>
     DLLLOCAL QoreValue evalWithBaseCommon(QoreValue base, ExceptionSink* xsink) const;
+    //! the part of evalWithBaseCommon() for a receiver that is not an object (a pseudo-method, or a method found by
+    //! name in the pseudo-class of the value's type \a bt); out of line, so that the call of a method of an object in
+    //! evalWithBaseCommon() stays inlined there
+    template <bool Lexical>
+    DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalPseudoWithBase(LexicalSemanticPolicy policy, QoreValue base,
+            qore_type_t bt, ExceptionSink* xsink) const;
 
 
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+
+    //! the sandbox private-access check of the method \a meth that the call binds on an object of the class
+    //! \a receiver (qore#6843)
+    /** The one check of every path that binds a call through an object, also once the abstract methods are resolved
+        (qore#7644): the code's own class context is checked, also when it cannot use the private declarations of
+        \a receiver, and the method that the call calls
+
+        @return -1 if the call was refused (a parse exception was raised), 0 otherwise
+    */
+    DLLLOCAL int parseCheckBindMethodAccess(const QoreMethod* meth, const QoreClass& receiver) const;
+
+    //! binds the call to the method \a meth of the class \a qc; \a call_args are the arguments of a call whose
+    //! arguments were initialized before (a call bound once the abstract methods are resolved), or nullptr
+    DLLLOCAL int parseBindMethod(QoreParseContext& parse_context, const QoreClass* qc, const QoreMethod* meth,
+            bool readonly_receiver, QoreParseCallArgs* call_args, int err);
+
+    //! Checks a call whose lexical method belongs to a subclass of the declared receiver.
+    //! The actual object selects the method and binds any named arguments.
+    DLLLOCAL int parseReceiverDispatch(QoreParseContext& parse_context, const QoreClass& receiver,
+            const QoreMethod& lexical, const QoreTypeInfo* receiver_type, bool readonly_receiver, int err);
+
+    //! binds a named call of the method \a meth of the class \a nqc through a receiver that can have no value (*X);
+    //! \a call_args as for parseBindMethod()
+    DLLLOCAL int parseBindOrNothingNamedCall(QoreParseContext& parse_context, const QoreClass* nqc,
+            const QoreMethod* meth, bool readonly_receiver, QoreParseCallArgs* call_args, int err);
+
+    //! returns the method that a call deferred by parseInitImpl() calls once the abstract methods of \a qc are
+    //! resolved: the method of the name that the class has then, or \a meth, found when the call was parsed
+    //! (qore#7411)
+    DLLLOCAL const QoreMethod* parseFindPendingBindMethod(const QoreClass& qc, const QoreMethod* meth) const;
+
+    //! binds the method of a call deferred by parseInitImpl() once the abstract methods are resolved (qore#7411)
+    DLLLOCAL int parseDeferredMethodBind(QoreParseContext& parse_context, const QoreClass* qc,
+            const QoreMethod* meth, bool readonly_receiver, QoreParseCallArgs& call_args);
 
     DLLLOCAL virtual const QoreTypeInfo *getTypeInfo() const {
         return returnTypeInfo;
@@ -155,7 +195,7 @@ public:
     }
 
     DLLLOCAL virtual int getAsString(QoreString &str, int foff, ExceptionSink *xsink) const {
-        qore_string_private::get(str)->concat(&name);
+        qore_string_private::get(str)->concatAsciiName(name);
         return 0;
     }
 

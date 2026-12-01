@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ml
+%requires ../../../examples/test/TestInterpreter.qm
+
+%exec-class MlRefitStatePreprocessingTest
+
+#! A failed refit of a preprocessing model leaves the model of its previous fit
+/** (qore#7854)
+*/
+class MlRefitStatePreprocessingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml refit state: preprocessing", "1.0", \ARGV) {
+        addTestCase("StandardScaler keeps its model when a refit fails", \standardScalerTest());
+        addTestCase("MinMaxScaler keeps its model when a refit fails", \minMaxScalerTest());
+        addTestCase("Imputer keeps its model when a refit fails", \imputerTest());
+        addTestCase("OneHotEncoder keeps its model when a refit fails", \oneHotEncoderTest());
+        addTestCase("LabelEncoder keeps its model when a refit fails", \labelEncoderTest());
+        addTestCase("VarianceThreshold keeps its model when a refit fails", \varianceThresholdTest());
+        addTestCase("PolynomialFeatures keeps its model when a refit fails", \polynomialFeaturesTest());
+        addTestCase("OneHotEncoder keeps its model when a fit and transform runs out of memory",
+            \oneHotEncoderMemoryTest());
+        set_return_value(main());
+    }
+
+
+    #! the virtual memory limit of the child processes of the out-of-memory cases, in KiB
+    const MemoryLimitKb = 4 * 1024 * 1024;
+
+    #! the records of the first fit of the scalers and the imputer
+    const Records = ({"a": 1.0, "b": 2.0}, {"a": 3.0, "b": 4.0});
+
+    #! refits that are refused: records without numeric fields, no records, and rows of different widths
+    failedRefits(object m) {
+        assertThrows("ML-DATA-ERROR", \m.fit(), (({"x": "text"},),), "a refit without numeric fields");
+        assertThrows("ML-DATA-ERROR", \m.fit(), ((),), "a refit without records");
+        assertThrows("ML-DATA-ERROR", \m.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
+        assertThrows("ML-DATA-ERROR", \m.fitTransform(), (({"x": "text"},),),
+            "a fit and transform without numeric fields");
+        assertTrue(m.isFitted());
+    }
+
+    standardScalerTest() {
+        ML::StandardScaler s();
+        s.fit(Records);
+        failedRefits(s);
+        assertEq({"a": 1.0, "b": 0.0}, s.transform({"a": 3.0, "b": 3.0}));
+    }
+
+    minMaxScalerTest() {
+        ML::MinMaxScaler s();
+        s.fit(Records);
+        failedRefits(s);
+        assertEq({"a": 1.0, "b": 0.5}, s.transform({"a": 3.0, "b": 3.0}));
+    }
+
+    imputerTest() {
+        ML::Imputer imp();
+        imp.fit(Records);
+        failedRefits(imp);
+        assertEq({"a": 2.0, "b": 3.0}, imp.transform({}));
+    }
+
+    oneHotEncoderTest() {
+        ML::OneHotEncoder enc();
+        enc.fitMatrix(((0.0, 2.0), (1.0, 5.0)));
+        # rows of different widths, refused when the data is read, before the model (a regression guard)
+        assertThrows("ML-DATA-ERROR", \enc.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
+        assertThrows("ML-DATA-ERROR", \enc.fitTransformMatrix(), (((1.0,), (1.0, 2.0)),),
+            "a fit and transform with rows of two widths");
+        # categories that are not integers (qore#7852)
+        assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitMatrix(), (((1.0,), (@nan@,)),), "a refit with NaN");
+        assertThrows("ML-ONE-HOT-ENCODER-ERROR", \enc.fitTransformMatrix(), (((1.0, 2.0, 0.5),),),
+            "a fit and transform with a fraction");
+        assertTrue(enc.isFitted());
+        assertEq(((0.0, 1.0, 0.0, 1.0),), enc.transformMatrix(((1.0, 5.0),)));
+        assertEq(("feature_0_0", "feature_0_1", "feature_1_2", "feature_1_5"), enc.getOutputFeatureNames());
+    }
+
+    labelEncoderTest() {
+        ML::LabelEncoder enc();
+        enc.fit(("b", "a"));
+        assertThrows("ML-LABEL-ENCODER-ERROR", \enc.fit(), ((),), "a refit without values");
+        assertThrows("ML-LABEL-ENCODER-ERROR", \enc.fitTransform(), ((),), "a fit and transform without values");
+        assertTrue(enc.isFitted());
+        assertEq(("a", "b"), enc.getClasses());
+        assertEq((1, 0), enc.transform(("b", "a")));
+    }
+
+    varianceThresholdTest() {
+        ML::VarianceThreshold vt();
+        vt.fitMatrix(((1.0, 0.0), (3.0, 0.0)));
+        assertThrows("ML-DATA-ERROR", \vt.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
+        assertThrows("ML-DATA-ERROR", \vt.fitTransformMatrix(), (((1.0,), (1.0, 2.0)),),
+            "a fit and transform with rows of two widths");
+        assertTrue(vt.isFitted());
+        assertEq((True, False), vt.getSupport());
+        assertEq(((1.0,),), vt.transformMatrix(((1.0, 7.0),)));
+    }
+
+    polynomialFeaturesTest() {
+        ML::PolynomialFeatures pf({"degree": 2});
+        pf.fitMatrix(((2.0, 3.0),));
+        # rows of different widths, refused when the data is read, before the model (a regression guard)
+        assertThrows("ML-DATA-ERROR", \pf.fitMatrix(), (((1.0,), (1.0, 2.0)),), "a refit with rows of two widths");
+        assertThrows("ML-DATA-ERROR", \pf.fitTransformMatrix(), (((1.0,), (1.0, 2.0)),),
+            "a fit and transform with rows of two widths");
+        # terms beyond the limits of the model (qore#7852)
+        list<auto> row = map 1.0, xrange(6000);
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitMatrix(), ((row,),), "a refit beyond the term limits");
+        assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", \pf.fitTransformMatrix(), ((row,),),
+            "a fit and transform beyond the term limits");
+        assertTrue(pf.isFitted());
+        assertEq(5, pf.getNumOutputFeatures());
+        assertEq(((2.0, 3.0, 4.0, 6.0, 9.0),), pf.transformMatrix(((2.0, 3.0),)));
+    }
+
+    #! runs @p src in a child process of the interpreter with a virtual memory limit; returns its output lines
+    /** skips the case where the limit cannot be set or the interpreter does not start under it
+    */
+    private list<string> runLimited(string src) {
+        if (PlatformOS != "Linux") {
+            testSkip("the virtual memory limit of a child process is set with ulimit -v on Linux only");
+        }
+        TmpDir dir("ml-refit-");
+        string script = dir.path + "/child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n%requires ml\nprintf(\"started\\n\");\n" + src);
+        f.close();
+        string cmd = sprintf("ulimit -v %d 2>/dev/null || exit 99; exec %s %s 2>&1", MemoryLimitKb,
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script));
+        list<string> lines = map $1, backquote(cmd).split("\n"), $1.val();
+        if (!lines || lines[0] != "started") {
+            testSkip(sprintf("the interpreter does not start under a virtual memory limit of %d KiB: %y",
+                MemoryLimitKb, lines));
+        }
+        return lines;
+    }
+
+    #! returns @p s quoted for the shell
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    oneHotEncoderMemoryTest() {
+        # one column of 40000 categories asks for an output of 40000 x 40000 values, beyond the limit
+        list<string> lines = runLimited("ML::OneHotEncoder enc();\n"
+            "enc.fitMatrix(((0.0,), (1.0,)));\n"
+            "list<auto> big = map (float($1),), xrange(40000);\n"
+            "try {\n"
+            "    enc.fitTransformMatrix(big);\n"
+            "    printf(\"no error\\n\");\n"
+            "} catch (hash<ExceptionInfo> ex) {\n"
+            "    printf(\"%s\\n\", ex.err);\n"
+            "}\n"
+            "list<auto> r = enc.transformMatrix(((1.0,),))[0];\n"
+            "printf(\"%d %g %g\\n\", r.size(), r[0], r[1]);\n"
+            "printf(\"%d\\n\", enc.getOutputFeatureNames().size());\n");
+        assertEq(("started", "ML-ONE-HOT-ENCODER-ERROR", "2 0.0 1.0", "2"), lines);
+    }
+}

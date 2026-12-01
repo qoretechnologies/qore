@@ -211,6 +211,16 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     @note Set \c QORE_JIT_TIMING to report each skipped native compilation along
     with the function's IR instruction count and the budget in effect.
 
+    The IR instruction count does not tell how large the native code of a function is: an instruction on an untyped
+    value (\c auto) lowers to about three times the LLVM code of one on a typed value, and LLVM's optimization and
+    code generation, which take nearly all the time of a native compilation, grow faster than the size of the
+    function.  The lowered LLVM code of a function or batch is therefore also checked before it is optimized: one
+    over 150000 LLVM instructions stays on the IR tier (the largest function of the standard modules' tests lowers to
+    about 66000).  The limit is set with the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable; \c 0 means "no
+    limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is \c 0, there is no limit either.  With
+    \c QORE_JIT_TIMING, a compilation skipped for it is reported with the lowered size (since %Qore 3.0;
+    <a href="https://github.com/qoretechnologies/qore/issues/7174">issue 7174</a>).
+
     The native code that runs the pending \c on_exit, \c on_success and \c on_error handlers of a function publishes
     the locals of the function to the runtime before they run and reloads them afterwards.  Written at each place
     that runs handlers, that code has a size in the product of the handlers and the locals, and a function with 200
@@ -339,6 +349,14 @@ int sub bump() {
     sidecars needed to seed later per-file incremental builds from the one
     shared parse.
 
+    @anchor qcc_link_unresolved_references
+    A name that code refers to as a global variable, a constant, a static class variable or an enum member and that
+    the objects preloaded with \c -L do not define is resolved when the objects are linked, so that it can be defined
+    by an object compiled later; the link of the objects into an executable fails with an
+    <tt>unresolved reference</tt> error that names it, the source file and the object that refers to it if no linked
+    object defines it, as a parse of the sources in one %Program refuses it (since %Qore 3.0; before, the reference
+    failed only when the code ran).\n\n
+
     For incremental per-file builds, use \c -L to preload sibling <tt>.qo</tt>
     declarations before parsing the changed source:
 
@@ -387,7 +405,9 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
       protect a module against deliberate changes, which are made to native code as easily
     - the reader refuses metadata whose structure is invalid (a read beyond its end, an invalid value or reference)
     - the reader checks that the objects that the IR uses are created by the IR, and the IR is verified before it
-      runs: its control flow, and that the values that it uses are defined on the paths that reach their use
+      runs: its control flow, that the values that it uses are defined on the paths that reach their use and are
+      not used after their release, and that the scopes, implicit arguments and contexts that it opens are closed
+      in order and in the same way on every path
 
     IR that fails a check is not run: a module whose metadata fails a check when it is loaded is not loaded
     (\c MODULE-LOAD-ERROR), and IR that is read when it is first needed (the IR of a closure, or the IR that a
@@ -414,6 +434,49 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     native debuggers use, but does not change the locations reported.  Source
     text is not required either: stripped-source artifacts still report file
     and line.
+
+    @subsection aot_debugging Debugging AOT-Compiled Code
+
+    The debug support of AOT-compiled code that costs performance is compiled
+    only with \c qcc \c -g, as with the \c -g option of C and C++ compilers:
+    - every call that a debugger must see checks whether a debugger is attached
+      before it calls its callee directly, so a debugger attached at any time
+      gets the entry and exit events of the calls made after it attached;
+    - top-level code makes the calls of \c substr(), \c index() and
+      \c rindex() as calls, so that its debug IR can express them;
+    - a closure keeps its IR, which runs while a debugger is attached also
+      when native code created the closure, and native code calls closures
+      through the runtime instead of their native bodies directly;
+    - at \c -O0, the calls that a debugger can step into are kept as calls.
+
+    Code compiled without \c -g has none of these costs.  Its functions still
+    have the IR that the IR interpreter runs while a debugger is attached
+    (lowered again without the rewrites of the native code where they changed
+    it, which costs compile time only, as a source-stripped build also runs it
+    at parse time), so a debugger attached to it gets the events of the
+    functions that it starts, but can miss the entry and exit of calls that
+    native code makes directly, the closures that native code creates run their
+    native bodies, and top-level code with such calls has no debug IR and runs
+    its native code, with no statement events.  When a debugger attaches to a Program that
+    has AOT code compiled without \c -g, or such code is registered into a Program
+    that a debugger is attached to, %Qore gives the debugger a warning once for the
+    Program (see @ref debugging_warnings), which a debugger that does
+    not report it itself writes to standard error.  Only the code of the debugged Program counts: the code of a
+    module runs in the module's own Program, of which a debugger attached to a
+    Program that uses the module gets no events, so the modules that a debugger
+    such as \c qdbg loads itself give no warning:
+    @verbatim
+warning: a debugger is attached while code compiled without debugging (qcc -g) is loaded (<label>): calls in it may give no entry/exit events, and some of its functions cannot be stepped
+    @endverbatim
+
+    The user modules of the %Qore build are compiled without \c -g in every
+    CMake build type; configure with <tt>-DQORE_QMOD_DEBUGGING=ON</tt> to
+    compile them with it.  A binary records the choice: <tt>qcc --dump-info</tt>
+    shows \c debugging in its \c kind line, and \c qcc links only objects
+    compiled with the same choice as the link (an object compiled with another
+    choice is an error that names it).  DWARF debug information, which has no
+    runtime cost, is emitted with or without \c -g unless
+    \c --strip-debug-info is given.
 
     @subsection aot_local_variables Local Variables of AOT-Compiled Code
 
@@ -511,7 +574,7 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     |\c --strip-source|Omit Qore source text
     |\c --strip-debug-info|Omit DWARF debug info
     |<tt>--file-prefix-map=OLD=NEW</tt>|Map source paths that start with \c OLD to \c NEW in the metadata, debug information and exception locations of a final executable or whole module, for reproducible builds; repeatable, and the last matching prefix wins; \c OLD also matches the canonical form of the path it names; input files and dependency files keep their physical paths; not for incremental <tt>.qo</tt> or object-link modes. The %Qore CMake macros pass each \c -ffile-prefix-map option in the C++ compiler flags (\c CMAKE_CXX_FLAGS) to \c qcc in this form when compiling a user module
-    |\c -g|Emit DWARF debug info
+    |\c -g|Compile with debugging: the debug support that costs performance (see @ref aot_debugging); DWARF debug info is emitted without it too
     |\c --time-trace[=PATH]|Emit Chrome-format LLVM timing trace
     |\c --big-fn-threshold=N|Use \c OptimizeNone for functions with at least N IR blocks, default 200
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
@@ -522,6 +585,16 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     |\c --dump-info|Inspect embedded AOT metadata without executing code
     |\c --dump-symbols|Include an nm-like symbol table in dump output
     |\c --dump-sections|Include object and AOT section tables in dump output
+
+    @subsection qcc_modules Compiling Modules
+
+    \c qcc compiles a user module as the module loader loads it from source, so that a module that \c qcc compiles
+    also loads from source, which the loader falls back to when a compiled module cannot be used: the module block
+    (\c version, \c desc, \c author, \c url, \c license, \c init, \c del, \c domains) is read by the parser, which
+    checks it as the loader does, and a module that the loader refuses because of its block (a value that is not a
+    string, an invalid or repeated key, or a missing \c version, \c desc or \c author) is refused with the
+    loader's diagnostic, in every module mode (a module file, a separated module, its per-file objects with \c -c and
+    \c --context, a module built from them with \c --from-objects, and an archive with \c -a).
 
     @subsection qcc_parallel_codegen Parallel Backend Codegen and the GNU make Jobserver
 
@@ -558,6 +631,18 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     output is the same either way. Outside a jobserver-aware make (a bare \c qcc
     invocation), \c --jobs / \c QCC_JOBS apply directly.
 
+    @subsection qcc_module_warnings The Warnings of a Compiled Module
+
+    \c qcc parses a user module as the module loader parses it from source, which the loader falls back to when a
+    compiled module cannot be used, so that a module that \c qcc compiles also loads from source: with the warning
+    mask of a module load (the @ref warnings "warnings" \c unreachable-code, \c non-existent-method-call,
+    \c invalid-operation, \c call-with-type-errors, \c return-value-ignored, \c duplicate-hash-key,
+    \c duplicate-block-vars, \c broken-logic-precedence, \c invalid-catch and \c non-exhaustive-switch, as changed by
+    the module's own warning directives, such as @ref modern "%modern"), and with its warnings raised as errors, which
+    refuse the module with the loader's diagnostics.  Every such warning refuses the module, in \c qcc as in the
+    module loader, in a module file and in the files of a @ref separated_modules "separated module", including the
+    warnings found only when the module is committed.
+
     @subsection qcc_batch_memory Memory Admission of Batch Compiles
 
     A batch compile (\c qcc \c -c with several sources) parses all of its sources into one program and then
@@ -571,8 +656,10 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
       the inactive file cache that the kernel reclaims first, or the host's available memory if that is less or there
       is no limit; on macOS and other systems, the host's available memory
     - each batch process records the memory it has reserved and not used yet in a ledger file shared with the other
-      batch processes of the same domain (\c qore-aot-memory-<em>uid</em>-<em>hash</em>.ledger in \c TMPDIR or
-      \c /tmp, removed by the last process to leave it), and every admission deducts the reservations of all of
+      batch processes of the same domain (\c qore-aot-memory-<em>uid</em>-<em>hash</em>.ledger in the directory named by
+      \c QORE_AOT_MEMORY_LEDGER_DIR, or else in \c TMPDIR or \c /tmp, removed by the last process to leave it; set
+      \c QORE_AOT_MEMORY_LEDGER_DIR to keep processes with different temporary directories in one ledger), and every
+      admission deducts the reservations of all of
       them, so that two processes compiling at the same time do not count the same free memory; a reservation counts
       as used as the process's resident memory grows
     - an object is first admitted with an estimate from the size of its source; once its code is lowered to %Qore
@@ -697,8 +784,16 @@ int result = pgm.callFunction("compute");
     @ref Qore::Program::setExecMode() "Program::setExecMode()" call on the parent does not change it.  Calling
     @ref Qore::Program::setExecMode() "Program::setExecMode()" on the child sets its own mode instead.
 
-    A Program whose parent's mode was not requested explicitly, and a Program created without a parent, select their
-    mode from their own parse options: tiered execution for \c %%modern code, AST otherwise.
+    The mode requested with the \c qore binary's <tt>--exec-mode</tt> option is the default of the process: a Program
+    created without a parent (an independent Program:
+    @ref Qore::Program::constructor() "Program::constructor()" with \c independent set), and the Program of a user module
+    loaded without a requesting Program (from C++ code, or from a thread with no current Program) take it, so that, for
+    example, no code of a script run with <tt>--exec-mode=ir</tt> is compiled to native code, but the functions of
+    @ref exec_mode_aot "AOT-compiled" modules that have no precompiled code, which run in JIT mode.  As for an inherited mode,
+    a Program whose parse options do not support it (one without \c %%modern for a mode other than AST) selects its
+    automatic mode until they do.  A Program whose parent's mode was not requested explicitly, and, without a mode
+    requested for the process, a Program without a parent, select their mode from their own parse options: tiered
+    execution for \c %%modern code, AST otherwise.
 
     @subsection exec_mode_enum ExecMode Enum
 

@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# the "cppapiuser" test module is built into the build tree and never installed, so QORE_MODULE_DIR must include the
+# build tree (run_tests.sh does this)
+
+%modern
+%allow-opaque-references
+
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class OpaqueCompoundResultTest
+
+class Target {
+    public {
+        auto any;
+        auto other;
+    }
+}
+
+#! A member read or compound result passes its opaque reference to a native argument (issues #6049 and #7391).
+class OpaqueCompoundResultTest inherits QUnit::Test {
+    public {
+        Target holder();
+        static hash<auto> static_hash = {};
+    }
+
+    constructor() : Test("OpaqueCompoundResult", "1.0") {
+        addTestCase("opaque and ordinary values", \valueTransfers());
+        addTestCase("local hash member", \localHashMember());
+        addTestCase("static hash member", \staticHashMember());
+        addTestCase("list element", \listElement());
+        addTestCase("object member", \objectMember());
+        addTestCase("container operand", \containerOperand());
+        set_return_value(main());
+    }
+
+    valueTransfers() {
+        hash<auto> h = {};
+        h.obj @= new Target();
+        h.hash_value @= {"a": 1};
+        h.list_value @= (1, 2);
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.obj), "object argument");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.hash_value), "hash argument");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.list_value), "list argument");
+        foreach bool owned in (True, False) {
+            assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(
+                CppApiTest::MemberAccessorProbe::transferValue(h.obj, owned)), "object holder transfer");
+            assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(
+                CppApiTest::MemberAccessorProbe::transferValue(h.hash_value, owned)), "hash holder transfer");
+            assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(
+                CppApiTest::MemberAccessorProbe::transferValue(h.list_value, owned)), "list holder transfer");
+        }
+        holder.any = h.obj;
+        h.plain = h.hash_value;
+        list<auto> slots = ();
+        slots[0] = h.list_value;
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(holder.any), "ordinary member assignment");
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.plain), "ordinary hash key assignment");
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(slots[0]), "ordinary list element assignment");
+        # A native holder can return a tagged value into a literal. A compiled local's cache must
+        # reflect the subsequent ordinary assignment even when the initializer is forwarded.
+        h = {"obj": CppApiTest::MemberAccessorProbe::transferValue(h.obj, True),
+            "hash_value": CppApiTest::MemberAccessorProbe::transferValue(h.hash_value, True),
+            "list_value": CppApiTest::MemberAccessorProbe::transferValue(h.list_value, True)};
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.obj), "native transfer into a hash literal");
+        auto obj = h.obj;
+        auto hash_value = h.hash_value;
+        auto list_value = h.list_value;
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(obj), "ordinary object assignment");
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(hash_value), "ordinary hash assignment");
+        assertFalse(CppApiTest::MemberAccessorProbe::isOpaqueValue(list_value), "ordinary list assignment");
+    }
+
+    localHashMember() {
+        hash<auto> h = {};
+        h.x @= new Target();
+        Target t = h.x;
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x), "opaque member read");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x += {"any": 1}), "+=");
+        assertEq(1, t.any);
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x -= "any"), "-=");
+        assertEq(NOTHING, t.any);
+        t.any = t.other = 2;
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x -= ("any", "other")), "-= list");
+        assertEq(NOTHING, t.other);
+        # the opaque reference is still in the element
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x));
+        assertTrue(h.x === t);
+    }
+
+    staticHashMember() {
+        static_hash.x @= new Target();
+        Target t = static_hash.x;
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(static_hash.x), "opaque member read");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(static_hash.x += {"any": 1}), "+=");
+        assertEq(1, t.any);
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(static_hash.x -= "any"), "-=");
+        assertEq(NOTHING, t.any);
+        remove static_hash.x;
+    }
+
+    listElement() {
+        list<auto!> l = (NOTHING,);
+        l[0] @= new Target();
+        Target t = l[0];
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(l[0]), "opaque member read");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(l[0] += {"any": 1}), "+=");
+        assertEq(1, t.any);
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(l[0] -= "any"), "-=");
+        assertEq(NOTHING, t.any);
+    }
+
+    objectMember() {
+        holder.any @= new Target();
+        Target t = holder.any;
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(holder.any), "opaque member read");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(holder.any += {"any": 1}), "+=");
+        assertEq(1, t.any);
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(holder.any -= "any"), "-=");
+        assertEq(NOTHING, t.any);
+        remove holder.any;
+    }
+
+    #! container values merged into the object
+    containerOperand() {
+        hash<auto> h = {};
+        h.x @= new Target();
+        Target t = h.x;
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x), "opaque member read");
+        assertTrue(CppApiTest::MemberAccessorProbe::isOpaqueValue(h.x += {"any": (1, 2), "other": {"a": (3,)}}),
+            "+= containers");
+        assertEq((1, 2), t.any);
+        assertEq({"a": (3,)}, t.other);
+    }
+}

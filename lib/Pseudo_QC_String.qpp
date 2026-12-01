@@ -39,11 +39,7 @@
 #include "qore/intern/qore_string_private.h"
 
 #include <cctype>
-
-static const QoreStringNode* get_pseudo_string_arg(const QoreValue& v) {
-    assert(v.getType() == NT_STRING && !v.isShortString());
-    return reinterpret_cast<const QoreStringNode*>(v.getInternalNode());
-}
+#include "qore/intern/QorePseudoMethods.h"
 
 static QoreStringNode* qore_pseudo_regex_escape_string(const QoreStringNode* str, ExceptionSink* xsink) {
     // the text of a string in an encoding that is not ASCII-compatible is escaped in UTF-8: a backslash is not the
@@ -90,7 +86,7 @@ static QoreStringNode* qore_pseudo_regex_escape_string(const QoreStringNode* str
 //! Methods in this pseudo-class can be executed on @ref string "strings"
 /**
  */
-qclass <string> [arg=const QoreStringNode* str = get_pseudo_string_arg(v);vparent=<value>];
+qclass <string> [arg=const QoreStringNode* str = qore_pseudo_receiver<QoreStringNode>(v, NT_STRING, "<string>", xsink);vparent=<value>];
 
 //! Returns Qore::NT_STRING
 /**
@@ -685,8 +681,8 @@ AbstractIterator<string> <string>::splitLines() [const;flags=CONSTANT] {
 //! Returns a lazy iterator yielding the pieces produced by splitting on a regex.
 /** Streaming counterpart of @ref <string>::splitRegex; returns a
     @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator"
-    that runs one @c pcre2_match per element and yields zero-copy
-    views onto the (UTF-8) subject string.  Composes directly with
+    that runs one @c pcre2_match per element and yields each piece
+    in the subject string's encoding.  Composes directly with
     @ref map, @ref select, @ref foldl, and @c foreach — the
     intermediate list is never built, and early termination
     (select / first) stops the scan at the first hit.
@@ -792,7 +788,7 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
 
     @return a list of each component of a string separated by a separator regular expression, with the separator
     removed; the separator pattern will not be included in the elements of the list returned unless the
-    \a with_separator argument is @ref True; the strings in the return value are always returned in UTF-8 encoding
+    \a with_separator argument is @ref True; each piece uses the subject string's encoding
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
@@ -829,7 +825,7 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
 
     @return a list of each component of a string separated by a separator regular expression, with the separator
     removed; the separator pattern will not be included in the elements of the list returned unless the
-    \a with_separator argument is @ref True; the strings in the return value are always returned in UTF-8 encoding
+    \a with_separator argument is @ref True; each piece uses the subject string's encoding
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion

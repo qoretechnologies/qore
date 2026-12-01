@@ -11,21 +11,28 @@ others, an exclusive test alone), the order (longest first), a test's time limit
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import errno
 import os
 from pathlib import Path
 import re
+import resource
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_watchdog import STAND_IN_VERSION, end_session, stand_in_build  # noqa: E402
 
 # runs the test file given (the argument ending in .qtest) as a shell script
 QORE_STANDIN = """#!/bin/sh
-for a in "$@"; do
+""" + STAND_IN_VERSION + """for a in "$@"; do
     case "$a" in
         *.qtest) exec sh "$a" ;;
     esac
@@ -54,6 +61,7 @@ class ParallelRunnerTest(unittest.TestCase):
         qore = self.bin / "qore"
         qore.write_text(QORE_STANDIN)
         qore.chmod(0o755)
+        stand_in_build(self.root, self.bin)
         self.shared = self.root / "shared"
         self.shared.mkdir()
 
@@ -61,6 +69,9 @@ class ParallelRunnerTest(unittest.TestCase):
         self.directory.cleanup()
 
     def fifo(self, name):
+        """Makes a FIFO in the shared directory; a stand-in test that meets another through it reads the line that the
+        other writes, not up to the end of the FIFO, which a read that waits when the writer closes can miss on macOS
+        (#8000)"""
         path = self.shared / name
         os.mkfifo(path)
         return path
@@ -81,11 +92,52 @@ class ParallelRunnerTest(unittest.TestCase):
             "QORE_TEST_JOBS": str(jobs),
         }
 
-    def run_runner(self, jobs, extra=None, timeout=60, path=None):
+    @staticmethod
+    def session_snapshot(sid):
+        """Record parentage, CPU time and wait state before the timeout cleanup ends the runner session."""
+        columns = "pid=,ppid=,etime=,time=,stat=,wchan=,comm="
+        try:
+            listing = subprocess.run(["ps", "-A", "-o", columns], capture_output=True, text=True, errors="replace", timeout=3)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"ps unavailable: {exc}"
+        if listing.returncode:
+            return f"ps failed: {listing.stderr.strip()}"
+        rows = ["PID PPID ELAPSED CPU STAT WCHAN COMMAND"]
+        for line in listing.stdout.splitlines():
+            try:
+                if os.getsid(int(line.split()[0])) == sid:
+                    rows.append(line)
+            except OSError:
+                continue  # exited between ps and getsid, or outside our visibility
+        return "\n".join(rows)
+
+    def run_runner(self, jobs, extra=None, timeout=60, path=None, preexec_fn=None, end_left=False):
+        """Runs the runner in a session of its own; every process of the session that is left is ended if the run
+        fails or times out, or with end_left once it has ended: a case that kills a shell of the run leaves that
+        shell's watchdog, orphaned, until the test's time limit (#6875)"""
         env = self.runner_env(jobs, path)
         env.update(extra or {})
-        return subprocess.run(["sh", str(ROOT / "run_tests.sh")], cwd=self.root, env=env, capture_output=True,
-                              text=True, timeout=timeout)
+        with subprocess.Popen(["sh", str(ROOT / "run_tests.sh")], cwd=self.root, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=preexec_fn) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                try:
+                    first = self.session_snapshot(process.pid)
+                    time.sleep(1)
+                    second = self.session_snapshot(process.pid)
+                    stdout = (exc.stdout or b"").decode(errors="replace")
+                    stderr = (exc.stderr or b"").decode(errors="replace")
+                    self.fail(f"runner timed out after {timeout}s\nsession at timeout:\n{first}\n"
+                              f"session one second later:\n{second}\nrunner stdout:\n{stdout}\nrunner stderr:\n{stderr}")
+                finally:
+                    end_session(process)
+            except BaseException:
+                end_session(process)
+                raise
+            if end_left:
+                end_session(process)
+            return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     def blocks(self, output):
         """Returns {test name: the lines of its block} and checks that each block is whole"""
@@ -114,7 +166,7 @@ class ParallelRunnerTest(unittest.TestCase):
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs
         self.fifo("ab")
-        self.make_test("a.qtest", 'echo "out a.qtest: 1"\ncat "$SHARED/ab" > /dev/null\necho "out a.qtest: 2"\n')
+        self.make_test("a.qtest", 'echo "out a.qtest: 1"\nread -r line < "$SHARED/ab"\necho "out a.qtest: 2"\n')
         self.make_test("b.qtest", 'echo "out b.qtest: 1"\necho met > "$SHARED/ab"\necho "out b.qtest: 2"\n'
                                   'echo "out b.qtest: err" >&2\n')
         self.make_test("c.qtest", 'echo "out c.qtest: 1"\nexit 3\n')
@@ -156,7 +208,7 @@ class ParallelRunnerTest(unittest.TestCase):
         lock = ('mkdir "$SHARED/lock" || { echo "out $T: the lock is taken"; exit 1; }\n'
                 '%s\nrmdir "$SHARED/lock"\n')
         self.fifo("s1f")
-        self.make_test("s1.qtest", lock % 'cat "$SHARED/s1f" > /dev/null', serial)
+        self.make_test("s1.qtest", lock % 'read -r line < "$SHARED/s1f"', serial)
         self.make_test("s2.qtest", lock % "sleep 0", serial)
         self.make_test("s3.qtest", lock % "sleep 0", serial)
         self.make_test("f.qtest", 'echo met > "$SHARED/s1f"\n')
@@ -172,7 +224,7 @@ class ParallelRunnerTest(unittest.TestCase):
         alone = ('n=$(ls "$SHARED" | grep -c "^running\\.")\n'
                  '[ "$n" = 1 ] || { echo "out x: $n tests run"; exit 1; }\n')
         self.fifo("ab")
-        self.make_test("a.qtest", running % 'cat "$SHARED/ab" > /dev/null')
+        self.make_test("a.qtest", running % 'read -r line < "$SHARED/ab"')
         self.make_test("b.qtest", running % 'echo met > "$SHARED/ab"')
         self.make_test("x1.qtest", running % alone, exclusive)
         self.make_test("x2.qtest", running % alone, exclusive)
@@ -184,29 +236,46 @@ class ParallelRunnerTest(unittest.TestCase):
         order = re.findall(r"Running test \(\d+/\d+\): \./examples/test/(\S+)", result.stdout)
         self.assertEqual({"x1.qtest", "x2.qtest"}, set(order[:2]))
 
-    def test_longest_first(self):
+    def run_duration_order(self, header=""):
         names = ["a.qtest", "b.qtest", "c.qtest", "d.qtest"]
         for name in names:
-            # each test records that it started
-            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n' % name)
+            self.make_test(name, "exit 0\n", header)
         (self.tests / "docker_test/test-durations.tsv").write_text(
             "test\ttest-ubuntu-amd64\nexamples/test/a.qtest\t1\nexamples/test/b.qtest\t40\n"
             "examples/test/c.qtest\t5\nexamples/test/d.qtest\t30\n")
-        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": ""})
+        test_timeout = 60
+        build_check_wait = 60
+        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": "", "TMPDIR": str(self.shared.resolve()),
+                                     "TEST_TIMEOUT": str(test_timeout), "QORE_TEST_BUILD_CHECK_WAIT": str(build_check_wait)},
+                                 timeout=build_check_wait + len(names) * test_timeout)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        started = (self.shared / "order").read_text().split()
-        # b and d start first (in either order), then c and a as slots free up
-        self.assertEqual({"b.qtest", "d.qtest"}, set(started[:2]))
-        self.assertEqual({"a.qtest", "c.qtest"}, set(started[2:]))
-        # the headers keep the numbers of the tests in the order of their names
-        self.assertIn("Running test (2/4): ./examples/test/b.qtest", result.stdout)
+        return result.stdout
+
+    def test_longest_first(self):
+        # The scheduler creates each numbered job directory before it launches the worker. Record that
+        # parent-side order so the assertion is independent of when each worker gets CPU time (#8083).
+        mkdir = self.bin / "mkdir"
+        mkdir.write_text('#!/bin/sh\n'
+                         'case "$1" in "$TMPDIR"/qore-run-tests.*/[1-4]) echo "${1##*/}" >> "$SHARED/order";; esac\n'
+                         'command -p mkdir "$@"\n')
+        mkdir.chmod(0o755)
+        output = self.run_duration_order()
+        # The job numbers follow the names a, b, c, d; the durations order them b, d, c, a.
+        self.assertEqual(["2", "4", "3", "1"], (self.shared / "order").read_text().splitlines())
+        self.assertIn("Running test (2/4): ./examples/test/b.qtest", output)
+
+    def test_longest_first_in_serial_lane(self):
+        # With only the serial lane populated, each result header is printed before the next test starts.
+        output = self.run_duration_order("# test-parallel: serial - observes the dispatch order\n")
+        headers = re.findall(r"^Running test \((\d+)/4\): \./examples/test/(\S+)$", output, re.MULTILINE)
+        self.assertEqual([("2", "b.qtest"), ("4", "d.qtest"), ("3", "c.qtest"), ("1", "a.qtest")], headers)
 
     def test_shell_that_dies_is_a_failure(self):
         # the shell that runs a test is killed (here by the test itself): the run counts the test as failed and goes
         # on, instead of waiting for its result
         self.make_test("dies.qtest", "kill -9 $PPID\n")
         self.make_test("ok.qtest", "exit 0\n")
-        result = self.run_runner(2)
+        result = self.run_runner(2, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("*** the shell that ran ./examples/test/dies.qtest ended without its result ***", result.stdout)
         self.assertIn("Passed 1 out of 2 tests. 1 tests failed.", result.stdout)
@@ -236,7 +305,7 @@ echo "out dies.qtest: killing$shells" > "$SHARED/killed"
 kill -9 $shells
 ''')
         self.make_test("ok.qtest", "exit 0\n")
-        result = self.run_runner(2)
+        result = self.run_runner(2, end_left=True)
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         # the test found and killed the shells above it, the one that reports the test included
         self.assertRegex((self.shared / "killed").read_text(), r"^out dies.qtest: killing \d+ \d+")
@@ -259,8 +328,8 @@ kill -9 $shells
         self.fifo("ab")
         self.fifo("ba")
         # each core is written before either test crashes
-        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\ncat "$SHARED/ba" > /dev/null'))
-        self.make_test("b/x.qtest", crash % ("2", 'cat "$SHARED/ab" > /dev/null\necho met > "$SHARED/ba"'))
+        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\nread -r line < "$SHARED/ba"'))
+        self.make_test("b/x.qtest", crash % ("2", 'read -r line < "$SHARED/ab"\necho met > "$SHARED/ba"'))
         result = self.run_runner(2, {"CORE_DIR": str(cores)})
         self.assertEqual(2, result.returncode, result.stdout + result.stderr)
         blocks = self.blocks(result.stdout)
@@ -313,24 +382,120 @@ kill -9 $shells
                 self.assertEqual(2, len(self.blocks(result.stdout)))
                 self.assertIn("Passed 2 out of 2 tests. 0 tests failed.", result.stdout)
 
-    def test_time_limit_in_a_parallel_run(self):
+    def child_runs(self, pid, fifo):
+        """Returns True if the given process runs and is the child that the hanging test started (its command reads
+        the given FIFO): a process that has ended (also a zombie that its new parent has not waited for yet) or that
+        has taken its process ID since does not.  /proc on Linux (BusyBox ps has neither -p nor "command"), ps
+        elsewhere; fails if it cannot tell, so that a check that cannot see the process does not pass"""
+        if os.path.isdir("/proc/self"):
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    stat = f.read()
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmdline = f.read().replace(b"\0", b" ").decode(errors="replace")
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+            # the state, after the command name in parentheses
+            return stat[stat.rindex(")") + 2:].split()[0] != "Z" and str(fifo) in cmdline
+        result = subprocess.run(["ps", "-o", "stat=", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                text=True)
+        line = result.stdout.strip()
+        # ps exits with 1 and prints nothing for a process that does not exist
+        if result.returncode not in (0, 1) or result.stderr.strip() or (result.returncode == 0) != bool(line):
+            raise AssertionError("ps cannot tell whether process %d runs: %r" % (pid, result))
+        return bool(line) and not line.startswith("Z") and str(fifo) in line
+
+    def child_ends(self, pid, fifo, timeout=10):
+        """Returns True if the child (see child_runs()) has ended or ends within the time given: a SIGKILL that the
+        runner sent before it ended is delivered asynchronously.  Waits for the process's exit event (a pidfd on
+        Linux, a kqueue elsewhere), not for a time; only where neither exists (Python < 3.9, a kernel without pidfds
+        or a seccomp filter that denies them) is the child checked every 50 ms until the time has passed"""
+        if not self.child_runs(pid, fifo):
+            return True
+        if hasattr(os, "pidfd_open"):
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                return True
+            except OSError as e:
+                if e.errno not in (errno.ENOSYS, errno.EPERM):
+                    raise
+            else:
+                try:
+                    select.select([fd], [], [], timeout)
+                finally:
+                    os.close(fd)
+                return not self.child_runs(pid, fifo)
+        elif hasattr(select, "kqueue"):
+            kq = select.kqueue()
+            try:
+                event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                      fflags=select.KQ_NOTE_EXIT)
+                try:
+                    kq.control([event], 1, timeout)
+                except ProcessLookupError:
+                    return True
+            finally:
+                kq.close()
+            return not self.child_runs(pid, fifo)
+        # no event source: a bounded check
+        deadline = time.monotonic() + timeout
+        while self.child_runs(pid, fifo):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def time_limit(self, jobs):
+        """A test that exceeds its time limit is ended with every process that it started (#6835): its child, which
+        blocks on a FIFO that nothing writes, was left running for good where nothing looks for the processes a test
+        leaves (macOS); the child's process ID is in a file, and the child is killed after the run if it still runs"""
         timeout = shutil.which("timeout") or shutil.which("gtimeout")
         if not timeout:
             self.skipTest("needs timeout or gtimeout")
-        self.fifo("never")
-        # the test blocks until its limit: nothing writes to the FIFO; the other test still runs and passes
-        self.make_test("hang.qtest", 'echo "out hang.qtest: started"\ncat "$SHARED/never"\n', "# test-timeout: 1\n")
+        fifo = self.fifo("never")
+        child_file = self.shared / "child"
+        # the test blocks until its limit: nothing writes to the FIFO; the other test still runs and passes.  The
+        # child does not hold the output, so that a run that leaves it running ends, and the check below reports it
+        self.make_test("hang.qtest", 'echo "out hang.qtest: started"\ncat "$SHARED/never" > /dev/null 2>&1 &\n'
+                       'echo $! > "$SHARED/child.new" && mv "$SHARED/child.new" "$SHARED/child"\nwait\n',
+                       "# test-timeout: 1\n")
         self.make_test("ok.qtest", "exit 0\n")
         path = str(self.bin) + os.pathsep + os.path.dirname(timeout) + os.pathsep + os.defpath
-        result = self.run_runner(2, {"QORE_TEST_STACK_DUMP_WAIT": "1"}, path=path)
-        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-        blocks = self.blocks(result.stdout)
-        self.assertIn("out hang.qtest: started", blocks["hang.qtest"])
-        # the test does not announce a SIGUSR1 handler (see test_watchdog.py), so it is aborted at once
-        self.assertIn("*** the test exceeded its 1s limit: SIGABRT sent at once, as it does not handle SIGUSR1, which"
-                      " would end it without its call stacks or a core dump ***", blocks["hang.qtest"])
-        self.assertIn("TIMEOUT: test exceeded 1s limit (it was ended by signal 6)", blocks["hang.qtest"])
-        self.assertIn("Failed tests:\n./examples/test/hang.qtest\n", result.stdout)
+        child = None
+        try:
+            # without a core dump of the aborted test, which would be left where the system writes cores (/tmp):
+            # the runner's "ulimit -c unlimited" cannot raise a hard limit of 0
+            result = self.run_runner(jobs, {"QORE_TEST_STACK_DUMP_WAIT": "1"}, path=path,
+                                     preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+            self.assertTrue(child_file.exists(), result.stdout + result.stderr)
+            child = int(child_file.read_text())
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            blocks = self.blocks(result.stdout)
+            self.assertIn("out hang.qtest: started", blocks["hang.qtest"])
+            # the test does not announce a SIGUSR1 handler (see test_watchdog.py), so it is aborted at once
+            self.assertIn("*** the test exceeded its 1s limit: SIGABRT sent at once, as it does not handle SIGUSR1,"
+                          " which would end it without its call stacks or a core dump ***", blocks["hang.qtest"])
+            self.assertIn("TIMEOUT: test exceeded 1s limit (it was ended by signal 6)", blocks["hang.qtest"])
+            self.assertIn("Failed tests:\n./examples/test/hang.qtest\n", result.stdout)
+            # the runner ended the child with the test: it is not one that the test left (which would be reported)
+            self.assertFalse([line for line in blocks["hang.qtest"] if "left processes running" in line],
+                             blocks["hang.qtest"])
+            self.assertTrue(self.child_ends(child, fifo), "the child of the timed-out test %d still runs" % child)
+        finally:
+            if child is None and child_file.exists():
+                child = int(child_file.read_text())
+            if child is not None and self.child_runs(child, fifo):
+                try:
+                    os.kill(child, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_time_limit_in_a_parallel_run(self):
+        self.time_limit(2)
+
+    def test_time_limit_in_a_run_of_one_test_at_a_time(self):
+        self.time_limit(1)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "the runner looks for leftover processes in /proc")
     def test_leftover_processes_in_a_parallel_run(self):
@@ -380,6 +545,7 @@ kill -9 $shells
                 "examples/test/bin/run_tests/run-tests-credentials.qtest": "it only prints datasource strings",
                 "examples/test/qlib/QoreRagUtils/VectorStoreConformance.qtest": unique,
                 "examples/test/qlib/SqlUtil/SqlUtilExpressionCast.qtest": "it does not connect",
+                "examples/test/qore/misc/live-provider-optin.qtest": "it does not connect",
                 "examples/test/qlib/SqlUtil/SqlUtilSchemaSections.qtest": "it makes a schema of its own run",
                 "examples/test/qore/classes/Datasource/Datasource.qtest": no_objects,
                 "examples/test/qore/classes/DatasourcePool/DatasourcePool.qtest": no_objects,

@@ -30,6 +30,10 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreAllocFailure.h"
+
+#include <exception>
+#include <unistd.h>
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -53,6 +57,9 @@
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/WeakHashReferenceNode.h"
+#include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/WeakReferenceNode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -581,6 +588,13 @@ bool qore_has_debug() {
 }
 
 int parse_raise_stack_error(const QoreProgramLocation* loc) {
+    // the library's initialization finalizes its builtin classes with no Program (qore_init()): there is no parse to
+    // report the error to, and their hierarchies are fixed and shallow; with a small main thread stack (RLIMIT_STACK
+    // of 192K or less), whose limit leaves less than its parse stack reserve above the depth of the initialization,
+    // the error crashed the process instead of letting the parse of the program's code fail (qore#7663)
+    if (!getProgram()) {
+        return 0;
+    }
     parseException(loc ? *loc : loc_builtin, QORE_PARSE_STACK_ERR, new QoreStringNode(QORE_PARSE_STACK_DESC));
     return -1;
 }
@@ -681,7 +695,7 @@ int parse_init_value(QoreValue& val, QoreParseContext& parse_context) {
         AbstractQoreNode* n = val.getInternalNode();
         //printd(5, "parse_init_value() n: %p '%s'\n", n, get_type_name(n));
         // parse initialization recurses with the nesting of the code: it stops while enough stack remains
-        if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+        if (q_thread_parse_stack_reserve_exceeded()) {
             return parse_init_value_stack_exceeded(n, val, parse_context);
         }
         // every nested expression is parse-initialized here, one level deeper than the expression containing it, so
@@ -1167,6 +1181,49 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
     return qore_sprintf_intern(xsink, *fmt, arg_list, arg_offset, field, last_arg, ignore_broken_sprintf);
 }
 
+thread_local QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+
+QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
+    if (entered) {
+        ctx->exitContainer();
+    }
+    if (output) {
+        graph = previous;
+        if (objects) {
+            for (const auto& entry : *objects) {
+                const_cast<QoreObject*>(entry.first)->tDeref();
+            }
+        }
+    }
+}
+
+bool QoreFormatBoundsHelper::renderSharedObject(QoreString& str, const QoreObject& obj, int foff) {
+    if (ctx) {
+        return false; // explicitly bounded formatting uses its own anchors and aliases
+    }
+    assert(graph && graph->output == &str);
+    auto& objects = graph->objects;
+    if (!objects) {
+        objects.reset(new ObjectIds);
+    }
+    auto entry = objects->emplace(&obj, objects->size() + 1);
+    if (entry.second) {
+        // Keep the address valid if another thread changes the graph. Existence references allow
+        // the Qore destructor to run normally, and their release does not execute user code.
+        obj.tRef();
+        return false;
+    }
+    if (foff < FMT_YAML_LONG) {
+        str.addch(' ', FMT_YAML_LONG - foff);
+    }
+    if (q_yaml_format(foff)) {
+        str.sprintf("\"{reference to %s object #%zu}\"", obj.getClassName(), entry.first->second);
+    } else {
+        str.sprintf("{reference to %s object #%zu}", obj.getClassName(), entry.first->second);
+    }
+    return true;
+}
+
 // applies the format bounds while the standard formatter expands the value, so that the bounds work with every
 // value format specification ("%n", "%N", "%y", and "%Y") and their output formats are preserved
 void QoreFormatBoundsContext::scan(const QoreValue val) {
@@ -1230,7 +1287,7 @@ public:
             case NT_OBJECT: {
                 // any exception here is ignored; the format pass reports it
                 ExceptionSink xs;
-                data.reset(qore_object_private::get(*val.get<const QoreObject>())->copyData(&xs, false));
+                data.reset(qore_object_private::get(*val.get<const QoreObject>())->copyDataForCaller(&xs, false));
                 xs.clear();
                 if (data) {
                     hash_iter.reset(new ConstHashIterator(data.get()));
@@ -1317,7 +1374,7 @@ void QoreFormatBoundsContext::scanIntern(const QoreValue val, unsigned depth, un
         case NT_OBJECT: {
             // any exception here is ignored; the format pass reports it
             ExceptionSink xs;
-            QoreHashNodeHolder h(qore_object_private::get(*val.get<const QoreObject>())->copyData(&xs, false),
+            QoreHashNodeHolder h(qore_object_private::get(*val.get<const QoreObject>())->copyDataForCaller(&xs, false),
                 &xs);
             xs.clear();
             if (h) {
@@ -1605,42 +1662,123 @@ int q_get_format_bounds(QoreFormatBounds& bounds, const QoreHashNode* h, Excepti
     return 0;
 }
 
-static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, ClassAccess access, const char* name, const qore_class_private* pcls, ExceptionSink* xsink) {
+//! returns the class context of the caller if it may access the private members of \a cls, otherwise nullptr
+/** As the lookups of method calls (see QoreClass::findStaticMethod()): a class context outside the class hierarchy of
+    \a cls has no more access than code without a class context (qore#6782)
+*/
+static const qore_class_private* runtime_call_ref_ctx(const qore_class_private* cls) {
+    const qore_class_private* class_ctx = runtime_get_class();
+    return class_ctx && cls->runtimeCheckPrivateClassAccess(class_ctx) ? class_ctx : nullptr;
+}
+
+//! returns true if the caller may access the private members of \a cls (see runtime_call_ref_ctx())
+static bool runtime_call_ref_ctx_may_access(const qore_class_private* cls) {
+    return runtime_call_ref_ctx(cls) != nullptr;
+}
+
+//! finds the method that a call reference by name gives the caller, as a method call of the name finds it
+/** The lookup has the caller's class context only if it may access the class; a caller without such a context gets
+    the public method of the name if the method found first is not public (qore#6704, qore#6782), and a caller with
+    such a context the method of the name that it can call, skipping a private method of a class that it may not
+    access, such as one of another parent class of the object (qore#6759)
+
+    @param callable set to true if the caller may call the method returned: a public method, or with the class context
+    kept, a method that it may call (qore_class_private::runtimeContextCanCallMethod(), the rule of the variant search
+    of a call); a call reference is not made to another method (qore#6782, qore#6759)
+
+    @param obj_cls the class of the object that the reference is bound to, if any: a normal method is looked up with
+    the caller's class context only if the context may also access this class, as a method call on the object does
+    (qore_class_private::getMethodForEval()), so a class-scoped name cannot reach a private method of a parent class
+    through an object of another branch of the hierarchy (qore#6806); a static method does not depend on the object
+
+    @param found_ctx set to the class context that the method was found with, if any, which a call of a reference
+    to it selects its variants with (qore#6859)
+
+    @return the method found, or nullptr if there is no method of the name
+*/
+static const QoreMethod* runtime_call_ref_find_method(const qore_class_private* pcls, const char* name,
+        ClassAccess& access, bool& callable, const qore_class_private*& found_ctx,
+        const qore_class_private* obj_cls = nullptr) {
+    const qore_class_private* class_ctx = runtime_call_ref_ctx(pcls);
+    const qore_class_private* normal_ctx = class_ctx;
+    if (normal_ctx && obj_cls && obj_cls != pcls && !obj_cls->runtimeCheckPrivateClassAccess(normal_ctx)) {
+        normal_ctx = nullptr;
+    }
+    const QoreMethod* meth = pcls->runtimeFindCommittedMethodForEval(name, access, normal_ctx);
+    const qore_class_private* ctx = normal_ctx;
+    if (!meth) {
+        meth = pcls->runtimeFindCommittedStaticMethod(name, access, class_ctx);
+        ctx = class_ctx;
+    }
+    if (!meth) {
+        callable = false;
+        return nullptr;
+    }
+    found_ctx = ctx;
+    if (access > Public) {
+        // the method that a call of the name makes from here, if the caller cannot call the method found first
+        meth = pcls->runtimeFindCallableCommittedMethod(name, meth, access, ctx);
+    } else {
+        // a public method found through private inheritance that the context's own hierarchy overrides (qore#6798)
+        meth = pcls->runtimeCheckPublicContextOverride(name, meth, access, ctx);
+    }
+    // a method found with a class context does not have the access of the method of the class itself that the
+    // context may access (see qore_class_private::runtimeFindCommittedMethodForEval()), so the method is checked
+    callable = access == Public || (ctx && qore_class_private::runtimeContextCanCallMethod(*meth, ctx));
+    return meth;
+}
+
+static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, ClassAccess access, bool callable,
+        const char* name, const qore_class_private* pcls, const qore_class_private* found_ctx, ExceptionSink* xsink) {
+    // the constructor, destructor and copy method run only when an object is created, deleted or copied, also when
+    // a base class declares them (qore#6783)
+    if (qore_class_private::checkReferenceable(*meth, xsink)) {
+        return QoreValue();
+    }
     if (!meth->isStatic() && !self) {
         xsink->raiseException("CALL-REFERENCE-ERROR", "non-static method \"%s\" is not accessible without an object "
             "context", name);
         return QoreValue();
     }
-    if (access > Public) {
-        // ensure the method can be accessed
-        if (self) {
-            const qore_class_private* selfcls = qore_class_private::get(*self->getClass());
-            if (selfcls != pcls) {
-                if (access > Private || !selfcls->runtimeCheckPrivateClassAccess(pcls)) {
-                    meth = nullptr;
-                }
-            }
-        } else {
-            meth = nullptr;
-        }
-        if (!meth) {
-            xsink->raiseException("CALL-REFERENCE-ERROR", "%s method \"%s\" is not accessible in this context",
-                privpub(access), name);
-            return QoreValue();
-        }
+    // the method was looked up with the caller's class context only if that context may access the class that was
+    // searched (see runtime_call_ref_find_method()): a method that is not public was found for a caller that may call
+    // it, as a method call finds it; without such a context, only a public method is returned (qore#6782); a method
+    // that the caller cannot call, such as a private method of another parent class of the object than those of its
+    // class context, is not returned either (qore#6759)
+    if (!callable) {
+        xsink->raiseException("CALL-REFERENCE-ERROR", "%s method \"%s\" is not accessible in this context",
+            privpub(access), name);
+        return QoreValue();
     }
     // see if non-static method is part of self's class hierarchy
     if (!meth->isStatic()) {
+        // by identity: a method of another class with the same name and signature is not a method of the object
+        // (qore#7036); a method of a private:internal parent class of the caller's class context is bound for the
+        // context's code, which calls it directly on the objects of its subclasses, if the context is a class of the
+        // object's hierarchy, by identity (qore#6859)
         bool priv;
-        if (!self->getClass()->getClass(*meth->getClass(), priv)) {
+        if (!qore_class_private::getBoundMethodClass(*self->getClass(), *meth->getClass(), priv,
+                runtime_get_class())) {
             xsink->raiseException("CALL-REFERENCE-ERROR", "\"%s\" is not accessible from an object of " \
                 "class '%s' as the classes are not in the same hierarchy", name, self->getClassName());
             // no call reference with the error (issue #5866)
             return QoreValue();
         }
+        // a method of a privately inherited class (named with its class) is not accessible from outside the class
+        // hierarchy of the object, as a call of it is not (qore#6782)
+        if (priv && !runtime_call_ref_ctx_may_access(qore_class_private::get(*self->getClass()))) {
+            xsink->raiseException("CALL-REFERENCE-ERROR", "method \"%s\" of privately-inherited class '%s' is not "
+                "accessible in this context", name, meth->getClass()->getName());
+            return QoreValue();
+        }
     }
     if (self) {
-        return QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, self, meth, qore_class_private::get(*meth->getClass())));
+        // the reference has the class context that the creating code looked the method up with, for the variants
+        // that a call of it can select, as a call reference made in that code (\o.m()) has: not the class of the
+        // method, whose context could select every variant of the method, also a private:internal or private variant
+        // that the creating code cannot call (qore#6859); a reference to a private method made in its class can still
+        // be called from anywhere
+        return QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, self, meth, found_ctx));
     }
     // a value created at run time: it records the permissions of the code creating it, which a call through it runs
     // with (see ResolvedCallReferenceNodeIntern::getCreatorParseOptions())
@@ -1660,31 +1798,30 @@ QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* iden
         return QoreValue();
     }
     bool scoped_ref = strstr(name->c_str(), "::");
-    const qore_class_private* class_ctx = runtime_get_class();
     if (scoped_ref) {
         NamedScope ns(name->c_str());
         const QoreClass* cls = qore_root_ns_private::get(*(getRootNS()))->runtimeFindScopedClassWithMethod(ns);
         if (cls) {
             const qore_class_private* pcls = qore_class_private::get(*cls);
             ClassAccess access;
-            const QoreMethod* meth = pcls->runtimeFindCommittedMethodForEval(ns.getIdentifier(), access, class_ctx);
-            if (!meth) {
-                meth = pcls->runtimeFindCommittedStaticMethod(ns.getIdentifier(), access, class_ctx);
-            }
+            bool callable;
+            const qore_class_private* found_ctx = nullptr;
+            // the object's class is checked as for a method call on the object (qore#6806)
+            const QoreMethod* meth = runtime_call_ref_find_method(pcls, ns.getIdentifier(), access, callable,
+                found_ctx, self ? qore_class_private::get(*self->getClass()) : nullptr);
             //printd(5, "get_call_reference_intern() '%s' -> cls: '%s' ctx: '%s' meth: %p\n", name->c_str(), cls->getName(), class_ctx ? class_ctx->name.c_str() : "n/a", meth);
             if (meth) {
-                return do_method_intern(self, meth, access, name->c_str(), pcls, xsink);
+                return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, xsink);
             }
         }
     } else if (self) {
         const qore_class_private* pcls = qore_class_private::get(*self->getClass());
         ClassAccess access;
-        const QoreMethod* meth = pcls->runtimeFindCommittedMethodForEval(name->c_str(), access, class_ctx);
-        if (!meth) {
-            meth = pcls->runtimeFindCommittedStaticMethod(name->c_str(), access, class_ctx);
-        }
+        bool callable;
+        const qore_class_private* found_ctx = nullptr;
+        const QoreMethod* meth = runtime_call_ref_find_method(pcls, name->c_str(), access, callable, found_ctx);
         if (meth) {
-            return do_method_intern(self, meth, access, name->c_str(), pcls, xsink);
+            return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, xsink);
         }
     }
 
@@ -1948,6 +2085,10 @@ char* make_class_name(const char* str) {
 
 void print_node(FILE* fp, const QoreValue qv, ExceptionSink* xsink) {
     printd(5, "print_node() node: %s\n", qv.getTypeName());
+    // print(), printf() and vprintf() for code that library code serves (qore#7140)
+    if (qore_check_caller_terminal_io("print(), printf() and vprintf()", xsink)) {
+        return;
+    }
     QoreStringValueHelper str(qv);
     // the text is written up to its first NUL character, as fputs(3) wrote it before; write errors are ignored as
     // they were then
@@ -1963,6 +2104,32 @@ void qore_setup_argv(int pos, int argc, char* argv[]) {
         if (i < end)
             ARGV->push(new QoreStringNode(argv[i + pos]), nullptr);
         QORE_ARGV->push(new QoreStringNode(argv[i]), nullptr);
+    }
+}
+
+// returns a list with the strings of the given list tagged with the default encoding; a string is read with
+// QoreStringDataHelper, which reads both of its representations, as one of up to QoreValue::SHORTSTR_MAX_BYTES bytes
+// can be held inline, with no QoreStringNode to change (qore#7038)
+static QoreListNode* qore_argv_in_default_encoding(const QoreListNode* l) {
+    QoreListNode* rv = new QoreListNode(stringTypeInfo);
+    ConstListIterator li(l);
+    while (li.next()) {
+        QoreStringDataHelper str(li.getValue());
+        assert(str);
+        rv->push(new QoreStringNode(str.c_str(), str.size(), QCS_DEFAULT), nullptr);
+    }
+    return rv;
+}
+
+void qore_tag_argv_encoding() {
+    // the lists are replaced before any Program copies them (see qore_program_private)
+    for (QoreListNode** l : {&ARGV, &QORE_ARGV}) {
+        if (!*l) {
+            continue;
+        }
+        QoreListNode* tagged = qore_argv_in_default_encoding(*l);
+        (*l)->deref(nullptr);
+        *l = tagged;
     }
 }
 
@@ -1998,12 +2165,20 @@ void init_lib_intern(char* env[]) {
 #endif
 }
 
+void qore_release_argv() {
+    if (QORE_ARGV) {
+        QORE_ARGV->deref(nullptr);
+        QORE_ARGV = nullptr;
+    }
+    if (ARGV) {
+        ARGV->deref(nullptr);
+        ARGV = nullptr;
+    }
+}
+
 void delete_global_variables() {
     QORE_TRACE("delete_global_variables()");
-    if (QORE_ARGV)
-        QORE_ARGV->deref(0);
-    if (ARGV)
-        ARGV->deref(0);
+    qore_release_argv();
     if (ENV)
         ENV->deref(0);
 }
@@ -2425,15 +2600,57 @@ bool check_hash_key(const QoreHashNode* h, const char* key, const char* err, std
         xsink->raiseException(err, "'%s' key is not type 'string' but is type '%s'", key, p.getTypeName());
         return false;
     }
-    QoreStringValueHelper str(p);
-    // the value is passed on as a C string, which would be cut at a NUL character
     QoreStringMaker what("'%s' value", key);
+    // the value is kept in the default encoding
+    QoreStringValueHelper given(p);
+    TempEncodingHelper str;
+    if (q_ds_value_to_default(str, *given, what.c_str(), xsink)) {
+        return false;
+    }
+    // the value is passed on as a C string, which would be cut at a NUL character
     if (secret ? q_check_secret_no_nul(str->c_str(), str->size(), what.c_str(), "datasource values", err, xsink)
             : q_check_no_nul(str->c_str(), str->size(), what.c_str(), "datasource values", err, xsink)) {
         return false;
     }
     value.assign(str->c_str(), str->size());
     return true;
+}
+
+int q_ds_value_to_default(TempEncodingHelper& value, const QoreString* str, const char* what,
+        ExceptionSink* xsink) {
+    assert(str);
+    assert(xsink);
+    ExceptionSink conv_xsink;
+    if (value.set(str, QCS_DEFAULT, &conv_xsink)) {
+        return 0;
+    }
+    // an exception that is not a conversion error (ex: the cancellation of the thread) is raised as it is
+    // (a string value can be held without a QoreStringNode)
+    QoreStringDataHelper err(conv_xsink.getExceptionErr());
+    if (!err || strcmp(err.c_str(), "ENCODING-CONVERSION-ERROR")) {
+        xsink->assimilate(conv_xsink);
+        return -1;
+    }
+    // a conversion error is replaced with one that says which value cannot be converted without showing it or the
+    // offset of the character that cannot be converted
+    conv_xsink.clear();
+    xsink->raiseException("ENCODING-CONVERSION-ERROR", "the %s cannot be converted from \"%s\" to the default "
+        "encoding \"%s\", in which datasource values are kept", what, str->getEncoding()->getCode(),
+        QCS_DEFAULT->getCode());
+    return -1;
+}
+
+QoreHashNode* q_parse_datasource_string(const QoreString& ds, ExceptionSink* xsink) {
+    TempEncodingHelper str;
+    if (q_ds_value_to_default(str, &ds, "datasource string", xsink)) {
+        return nullptr;
+    }
+    // the string would be parsed cut at a NUL character; it is not shown, as it can contain a password
+    if (q_check_secret_no_nul(str->c_str(), str->size(), "datasource string", "datasource strings",
+            "DATASOURCE-PARSE-ERROR", xsink)) {
+        return nullptr;
+    }
+    return parseDatasource(str->c_str(), xsink);
 }
 
 int q_check_secret_no_nul(const char* str, size_t len, const char* what, const char* what_plural,
@@ -2869,10 +3086,11 @@ static bool qore_background_is_value_type(const QoreTypeInfo* ti) {
 
 //! returns the constant member name of a dereference, or nullptr
 static const char* qore_background_member_name(QoreValue right, QoreString& buf) {
-    if (right.getType() != NT_STRING) {
+    QoreStringDataHelper name(right);
+    if (!name) {
         return nullptr;
     }
-    buf.concat(right.get<const QoreStringNode>()->c_str());
+    buf.concat(name.c_str());
     return buf.c_str();
 }
 
@@ -3723,7 +3941,8 @@ int q_realpath(const QoreString& path, QoreString& rv, ExceptionSink* xsink) {
     // verify that the path exists
     if (!q_get_mode(rv)) {
         if (xsink)
-            xsink->raiseException("REALPATH-ERROR", "path '%s' does not exist", rv.getBuffer());
+            // the path can include the current directory: named in the form for the caller (qore#7662)
+            xsink->raiseException("REALPATH-ERROR", "path '%s' does not exist", qore_msg_path(rv.getBuffer()).c_str());
         return -1;
     }
     return 0;
@@ -4102,6 +4321,27 @@ QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* copy) {
         return rv;
     }
     return QoreValue(copy);
+}
+
+QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_HASH: {
+            // the lvalue holds the container: releasing the reference read does not free it
+            ValueHolder strong(v, xsink);
+            return new WeakHashReferenceNode(v.get<QoreHashNode>());
+        }
+        case NT_LIST: {
+            ValueHolder strong(v, xsink);
+            return new WeakListReferenceNode(v.get<QoreListNode>());
+        }
+        case NT_WEAKREF: {
+            // a weak reference to an object that the source holds reads as its target, as in the other modes
+            ValueHolder weak(v, xsink);
+            return QoreValue(v.get<const WeakReferenceNode>()->get()).refSelf();
+        }
+        default:
+            return v;
+    }
 }
 
 QoreValue qore_value_copy_on_write(QoreValue& v) {
@@ -5321,19 +5561,24 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+bool q_yaml_empty_container(const QoreValue v) {
+    qore_type_t vtype = v.getType();
+    if (vtype == NT_HASH) {
+        const QoreHashNode* h = v.get<const QoreHashNode>();
+        return h && !h->size();
+    }
+    if (vtype == NT_LIST) {
+        const QoreListNode* l = v.get<const QoreListNode>();
+        return l && !l->size();
+    }
+    return false;
+}
+
 int q_yaml_block_entry_value(QoreString& str, const QoreValue v, int value_foff, ExceptionSink* xsink) {
     qore_type_t vtype = v.getType();
     if (q_yaml_block_value(vtype)) {
         // empty containers are rendered inline; objects render their own inline form for an empty member mapping
-        bool empty = false;
-        if (vtype == NT_HASH) {
-            const QoreHashNode* h = v.get<const QoreHashNode>();
-            empty = h && !h->size();
-        } else if (vtype == NT_LIST) {
-            const QoreListNode* l = v.get<const QoreListNode>();
-            empty = l && !l->size();
-        }
-        if (empty) {
+        if (q_yaml_empty_container(v)) {
             // Empty container: inline in YAML long format
             str.concat(' ');
             return v.getAsString(str, FMT_YAML_SHORT, xsink);
@@ -5566,6 +5811,11 @@ QoreHashNode* get_source_location(const QoreProgramLocation* loc) {
 
     ph->setKeyValueIntern("offset", loc->offset);
 
+    // the directories of the sources are external information: code restricted from it gets the file names (qore#7507)
+    if (runtime_no_external_info()) {
+        qore_restrict_location_paths(**h);
+    }
+
     return h.release();
 }
 
@@ -5696,3 +5946,151 @@ const QoreTypeInfo* qore_get_type_from_string(const char* str, ExceptionSink& xs
 void qore_apply_rounding_heuristic(QoreString& str, int round_threshold_1, int round_threshold_2) {
     return qore_number_private::applyRoundingHeuristicToString(str, round_threshold_1, round_threshold_2);
 }
+
+void qore_throw_bad_alloc() {
+    throw std::bad_alloc();
+}
+
+//! the size of the memory held back for the exception of an allocation that failed: address space only, as it is not
+//! written; without memory, each allocation of a thread whose malloc() arena cannot grow takes a page of its own
+static constexpr size_t QORE_ALLOC_FAILURE_RESERVE = 8 * 1024 * 1024;
+
+//! memory held back for the exception of an allocation that failed (qore#7466)
+/** When the memory is used up by the operation that failed, the exception that reports the failure cannot be allocated
+    either; the reserve is released then, and taken again when an allocation fails later and the memory is there
+*/
+static std::atomic<void*> qore_alloc_failure_reserve{nullptr};
+
+//! raises the exception; returns false if it could not be allocated
+static bool qore_raise_allocation_failure_intern(ExceptionSink* xsink, const char* context) noexcept {
+    try {
+        xsink->raiseException("MEMORY-ALLOCATION-ERROR", "%s could not allocate the memory that it needed", context);
+        return true;
+    } catch (...) {
+        // the exception could not be allocated
+        return false;
+    }
+}
+
+//! true while the reserve is released
+static std::atomic<bool> qore_alloc_failure_reserve_released{false};
+
+static void qore_init_allocation_failure_reserve() {
+    if (!qore_alloc_failure_reserve.load(std::memory_order_relaxed)) {
+        void* p = malloc(QORE_ALLOC_FAILURE_RESERVE);
+        if (!p) {
+            return;
+        }
+        void* expected = nullptr;
+        if (!qore_alloc_failure_reserve.compare_exchange_strong(expected, p)) {
+            free(p);
+        }
+    }
+    qore_alloc_failure_reserve_released.store(false, std::memory_order_relaxed);
+}
+
+void qore_check_allocation_failure_reserve() {
+    if (qore_alloc_failure_reserve_released.load(std::memory_order_relaxed)) {
+        qore_init_allocation_failure_reserve();
+    }
+}
+
+void qore_raise_allocation_failure(ExceptionSink* xsink, const char* context) noexcept {
+    if (qore_raise_allocation_failure_intern(xsink, context)) {
+        return;
+    }
+    // the memory held back is released for the exception
+    if (void* p = qore_alloc_failure_reserve.exchange(nullptr)) {
+        // taken again when an exception is deleted after the memory is there again (see
+        // qore_check_allocation_failure_reserve())
+        qore_alloc_failure_reserve_released.store(true, std::memory_order_relaxed);
+        free(p);
+        if (qore_raise_allocation_failure_intern(xsink, context)) {
+            return;
+        }
+    }
+    static const char msg[] = "qore: MEMORY-ALLOCATION-ERROR: no memory is left, not even for the exception of an "
+        "allocation that failed; the process ends\n";
+    ssize_t rc = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+    (void)rc;
+    abort();
+}
+
+void qore_native_allocation_failure() noexcept {
+    // called while the std::bad_alloc is handled: the terminate handler reports it
+    std::terminate();
+}
+
+//! the terminate handler that was installed before qore_terminate_handler()
+static std::terminate_handler qore_prev_terminate_handler = nullptr;
+
+//! Reports a std::bad_alloc that no code could handle before the process ends (qore#7466)
+/** Called by std::terminate() where the exception has found no handler, before the stack is unwound, so that a core
+    dump shows where the allocation failed; the handler that was installed before it then ends the process
+*/
+[[noreturn]] static void qore_terminate_handler() {
+    if (std::exception_ptr ep = std::current_exception()) {
+        try {
+            std::rethrow_exception(ep);
+        } catch (const std::bad_alloc&) {
+            // no memory is allocated: the message is written as it is
+            static const char msg[] = "qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that "
+                "cannot fail with a Qore exception (std::bad_alloc); the process ends\n";
+            ssize_t rc = write(STDERR_FILENO, msg, sizeof(msg) - 1);
+            (void)rc;
+        } catch (...) {
+        }
+    }
+    if (qore_prev_terminate_handler) {
+        qore_prev_terminate_handler();
+    }
+    abort();
+}
+
+void qore_install_terminate_handler() {
+    static bool installed = false;
+    if (installed) {
+        return;
+    }
+    installed = true;
+    qore_prev_terminate_handler = std::set_terminate(qore_terminate_handler);
+    qore_init_allocation_failure_reserve();
+}
+
+#ifdef DEBUG
+//! the allocations of a string's or a list's storage left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
+//! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
+static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
+
+void qore_dbg_fail_allocation(int64 n, size_t min_size) {
+    qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
+    qore_dbg_alloc_fail_min_size = min_size;
+}
+
+bool qore_dbg_allocation_fails(size_t size) {
+    return qore_dbg_alloc_fail_countdown && size >= qore_dbg_alloc_fail_min_size && !--qore_dbg_alloc_fail_countdown;
+}
+
+//! the creations of hash members left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_hash_member_fail_countdown = 0;
+
+void qore_dbg_fail_hash_member(int64 n) {
+    qore_dbg_hash_member_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_hash_member_fails() {
+    return qore_dbg_hash_member_fail_countdown && !--qore_dbg_hash_member_fail_countdown;
+}
+
+//! the values saved by lvalue helpers left in this thread before a save fails; 0: none fails
+static thread_local int64 qore_dbg_lvalue_temp_save_fail_countdown = 0;
+
+void qore_dbg_fail_lvalue_temp_save(int64 n) {
+    qore_dbg_lvalue_temp_save_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_lvalue_temp_save_fails() {
+    return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
+}
+#endif

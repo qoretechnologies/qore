@@ -17,12 +17,20 @@
 # A wait that misses the end never ends, so these tests fail by hanging (the test runner's time limit is the guard):
 # the waits that must see the end have a timeout of an hour, and isDataAvailable() one of a minute, after which it
 # reports that no data is available.
+#
+# On macOS, a read(2) that already waits when the last writer closes can miss the end and wait forever (a named pipe
+# is a pair of local sockets there, and the read sleeps without checking for the end again: #7998, #8000), while a
+# wait with select(2) does not miss it.  The reads of a File wait with select(2) before they read, except for
+# readLine(), which reads with read(2) at once: so the reads of the end after a writer closes during the reads are made
+# only once the writer has closed (each writer thread closes its File itself before it decrements its Counter, as a
+# thread's on_exit runs before its local variables are released).
 
 %modern
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 
 %requires QUnit
+%requires ../../../TestSocketDir.qm
 %requires FsUtil
 %requires Util
 
@@ -134,6 +142,7 @@ class FileFifoTest inherits QUnit::Test {
             File w();
             w.open2(path, O_WRONLY);
             w.write(Data);
+            w.close();
         }();
         FileInputStream is(path);
         closed.waitForZero();
@@ -243,6 +252,7 @@ class FileFifoTest inherits QUnit::Test {
                 w.write(Data);
                 written.push(True);
                 may_close.get();
+                w.close();
             }();
             File holder();
             holder.open2(path, O_RDONLY);
@@ -275,10 +285,14 @@ class FileFifoTest inherits QUnit::Test {
     }
 
     testSendFromInputStream() {
-        string sock_path = tmp_location() + DirSep + "qore-fifo-" + get_random_string(12);
-        on_exit unlink(sock_path);
+        TestSocketDir socket_dir();
+        string sock_path = socket_dir.path + "/server.sock";
         Socket server();
         server.bindUNIX(sock_path);
+        # the close of the server removes its socket file, so it is closed before the socket directory is removed at
+        # the end of this scope: the server thread can hold the last reference of the server after it has pushed its
+        # result, and a close at the release of that reference would race with the removal of the directory
+        on_exit server.close();
         server.listen();
         Queue received();
         background sub () {
@@ -300,6 +314,7 @@ class FileFifoTest inherits QUnit::Test {
             File w();
             w.open2(path, O_WRONLY);
             w.write(Data);
+            w.close();
         }();
         FileInputStream is(path);
         closed.waitForZero();
@@ -311,6 +326,8 @@ class FileFifoTest inherits QUnit::Test {
             throw rv.err, rv.desc, rv.arg;
         }
         assertEq(Data, rv, "the data, up to the end");
+        server.close();
+        assertFalse(is_socket(sock_path), "the socket file is removed before the socket directory");
     }
 
     testHighDescriptors() {
@@ -377,6 +394,7 @@ class FileFifoTest inherits QUnit::Test {
                 File w();
                 w.open2(path, O_WRONLY);
                 w.write(Lines);
+                w.close();
             }();
             hash<auto> r = openReader(reader, path);
             closed.waitForZero();
@@ -406,6 +424,7 @@ class FileFifoTest inherits QUnit::Test {
                 w.write(Lines);
                 written.push(True);
                 may_close.get();
+                w.close();
             }();
             # the poll read opens the pipe itself, so another reader lets the writer open first
             File holder();
@@ -452,16 +471,21 @@ class FileFifoTest inherits QUnit::Test {
             File w();
             w.open2(path, O_WRONLY);
             w.write(Data);
+            w.close();
         }();
         FileInputStream is(path);
         closed.waitForZero();
         assertEq(Data, is.read(4096), "the data");
         assertEq(NOTHING, is.read(4096), "the end");
 
-        string sock_path = tmp_location() + DirSep + "qore-fifo-" + get_random_string(12);
-        on_exit unlink(sock_path);
+        TestSocketDir socket_dir();
+        string sock_path = socket_dir.path + "/server.sock";
         Socket server();
         server.bindUNIX(sock_path);
+        # the close of the server removes its socket file, so it is closed before the socket directory is removed at
+        # the end of this scope: the server thread can hold the last reference of the server after it has pushed its
+        # result, and a close at the release of that reference would race with the removal of the directory
+        on_exit server.close();
         server.listen();
         Queue received();
         background sub () {
@@ -483,13 +507,17 @@ class FileFifoTest inherits QUnit::Test {
             throw rv.err, rv.desc, rv.arg;
         }
         assertEq(binary(), rv, "nothing is sent after the end");
+        server.close();
+        assertFalse(is_socket(sock_path), "the socket file is removed before the socket directory");
     }
 
     #! reads a named pipe after its end with the reader, with the reader and the writer opened in the given order
     /** @param order \c "together": the writer's open in a background thread and the reader's in this thread wait
         for each other; \c "reader first": a holder of the pipe that reads and writes lets the reader open before the
         writer; \c "writer first": a holder that reads without waiting lets the writer open before the reader
-        @param close_first true if the writer closes before the reader's first read, false if after it
+        @param close_first true if the writer closes before the reader's first read, false if after it (and before
+        the reads of the rest, which return the end: a blocking read that waits when the writer closes can miss the end
+        on macOS, see the top of the file)
     */
     private readAfterEnd(string order, bool close_first, string reader, string label) {
         string path = makeFifo();
@@ -516,6 +544,7 @@ class FileFifoTest inherits QUnit::Test {
                 writer_open.push(True);
                 w.write(Lines);
                 may_close.get();
+                w.close();
             }();
         };
         if (order == "reader first") {
@@ -547,6 +576,7 @@ class FileFifoTest inherits QUnit::Test {
         assertEq(r.line ? "line1" : "line1\n", first, label + ": the first line");
         if (!close_first) {
             may_close.push(True);
+            closed.waitForZero();
         }
         assertEq("line2", readToEnd(r), label + ": the rest, up to the end");
         assertEq(NOTHING, r.next(), label + ": the end again");
@@ -646,6 +676,7 @@ class FileFifoTest inherits QUnit::Test {
             w.open2(path, O_WRONLY);
             w.write(Data);
             may_close.get();
+            w.close();
         }();
         File r();
         r.open2(path, O_RDONLY);

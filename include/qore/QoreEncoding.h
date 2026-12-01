@@ -209,13 +209,16 @@ class QoreString;
 /** there will always only be one of these, therefore all members and methods are static
  */
 class QoreEncodingManager {
+    friend class qore_encoding_manager_ops;
 private:
+   // the private implementation of the registration of encodings (qore#6826)
+   friend class qore_encoding_manager_private;
+
    DLLLOCAL static encoding_map_t emap;
    DLLLOCAL static const_encoding_map_t amap;
    DLLLOCAL static QoreThreadLock mutex;
 
    DLLLOCAL static const QoreEncoding* addUnlocked(const char* n_code, const char* n_desc = 0, unsigned char n_minwidth = 1, unsigned char n_maxwidth = 1, mbcs_length_t l = 0, mbcs_end_t e = 0, mbcs_pos_t p = 0, mbcs_charlen_t c = 0,  mbcs_get_unicode_t gu = 0, bool n_ascii_compat = true);
-   DLLLOCAL static const QoreEncoding* findUnlocked(const char* name);
 
 public:
    //! returns the lock of the encoding maps, for the fork handlers (internal)
@@ -227,10 +230,14 @@ public:
    DLLEXPORT static void addAlias(const QoreEncoding* qcs, const char* alias);
 
    //! finds an encoding if it exists (also looks up against alias names) and creates a new one if it doesn't
+   /** @since %Qore 3.0 for code that is not trusted (qore_caller_is_untrusted(): sandboxed or restricted code), a
+       name that %Qore does not know creates an encoding only if it is a label that untrusted data may select, or a
+       plain name that iconv converts both ways and whose letters and digits are not those of a known encoding (whose
+       encoding it gives: iconv ignores punctuation in names); any other name gives the shared encoding
+       @c "X-QORE-UNREGISTERED", which iconv cannot convert, so that such code cannot grow the process-wide table of
+       encodings without bound (issue #6826)
+   */
    DLLEXPORT static const QoreEncoding* findCreate(const char* name);
-
-   //! finds an encoding if it exists (also looks up against alias names); returns nullptr if it does not
-   DLLLOCAL static const QoreEncoding* find(const char* name);
 
    //! finds an encoding if it exists (also looks up against alias names) and creates a new one if it doesn't
    /** @since %Qore 3.0 a name with a NUL character is the name of an encoding that %Qore does not know: the whole
@@ -248,7 +255,6 @@ public:
    //! adds a new encoding to the list
    DLLEXPORT static const QoreEncoding* add(const char* code, const char* desc = 0, unsigned char maxwidth = 1, mbcs_length_t l = 0, mbcs_end_t e = 0, mbcs_pos_t p = 0, mbcs_charlen_t = 0);
 
-   DLLLOCAL static void init(const char* def);
    DLLLOCAL QoreEncodingManager();
    DLLLOCAL ~QoreEncodingManager();
 };

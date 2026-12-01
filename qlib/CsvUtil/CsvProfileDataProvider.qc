@@ -60,10 +60,15 @@ public class CsvProfileDataProvider inherits DataProvider::AbstractDataProvider 
         @return the profile; see @ref DataProvider::TabularWorkbookProfileDataType "TabularWorkbookProfileDataType"
 
         @throw CSV-PROFILE-ERROR neither or both of \c path and \c data were given, or \c max_rows is not positive
+        @throw TABULAR-PROFILE-ERROR \c header_row is negative
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         if (exists req.path == exists req.data) {
             throw "CSV-PROFILE-ERROR", "exactly one of the \"path\" and \"data\" options must be given";
+        }
+        if (exists req.path) {
+            # the location is the caller's input (qore#7806)
+            FileLocationHandler::checkCallerLocation(req.path);
         }
         binary content = exists req.path
             ? FileLocationHandler::getBinaryFileFromLocation(req.path)
@@ -72,6 +77,7 @@ public class CsvProfileDataProvider inherits DataProvider::AbstractDataProvider 
             <TabularProfileOptions>{
                 "sample_rows": req.sample_rows ?? 5,
                 "redact": req.redact ?? True,
+                "header_row": req.header_row,
             });
     }
 

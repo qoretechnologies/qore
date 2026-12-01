@@ -408,10 +408,8 @@ private:
     }
 
     //! Returns the node owned by this value, whether held as a pointer or as an opaque reference
-    /** Returns nullptr for every other representation.  This is the single place that knows an
-        opaque reference owns its payload, so that all of QoreValue's reference-counting paths
-        treat opaque references exactly like pointers; only the DGC-visible accessors
-        (isPointer(), getInternalNode()) deliberately do not see through them.
+    /** Returns nullptr for every other representation. Reference-counting code uses the target of either
+        kind of pointer. Collector traversal checks isOpaque() before following an edge.
     */
     DLLLOCAL AbstractQoreNode* getOwnedNodeIntern() const {
         if (isPointer()) {
@@ -575,10 +573,9 @@ public:
     }
 
     //! Returns true if the value is an opaque reference of any kind
-    /** An opaque reference is a strong reference that the deterministic garbage collector does not
-        follow; see @ref opaque_assignment_operator.  It is not a pointer value: isPointer() and
-        getInternalNode() deliberately do not see through it, which is what keeps it out of the
-        collector's graph.  Use resolveIndirect() to obtain the referenced value.
+    /** An opaque reference holds a strong reference to its target. isPointer() returns true and
+        getInternalNode() returns the target node. The deterministic garbage collector checks the opaque
+        tag when deciding which edges to follow. See @ref opaque_assignment_operator.
 
         @since %Qore 3.0
     */
@@ -620,10 +617,10 @@ public:
     }
 
     //! Returns true if the value is NOTHING
-    DLLEXPORT bool isNothing() const;
+    DLLEXPORT_BOUND bool isNothing() const;
 
     //! Returns true if the value is NULL
-    DLLEXPORT bool isNull() const;
+    DLLEXPORT_BOUND bool isNull() const;
 
     //! Returns true if the value is NOTHING or NULL
     DLLEXPORT bool isNullOrNothing() const;
@@ -860,12 +857,11 @@ public:
         and a \c switch on QoreValue::getType() that only handles \c NT_OBJECT, \c NT_HASH and
         \c NT_LIST silently misses it.  A value assigned with the
         @ref opaque_assignment_operator "opaque assignment operator (\@=)" reports its target's
-        type but is not a plain pointer value, so a \c switch that reads the node after matching
-        the type gets a null pointer for it; this call returns the target as an ordinary value.
+        type and exposes its node directly. This call returns the target as an ordinary value.
         Every other value is returned unchanged, so it is safe to call on anything.
 
-        Binary modules that iterate containers should call this on each value before dispatching on
-        its type:
+        Binary modules that iterate containers and read only the type of each value call this on each value before
+        dispatching on its type (those that walk or keep the target call resolveIndirectRef() instead):
 
         @code
         QoreValue v = i.get().resolveIndirect();
@@ -879,9 +875,56 @@ public:
 
         @note a weak reference whose target has already been deleted resolves to NOTHING
 
+        @note the list or hash of a weak reference is returned without a reference of its own: another thread can
+        free it at any time, as a weak reference does not keep the entries of its list or hash; code that walks the
+        entries of the target, or keeps the target or anything read from it, must use resolveIndirectRef() instead;
+        this call is for reads of the type of the value or the size of a list or hash, and of values that the caller
+        knows to be referenced (an opaque reference held by a container that the caller holds, for example)
+
+        @see resolveIndirectRef()
+
         @since %Qore 3.0
     */
     DLLEXPORT QoreValue resolveIndirect() const;
+
+    //! Returns the target of a weak or opaque reference, or any other value, with a reference of its own
+    /** Resolves the same target as resolveIndirect(), but the value returned always has a reference of its own,
+        which the caller must release, so it stays valid while another thread releases the last reference to the
+        target.  Binary modules that walk the entries of a list or hash that they reach through a container, or that
+        keep the target, call this on each value before dispatching on its type:
+
+        @code
+        ValueHolder v(i.get().resolveIndirectRef(), xsink);
+        switch (v->getType()) {
+            case NT_LIST: {
+                // the list is valid while v holds it
+                ConstListIterator li(v->get<const QoreListNode>());
+                ...
+            }
+        }
+        @endcode
+
+        A weak reference (\c :=) to a list or hash does not keep its entries: once the last reference to the list or
+        hash has been released, another thread can be freeing them, and resolveIndirect() returns the list or hash
+        as it is being freed.  This call reads it as the language reads a list or hash through a weak reference: as a
+        new reference to it, or, once its free has started, as a new empty list or hash of its type that cannot be
+        changed (a change raises \c LIST-ERROR or \c HASH-ERROR).
+
+        @return a new reference to:
+        - the list or hash of a weak reference, or a new empty one that cannot be changed if it was freed;
+        - the object of a weak reference, or NOTHING if the object has been deleted or its last reference has been
+          released;
+        - the object, hash or list of an opaque reference, as an ordinary value;
+        - the value itself for any other value
+
+        @note the caller must release the value returned, for example with a ValueHolder, which needs an
+        ExceptionSink: releasing the last reference to an object runs its destructor
+
+        @see resolveIndirect()
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreValue resolveIndirectRef() const;
 
     //! Get length of short string (asserts if not a short string)
     DLLLOCAL size_t shortStringLen() const {
@@ -920,15 +963,15 @@ public:
     // ========================================================================
 
     //! Returns the type code of the value
-    DLLEXPORT qore_type_t getType() const;
+    DLLEXPORT_BOUND qore_type_t getType() const;
 
     //! Returns the type name as a string
     DLLEXPORT const char* getTypeName() const;
 
-    //! Returns the internal AbstractQoreNode pointer (nullptr if not a node type)
+    //! Returns the internal node, including the target of an opaque reference, or nullptr for a non-node value
     DLLEXPORT AbstractQoreNode* getInternalNode();
 
-    //! Returns the internal AbstractQoreNode pointer (nullptr if not a node type)
+    //! Returns the internal node, including the target of an opaque reference, or nullptr for a non-node value
     DLLEXPORT const AbstractQoreNode* getInternalNode() const;
 
     //! Returns true if the object holds a value (not a parse expression)
@@ -1078,6 +1121,9 @@ public:
     DLLLOCAL T* take() {
         assert(isPointer());
         assert(dynamic_cast<T*>(getPointerUnsafe()));
+        if (isOpaque()) {
+            return reinterpret_cast<T*>(takeNode());
+        }
         T* rv = reinterpret_cast<T*>(getPointerUnsafe());
         bits = VAL_NOTHING;
         return rv;
@@ -1368,14 +1414,20 @@ public:
     //! returns a referenced value; caller owns the reference; the current object is left undisturbed
     DLLEXPORT QoreValue getReferencedValue();
 
-    //! returns a QoreValue object and leaves the current object empty; the caller owns any reference contained in the return value
+    //! Transfers the complete value to the caller and leaves the holder empty
+    /** An opaque value retains its tag and registration. Use releaseAs() to take its target as a raw node. */
     DLLEXPORT QoreValue release();
 
-    //! returns a pointer to a value of the given class and leaves the current object empty
+    //! Transfers the node reference to the caller and leaves the holder empty
+    /** Taking an opaque target as a raw node ends the registration for this reference. */
     template<typename T>
     DLLLOCAL T* releaseAs() {
         T* rv = v.get<T*>();
-        release();
+        if (v.isOpaque()) {
+            v.takeNode();
+        } else {
+            v.clear();
+        }
         return rv;
     }
 
@@ -1451,12 +1503,13 @@ public:
     //! returns the stored node value and leaves the current object empty
     template<typename T>
     DLLLOCAL T* takeReferencedNode() {
-        T* rv = v.take<T>();
-        if (needs_deref)
+        if (needs_deref) {
             needs_deref = false;
-        else
-            rv->ref();
-
+            return v.take<T>();
+        }
+        T* rv = v.get<T*>();
+        rv->ref();
+        v.clear();
         return rv;
     }
 
@@ -1467,7 +1520,13 @@ public:
     DLLLOCAL AbstractQoreNode* takeNode(bool& nd) {
         if (v.hasNode()) {
             nd = needs_deref;
-            return v.takeNodeIntern();
+            if (needs_deref) {
+                needs_deref = false;
+                return v.takeNode();
+            }
+            AbstractQoreNode* rv = v.getPointerUnsafe();
+            v.clear();
+            return rv;
         }
         nd = true;
         return v.takeNode();
@@ -1475,13 +1534,13 @@ public:
 
     //! returns the stored value and sets the dereference flag as an output variable
     DLLLOCAL QoreValue takeValue(bool& nd) {
-        if (v.hasNode()) {
-            nd = needs_deref;
-            return v.takeNodeIntern();
-        }
         nd = needs_deref;
         needs_deref = false;
-        return v;
+        QoreValue rv = v;
+        if (v.isPointer()) {
+            v.clear();
+        }
+        return rv;
     }
 
     //! returns the stored value which must be dereferenced if it is a node object

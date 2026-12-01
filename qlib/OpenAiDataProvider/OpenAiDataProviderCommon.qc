@@ -185,11 +185,13 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         #! first time initialization
         static bool init;
 
-        #! lock for first time initialization
-        static Mutex m();
-
         #! True once the Assistants API deprecation warning has been issued in this process
         static bool assistant_deprecation_warned = False;
+    }
+
+    private:internal {
+        #! lock for first time initialization
+        static Mutex m();
 
         #! lock serializing access to \c assistant_deprecation_warned
         static Mutex deprecation_lock();
@@ -224,7 +226,14 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
     }
 
     #! Sets the conversation context store
+    /**
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change
+        the conversation context store of an object that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+    */
     setConversationContextStore(*OpenAiConversationContextStore store) {
+        # the state can be shared with other owners (issue 7035)
+        SandboxManager::checkObjectOwnedByCaller(self, "change the conversation context store of");
         conversation_context_store = store;
     }
 

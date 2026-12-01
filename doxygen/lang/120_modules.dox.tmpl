@@ -1378,8 +1378,11 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
       when parsing modules
 
     When parsing module code, the default warning mask is set to @ref Qore::WARN_MODULES "WARN_MODULES", and any
-    warnings are treated as errors.   Furthermore, any restrictions that the importing @ref Qore::Program "Program"
-    object has will be added to the module's @ref Qore::Program "Program" object, including the extended parse
+    warnings are treated as errors (@ref Qore::load_module_warn() "load_module_warn()" returns them instead).  This
+    applies to every file of a @ref separated_modules "separated module" as to a module in a single file, including
+    the warnings that are found only when the module's code is committed, such as \c INVALID-OPERATION.  Furthermore,
+    any restrictions that the importing @ref Qore::Program "Program" object has will be added to the module's
+    @ref Qore::Program "Program" object, including the extended parse
     options (for example \c no-class-defs, \c no-new or \c no-module-path-directives), as will its permissions
     (for example @ref allow-weak-references "%allow-weak-references" or
     @ref allow-opaque-references "%allow-opaque-references").  Options that only select language behavior (the
@@ -1425,6 +1428,13 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     are locked so that they cannot be made less restrictive.  This is to prevent user modules from circumventing
     functional restrictions imposed by parse options.
 
+    @subsection aot_module_compile_cycles Compiling Modules That Require Themselves
+    \c qcc compiles a module as the module loader loads it: the module's name is reserved while its source is
+    parsed, so a @ref requires "%requires" of the module in its own source, or in the source of a module that it
+    requires (a require cycle), loads nothing, as when the module is loaded from source.  A compilation of a module
+    whose name another thread of the process is loading at the time fails with \c LOAD-MODULE-ERROR without
+    parsing the module, and a load of the name in another thread during a compilation waits for it to end.
+
     @subsection aot_module_runtime_identity AOT Module Runtime Compatibility
 
     The native code of an AOT-compiled module (\c "*.qmod" built by @ref qcc_tool "qcc") calls into the %Qore
@@ -1456,6 +1466,16 @@ qcc of this Qore installation
     generated code keeps the identity, so existing compiled modules keep loading.  Ordinary binary modules written
     in C/C++ are not affected.
 
+    Executables compiled with \c qcc, and the script objects (\c "*.qo") linked into them, record the identity as
+    well and are refused the same way when they are run with a %Qore library of another identity, before any of
+    their code runs; an executable then exits with status 2, for example:
+
+    @verbatim
+AOT-RUNTIME-MISMATCH: the AOT-compiled program (/home/user/app/app.qr) was compiled for AOT runtime identity '...',
+but this Qore runtime (libqore 3.0.0) has AOT runtime identity '...'; its native code was generated for a
+different Qore library and cannot be run with this one; rebuild it with the qcc of this Qore installation
+    @endverbatim
+
     Modules built outside of the %Qore source tree with the %Qore CMake support (\c qore_user_modules() and
     \c qore_external_user_module()) recompile their AOT modules whenever \c qcc, the %Qore library or the installed
     qcc format fingerprint changes, so rebuilding such a module after installing a new %Qore library is enough.
@@ -1467,7 +1487,9 @@ qcc of this Qore installation
     @subsection aot_module_source_fallback Loading the Source of an AOT Module That Cannot Be Loaded
 
     When an AOT-compiled module (\c "*.qmod") cannot be loaded, because it was compiled for another AOT runtime
-    identity, is out of date with its sources, or uses functionality that the restrictions of the
+    identity, is out of date with its sources, is damaged (on Linux, a file that is shorter than the loadable
+    segments of its ELF headers, from a partial write or a bad copy, is refused with \c LOAD-MODULE-ERROR before it
+    is mapped, as mapping it would end the process with \c SIGBUS), or uses functionality that the restrictions of the
     @ref Qore::Program "Program" loading it do not allow (see @ref module_parse_option_masks), and the module's
     source is found (beside a compiled module loaded by its path, or in the module path for a module loaded by its
     name), the source module is loaded instead, as if there were no compiled module.  The loader reports why the
@@ -1478,6 +1500,13 @@ qcc of this Qore installation
       reported;
     - if the source module loads, a \c BINARY-MODULE-SOURCE-FALLBACK warning gives the reason; with a warning mask
       of 0, no warning is issued, except for a compiled module that is out of date with its sources
+    - the compiled modules that cannot be loaded because a module that they were compiled against is missing (one
+      that their source loads with \c %%try-module, for example) are reported in one
+      \c BINARY-MODULE-SOURCE-FALLBACK warning for the module load, when it ends, instead of one warning each: it names
+      the missing modules and, for each one, the modules loaded from their source, in the order of their names, ex:
+      <tt>3 AOT modules were loaded from their source because modules that they were compiled against are missing:
+      'msgpack' (ProviderIndexUtil), 'xml' (DataProvider, RestClient); ...</tt>; loading a module from its source is
+      slower than loading its compiled module, so installing the missing modules makes the load faster
 
     The warnings of the module loader (\c BINARY-MODULE-SOURCE-FALLBACK, \c BINARY-MODULE-STALE, and
     \c MODULE-CHILD-FAILED and \c MODULE-CHILD-SKIPPED for @ref user_module_children "child modules") are reported
@@ -1520,6 +1549,20 @@ qcc of this Qore installation
     install dependency files), and a module compiled by hand with <tt>qcc --compile-module</tt> without
     <tt>--depfile</tt>, which is loaded even if its source has changed since it was compiled.  Rebuild such a module
     after changing its source, or compile it with <tt>--depfile</tt>.
+
+    @anchor aot_module_builtin_api_identity
+    Any AOT-compiled module, installed or in a build tree, is also out of date when the builtin API of the %Qore
+    library has changed since it was compiled: the functional domains, code flags or signatures of its builtin
+    classes, methods and functions, or its builtin constants, which a module's code can have built in (for example
+    the functional domains that a class of the module inherits from a builtin base class).
+    \c qcc records the <em>builtin API identity</em> of its %Qore library, a digest of that API, in every module it
+    compiles (<tt>qcc --version</tt> and <tt>qcc --dump-info</tt> show it), and a %Qore library with another identity
+    raises \c AOT-MODULE-STALE for the module and loads its source module instead, with a
+    \c BINARY-MODULE-SOURCE-FALLBACK warning; without a source module, the module cannot be loaded until it is
+    rebuilt.  A change to the documentation or to the implementation of the library does not change the identity:
+    such a change requires the modules to be rebuilt only when it also changes the contract between compiled code and
+    the library (its AOT runtime identity, which \c qcc <tt>--version</tt> also shows).
+    The %Qore CMake support compiles the modules of a build again when the identity of the library changes.
 
     @subsection aot_module_code_signing AOT Module Metadata, Stripping and Code Signing
 
@@ -1584,6 +1627,11 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<tt>[<b>del</b> = </tt><i>@ref closure "deletion closure"</i><tt>;]</tt>\n
     &nbsp;&nbsp;&nbsp;&nbsp;<tt>}</tt>
 
+    A module is declared once: a second module declaration anywhere in the module's code (in the same file, in another
+    file of a @ref separated_modules "separated module" or in a file included with
+    @ref include "%include") raises a \c PARSE-EXCEPTION at the second declaration that gives the location of the
+    first one; the keys of the second declaration are ignored, and the module is neither loaded nor compiled.
+
     Module properties are as follows:
     - \c version: (required) must be assigned to a string giving the version of the module
     - \c desc: (required) must be assigned to a string giving a text description of the module
@@ -1602,7 +1650,11 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       @ref prepend-module-path "%prepend-module-path", nor a module loaded by its path): a module from anywhere else
       has the restrictions of the %Program that loads it.  The code after the module declaration, including
       @ref conditional_parsing "%ifdef" directives for the restricting parse options, sees the options without these
-      restrictions, as do the \c init and \c del closures.  The code that calls the module is still checked against
+      restrictions, as do the \c init and \c del closures.  The module's %Program has no
+      @ref conditional_parsing "parse defines" of the %Program that loads it, from its source as from its compiled
+      module: only %Qore's built-in defines, the defines of its parse options and those that it sets itself; the loading
+      %Program re-restricts a module through its parse options only (an @ref conditional_parsing "%ifdef" on a
+      restricting parse option after the declaration).  The code that calls the module is still checked against
       its own restrictions.  Each module declares the domains that its own code uses; the modules that it requires do
       not get them.  A declaration must not make the module's public API a way around the caller's restrictions: the
       module's public functions and methods whose effect is the restricted capability itself (changing process-wide
@@ -1674,8 +1726,11 @@ module MyWorkerModule {
     code cannot register an exit hook.
 
     @anchor module_deletion_order
-    When the process exits, the objects that the Programs of user and AOT-compiled modules hold through opaque
-    references (\c \@=) are released first, while all module Programs still exist.  Then a module is deleted only
+    When the process exits, the global variables and the static class variables of the Programs of user and
+    AOT-compiled modules, and the objects that they hold through opaque references (\c \@=), are released first, while
+    all module Programs still exist; those of a module are released before those of the modules that it requires, so
+    that a destructor of an object of a required module's class that a module holds can use the static variables of
+    its own class.  Then a module is deleted only
     after every module that requires it; a binary module that no remaining module requires is deleted before the user
     and AOT-compiled modules, while the asynchronous I/O services still run, and a module imported into a Program that
     a binary module owns is deleted after that binary module, unless that module requires it.  Modules that require
@@ -1792,6 +1847,18 @@ public class Lookup {
     that run the module's own code asynchronously, are checked differently when module code calls them for a sandboxed
     caller; see @ref OWN_PROGRAM_STATE, @ref CURRENT_THREAD_ONLY and @ref MODULE_OWNED.
 
+    A @ref Qore::Program "Program" created while code with restrictions is on the call stack takes and locks the
+    functional-domain restrictions of that code, sandboxed or not, whoever creates it: also when module code creates
+    it for its caller, to compile code or templates that the caller gives it, for example, and no code is parsed for
+    such code in a %Program that exists already and lacks one of these restrictions (see
+    @ref program_creator_restrictions).  The rule follows the call stack: a module that takes source from its caller
+    compiles it within the caller's call.  A module that compiles such source later (from a queue, a timer, a thread
+    of its own or a cache that it recompiles), when the caller's code is no longer on the call stack, applies the
+    caller's restrictions itself, in a %Program that it creates with them when it takes the source, or refuses the
+    source.  The initialization of a library module does not run for the code that loads it, and restrictions are
+    not tracked in data: a library module must not load a module there that data that other code could set chooses
+    (an environment variable set before the module is first loaded, a path in a registry).
+
     The restrictions of a caller that is not sandboxed restrict only the caller's own code.  Parse options alone are
     not a run-time boundary for module code: a @ref Qore::Program "Program" that is restricted only by its parse options
     and can import modules can use every module that another %Program has loaded already, with all of the functionality
@@ -1848,7 +1915,12 @@ public class Lookup {
 
     A process can let code with fewer privileges load trusted modules that use more functionality with a
     <b>module parse option mask</b>: the restrictions that a mask strips are not inherited by a module, and the
-    restrictions that it adds are added to the module.  For example, a
+    restrictions that it adds are added to the module.  A mask strips nothing from a module that is not library code
+    (one that its loader chose by its path or as source text) that restricted code loads: its %Program takes and
+    locks the functional-domain restrictions of the code on the call stack when it is loaded (see
+    @ref program_creator_restrictions).  Trusted code that loads such a module into a restricted %Program still
+    applies the mask, as the restrictions of that %Program apply to the module's code at run time when the %Program's
+    code calls it.  For example, a
     process that runs sandboxed code without threads strips @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"
     and @ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES", so that the sandboxed code can use modules that use
     threads internally:
@@ -1862,8 +1934,10 @@ public class Lookup {
     Only restrictions can be masked: a mask cannot grant explicitly-allowed options such as
     @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" to modules.  The functions change what modules may do in the
     whole process, so code with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" cannot call them, and
-    sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager") cannot call them either.  The
-    C++ API (\c ModuleManager::setModuleParseOptionMask() and related functions) has no such restriction.
+    code that is sandboxed or acts for sandboxed code (code governed by a @ref Qore::SandboxManager "SandboxManager",
+    the code of a sandboxed %Program also without a manager, and code that such code calls) cannot call them either
+    (\c MODULE-PARSE-OPTION-MASK-ERROR).  The C++ API (\c ModuleManager::setModuleParseOptionMask() and related
+    functions) has no such restriction.
 
     @par Example:
     @code{.py}

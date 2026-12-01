@@ -43,6 +43,32 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         int size = 0;
     }
 
+    private:internal {
+        #! True if this is the process-wide cache of the DataProvider module, which sandboxed code cannot change
+        bool shared;
+    }
+
+    #! Creates the cache
+    /** @param shared @ref True for the process-wide cache of the module, which sandboxed code cannot change
+        (qore#6747)
+    */
+    constructor(*bool shared) {
+        self.shared = shared ?? False;
+        if (self.shared) {
+            # the entries, which DataProvider::getTypeRoot() gives to any caller, refuse changes by sandboxed code
+            # (qore#6744)
+            root.markShared();
+        }
+    }
+
+    #! Refuses a change of the process-wide cache to sandboxed code (qore#6747)
+    private:internal checkChange(string path, *bool removal) {
+        if (shared) {
+            DataProviderSandboxState::checkSharedRegistration("data provider type cache", "data provider type", path,
+                removal);
+        }
+    }
+
     #! Register a new data provider type in the cache
     /** @param path a \c "/" separated path for the type; this is the lookup index
         @param type the new data provider type
@@ -56,6 +82,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         and therefore not suitable for indexing)
     */
     registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback) {
+        checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
         if ((*string p = type.getPath()).val()) {
@@ -106,6 +133,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         and therefore not suitable for indexing)
     */
     bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
+        checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
         if ((*string p = type.getPath()).val()) {
@@ -145,6 +173,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @return the type removed or @ref NOTHING if no type was present or if the type or any of its parents is locked
     */
     *DataProviderTypeEntry removeTypeEntry(string path) {
+        checkChange(path, True);
         return removeTypeEntryIntern(path);
     }
 
@@ -158,6 +187,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @since DataProvider 3.2.1
     */
     *DataProviderTypeEntry removeTypeEntryEx(string path) {
+        checkChange(path, True);
         return removeTypeEntryIntern(path, True);
     }
 
@@ -167,6 +197,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @return the type removed or @ref NOTHING if the type was not present
     */
     *AbstractDataProviderType removeType(string path) {
+        checkChange(path, True);
         if (*DataProviderTypeEntry entry = removeTypeEntryIntern(path)) {
             return entry.getType();
         }
@@ -180,6 +211,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @throw TYPE-LOCK-ERROR the given type cannot be removed, because it is locked
     */
     *AbstractDataProviderType removeTypeEx(string path) {
+        checkChange(path, True);
         if (*DataProviderTypeEntry entry = removeTypeEntryIntern(path, True)) {
             return entry.getType();
         }
@@ -326,6 +358,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
 
     #! Clears the type hierarchy of all non-locked types
     clear() {
+        checkChange("*", True);
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
             rwlock.writeLock();
@@ -391,6 +424,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
 
     #! Locks all types
     lockAll() {
+        checkChange("*");
         root.lockAll();
     }
 
@@ -461,12 +495,20 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @throw PROVIDER-ERROR the given data provider type path is unknown; only thrown if the \a throw_exception
         argument is @ref True
 
-        @note types are stored based on the path provided which may differ from their type names (which may be generic
-        and therefore not suitable for indexing)
+        @note
+        - types are stored based on the path provided which may differ from their type names (which may be generic
+          and therefore not suitable for indexing)
+        - for code that is sandboxed or acts for sandboxed code, which cannot change the process-wide cache of the
+          module (see DataProvider::getTypeCache()), \a type_loader is called without the lock of the cache held, so
+          that it cannot block the other callers of the cache; the cache is searched again after it returns nothing
     */
     *AbstractDataProviderType getTypeImpl(string path, bool throw_exception, *code type_loader) {
         # we have to grab the write lock if there is a type_loader
         bool need_lock = !rwlock.lockOwner();
+        # the loader of code that cannot change the process-wide cache runs without its lock (issue #7679)
+        if (type_loader && need_lock && shared && !DataProvider::mayRegisterShared()) {
+            return getTypeWithUnlockedLoader(path, throw_exception, type_loader);
+        }
         if (need_lock) {
             if (type_loader) {
                 rwlock.writeLock();
@@ -518,6 +560,47 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return type;
     }
 
+    #! Returns the given type for code that cannot change the process-wide cache; the loader runs without the lock
+    /** The lock of the process-wide cache is held only to search it, so that a loader that sandboxed code gives cannot
+        block the other callers of the cache, which every %Program shares (issue #7679); a loader that returns nothing
+        is followed by a new search, as the cache can have changed while it ran
+    */
+    private:internal *AbstractDataProviderType getTypeWithUnlockedLoader(string path, bool throw_exception,
+            code type_loader) {
+        list<string> type_path = DataProvider::getPathList(\path);
+        if (hasEntry(type_path)) {
+            return getTypeImpl(path, throw_exception);
+        }
+        # the loader runs without the lock held
+        *DataProviderTypeEntry type_entry = type_loader(type_path);
+        if (!type_entry) {
+            # searched again with the lock held: the cache can have changed while the loader ran
+            return getTypeImpl(path, throw_exception);
+        }
+        *AbstractDataProviderType type = type_entry.getType();
+        if (!type && throw_exception) {
+            throw "PROVIDER-ERROR", sprintf("data provider type path %y does not contain a type but rather is an "
+                "intermediate node with children: %y", path, type_entry.getChildNames());
+        }
+        return type;
+    }
+
+    #! Returns @ref True if the cache has an entry for every element of the path
+    private:internal bool hasEntry(list<string> type_path) {
+        rwlock.readLock();
+        on_exit rwlock.readUnlock();
+
+        DataProviderTypeEntry type_entry = root;
+        foreach string node in (type_path) {
+            *DataProviderTypeEntry next_entry = type_entry.getChild(node);
+            if (!next_entry) {
+                return False;
+            }
+            type_entry = next_entry;
+        }
+        return True;
+    }
+
     #! Returns information for the given data provider type and either throws an exception if not present or returns @ref NOTHING
     /** @param path a \c "/" separated path for the type
         @param throw_exception if @ref True then an exception is thrown if the path cannot be resolved, otherwise
@@ -561,7 +644,22 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     }
 
     #! Returns the RWLock to allow for external serialization
+    /** @return the lock of the cache
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the cache is the process-wide cache of the module
+        (DataProvider::getTypeCache()) and the calling code is sandboxed or acts for sandboxed code: the lock
+        serializes the changes and lookups of every caller of the module, also of other tenants and of trusted code
+        (qore#6749)
+
+        @since DataProvider 3.12 the process-wide cache does not give its lock to sandboxed code
+    */
     RWLock getLock() {
+        # the lock of the process-wide cache serializes every caller of the module: not handed to sandboxed code
+        # (qore#6749)
+        if (shared && !DataProviderSandboxState::mayRegisterShared()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", "sandboxed code cannot get the lock of the process-wide data "
+                "provider type cache, which serializes the changes and lookups of every caller of the module";
+        }
         return rwlock;
     }
 

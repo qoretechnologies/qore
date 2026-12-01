@@ -347,17 +347,28 @@ class ProviderIndexAppTypes {
 public class ProviderIndex inherits ProviderIndexUtil {
     public {}
 
-    private {
+    private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
+        if (*code sink = module_diagnostic_sink) {
+            sink(level, fmt, argv);
+        }
+    }
+
+    private:internal {
+        #! Kept by the library; a subclass cannot obtain the host diagnostic sink.
+        static *code module_diagnostic_sink = ProviderIndexUtil::getModuleDiagnosticSink();
+
         #! The batch of this process, if it is an index worker
         static *hash<auto> worker_batch;
 
         #! Protects the running worker processes and the cancellation generation
         static Mutex worker_lock();
+
         #! Incremented by cancelWorkers(); a build started in an earlier generation has been cancelled
         static int cancel_generation = 0;
 
         #! Protects @ref unique_key_counts
         static Mutex unique_key_lock();
+
         #! What the replacement of the unique keys of type descriptions did in this process; see
         #! getUniqueKeyReplacementCounts()
         static hash<string, int> unique_key_counts = {
@@ -367,6 +378,7 @@ public class ProviderIndex inherits ProviderIndexUtil {
             "most_walks": 0,
         };
 %ifndef NoProcess
+
         #! The worker processes of the builds in progress, by batch file
         static hash<string, Process> worker_processes = {};
 %endif
@@ -389,7 +401,7 @@ public class ProviderIndex inherits ProviderIndexUtil {
     }
 
     #! Returns a description with its unique keys replaced, and counts the work done
-    private static auto replaceUniqueKeys(auto description) {
+    private:internal static auto replaceUniqueKeys(auto description) {
         ProviderIndexUniqueKeys replacer();
         auto rv = replacer.replace(description);
         AutoLock al(unique_key_lock);
@@ -417,8 +429,13 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @note Worker processes run in their own process groups, so they are not stopped by a signal sent to the
         process building the index; call this method when that process is asked to stop
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (see
+            @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static int cancelWorkers() [dom=PROCESS_CONTROL] {
+        # the workers are external processes of the host (qore#6943)
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, "cancelling the index worker processes");
 %ifdef NoProcess
         {
             AutoLock al(worker_lock);
@@ -444,13 +461,13 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Returns the current cancellation generation
-    private static int getCancelGeneration() {
+    private:internal static int getCancelGeneration() {
         AutoLock al(worker_lock);
         return cancel_generation;
     }
 
     #! Returns True if builds of the given generation have been cancelled
-    private static bool isCancelled(int generation) {
+    private:internal static bool isCancelled(int generation) {
         AutoLock al(worker_lock);
         return cancel_generation != generation;
     }
@@ -474,6 +491,11 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @throw PROVIDER-INDEX-ERROR the output directory is unavailable
         @throw PROVIDER-INDEX-WORKER-ERROR a worker build was requested, but worker processes cannot be started
         @throw PROVIDER-INDEX-CANCELLED a worker build was stopped by cancelWorkers()
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
+            (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): the index that the host published can be replaced
+            only by code that may read external information (see
+            @ref providerindexutil_published_index)
         @note The index is built in index build mode (see
             @ref ProviderIndexUtil::ProviderIndexUtil::setBuildMode() "ProviderIndexUtil::setBuildMode()"), so the
             index being replaced is never read; when the build finishes, the next index lookup reads the new index.
@@ -494,10 +516,22 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         Rebuild after installing order-processing providers; equivalent source and AOT packaging retains the
         same dependencies, while a changed order-line action or option remains part of the new index content.
         @since %ProviderIndex 1.0
+
+        @throw PERMISSION-DENIED worker processes are requested and the calling code is restricted from running
+            external processes (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     public static hash<auto> createDataProviderIndex(hash<DataProviderIndexInfo> index = <DataProviderIndexInfo>{},
             *string dir, hash<ProviderIndexCreateOptions> opts = <ProviderIndexCreateOptions>{})
             [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # the index replaces the index that the host published, before anything is loaded or built (qore#7611)
+        checkPublishedIndexChange("ProviderIndex::createDataProviderIndex", "replace");
+        if (opts.workers > 0) {
+            # the workers are external processes that run with the module's access, also a command that the caller
+            # gives (qore#6943): refused before anything is changed
+            check_caller_domain_access(DOM_EXTERNAL_PROCESS, "running the index worker processes");
+        }
+
         # Includes module loading and deferred output-type warm-up, not only serialization.
         DataProviderStaticMetadataHelper static_metadata();
         date start = now_us();
@@ -509,14 +543,14 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         # check that the environment variable is set and that the index directory can be written to before
         # starting the (potentially very long) index build; any existing index is left untouched until the new
         # index has been written completely (index files are written atomically)
-        getWritableIndexDir();
+        checkWritableIndexDir();
 
         if (opts.workers > 0) {
             if (ProviderIndexUtil::hasMessagePack()) {
                 return createDataProviderIndexWithWorkers(index, opts, start);
             }
             # workers return their results with MessagePack
-            ProviderIndexUtil::log(LoggerLevel::LevelWarn, "MessagePack support is not available; the data "
+            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "MessagePack support is not available; the data "
                 "provider index is built in the calling process instead of with %d worker process(es)", opts.workers);
         }
 
@@ -641,7 +675,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         a missing expected identity is only recorded if its app or action has no other failure, which caused it,
         and a failure reported more than once is recorded once
     */
-    private static hash<string, list<hash<auto>>> getFailureMap(
+    private:internal static hash<string, list<hash<auto>>> getFailureMap(
             *list<hash<DataProviderDiscoveryFailureInfo>> unavailable, hash<string, string> module_names) {
         # app -> action ("" for the app itself) -> failures
         hash<string, hash<string, list<hash<auto>>>> identities = {};
@@ -686,7 +720,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return the owner's module name, or @ref nothing if it is not known
     */
-    private static *string getFailureModule(*string module_context, hash<string, string> module_names) {
+    private:internal static *string getFailureModule(*string module_context, hash<string, string> module_names) {
         if (!module_context.val()) {
             return NOTHING;
         }
@@ -706,7 +740,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @return \c failed_apps: the number of apps whose own initialization failed, and \c failed_actions: the
         number of actions that failed
     */
-    private static hash<auto> getFailureSummary(*hash<string, list<hash<auto>>> failuremap) {
+    private:internal static hash<auto> getFailureSummary(*hash<string, list<hash<auto>>> failuremap) {
         int apps = 0;
         int actions = 0;
         foreach list<hash<auto>> failures in ((failuremap ?? {}).iterator()) {
@@ -727,7 +761,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @param failuremap the failures recorded in the index
     */
-    private static logFailures(*hash<string, list<hash<auto>>> failuremap) {
+    private:internal static logFailures(*hash<string, list<hash<auto>>> failuremap) {
         if (!failuremap) {
             return;
         }
@@ -741,12 +775,13 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                     names += sprintf("%s%s (%s)", failure.app, exists failure.action ? "/" + failure.action : "",
                         failure.error);
                 }
-                log(LoggerLevel::LevelDebug, "unavailable in the data provider index: %s%s: %s phase %s: %s: %s",
+                ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
+                    "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",
                     failure.app, exists failure.action ? "/" + failure.action : "", failure.kind, failure.phase,
                     failure.error, failure.description);
             }
         }
-        log(LoggerLevel::LevelWarn, "the data provider index was published with %d app(s) and %d action(s) that could "
+        ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "the data provider index was published with %d app(s) and %d action(s) that could "
             "not be initialized and are unavailable in it; %d failure(s): %s%s", summary.failed_apps,
             summary.failed_actions, count, names.join(", "), count > names.size()
                 ? sprintf(", and %d more", count - names.size())
@@ -761,7 +796,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return the connection scheme registry revision of the snapshot
     */
-    private static int snapshotIndex(reference<hash<DataProviderIndexInfo>> index,
+    private:internal static int snapshotIndex(reference<hash<DataProviderIndexInfo>> index,
             DataProviderDiscoverySession discovery, *list<string> app_filter,
             reference<list<hash<auto>>> type_info_mismatches) {
         # Finish deferred registration, output-type resolution, and scheme loading before starting the authoritative
@@ -838,7 +873,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             }
             if (!index.appmap{app.name}) {
                 map index.appmap{app.name}{$1} = True, dependencies;
-                map log(LoggerLevel::LevelDebug, "Registered data provider app %y -> %y", app.name, $1), dependencies;
+                map ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
+                    "[app %y] Registered dependency %y", app.name, $1), dependencies;
             }
             if (app.scheme) {
                 *hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme(app.scheme);
@@ -852,7 +888,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                 }
                 foreach string dependency in (dependencies) {
                     map index.schememap{$1}{dependency} = True, keys info.schemes;
-                    map log(LoggerLevel::LevelDebug, "Registered scheme %y -> %y", $1, dependency), keys info.schemes;
+                    map ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
+                        "[app %y] Registered scheme %y from %y", app.name, $1, dependency), keys info.schemes;
                 }
             }
         }
@@ -876,7 +913,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Resolves exact runtime ownership; never infers a module name from an artifact filename
-    private static string moduleDependency(string value, hash<string, string> module_names) {
+    private:internal static string moduleDependency(string value, hash<string, string> module_names) {
         if (exists module_names{value}) {
             return module_names{value};
         }
@@ -901,7 +938,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         description alone, and the index stores the table once (see ProviderIndexUtil).  The keys of the table do
         not depend on the process, so the same index is always written identically.
     */
-    private static *hash<string, hash<auto>> getSerializableAppActions(string app,
+    private:internal static *hash<string, hash<auto>> getSerializableAppActions(string app,
             DataProviderDiscoverySession discovery, reference<list<hash<auto>>> type_info_mismatches) {
         hash<string, hash<auto>> rv;
         # the option types of the app, described with one type table
@@ -962,7 +999,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return the actions that are indexed
     */
-    private static *hash<string, hash<auto>> finishAppTypes(string app, *hash<string, hash<auto>> actions,
+    private:internal static *hash<string, hash<auto>> finishAppTypes(string app, *hash<string, hash<auto>> actions,
             ProviderIndexAppTypes types, DataProviderDiscoverySession discovery,
             reference<list<hash<auto>>> type_info_mismatches) {
         if (!actions) {
@@ -1028,7 +1065,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Returns the key of the first type that is not plain data that a description refers to, if any
-    private static *string getNotPlainType(hash<auto> info, hash<string, hash<DataTypeInfo>> table,
+    private:internal static *string getNotPlainType(hash<auto> info, hash<string, hash<DataTypeInfo>> table,
             hash<string, string> not_plain) {
         hash<string, bool> seen = {};
         list<string> todo = ();
@@ -1061,7 +1098,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @return the info of each registered factory, keyed by factory name; a factory that is not registered has
         no info
     */
-    private static hash<string, hash<auto>> getSerializableFactoryInfo(*list<string> factories,
+    private:internal static hash<string, hash<auto>> getSerializableFactoryInfo(*list<string> factories,
             DataProviderDiscoverySession discovery) {
         hash<string, bool> registered = map {$1: True}, DataProvider::listFactories();
         hash<string, hash<auto>> rv = {};
@@ -1091,7 +1128,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Return apps to include in the index
-    private static list<hash<DataProviderAppInfo>> getIndexApps(*list<string> apps) {
+    private:internal static list<hash<DataProviderAppInfo>> getIndexApps(*list<string> apps) {
         list<hash<DataProviderAppInfo>> all_apps = DataProviderActionCatalog::getAllApps();
         if (!apps) {
             return all_apps;
@@ -1114,7 +1151,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             added here, so that checkPlainData() does not walk it again; the types of the table are checked by
             finishAppTypes()
     */
-    private static *hash<auto> getSerializableActionOptions(hash<DataProviderActionInfo> action,
+    private:internal static *hash<auto> getSerializableActionOptions(hash<DataProviderActionInfo> action,
             ProviderIndexAppTypes types, reference<hash<string, bool>> plain) {
         hash<auto> rv;
         foreach hash<auto> i in (action.options.pairIterator()) {
@@ -1137,7 +1174,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @throw PROVIDER-INDEX-ERROR the value contains an object or a call reference, such as a type option set to
         a closure
     */
-    private static checkPlainData(auto value, string path, *hash<string, bool> plain) {
+    private:internal static checkPlainData(auto value, string path, *hash<string, bool> plain) {
         switch (value.typeCode()) {
             case NT_HASH:
                 foreach hash<auto> i in (value.pairIterator()) {
@@ -1164,7 +1201,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
     #! Returns @ref True if the given value contains only plain data that can be written to the index
     /** The test of checkPlainData(), without the path of each value, which only an error needs */
-    private static bool isPlainData(auto value) {
+    private:internal static bool isPlainData(auto value) {
         switch (value.typeCode()) {
             case NT_HASH:
                 foreach auto v in (value.iterator()) {
@@ -1204,7 +1241,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @return the descriptions that do not restore an equivalent type, by type identity: a hash with a \c path
         key giving the first differing key of the description, or an \c error key if the type cannot be restored
     */
-    private static hash<string, hash<auto>> checkAppTypes(hash<string, hash<DataTypeInfo>> roots,
+    private:internal static hash<string, hash<auto>> checkAppTypes(hash<string, hash<DataTypeInfo>> roots,
             hash<string, hash<DataTypeInfo>> table) {
         hash<string, hash<auto>> rv = {};
         if (!roots) {
@@ -1238,7 +1275,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return the descriptions that do not restore an equivalent type, by type identity
     */
-    private static hash<string, hash<auto>> checkRestoredTypes(hash<string, hash<DataTypeInfo>> roots,
+    private:internal static hash<string, hash<auto>> checkRestoredTypes(hash<string, hash<DataTypeInfo>> roots,
             hash<string, hash<DataTypeInfo>> table, code<hash<string, AbstractDataProviderType>()> restore) {
         hash<string, hash<auto>> rv = {};
         hash<string, AbstractDataProviderType> restored;
@@ -1273,7 +1310,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return the restored types, by type identity
     */
-    private static hash<string, AbstractDataProviderType> restoreAppTypes(hash<string, hash<DataTypeInfo>> roots,
+    private:internal static hash<string, AbstractDataProviderType> restoreAppTypes(hash<string, hash<DataTypeInfo>> roots,
             hash<string, hash<DataTypeInfo>> table) {
         # the types are the types of the fields of a hash type, which is restored with the type table
         HashDataType holder("ProviderIndexRestoreCheck");
@@ -1287,7 +1324,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Returns the path of the first difference between two type descriptions, ignoring unique keys
-    private static *string getTypeInfoDifference(auto a, auto b, string path) {
+    private:internal static *string getTypeInfoDifference(auto a, auto b, string path) {
         if (a.typeCode() == NT_HASH && b.typeCode() == NT_HASH) {
             foreach string key in (keys (a + b)) {
                 if (key == "unique_key") {
@@ -1315,7 +1352,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     }
 
     #! Get YAML-serializable data provider info
-    private static *hash<auto> getSerializableDataProviderInfo(*hash<auto> info) {
+    private:internal static *hash<auto> getSerializableDataProviderInfo(*hash<auto> info) {
         if (!info) {
             return;
         }
@@ -1333,12 +1370,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             }
         }
         if (info.expressions) {
+            # The type descriptions in one expression catalog share a key space. getInfo() supplies
+            # process-local keys, so give each distinct key a stable name in traversal order.
+            ProviderIndexUniqueKeys signature_keys();
             rv.expressions = map {
-                $1.key: $1.value + {
-                    "args": (map $1 + {
-                        "type": $1.type.getBaseTypeName(),
-                    }, $1.value.args),
-                    "return_type": $1.value.return_type.getBaseTypeName(),
+                $1.key: $1.value + getSerializableExpressionType("return_type", $1.value.return_type, signature_keys) + {
+                    "args": (map $1 + getSerializableExpressionType("type", $1.type, signature_keys), $1.value.args),
                 }
             }, info.expressions.pairIterator();
         }
@@ -1353,8 +1390,20 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         return rv;
     }
 
+    #! Keep the compact base name for older readers and describe types that the name cannot restore.
+    private:internal static hash<auto> getSerializableExpressionType(string key, AbstractDataProviderType type,
+            ProviderIndexUniqueKeys signature_keys) {
+        string base = type.getBaseTypeName();
+        hash<auto> rv;
+        rv{key} = base;
+        if (type !== AbstractDataProviderTypeMap{base}) {
+            rv{key + "_info"} = signature_keys.replace(type.getInfo());
+        }
+        return rv;
+    }
+
     #! Get YAML-serializable data provider options
-    private static *hash<auto> getSerializableDataProviderOptions(*hash<auto> options) {
+    private:internal static *hash<auto> getSerializableDataProviderOptions(*hash<auto> options) {
         return map {$1.key: $1.value + {
             "type": (map $1.getBaseTypeName(), $1.value.type),
         }}, options.pairIterator();
@@ -1373,6 +1422,10 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @param batch_path the path to the batch file, given to the worker command as its last argument
 
         @throw PROVIDER-INDEX-WORKER-ERROR the batch file cannot be read
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: a worker enters index
+        build mode, in which the process does not read the index that the host published (see
+        @ref providerindexutil_published_index)
 
         @par Example:
         A worker command for an application whose own modules load provider modules:
@@ -1388,6 +1441,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
         @since %ProviderIndex 1.2
     */
     static prepareIndexWorker(string batch_path) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # a worker enters build mode (qore#7611)
+        checkPublishedIndexChange("ProviderIndex::prepareIndexWorker", "enter the build mode of");
         getWorkerBatch(batch_path);
     }
 
@@ -1406,6 +1461,11 @@ exit(ProviderIndex::runIndexWorker(ARGV[0], sub () {
         actions could not be initialized, which the build records, 1 if its discovery failed otherwise, in which case
         the build reports the failures, or 2 if the worker failed
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: a worker enters index
+        build mode, in which the process does not read the index that the host published (see
+        @ref providerindexutil_published_index)
+
         @par Example:
         A worker command:
         @code{.py}
@@ -1420,6 +1480,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         @since %ProviderIndex 1.2
     */
     static int runIndexWorker(string batch_path, *code<nothing()> setup) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # a worker enters build mode (qore#7611)
+        checkPublishedIndexChange("ProviderIndex::runIndexWorker", "enter the build mode of");
         DataProviderStaticMetadataHelper static_metadata();
         hash<auto> batch;
         try {
@@ -1458,7 +1520,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns the worker's batch; the first call also prepares the worker process for it
-    private static hash<auto> getWorkerBatch(string batch_path) {
+    private:internal static hash<auto> getWorkerBatch(string batch_path) {
         if (worker_batch) {
             return worker_batch;
         }
@@ -1493,7 +1555,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
         @return the worker result, without its \c id
     */
-    private static hash<auto> indexWorkerBatch(hash<auto> batch) {
+    private:internal static hash<auto> indexWorkerBatch(hash<auto> batch) {
         *list<string> app_filter = batch.apps;
         *DataProviderDiscoverySession discovery = DataProviderActionCatalog::beginDiscovery((), app_filter);
         *DataProviderQualifiedDiscovery qualification;
@@ -1608,7 +1670,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
         @return the maps of the worker's index, except its actions, and a description of each app's metadata
     */
-    private static hash<auto> writeWorkerFragments(hash<DataProviderIndexInfo> index, hash<auto> batch) {
+    private:internal static hash<auto> writeWorkerFragments(hash<DataProviderIndexInfo> index, hash<auto> batch) {
         hash<auto> apps = {};
         foreach string app in (keys index.appinfomap) {
             *hash<auto> actions = index.actioninfomap{app};
@@ -1644,7 +1706,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns the given value with all objects and call references replaced by descriptions
-    private static auto toPlainData(auto value) {
+    private:internal static auto toPlainData(auto value) {
         switch (value.typeCode()) {
             case NT_HASH:
                 return map {$1.key: toPlainData($1.value)}, value.pairIterator();
@@ -1660,7 +1722,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Builds the index with worker processes
-    private static hash<auto> createDataProviderIndexWithWorkers(hash<DataProviderIndexInfo> index,
+    private:internal static hash<auto> createDataProviderIndexWithWorkers(hash<DataProviderIndexInfo> index,
             hash<ProviderIndexCreateOptions> opts, date start) {
 %ifdef NoProcess
         throw "PROVIDER-INDEX-WORKER-ERROR", "the process module 2.2 or later is required; index worker processes "
@@ -1709,12 +1771,12 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
                         }
                         batch = batches[next++];
                     }
-                    log(LoggerLevel::LevelInfo, "index worker %s started for %y", batch.id,
+                    ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s started for %y", batch.id,
                         map $1.name, batch.items);
                     hash<auto> run = runWorker(batch, command, staging_dir, opts.worker_timeout_ms, generation);
                     # the progress of a build that runs for minutes, for the log of the caller: the apps of the
                     # batch and the seconds it took
-                    log(LoggerLevel::LevelInfo, "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
+                    ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelInfo, "index worker %s finished in %.1f s with exit code %y: %d app(s)%s",
                         batch.id, run.elapsed.durationSecondsFloat(), run.exit_code, run.result.apps.size(),
                         run.timed_out ? sprintf("; it did not finish within %d ms and was terminated",
                             opts.worker_timeout_ms) : "");
@@ -2055,7 +2117,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
         @throw PROVIDER-INDEX-WORKER-ERROR the fragment is corrupt or does not describe the action
     */
-    private static hash<auto> getFragmentAction(string staging_dir, string app, string action, hash<auto> fragment,
+    private:internal static hash<auto> getFragmentAction(string staging_dir, string app, string action, hash<auto> fragment,
             reference<hash<string, *hash<auto>>> fragment_actions) {
         if (!fragment_actions.hasKey(fragment.file)) {
             binary data = ReadOnlyFile::readBinaryFile(staging_dir + DirSep + fragment.file);
@@ -2077,7 +2139,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     /** The option type descriptions are compared as they describe their types, independently of the keys of the
         type tables they refer to
     */
-    private static *string getActionDifference(hash<auto> a, hash<auto> b) {
+    private:internal static *string getActionDifference(hash<auto> a, hash<auto> b) {
         if (*string rv = getTypeInfoDifference(a - "options", b - "options", "")) {
             return rv;
         }
@@ -2107,7 +2169,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         @return a description of the error, or @ref nothing if the worker reported a result, which can itself report
         discovery failures
     */
-    private static *string getWorkerRunError(hash<auto> run, int timeout_ms) {
+    private:internal static *string getWorkerRunError(hash<auto> run, int timeout_ms) {
         *hash<auto> result = run.result;
         if (*string error = run.error ?? result.error) {
             return error;
@@ -2125,7 +2187,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns the worker batches for a build
-    private static list<hash<auto>> planWorkerBatches(hash<ProviderIndexCreateOptions> opts) {
+    private:internal static list<hash<auto>> planWorkerBatches(hash<ProviderIndexCreateOptions> opts) {
         list<hash<auto>> batches = ();
         # as in a single-process build, registered factories are indexed only if environment modules are loaded
         bool collect_factories = opts.load_environment && getenv("QORE_DATA_PROVIDERS");
@@ -2175,7 +2237,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 
 %ifndef NoProcess
     #! Runs one worker and returns the result of the run
-    private static hash<auto> runWorker(hash<auto> batch, list<string> command, string staging_dir, int timeout_ms,
+    private:internal static hash<auto> runWorker(hash<auto> batch, list<string> command, string staging_dir, int timeout_ms,
             int generation) {
         string base = staging_dir + DirSep + batch.id;
         batch += {
@@ -2240,7 +2302,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
 %endif
 
     #! Returns the end of the given file for error reports
-    private static *string getFileTail(string path, int size = 8192) {
+    private:internal static *string getFileTail(string path, int size = 8192) {
         try {
             # the tail can start in the middle of a character, so it is read without a check of its encoding
             ReadOnlyFile f(path, NOTHING, ENCODING_ERRORS_KEEP);
@@ -2255,7 +2317,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns the default worker command: the current Qore interpreter running runIndexWorker()
-    private static list<string> getDefaultWorkerCommand() {
+    private:internal static list<string> getDefaultWorkerCommand() {
         *string qore;
 %ifndef NoProcess
         if (HAVE_PROCESS_GETEXECUTABLEPATH) {
@@ -2282,7 +2344,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         @return the previous values of the environment variables set, to be restored with
         restoreWorkerEnvironment()
     */
-    private static hash<string, *string> setWorkerEnvironment() {
+    private:internal static hash<string, *string> setWorkerEnvironment() {
         hash<string, *string> rv = {
             ProviderIndexBuildEnvVar: getenv(ProviderIndexBuildEnvVar),
         };
@@ -2300,7 +2362,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Restores the environment changed by setWorkerEnvironment()
-    private static restoreWorkerEnvironment(hash<string, *string> saved_env) {
+    private:internal static restoreWorkerEnvironment(hash<string, *string> saved_env) {
         foreach hash<auto> i in (saved_env.pairIterator()) {
             if (exists i.value) {
                 setenv(i.key, i.value);
@@ -2311,7 +2373,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Returns a map of the names, paths, and file names of all loaded modules to their names
-    private static hash<string, string> getModuleNames() {
+    private:internal static hash<string, string> getModuleNames() {
         hash<string, string> module_names;
         foreach hash<auto> mod in (get_module_hash().values()) {
             module_names{mod.name} = mod.name;
@@ -2326,20 +2388,20 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Removes the staging directory of a worker build
-    private static removeStagingDir(string dir) {
+    private:internal static removeStagingDir(string dir) {
         try {
             Dir d();
             d.chdir(dir);
             map unlink(dir + DirSep + $1), d.listFiles();
             rmdir(dir);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelWarn, "Unable to remove the index build staging directory %y: %s: %s", dir,
+            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "Unable to remove the index build staging directory %y: %s: %s", dir,
                 ex.err, ex.desc);
         }
     }
 
     #! Try to load and initialize TypeScriptActionInterface
-    private static tryLoadTypeScriptActionInterface(
+    private:internal static tryLoadTypeScriptActionInterface(
             DataProviderDiscoverySession discovery) {
         try {
             load_module("TypeScriptActionInterface");
@@ -2352,7 +2414,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
     }
 
     #! Iterate all data provider factories and add them to the index
-    private static addDataProviderFactories(
+    private:internal static addDataProviderFactories(
             reference<hash<DataProviderIndexInfo>> index,
             DataProviderDiscoverySession discovery) {
          # Iterate all factories and add any new data providers
@@ -2385,7 +2447,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             }
 
             index.factorymap{factory_name} = mod;
-            log(LoggerLevel::LevelDebug, "Registered factory %y -> %y", factory_name, mod);
+            ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug, "[module %y] Registered factory %y",
+                mod, factory_name);
         }
     }
 }

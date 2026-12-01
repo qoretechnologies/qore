@@ -82,7 +82,8 @@ kept policy manager, and a policy check must not cache "none" for the other look
 Trusted infrastructure that builds shared state lazily for whichever caller needs it first (a Program that every caller
 then uses) would give it the first caller's sandbox; it builds it through a capability made during trusted startup with
 `SandboxManager::createTrustedBuildCall()` (`qore_create_trusted_build_call()`), a `SandboxBoundCallReference` in build
-mode. A call evaluates its arguments in the caller's context, sets a construction barrier (the module initialization
+mode.  Only code that is not restricted creates one (`qore_caller_is_restricted()`, qore#7737): also the code of a
+trusted (governed) sandbox, whose sandbox then governs the build as that of the Program that created the capability. A call evaluates its arguments in the caller's context, sets a construction barrier (the module initialization
 barrier with a trusted loader, `QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)`, `ModuleInitBarrier::build`),
 then enters the Program that created it and runs the callback (no policy mask, unlike `createSystemPolicyCall()`: the
 barrier hides the caller's policy already). Under the barrier nothing of the caller below it is seen:
@@ -171,3 +172,305 @@ wrapper while retaining all prior contexts.
 Internal composite managers are enforcement views: filesystem/network checks, interruption and thread-slot
 accounting fan out to the constituent managers. Configure, inspect and revoke the original managers, not these
 temporary views. Cleanup retains provenance, including when releasing a bound closure runs destructors.
+
+## Code compiled in another Program than the one it runs in (qore#7202)
+
+Rule: code runs in the Program that compiled it. Methods of imported classes and imported functions enter their
+Program (`qore_get_method_pgm_context()`, `qore_get_function_pgm_context()`), and so do closures: a closure whose
+Program (the Program of its object, `QoreObjectClosureNode::getProgram()`, or the current Program where it was
+created) is not the one that compiled its code, as for a closure created in a method of an imported class, is marked
+when it is created (`qore_closure_note_execution_program()`, `QoreClosureBase::runs_foreign`), and its call path
+(`UserClosureFunction::evalForeignClosure()`, out of line, and `evalClosureNamed()`) holds the compiling Program and
+passes it to the call helper, which enters it as a method call does. The names that the code looks up at run time
+(`call_function()`, `create_object()`, `get_call_reference()`, the global variables, namespace paths) therefore
+resolve in that Program, and its options and sandbox are that Program's. Ordinary closures only test the flag.
+
+As defence in depth, code compiled in one Program that nevertheless runs in another Program runs with the
+restrictions of both and is never the code of the Program that it runs in; the sandbox of the Program that compiled it
+governs it.
+
+Every path that calls a user variant sets its runtime parse options override
+(`qore_set_user_call_runtime_po_override()`); for code that is not a module's, the case `exec_pgm != uvb->pgm` takes
+the slow path, which:
+
+- runs the code with the restricting options of both Programs and only the explicitly-allowed options (`PO_ALLOW_*`)
+  that both have (`qore_compose_module_call_parse_options()`), so run-time checks of the runtime parse options
+  (functions and methods found by name, builtins) refuse what the code could not parse;
+- records the compiling Program in the thread's override state (`QoreRuntimePoState::code_pgm`); its restrictions are
+  computed from it where they are checked.
+
+The call holds the compiling Program: it counts the thread in that Program as a call into it does, without entering
+it, as the code refers to what is deleted with it (functions, classes, constants, types). The hold is taken by
+`UserVariantExecHelper` (`ProgramThreadCountContextHelper::holdForeignCodeProgram()`, released with the context's
+other exit work, `exit_work`, which costs a context that has none nothing more) and, with `QoreForeignCodeProgramHold`,
+on the other paths that run such code: the call path of closures (`UserClosureFunction::evalClosure()` and
+`evalClosureNamed()`, before the call helper reads the variant's parameter types; the call then enters the Program as
+well) and the installation of the options captured for a thread or callback
+(`QoreThreadRuntimeParseOptionsHelper`), so the expression of a thread that such code starts holds the Program for the
+thread's life, and does not run if the Program cannot be held. A closure that runs in another Program than the one
+that compiled it marks its variant when it is created (`qore_closure_note_execution_program()`,
+`UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN`), so the fast paths of native code, which test the variant's
+`fast_call_blocks` with the one load that they made for a deletion of its Program before, take the call path for every
+closure of that variant and read nothing of it first. The inline IR calls and the other JIT fast calls run code in the
+Program that compiled it, which debug builds assert (`qore_rt_assert_own_program_code()`; and in the direct closure
+call). The hold receives the exceptions of the destructors that the completion of a deferred deletion runs in the
+call's sink; the installation of the options of a thread or callback has no caller that receives them, and reports
+them. So the deletion of
+the Program waits for the call (`waitForAllThreadsToTerminateIntern()`), a deletion by the code itself is deferred until
+the call has left (`deferDerefIfRunning()`, completed by `decThreadCount()`), and the call is refused with
+`PROGRAM-ERROR` once the deletion has started or while code is parsed in the Program, as an entry into it is. The
+variant keeps the Program allocated (`UserVariantBase::setProgram()`, a dependency reference) for the state that names
+it; a capture of the state for a thread or callback takes a dependency reference of its own
+(`QoreThreadRuntimeParseOptions::refPrograms()`).
+
+The state is positional like the rest of the override: a call of other non-module user code clears it (`setCleared()`),
+so host code that the foreign code calls answers for itself; a call of module code keeps it
+(`qore_set_module_call_runtime_po_override()`), as the nearest non-module caller of that module code is the foreign
+code; a thread that it starts captures it; a module load clears it (`LoadTimeParseOptionsHelper`). It counts
+(`qore_foreign_code_counts()`) in:
+
+- the caller walk (`qore_get_caller_domain_restrictions()`, the one rule of `isCallerRestricted()`,
+  `isLentToRestricted()`, `callerMayReadExternalInfo()`, `callerMayReceiveHostSecrets()`, the declared domains of
+  module code and the restrictions that objects, call references and threads record), also through the module code
+  that the foreign code calls;
+- `qore_caller_is_sandboxed()` (which reports the compiling Program's ID) and `qore_granted_caller_is_sandboxed()`;
+- the terminal check, which never treats such code as trusted host code;
+- the walk of the sandboxes that govern the thread (`visit_thread_sandbox_stack()`), which visits the compiling
+  Program's own and kept managers first, in addition to those found below (policy, interrupts, limits), so a manager
+  that the compiling Program gets after the code was given out governs it as well.
+
+The trust tests that look at the code that is current (`qore_calling_code_is_untrusted()`,
+`qore_calling_code_is_sandboxed()`: changes of a sandbox and its isolation domain, `Program::setSandboxManager()`, the
+host's registry values and module options, the sandbox introspection APIs, `defer_thread_cancel()`, module commands to
+another Program) and the application of an asynchronous I/O callback count the compiling Program through
+`qore_foreign_calling_code_program()` only while the foreign code itself is current: module code that it calls answers
+for itself in them, as it does for the code of the compiling Program (qore#6749).
+
+As for the restrictions of a sandboxed caller, the state counts under a host grant only if it was set inside the grant
+(its generation, `caller_restrictions_gen`, which a module call that passes the state on unchanged keeps), except when
+the foreign code itself is current. Code that runs in the Program that compiled it never takes the slow path. The state
+does not grow: `override_replace` is a flag, as the options that an override replaces are always those of
+`QORE_MODULE_OWN_ACCESS_OPTIONS`; `apply_runtime_po_override()`, which the per-statement path of the AST interpreter
+inlines, selects them from a table (`qore_override_replace_options`), so that its operations on the options stay
+vectorized (a branch or a mask computed from the flag made GCC use scalar code there, with more registers saved in
+`swap_runtime_statement_location()`).
+
+Names that code looks up at run time are resolved in the Program that it runs in, which is the Program that compiled
+it (see the rule above); a closure that its Program runs in its own Program (the usual case) is not marked and does
+not take the out-of-line path.
+
+## Objects that the host lends are grants (qore#7052)
+
+An object of a class of a library module (or a class with a module base class, `qore_class_private::spansPrograms()`)
+that code of a non-module Program creates, while no restriction other than `PO_NO_UNCONTROLLED_APIS` applies to that
+code, has `qore_object_private::capability_origin` set; so does an object that a method of such an object creates
+(nested lending). The flag is computed with the creation origin in `qore_capture_sandbox_provenance()`;
+`qore_creation_by_lending_code()` requires a non-module Program on the stack, or a capability frame that is newer
+(by grant `seq`) than the innermost module initialization barrier, so the state that a library creates in its
+initialization, also in a first load inside a lent method, or for nobody is not lent. A module that is not library
+code (loaded by its path or found through a module path that a Program added) has no barrier when unrestricted code
+loads it, as its code runs with the restrictions of that code; every `QoreModuleInitSandboxBarrierHelper` therefore
+also marks the load and initialization of any module with its `QoreModuleStateInitMarker` member, which sets
+`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation). As every barrier is set
+by such a helper just after its mark, the mark also stands for the innermost barrier: `qore_creation_by_lending_code()`
+reads only the mark, and treats one newer than the innermost capability frame as it treated a barrier: the objects
+created then are the module's state, which every Program that requires the module reaches, and are not lent
+(qore#7870).
+
+The grant is not set per call: `ProgramThreadCountContextHelper::set()` with the receiver (the method-call entry points:
+`CodeEvaluationHelper`, the JIT fast method paths and the IR interpreter's inline method calls) pushes a
+`ThreadData::CapabilityFrame` only when the call switches to the Program of the method's code, the object has the flag,
+and the Program that calls it is not a module's and can be restricted (`qore_lent_method_call_needs_frame()`): only the
+code that the object was handed to uses it as a grant, while library code acting on an object that it holds or was given
+lends nothing. `qore_program_restrictions_seen` (no Program ever restricted a domain) and the monotonic per-Program
+kinds of `SyncParseOptions::optionsSeen()` (a domain restriction, a module's Program) make the decision without reading
+the 128-bit options. Such a call sets the call's runtime parse options override (the restrictions of a sandboxed caller)
+before the frame (`CodeEvaluationHelper`), so the frame's snapshot holds it in every mode: the JIT and IR fast method
+paths, which would set it after the Program was entered, are not taken by calls that enter another Program, and would
+only fail closed. Outside a lent method, an object created while a policy barrier is active (also that of a
+system-policy capability, whose code runs for the host that created it) is not lent, so a grant does not outlive itself.
+Calls within a Program never read the flag, and the object's provenance pointer (which the JIT/AOT direct-call guards
+test) is unchanged, so calls of lent and other objects cost what they did; `restoreContext()`, which runs only for a
+switched context, pops the frame. No frame is pushed when the innermost provenance frame (apart from the object's own)
+is a call reference that restricted code created (`QoreSandboxContext::reference`), so such a reference cannot launder
+its restrictions through a lent object; `std::bad_alloc` leaves the frame out (fail closed). No frame is pushed for a
+call made while the object's destructor runs (the object's status is no longer `OS_OK` once its deletion or the release
+of its last reference started): the code that deletes the object or releases its last reference does not call it as a
+capability. The frame records the Program of the lent method's code (`CapabilityFrame::code_pgm`, the Program of the
+class that declares the method, so for an inherited method the base class's module): in a lent method, only an object
+of a class of that module Program is lent, not one of another module's class or of a class that the caller supplies,
+so a factory that creates an object of a class that its caller names cannot mint a capability of another module's
+class; every class of its own module stays reachable through it (and through a deserializer, with caller-chosen member
+state). A call from module code pushes no frame, so a base-class method that calls an override in the subclass's
+module keeps the base module's frame, and the objects the override creates are not lent (fails closed). A thread that
+a lent method starts keeps the grant for its life; the objects it creates are not lent (no frame on that thread).
+
+The innermost capability frame is a grant like a policy barrier, ordered with them by `GrantSnapshot::seq`
+(`qore_get_innermost_capability_frame()`): the walk stops at the context entered for the method, so the caller's
+Program is not counted, the provenance frames from the one innermost at entry down are not counted, and only
+`QORE_GRANT_LENT_DOMAINS` (file system, network, external information) are lent; the other domains and the loading
+of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
+doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
+
+Ownership rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
+trusted code lends it: for code that may not receive the host's secrets, `get_connection*()` use only the caller-scoped
+provider modules (qore#6844; in Qorus, its own group's connections), while other restricted code is trusted with the
+host's registered connections; a borrower sees exactly what it is lent, so a lent object's configuration or credentials
+reaching its borrower is not a cross-owner leak.  Security triage of such a report first establishes a concrete
+cross-owner scenario (who owns the object, which restricted code borrows it, why the borrower must not read it) before
+any core change (a member read filter, redaction of lent objects) is considered.  What a lent object holds without
+lending it stays with its owner: a data provider does not give restricted code that it is lent the connection that it
+was created from, while restricted code that created the provider gets it: the provider records its creator
+(`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
+code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
+from a client that can be lent, has none), and each getter calls
+`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners that
+only parse options restrict, which `checkSecretAccess()` lets through) and, if it returns True,
+`SandboxManager::checkSecretAccess()` itself (code that a sandbox restricts; a helper in between would make the check
+see library code as the caller).  User-facing text: `sandbox_lent_ownership`.
+
+The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
+one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes
+the object, and withholds the non-public declarations of a protected class (declared by trusted code, without
+`SandboxSerializable`) of an object with lent state from code that `qore_caller_restricts_lent_domain()` finds
+restricted from a lent domain: `qore_caller_lent_to_restricts_domain(QORE_GRANT_LENT_DOMAINS)`, in which a capability
+frame lends nothing, so parse options alone count, and so does the borrower below library code that acts for it.
+
+`qore_object_private::lent_state` is set by `qore_capture_sandbox_provenance()` from the first condition of a
+capability: the object's class's code is a module's (or spans Programs) and the creating code is restricted from no
+lent domain. So it covers more than `capability_origin`: also an object of another module's class that a lent method
+creates, one created under a host grant, in a thread that a lent method started or in a module's initialization,
+none of which is a capability. A copy takes it from its original (`qore_object_private::copyData()`), as the
+copy that a borrower makes holds the original's state; the copy is not a capability. The objects that restricted code
+creates itself (also with library code that it calls) record its restrictions and have no lent state.
+
+The class context exemption is unchanged (the object's own class and the classes with private access to it keep its
+state); host code that the borrower calls answers for itself. The trusted APIs (`Program::serialize()`,
+`Serializable::serializeTrusted()`; `QoreSerializationCaller(true)`) apply the lent-state rule as well, decided in the
+API's frame when the caller is created, as code restricted by parse options only is not sandboxed and can call them. Deserialization checks the class again after the object
+is created, as only then is it known whether its state is lent (a lent method creates objects of module classes with
+lent state). Decided once per serialization or formatted object, after `chainSandboxed()`; costs a load of
+`qore_program_restrictions_seen` where no Program ever restricted a domain. Static class variables are class state and
+keep the rule of #7146. Reflection needs nothing: its private member access already applies to any code whose parse
+options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
+examples/test/qore/security/lent-object-format.qtest.
+
+## The immediate caller of library code (qore#7302)
+
+The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest
+non-module Program: it cannot tell module code that serves that Program from the Program's own code that the module
+called back. `qore_get_immediate_caller()` (`SandboxManager::getImmediateCaller()`, `isImmediateCallerModule()`)
+answers for the code of the nearest frame below the asking code whose Program is another one.
+
+Rule: frames are the switches between the code of different Programs, innermost first: the program context helpers
+of the thread (`ProgramThreadCountContextHelper`, each with its old Program) and the switches of
+`QoreProgramContextHelper` made while a helper was current (`ThreadData::ProgramContextSave`), as in
+`qore_find_caller_program()`. Calls within a Program are not frames, so the asking module's nested calls are not seen,
+and the frames of the asking Program directly below it (a re-entry of `QoreProgramContextHelper`) are skipped: the
+immediate caller is the first frame whose Program is not the asking code's (`td->current_pgm`, the code that calls
+the builtin). A frame's number is the number of switches below it, counted to the start of the thread whatever stops
+the walk, so it is stable while the frame is on the stack.
+
+Each switch records the innermost provenance frame when it switched (`ProgramThreadCountContextHelper::old_provenance`,
+written in `setOtherProgram()` only, and `ProgramContextSave::provenance`): the provenance frames newer than a frame's
+entry and older than the next frame's entry were applied while that frame's code ran. A frame is tainted if one of them
+is the context of a closure or call reference (`QoreSandboxContext::reference`) with origin restrictions or a sandbox
+manager: code reached through it was chosen by restricted code; or the context of an object whose origin
+restrictions include a domain that a host grant lends (`QORE_GRANT_LENT_DOMAINS`): an object runs its class's code, but
+one whose creator lacked a lent domain was created outside any grant (the objects that a lent method creates for its
+borrower are lent and lack none of them, and a sandbox manager alone does not taint, as the objects created for a
+sandboxed borrower have one; the grant of a lent connection is unaffected, as `AbstractConnection` grants only when
+`isLentToRestricted(DOM_NETWORK)`, which only parse-option and origin restrictions make true).
+`QoreSandboxProvenanceHelper::apply()` does not apply the context of the innermost provenance frame again, unless that
+frame was applied before the thread's latest Program switch (`ThreadData::latestSwitchProvenance()`): an object or
+callback re-entered through other code after a switch (the object's method calls module code, also of its own
+module, that calls the object's method again) is applied again, so that it counts for the frame of the code that calls
+it again. A method of the object calling one of its methods (`td->current_obj` is the object; a function that the
+method calls has none) is the object's own code and is not applied again, so self-calls cost what they did. The extra
+tests run only when the context is the innermost one. A recorded frame that is not on the thread's chain of
+provenance frames taints every frame from there (fail closed).
+
+Code compiled in a restricted or sandboxed Program that runs in another Program without entering a Program context
+(a hold of `ThreadData::foreign_code_entries`, qore#7202) taints the frame that it runs in: each entry records the
+program context helper current when it was made and the number of active `QoreProgramContextHelper` switches
+(`ThreadData::foreign_code_entry_switches`, pushed and removed with the entry), which identify the switch that entered
+that frame; an entry whose switch is not on the stack taints every frame (fail closed). This holds also when the host
+code that the foreign code calls has cleared `QoreRuntimePoState::code_pgm`. The cost is on the entry only.
+
+The immediate caller is restricted if its Program's code is (`qore_immediate_caller_pgm_restricted()`: a library
+module's code is trusted; any other Program, also a module loaded by its path, is restricted if
+`qore_program_code_is_untrusted()`; a non-module Program while foreign code counts, `QoreRuntimePoState::code_pgm`, is
+restricted and reported as the compiling Program), or if the asking code's frames or its own frame are tainted; the
+tainted frame of its caller does not make it restricted (its code is still its own, as when restricted code calls it
+directly). `trusted_frame` is the number of the outermost frame of the unbroken run of untainted trusted frames that
+ends with an unrestricted immediate caller. The walk stops, and the caller is unknown, at the start of the thread, at
+the innermost module initialization barrier (also a lifted one: the module whose initialization runs is visible, its
+loader is not; a `QoreProgramContextHelper` switch made before the barrier while the barrier's context was current is
+below it, `ModuleInitBarrier::pch_count`), at a `QoreCallerProgramScope` (likewise with its switch count), on a
+`QoreProgramContextHelper` switch whose helper is not on the chain and on `std::bad_alloc`. The module name is
+`qore_program_private::module_name`, set once with `module_name_set` when the module is first registered
+(`QoreModuleManager::addModule()`: the name of the first registration, which a reinjected or private module keeps
+when it is renamed and registered again); a module that is
+not registered yet (in its initialization) has none, so `isImmediateCallerModule()` fails closed for it.
+
+Cost: one store per Program switch (`old_provenance`); nothing per call within a Program. The walk runs only when
+asked and allocates two vectors.
+
+The lent connection's grant uses it: `HttpClientCreatorProof::grantNext()` records the frame of its immediate caller
+(the connection's code; restricted or unknown callers record nothing), and `forClient()` takes a grant only if its
+immediate caller (the code that creates the client) has a `trusted_frame` at or below the grant's frame, i.e. trusted
+code that the granting code called itself creates the client. Restricted code that runs meanwhile, a client that it
+creates (through library code too: the run ends at the restricted frame) and a call reference that it created take
+nothing; the grant is not consumed by them and stays for the connection's own client. Tests:
+examples/test/qore/security/immediate-caller.qtest and `testCallback()` in
+examples/test/qore/functions/user-functional-domains/lent-client-creator-proof.qtest.
+
+## Isolation domains (qore#6536)
+
+A tenant is an isolation domain that trusted host code sets on a sandbox (`QoreSandboxManager::setIsolationDomain()`):
+once, before the manager governs code (`setGoverns()`, under the same lock: a Program uses it, or a composite contains
+it), so the checks read it without a lock. A manager that sandboxed code creates or copies inherits the domain of the
+sandbox that governs the creating code (`inheritIsolationDomain()`). A composite has no domain of its own: its members
+are checked. `qore_caller_isolation_domain()` (`SandboxManager::getCallerIsolationDomain()`) is the domain of the
+calling code's sandbox, or, in a trusted build that a tenant entered (whose barrier hides the tenant), the tenant's.
+
+Invariant: in a trusted build that sandboxed code entered, code of a sandbox of another domain than the caller's never
+runs. The check is at the one point where a sandbox becomes current on a thread in a build, `QoreSandboxBudgetStack::
+enter()`/`enterInBuild()`/`enterBuildOwn()`: the entry of a Program (`ProgramThreadCountContextHelper::
+enterSandboxBudgets()`), the provenance of an object or callback (`QoreSandboxProvenanceHelper`), and continuations
+(`attach()`); it is made also for a call whose limits cannot be enforced (`lost_owner`), whose later entries are not
+recorded. Parsing or committing code in a Program switches into it without entering its sandboxes, so
+`ProgramRuntimeParseContextHelper` and `ProgramRuntimeParseCommitContextHelper` check its sandboxes against the
+isolation (`qore_sandbox_check_program_isolation()`). The state of a Program is used without entering it, so every
+instance method of `Program` and `ProgramControl` (`lib/QC_Program.qpp`, `lib/QC_ProgramControl.qpp`) makes the same
+check first ("accessing a Program"), except `getProgramId()`; a Program whose own and creator sandboxes have no other
+domain (the host's, a trusted module's, one of a sandbox without a domain) passes it. Isolation covers a tenant's
+data as well as its code; the objects that tenants share on purpose are a separate rule (#6843).
+
+Each build floor carries a `QoreSandboxIsolation`: the sandboxes of its caller (none for a build that the outer
+build's own code entered), the sandboxes of the Program that created it, and the isolation of the outer build. An
+entry must pass every level, so a nested build never widens what runs: a level allows a sandbox if it has no domain,
+is one of the level's caller's sandboxes or of its domain, or is a sandbox of the level's creator; a level whose
+caller has no domain allows everything. The build's own code is allowed by the level of its build (its creator's
+sandboxes) and checked against every other level. A continuation captures the isolation of the innermost floor
+(`QoreSandboxContext::isolation`), also when no sandbox governs the capturing code (a thread that a build starts:
+`QoreInheritedSandbox::capture()`; a pool task; an async I/O operation: `capture_async_io_sandbox_context()`); a
+context that only keeps an isolation is applied as a floor, not as the thread's sandbox context. `attach()` combines
+the captured isolation with that of the floor that the thread is in, if any (`QoreSandboxIsolation::join()`): a
+continuation that runs on the thread of a build (a pool's cancel callback, a native callback) keeps the isolation of
+that build as well. The threads that run work for its submitter (pool workers and the pool's own thread, the async I/O
+workers) are started with `QTF_NO_SANDBOX_INHERIT` and have no floor, so their work is governed by the submitter's
+isolation only, and a shared worker that started in one tenant's build runs other work as before. If the floor cannot
+be recorded, the continuation's stack is closed. Builds that trusted code entered have no isolation. A continuation's
+floor can have no frames, so `QoreSandboxBudgetStack::empty()` counts the floors too.
+
+A refused entry fails closed: it records nothing more until it is left (`refused_owner`), closes the stack (the stack
+check at the entry of every function, method and closure, in each execution mode, raises `SANDBOX-ISOLATION-ERROR`),
+sets the sandbox-limit cancellation bit (every cancellation point raises it), and the Program entry and the receiver's
+provenance in `CodeEvaluationHelper` raise it at once. The fast paths that run IR without the stack check (the native
+leaves, the inline IR closure and method calls) decline while the thread has a refused entry
+(`qore_sandbox_isolation_refused()`, which reads a process-wide count first), so the regular call path raises it.
+
+Not covered: builtin (trusted) code that runs on an object with another tenant's provenance, which is data that the
+caller should not hold (see the tenant isolation issues, qore#6751); code that a build registers to run after it
+returns (a signal handler, an at-exit callback), which runs without the build's context.

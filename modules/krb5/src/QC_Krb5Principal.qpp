@@ -120,10 +120,21 @@ bool Krb5Principal::equals(Krb5Principal[QoreKrb5Principal] other) [flags=CONSTA
 }
 
 //! Returns the default realm from the local Kerberos configuration
-/** @throw KRB5-INIT-ERROR if a new Kerberos context cannot be initialized
-    @throw KRB5-REALM-ERROR if no default realm is configured on this host
+/** It reads the Kerberos configuration of the host, as a @ref Qore::Krb5::Krb5Context "Krb5Context" does, and so
+    requires the same functional domain (\c FILESYSTEM)
+
+    @throw KRB5-INIT-ERROR if a new Kerberos context cannot be initialized
+    @throw KRB5-REALM-ERROR if no default realm is configured on this host, or the calling code is restricted from
+    external information (see @ref Qore::SandboxManager::callerMayReadExternalInfo()
+    "SandboxManager::callerMayReadExternalInfo()"; qore#6844)
 */
-static string Krb5Principal::getDefaultRealm() [flags=CONSTANT] {
+static string Krb5Principal::getDefaultRealm() [flags=CONSTANT;dom=FILESYSTEM] {
+    // the host's Kerberos configuration (qore#6844)
+    if (!krb5_caller_may_read_host_config()) {
+        xsink->raiseException("KRB5-REALM-ERROR", "the default Kerberos realm of the host is not available to code "
+            "restricted from external information");
+        return QoreValue();
+    }
     krb5_context ctx = nullptr;
     krb5_error_code rc = krb5_init_context(&ctx);
     if (rc) {

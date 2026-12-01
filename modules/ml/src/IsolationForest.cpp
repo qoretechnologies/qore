@@ -28,7 +28,10 @@
 #include "QC_IsolationForest.h"
 #include "ml_serialization.h"
 
+#include <limits>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclIsolationForestResult;
@@ -60,57 +63,105 @@ double QoreIsolationForest::averagePathLength(int n) {
     return 2.0 * hn - 2.0 * (static_cast<double>(n - 1)) / static_cast<double>(n);
 }
 
-void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreIsolationForest::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
+
+void QoreIsolationForest::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
     if (data.rows() == 0 || data.cols() == 0) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "cannot fit on empty data: provide at least one sample with one feature");
         return;
     }
 
-    n_features = static_cast<int>(data.cols());
-    actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
-
-    // Compute max depth if not specified
-    int max_d = max_depth;
-    if (max_d <= 0) {
-        max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
-        if (max_d < 1) {
-            max_d = 1;
-        }
+    // the trees index the rows and columns with int (qore#7852)
+    if (data.rows() > std::numeric_limits<int>::max() || data.cols() > std::numeric_limits<int>::max()) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "the training data has " QLLD " rows and " QLLD
+            " columns; at most %d of each are supported", (int64)data.rows(), (int64)data.cols(),
+            std::numeric_limits<int>::max());
+        return;
     }
 
+    // the fit builds its state in the members (buildTree() and buildNode() use them); the previous state is moved
+    // aside and moved back when the fit fails or is cancelled, so that the model is then as it was
+    struct {
+        int n_features;
+        int actual_sample_size;
+        std::vector<IsolationTree> trees;
+    } saved = {n_features, actual_sample_size, std::move(trees)};
     trees.clear();
-    trees.reserve(n_trees);
+    auto restoreModel = [this, &saved]() {
+        n_features = saved.n_features;
+        actual_sample_size = saved.actual_sample_size;
+        trees = std::move(saved.trees);
+    };
 
-    // Create index vector for sampling
-    std::vector<int> all_indices(data.rows());
-    std::iota(all_indices.begin(), all_indices.end(), 0);
+    std::vector<std::string> new_names;
+    try {
+        // the field names are copied first: a failure leaves the model as it was
+        if (names) {
+            new_names = *names;
+        }
+        n_features = static_cast<int>(data.cols());
+        actual_sample_size = std::min(sample_size, static_cast<int>(data.rows()));
 
-    for (int t = 0; t < n_trees; ++t) {
-        if (qore_check_cancel(xsink, "IsolationForest fit")) {
-            return;
+        // Compute max depth if not specified
+        int max_d = max_depth;
+        if (max_d <= 0) {
+            max_d = static_cast<int>(std::ceil(std::log2(static_cast<double>(actual_sample_size))));
+            if (max_d < 1) {
+                max_d = 1;
+            }
         }
 
-        // Random subsample without replacement
-        std::vector<int> sample_indices(all_indices);
-        for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
-            std::uniform_int_distribution<int> dist(0, i);
-            int j = dist(rng);
-            std::swap(sample_indices[i], sample_indices[j]);
-        }
-        sample_indices.resize(actual_sample_size);
+        // the trees are added as they are built, so that the memory follows the work done
+        trees.clear();
+        trees.reserve(std::min(n_trees, 1024));
 
-        trees.push_back(buildTree(data, sample_indices));
+        // Create index vector for sampling
+        std::vector<int> all_indices(data.rows());
+        std::iota(all_indices.begin(), all_indices.end(), 0);
+
+        for (int t = 0; t < n_trees; ++t) {
+            if (qore_check_cancel(xsink, "IsolationForest fit")) {
+                restoreModel();
+                return;
+            }
+
+            // Random subsample without replacement
+            std::vector<int> sample_indices(all_indices);
+            for (int i = static_cast<int>(sample_indices.size()) - 1; i > 0; --i) {
+                std::uniform_int_distribution<int> dist(0, i);
+                int j = dist(rng);
+                std::swap(sample_indices[i], sample_indices[j]);
+            }
+            sample_indices.resize(actual_sample_size);
+
+            trees.push_back(buildTree(data, sample_indices));
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "not enough memory to fit the isolation forest");
+        restoreModel();
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-ISOLATION-FOREST-ERROR", "not enough memory to fit the isolation forest");
+        restoreModel();
+        return;
     }
 
+    if (names) {
+        field_names.swap(new_names);
+    }
     fitted = true;
 }
 
 IsolationTree QoreIsolationForest::buildTree(const MatrixXd& data,
     const std::vector<int>& indices) {
     IsolationTree tree;
-    tree.nodes.reserve(2 * actual_sample_size);  // rough upper bound
+    tree.nodes.reserve(2 * static_cast<size_t>(actual_sample_size));  // rough upper bound
 
     int max_d = max_depth;
     if (max_d <= 0) {
@@ -141,11 +192,12 @@ int QoreIsolationForest::buildNode(IsolationTree& tree, const MatrixXd& data,
     std::uniform_int_distribution<int> feat_dist(0, n_features - 1);
     int feat = feat_dist(rng);
 
-    // Find min and max for this feature among the subsampled indices
-    double min_val = data(indices[0], feat);
-    double max_val = min_val;
-    for (size_t i = 1; i < indices.size(); ++i) {
-        double v = data(indices[i], feat);
+    // Find min and max for this feature among the subsampled indices; a value that is not a number is not part of
+    // the range (it goes to the right of the split)
+    double min_val = std::numeric_limits<double>::infinity();
+    double max_val = -std::numeric_limits<double>::infinity();
+    for (int idx : indices) {
+        double v = data(idx, feat);
         if (v < min_val) {
             min_val = v;
         }
@@ -154,16 +206,34 @@ int QoreIsolationForest::buildNode(IsolationTree& tree, const MatrixXd& data,
         }
     }
 
-    // If all values are the same, make this an external node
-    if (min_val >= max_val) {
+    // If all values are the same (or not numbers), make this an external node
+    if (!(min_val < max_val)) {
         tree.nodes[node_idx].feature = -1;
         tree.nodes[node_idx].size = static_cast<int>(indices.size());
         return node_idx;
     }
 
     // Choose a random split point between min and max
-    std::uniform_real_distribution<double> split_dist(min_val, max_val);
-    double split = split_dist(rng);
+    double split;
+    if (std::isfinite(max_val - min_val)) {
+        std::uniform_real_distribution<double> split_dist(min_val, max_val);
+        split = split_dist(rng);
+    } else {
+        // the range is not finite: draw from the finite part of the range, with halved bounds so that the width of
+        // the range is finite
+        double lo = std::isfinite(min_val) ? min_val : -std::numeric_limits<double>::max();
+        double hi = std::isfinite(max_val) ? max_val : std::numeric_limits<double>::max();
+        std::uniform_real_distribution<double> unit_dist(0.0, 1.0);
+        double u = unit_dist(rng);
+        split = (lo / 2.0 + u * (hi / 2.0 - lo / 2.0)) * 2.0;
+        split = std::min(std::max(split, lo), hi);
+        // the split must leave a value on each side: min_val < split <= max_val
+        if (!(min_val < split && split <= max_val)) {
+            tree.nodes[node_idx].feature = -1;
+            tree.nodes[node_idx].size = static_cast<int>(indices.size());
+            return node_idx;
+        }
+    }
 
     tree.nodes[node_idx].feature = feat;
     tree.nodes[node_idx].split_value = split;
@@ -247,7 +317,13 @@ QoreHashNode* QoreIsolationForest::scoreInternal(const RowVectorXd& point, Excep
 }
 
 QoreHashNode* QoreIsolationForest::score(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return scoreLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreIsolationForest::scoreLocked(const StateLock& lk,
+    const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -257,7 +333,13 @@ QoreHashNode* QoreIsolationForest::score(const RowVectorXd& point, ExceptionSink
 }
 
 QoreListNode* QoreIsolationForest::scoreMatrix(const MatrixXd& data, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return scoreMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreIsolationForest::scoreMatrixLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before scoring");
@@ -287,7 +369,7 @@ QoreListNode* QoreIsolationForest::scoreMatrix(const MatrixXd& data, ExceptionSi
 }
 
 QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -310,7 +392,7 @@ QoreListNode* QoreIsolationForest::getTrees(ExceptionSink* xsink) const {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreIsolationForest::serializeState() const {
+std::vector<uint8_t> QoreIsolationForest::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, n_trees);
@@ -336,51 +418,100 @@ std::vector<uint8_t> QoreIsolationForest::serializeState() const {
     return buf;
 }
 
+// the smallest number of bytes that serializeState() writes for a node
+static constexpr size_t ITREE_NODE_MIN_SIZE = 4 * sizeof(int32_t) + sizeof(double);
+
 QoreIsolationForest* QoreIsolationForest::deserializeState(const uint8_t* data, size_t len,
     ExceptionSink* xsink) {
+    using namespace MLSerialization;
+    static const char* model = "IsolationForest";
     const uint8_t* ptr = data;
     size_t remaining = len;
 
-    int32_t n_trees = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t n_trees = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int32_t sample_size = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t sample_size = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int32_t max_depth = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t max_depth = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    double threshold = MLSerialization::readScalar(ptr, remaining, xsink);
+    double threshold = readScalar(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int32_t n_features = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t n_features = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
-    int32_t actual_sample_size = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t actual_sample_size = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
 
-    int32_t tree_count = MLSerialization::readInt32(ptr, remaining, xsink);
+    int32_t tree_count = readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
+
+    // the state must satisfy the invariants that the constructor and fit() establish (qore#7844)
+    if (checkRange(n_trees, 1, INT32_MAX, model, "n_trees", xsink)
+        || checkRange(sample_size, 2, INT32_MAX, model, "sample_size", xsink)
+        || checkRange(n_features, 1, INT32_MAX, model, "the number of features", xsink)
+        || checkRange(actual_sample_size, 1, sample_size, model, "the number of samples of a tree", xsink)
+        || checkSize(tree_count, n_trees, model, "the number of trees", xsink)
+        // each tree is written in a 32-bit node count and its nodes
+        || checkRange(tree_count, 0, (int64_t)(remaining / sizeof(int32_t)), model, "the number of trees", xsink)) {
+        return nullptr;
+    }
+
+    // the same comparison as the constructor
+    if (threshold < 0.0 || threshold > 1.0) {
+        stateError(xsink, model, "threshold is %g but must be between 0.0 and 1.0", threshold);
+        return nullptr;
+    }
 
     std::vector<IsolationTree> trees;
     trees.reserve(tree_count);
     for (int32_t t = 0; t < tree_count; ++t) {
-        int32_t node_count = MLSerialization::readInt32(ptr, remaining, xsink);
+        int32_t node_count = readInt32(ptr, remaining, xsink);
         if (*xsink) { return nullptr; }
+        if (checkRange(node_count, 1, (int64_t)std::min(remaining / ITREE_NODE_MIN_SIZE, (size_t)INT32_MAX), model,
+                "the number of nodes of a tree", xsink)) {
+            return nullptr;
+        }
         IsolationTree tree;
         tree.nodes.resize(node_count);
         for (int32_t n = 0; n < node_count; ++n) {
-            tree.nodes[n].feature = MLSerialization::readInt32(ptr, remaining, xsink);
+            ITreeNode& node = tree.nodes[n];
+            node.feature = readInt32(ptr, remaining, xsink);
             if (*xsink) { return nullptr; }
-            tree.nodes[n].split_value = MLSerialization::readScalar(ptr, remaining, xsink);
+            node.split_value = readScalar(ptr, remaining, xsink);
             if (*xsink) { return nullptr; }
-            tree.nodes[n].left = MLSerialization::readInt32(ptr, remaining, xsink);
+            node.left = readInt32(ptr, remaining, xsink);
             if (*xsink) { return nullptr; }
-            tree.nodes[n].right = MLSerialization::readInt32(ptr, remaining, xsink);
+            node.right = readInt32(ptr, remaining, xsink);
             if (*xsink) { return nullptr; }
-            tree.nodes[n].size = MLSerialization::readInt32(ptr, remaining, xsink);
+            node.size = readInt32(ptr, remaining, xsink);
             if (*xsink) { return nullptr; }
+
+            if (checkRange(node.size, 0, actual_sample_size, model, "the number of samples of a node", xsink)) {
+                return nullptr;
+            }
+            if (node.feature == -1) {
+                // an external node has no children
+                if (node.left != -1 || node.right != -1) {
+                    stateError(xsink, model, "external node %d must have no children", (int)n);
+                    return nullptr;
+                }
+            } else if (checkRange(node.feature, 0, n_features - 1, model, "the feature index of a node", xsink)
+                // the children of an internal node follow it in the node array
+                || checkRange(node.left, n + 1, node_count - 1, model, "the left child index of a node", xsink)
+                || checkRange(node.right, n + 1, node_count - 1, model, "the right child index of a node", xsink)) {
+                return nullptr;
+            } else if (node.left == node.right) {
+                stateError(xsink, model, "internal node %d must have two different children", (int)n);
+                return nullptr;
+            }
         }
         trees.push_back(std::move(tree));
     }
 
-    std::vector<std::string> field_names = MLSerialization::readStringVector(ptr, remaining, xsink);
+    std::vector<std::string> field_names = readStringVector(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
+    if (checkEnd(remaining, model, xsink)) {
+        return nullptr;
+    }
 
     std::unique_ptr<QoreIsolationForest> obj(new QoreIsolationForest(
         n_trees, sample_size, max_depth, threshold, 1));

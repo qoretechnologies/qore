@@ -39,6 +39,7 @@ its overlay, not by module code).
 - [ ] `oauth2_scopes` defaulted
 - [ ] Checked `qrest dataprovider/apps/<App>/oauth2_clients` to see what the API servers already publish
 - [ ] If the module also accepts an API key: the OAuth2 options are removed when a key is supplied, **after** defaults are applied, and the test is whether a *key* was given — an authorized OAuth2 connection also has a token and must keep its OAuth2 options so the token can be refreshed
+- [ ] If the module also accepts an API key: the key is an alternative of `required_options` and its option is `sensitive` (an alternative naming no credential, such as `site`, counts with the generic `password` or `token`). `RestConnection` then does not use the defaulted grant type of a connection configured with the key (`AbstractRestConnection::usesNonOAuth2Credential()`, qore#6901): it is not reported down for missing OAuth2 options, does not need authorization, claims no OAuth2 features and gives its clients no `oauth2_*` options. Do not override `getOAuth2GrantType()` or `checkCanConnect()` for this, and a `getConnectionOptions()` override must not add OAuth2 options back for such a connection. A `token` alternative counts as the key only without an `oauth2_refresh_token` or `oauth2_token_expiry` and without the OAuth2 alternative's options
 - [ ] `DefaultAuthArgs` has `"access_type": "offline"` and `"prompt": "consent"` for refresh tokens
 - [ ] `oauth2_auth_args` in `DefaultOptions` and `ConnectionScheme`
 - [ ] `getConnectionOptions(*hash<auto> rtopts)` signature correct (accepts runtime options)
@@ -94,7 +95,7 @@ its overlay, not by module code).
       regenerate with the newer Qore rather than editing the catalogs. A stale catalog in a directory of the
       installed Qore, or without a record, is drift (2). A write over the catalogs of a newer Qore is refused. The
       order of two Qores is their git ancestry in the Qore checkout named by `QORE_SRC_DIR` (or the checkout the tool
-      is run from); two Qores that cannot be ordered there (another branch, a commit the checkout does not have, no
+      is in); two Qores that cannot be ordered there (another branch, a commit the checkout does not have, no
       checkout) are refused unless `--allow-other-qore` is given. Tests:
       `examples/test/qlib/DataProvider/I18nGeneratorRecord.qtest`.
 - [ ] `registerApp()` called with correct fields
@@ -733,3 +734,22 @@ DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
     ...
 });
 ```
+
+---
+
+## 18. Processing Locality and Billing Metadata (issue #6736)
+
+Apps and actions can declare, next to `display_name` and `short_desc`, where they process customer data and how
+their use is billed; every field is optional (missing means unknown), and an action's value of a field overrides its
+app's (`DataProviderActionCatalog::getActionProcessing()` / `getActionBilling()` return the effective values).
+
+- [ ] `processing` (`DataProviderProcessingInfo`): `locality` (`local` or `external`, see
+      `DataProviderProcessingLocalityValues`) and, for `external`, `external_recipient` (the vendor's identity, for
+      example its domain) — set it for every app whose actions send customer data to a vendor's API
+- [ ] `billing` (`DataProviderBillingInfo`): `model` (`DataProviderBillingModelValues`), `unit`
+      (`DataProviderBillingUnitValues`), `source` (the URL of the vendor's pricing or terms) and `effective_date`
+      (when the information was checked)
+- [ ] Never record rate amounts: prices change without notice and would be stale in a released module
+- [ ] Set the values on the app; set them on an action only where it differs (for example an action that runs
+      locally in an otherwise external app)
+- [ ] The values are validated at registration: an unknown value is refused with `APP-ERROR` / `ACTION-ERROR`

@@ -52,10 +52,16 @@
 class qore_class_private;
 class QoreIRFunction;
 struct QoreAOTContext;
+struct QoreAOTCallRefEntry;
 struct QoreAOTLazyClosureIR;
 struct QoreAOTLazyFunctionIR;
 using JitFunctionPtr = uint64_t (*)(ExceptionSink*);
 using AotFunctionPtr = uint64_t (*)(QoreAOTContext*, ExceptionSink*);
+//! Enter a standard native body with its private root declarations visible to frame inspection.
+DLLLOCAL uint64_t qore_aot_call_body(AotFunctionPtr fn, QoreAOTContext* ctx, ExceptionSink* xsink);
+
+//! Bind the native entry once when the variant's context is published.
+DLLLOCAL AotFunctionPtr qore_aot_bind_body(AotFunctionPtr fn, QoreAOTContext* ctx);
 
 // these data structures are all private to the library
 
@@ -144,6 +150,15 @@ public:
         return returnTypeInfo;
     }
 
+    //! returns true if the return type was not declared but implied by the parse options
+    /** A user function or method without a declared return type returns \c nothing under PO_REQUIRE_TYPES or
+        PO_REQUIRE_PROTOTYPES (UserSignature); the class signature leaves such a return type out, so that the same
+        declaration parsed with and without these options is the same class (qore#7457)
+    */
+    DLLLOCAL bool returnTypeIsImplied() const {
+        return implied_return_type;
+    }
+
     DLLLOCAL const arg_vec_t& getDefaultArgList() const {
         return defaultArgList;
     }
@@ -171,6 +186,34 @@ public:
             addAbstractParameterSignature(str);
         }
         return str.c_str();
+    }
+
+    //! appends the key of the signature as an abstract variant (MethodVariantBase::getAbstractSignature())
+    /** The parameter types (including their paths), const qualifiers, presence of default arguments by position,
+        and declared ellipsis distinguish inherited method contracts. Parameter names and the values of defaults
+        are not part of the key. Parsed and AOT-loaded declarations use the same representation (qore#7331, #7404).
+
+        @return true if the key is made from the resolved types, false if from the parse types of a signature that
+        is not resolved yet, in which case it is made again when the signature has been resolved
+        (AbstractMethodMap::parseResolveSignatures())
+    */
+    DLLLOCAL virtual bool addAbstractSignatureKey(std::string& str) const {
+        for (unsigned i = 0; i < typeList.size(); ++i) {
+            if (i) {
+                str.append(",");
+            }
+            if (isParamReadOnly(i)) {
+                str.append("const ");
+            }
+            str.append(QoreTypeInfo::getPath(typeList[i]));
+            if (hasDefaultArg(i)) {
+                str.append("=");
+            }
+        }
+        if (varargs) {
+            str.append("...");
+        }
+        return true;
     }
 
     DLLLOCAL virtual void addAbstractParameterSignature(std::string& str) const {
@@ -236,7 +279,7 @@ public:
     }
 
     // adds a description of the given default argument to the signature string
-    DLLLOCAL static void addDefaultArgument(std::string& str, QoreValue arg);
+    DLLEXPORT static void addDefaultArgument(std::string& str, QoreValue arg);
 
     DLLLOCAL const char* getName(unsigned i) const {
         return i < names.size() ? names[i].c_str() : 0;
@@ -247,8 +290,8 @@ public:
         parameters in \a sig: they are substituted before the types are compared (an abstract method of a generic class
         implemented in a subclass of a specialization; issue #5773)
     */
-    DLLLOCAL bool compare(const AbstractFunctionSignature& sig, bool relaxed_match = false,
-            const QoreTypeInfo* receiver = nullptr) const;
+    DLLLOCAL bool compare(const AbstractFunctionSignature& sig, bool relaxed_match,
+            const QoreTypeInfo* receiver, bool implements_abstract) const;
 
     DLLLOCAL bool hasVarargs() const {
         return varargs;
@@ -279,6 +322,9 @@ protected:
 
     // varargs flag
     bool varargs = false;
+
+    //! the return type was not declared but implied by the parse options (see returnTypeIsImplied())
+    bool implied_return_type = false;
 
     bool declares_type_parameters = false;
     mutable std::atomic<signed char> type_param_substitution_cache {-1};
@@ -578,6 +624,8 @@ public:
     bool resolved;
     //! the types have been resolved (resolveTypes()), with the result in types_err
     bool types_resolved = false;
+    //! For f<A, B, ...>(A, B, ...), each positional argument binds its own unbounded type parameter.
+    bool positional_type_params = false;
     int types_err = 0;
     //! true for the signature of a closure, which names the type parameters of the code that it is in (qore#5733)
     bool closure = false;
@@ -641,17 +689,14 @@ public:
         std::vector<uint8_t>&& paramFlags = std::vector<uint8_t>(),
         QoreProgram* localOwnerPgm = nullptr);
 
-    DLLLOCAL virtual ~UserSignature() {
-        // type-parameter types are cached by signature address, which the next signature allocated can reuse
-        qore_purge_derived_types(this, nullptr, nullptr);
-        for (ptype_vec_t::iterator i = parseTypeList.begin(), e = parseTypeList.end(); i != e; ++i)
-            delete* i;
-        delete parseReturnTypeInfo;
-    }
+    // exported and defined in the library: it calls functions that are hidden there, so code built with the internal
+    // headers must not emit it
+    DLLEXPORT virtual ~UserSignature();
 
     DLLLOCAL void setFirstParamType(const QoreTypeInfo* typeInfo) {
         assert(!typeList.empty());
         typeList[0] = typeInfo;
+        positional_type_params = false;
         clearTypeParameterSubstitutionCache();
     }
 
@@ -669,6 +714,7 @@ public:
     }
 
     DLLLOCAL void setTypeParameters(std::vector<QoreGenericTypeParam>&& n_type_params) {
+        positional_type_params = false;
         type_params = std::move(n_type_params);
         declares_type_parameters = !type_params.empty();
         type_param_default_types.clear();
@@ -720,6 +766,34 @@ public:
     */
     DLLLOCAL int resolveTypes();
 
+    // documented in AbstractFunctionSignature
+    DLLLOCAL virtual bool addAbstractSignatureKey(std::string& str) const {
+        // a signature read from an AOT image has its parameter types and no parse types
+        if (types_resolved || parseTypeList.size() < typeList.size()) {
+            return AbstractFunctionSignature::addAbstractSignatureKey(str);
+        }
+        for (unsigned i = 0; i < parseTypeList.size(); ++i) {
+            if (i) {
+                str.append(",");
+            }
+            if (isParamReadOnly(i)) {
+                str.append("const ");
+            }
+            if (!parseTypeList[i] && typeList.size() > i && typeList[i]) {
+                str.append(QoreTypeInfo::getPath(typeList[i]));
+            } else {
+                str.append(QoreParseTypeInfo::getName(parseTypeList[i]));
+            }
+            if (hasDefaultArg(i)) {
+                str.append("=");
+            }
+        }
+        if (varargs) {
+            str.append("...");
+        }
+        return false;
+    }
+
     DLLLOCAL virtual void addAbstractParameterSignature(std::string& str) const {
         // a signature read from an AOT image has its parameter types and no parse types before it is resolved: its
         // abstract signature is made from its types, so that the variants of a method are told apart when they are
@@ -742,13 +816,9 @@ public:
         }
     }
 
-    // called at parse time to ensure types are resolved
-    DLLLOCAL virtual const QoreTypeInfo* parseGetReturnTypeInfo(int& err) const {
-        if (const_cast<UserSignature*>(this)->resolve() && !err) {
-            err = -1;
-        }
-        return returnTypeInfo;
-    }
+    // called at parse time to ensure types are resolved; exported and defined in the library, as it calls the hidden
+    // resolve(), so code built with the internal headers must not emit it
+    DLLEXPORT virtual const QoreTypeInfo* parseGetReturnTypeInfo(int& err) const;
 
     DLLLOCAL const QoreProgramLocation* getParseLocation() const {
         return loc;
@@ -887,10 +957,12 @@ public:
     //! Evaluates defaults (ARG_DEF) and checks supplied values (ARG_OTHER) using a compile-time pass selection.
     /** The saved list receives original values before conversion, for retrying another overload; it is allocated
         only when a value needs conversion. Separate passes keep default evaluation out of the supplied-value check.
+        A default value is evaluated in the context of the code that declared it, never in the caller's: @p variant
+        gives the class of a method (qore#7066).
     */
     template <int ArgType, typename FilterPolicy>
     DLLLOCAL int prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractFunctionSignature* sig,
-            bool is_copy, QoreObject* self,
+            const AbstractQoreFunctionVariant* variant, bool is_copy, QoreObject* self,
             std::unique_ptr<std::vector<std::pair<unsigned, QoreValue>>>* saved, FilterPolicy policy);
 
     //! Creates the object for evaluating the given code (function, method, closure) with the given arguments
@@ -1177,11 +1249,16 @@ protected:
     bool restore_stack = false;
     bool restore_runtime_ctx = false;
     bool restore_receiver_type_info = false;
-    bool restore_type_param_instantiation = false;
+    //! the generic state of the frame (GF_*), which only generic calls set: the destructor tests it once
+    uint8_t generic_frame = 0;
     bool restore_rtflags = false;
     //! true while the variant's evaluation has borrowed module_po_override; see borrowPoOverride()
     bool po_override_borrowed = false;
     bool restore_call_program_context = false;
+    //! the builtin origin of the receiver of a builtin method (qore#7039): one byte, which a frame is allocated for
+    //! only when it is needed; destroyed before the receiver's frame (a base class), also when a constructor exits
+    //! with a C++ exception
+    QoreBuiltinOriginFrame builtin_origin_frame;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the
@@ -1267,6 +1344,23 @@ protected:
     */
     DLLLOCAL QORE_INTERN_NOINLINE void substituteCallerReceiverTypeParams(const QoreFunction* func);
 
+    //! the frame restores the caller's type parameter instantiation
+    static constexpr uint8_t GF_RESTORE_TYPE_PARAM_INSTANTIATION = 1;
+    //! the call runs generic code with a parameterized receiver whose type arguments name user declarations, or with
+    //! such inferred type arguments: it holds types read through derived types (the type arguments, the substituted
+    //! types), so the waits of the thread are not quiescent while it runs (issue #6419; see QoreTypeUnsafeFrameHelper)
+    static constexpr uint8_t GF_TYPE_UNSAFE = 2;
+
+    //! Marks the frame as holding types read through derived types (GF_TYPE_UNSAFE), once; out of line, as only
+    //! generic calls get there
+    DLLLOCAL __attribute__((noinline, cold)) void markTypeUnsafe();
+
+    //! Sets the receiver of a call with an object and no receiver type: the type that the object was instantiated
+    //! with (a parameterized class type, which marks the frame if its type arguments name user declarations), or the
+    //! type of its class, as qore_get_object_receiver_type_info(), which the compiler inlined here; the test of the
+    //! receiver is in the branch of the instantiated type only (issue #6419)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setObjectReceiverTypeInfo(const QoreObject* self);
+
     //! the call entry; LexicalInvocation: a legacy AST call with a non-default semantic policy; NAMED: a named call
     //! whose variant is resolved at run time by parameter name (arg_names is set)
     template <bool LexicalInvocation, bool NAMED = false>
@@ -1274,9 +1368,10 @@ protected:
             const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx,
             LexicalSemanticPolicy invocation_policy);
 
+    //! \a self is the object of the call, if any (see qore_class_private::runtimeTakeSandboxSuperCall())
     template <bool LexicalInvocation, bool NAMED = false>
     DLLLOCAL int findVariantImpl(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
-            const qore_class_private* cctx, LexicalSemanticPolicy invocation_policy);
+            const qore_class_private* cctx, LexicalSemanticPolicy invocation_policy, const QoreObject* self);
 
     DLLLOCAL int findVariantNamed(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
             const qore_class_private* class_ctx, LexicalSemanticPolicy invocation_policy);
@@ -1286,7 +1381,7 @@ protected:
     template <bool LexicalInvocation>
     DLLLOCAL QORE_INTERN_NOINLINE int findVariantRetry(const QoreFunction* func,
             const AbstractQoreFunctionVariant*& variant, const qore_class_private* cctx,
-            LexicalSemanticPolicy invocation_policy, bool explicit_type_args);
+            LexicalSemanticPolicy invocation_policy, bool explicit_type_args, const QoreObject* self);
     DLLLOCAL int findVariant(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
         const qore_class_private* cctx);
 
@@ -1471,10 +1566,10 @@ public:
 
     //! @param receiver see AbstractFunctionSignature::compare()
     DLLLOCAL bool isSignatureIdentical(const AbstractFunctionSignature& sig, bool relaxed_match = false,
-            const QoreTypeInfo* receiver = nullptr) const {
+            const QoreTypeInfo* receiver = nullptr, bool implements_abstract = false) const {
         //printd(5, "AbstractQoreFunctionVariant::isSignatureIdentical() this: %p '%s' == '%s': %d\n", this,
         //  getSignature()->getSignatureText(), sig.getSignatureText(), *(getSignature()) == sig);
-        return getSignature()->compare(sig, relaxed_match, receiver);
+        return getSignature()->compare(sig, relaxed_match, receiver, implements_abstract);
     }
 
     // only returns a non-nullptr value for normal user method variants
@@ -1691,13 +1786,31 @@ public:
 
     //! true once a call has found that \a pgm stays allocated while any code can run (a module's Program; see
     //! qore_program_has_module_lifetime()), so a call from another Program needs no reference to it
-    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program; never cleared, as
-        setProgram() is called only before the variant can be called
+    /** Set by QoreSourceProgramHolder::setVariant() while it holds a reference to the Program, and by the
+        call-reference entries of closures (qore_rt_closure_program_has_module_lifetime() in JITRuntime.cpp), which
+        read the Program through the variant's dependency reference (setProgram()), which keeps its memory; never
+        cleared, as setProgram() is called only before the variant can be called
     */
     mutable std::atomic<bool> pgm_module_lifetime{false};
-    //! true once the deletion of \a pgm has started: a fast path that evaluates the variant's code without entering
-    //! the Program takes the call path then, which refuses the call (qore#5822)
-    mutable std::atomic<bool> pgm_deleted{false};
+    //! the reasons why the fast paths of native code take the call path for the variant: a bitmask of
+    //! FAST_CALL_BLOCK_* values, tested with one load by the fast paths (fastCallBlocked())
+    mutable std::atomic<uint8_t> fast_call_blocks{0};
+    //! fast_call_blocks: the deletion of \a pgm has started: a fast path that evaluates the variant's code without
+    //! entering the Program takes the call path then, which refuses the call (qore#5822)
+    static constexpr uint8_t FAST_CALL_BLOCK_PGM_DELETED = 1;
+    //! fast_call_blocks: a closure of the variant was created that runs in another Program than \a pgm: the call path
+    //! holds \a pgm before anything of the variant (its parameter types) is read (qore#7202); never cleared
+    static constexpr uint8_t FAST_CALL_BLOCK_RUNS_FOREIGN = 2;
+
+    //! returns true once the deletion of \a pgm has started (see FAST_CALL_BLOCK_PGM_DELETED)
+    DLLLOCAL bool pgmDeleted() const {
+        return fast_call_blocks.load(std::memory_order_acquire) & FAST_CALL_BLOCK_PGM_DELETED;
+    }
+
+    //! returns true if the fast paths of native code take the call path for the variant (see fast_call_blocks)
+    DLLLOCAL bool fastCallBlocked() const {
+        return fast_call_blocks.load(std::memory_order_acquire);
+    }
     //! the previous variant in its Program's list of variants; protected by the Program's user_variant_lock (see
     //! qore_program_private::registerUserVariant())
     mutable const UserVariantBase* uv_prev = nullptr;
@@ -1769,7 +1882,10 @@ protected:
     //! True if self is actually referenced in the function body
     mutable std::atomic<bool> uses_self{true};
     //! Specialized IR functions keyed by concrete receiver and method type arguments
-    mutable std::mutex specialized_ir_mutex;
+    /** The lock of the cache is a stripe of a lock array that the fork handlers acquire before fork() (qore#7554; see
+        qore_cache_stripe_lock()): it is held only around a read or a change of the cache itself
+    */
+    DLLLOCAL std::mutex& specializedIRMutex() const;
     /** Looked up by a QoreGenericSpecializationView of the call, so a call of a cached specialization makes no key
     */
     /** The IR is shared with the calls that run it: a call holds it while it runs, so an entry can be removed while
@@ -1789,7 +1905,7 @@ protected:
     private:
         const UserVariantBase& v;
     };
-    //! created with the first specialization, under specialized_ir_mutex; unregistered by the destructor
+    //! created with the first specialization, under specializedIRMutex(); unregistered by the destructor
     mutable std::unique_ptr<SpecializedIRCache> specialized_ir_registration;
     //! Protects lazy source-stripped AOT debug IR materialization.
     mutable std::mutex aot_debug_ir_mutex;
@@ -1798,6 +1914,10 @@ protected:
     mutable std::mutex aot_lazy_closure_ir_mutex;
     //! Lock-free closure-call guard; publishes aot_lazy_closure_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_closure_ir{false};
+    //! The serialized IR of a closure with a native body, compiled with debugging (qcc -g), which runs in the IR
+    //! interpreter while a debugger is attached (materializeAOTClosureDebugIR(); qore#7752); protected by
+    //! aot_lazy_closure_ir_mutex
+    mutable std::shared_ptr<const QoreAOTLazyClosureIR> aot_closure_debug_ir;
     //! Serialized source-stripped function IR installed for qcc parse-time execution.
     mutable std::shared_ptr<const QoreAOTLazyFunctionIR> aot_lazy_function_ir;
     //! Entry in the shared lazy-function descriptor table.
@@ -1805,6 +1925,29 @@ protected:
     mutable std::mutex aot_lazy_function_ir_mutex;
     //! Lock-free call guard; publishes aot_lazy_function_ir before first invocation.
     mutable std::atomic<bool> has_aot_lazy_function_ir{false};
+    //! Initialized before cached_aot_ctx is published. cached_aot_fn remains the native symbol for lookup.
+    mutable AotFunctionPtr aot_body_entry = nullptr;
+    //! The call-reference entry of the AOT function (qore#5578; see getAOTCallRefEntry()): published once, with a
+    //! release store, and never changed after
+    mutable std::atomic<const QoreAOTCallRefEntry*> aot_callref_entry{nullptr};
+    //! The generation of the registrations of call-reference entries (qore_aot_callref_registration_generation()) for
+    //! which the last lookup found no entry, or 0 if none was made
+    mutable std::atomic<uint32_t> aot_callref_miss_generation{0};
+public:
+    //! The positions of the captured variables of a closure in the order of the slots of its call-reference entry
+    /** (qore#5578 A2; see qore_rt_call_ref_closure_t() in JITRuntime.cpp): 0 until computed, then
+        QORE_AOT_CALLREF_CAPTURE_MAP_VALID with 4 bits for each slot giving the position of its variable among the
+        closure's captured variables (the order of the closure's cvec), or QORE_AOT_CALLREF_CAPTURE_MAP_INVALID if the
+        variables do not match the entry's names or the variant needs the generic call path
+        (isStaticallyFastCallEligible()); computed from the published entry, which never changes, the closure's
+        variables, which are those of the variant's code, and the variant's code, so every thread computes the same
+        value
+    */
+    mutable std::atomic<uint32_t> aot_callref_capture_map{0};
+protected:
+
+    //! looks up the call-reference entry in the registry; see getAOTCallRefEntry()
+    DLLLOCAL const QoreAOTCallRefEntry* lookupAOTCallRefEntry() const;
 
     template <typename Completion = QoreCallCompletion>
     DLLLOCAL QoreValue evalIntern(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
@@ -1832,7 +1975,7 @@ protected:
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-            bool mark_failure, bool raise_on_failure) const;
+            bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false) const;
     DLLLOCAL QoreSpecializedIRRef getOrCreateSpecializedIR(const char* name,
             const QoreTypeInfo* receiver_type_info,
             const QoreTypeParamInstantiation* type_param_instantiation,
@@ -1846,6 +1989,12 @@ protected:
 
     //! Materialize source-stripped closure fallback IR if one is installed.
     DLLLOCAL bool materializeLazyAOTClosureIR(const char* name, ExceptionSink* xsink) const;
+
+    //! Materializes the debug IR of a closure with a native body when a debugger is attached (qore#7752)
+    /** @return true if the closure has its IR now, false if it has no debug IR (it was not compiled with debugging,
+        or has no native body) or the IR could not be materialized (with an exception raised)
+    */
+    DLLLOCAL bool materializeAOTClosureDebugIR(const char* name, ExceptionSink* xsink) const;
 
     //! Materialize source-stripped function fallback IR if one is installed.
     DLLLOCAL bool materializeLazyAOTFunctionIR(const char* name, ExceptionSink* xsink) const;
@@ -1891,6 +2040,13 @@ public:
     DLLLOCAL void setLazyAOTClosureIR(std::shared_ptr<const QoreAOTLazyClosureIR> lazy_ir) const {
         aot_lazy_closure_ir = std::move(lazy_ir);
         has_aot_lazy_closure_ir.store(true, std::memory_order_release);
+    }
+
+    //! Installs the serialized IR of a closure with a native body compiled with debugging (qore#7752)
+    /** During single-threaded AOT registration, before publication; the IR runs only while a debugger is attached
+    */
+    DLLLOCAL void setAOTClosureDebugIR(std::shared_ptr<const QoreAOTLazyClosureIR> debug_ir) const {
+        aot_closure_debug_ir = std::move(debug_ir);
     }
 
     //! @return true when this closure has deferred fallback IR to materialize
@@ -2126,7 +2282,7 @@ public:
             // just sees 0 (NOTHING bits) + xsink set, matching the behavior
             // of the check-based path.
             try {
-                return cached_aot_fn(ctx, xsink);
+                return aot_body_entry(ctx, xsink);
             } catch (const QoreJITException&) {
                 return 0;
             }
@@ -2150,10 +2306,6 @@ public:
     //! Returns true if all body locals are IR-only (can skip instantiation in fast call path)
     DLLLOCAL bool areAllBodyLocalsIROnly() const;
 
-    //! Returns the AST-visible (filtered) body locals for JIT fast call path
-    //! (excludes IR-only locals that are never accessed by AST callbacks)
-    DLLLOCAL const std::vector<LocalVar*>& getASTVisibleBodyLocals() const;
-
     //! Returns true if this variant has a cached AOT function
     DLLLOCAL bool hasCachedAOT() const {
         return cached_aot_fn != nullptr;
@@ -2163,6 +2315,19 @@ public:
     //! native fast entry in the registry of a module's fast entries (qore_aot_find_cross_module_fast_entry())
     DLLLOCAL AotFunctionPtr getCachedAOTFunction() const {
         return cached_aot_fn;
+    }
+
+    //! Returns the call-reference entry of the AOT-compiled function, or nullptr if its image registered none
+    /** The entry that its image registered for the standard native entry of the function (getCachedAOTFunction();
+        qore_aot_register_callref_entries_v2()), with which a call through a reference to the function calls its native
+        code with native arguments (qore#5578).  It serves every reference to the function, also the ones that AST or IR
+        code or another image made.  It is published on the variant by the first lookup that finds it, with a release
+        store, and read with an acquire load; a lookup that finds none is made again only once more entries have been
+        registered (a module's image loaded later, for example).
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreAOTCallRefEntry* getAOTCallRefEntry() const {
+        const QoreAOTCallRefEntry* entry = aot_callref_entry.load(std::memory_order_acquire);
+        return entry ? entry : lookupAOTCallRefEntry();
     }
 
     //! Returns the location of the body of the AOT-compiled function, or nullptr if unknown
@@ -2317,13 +2482,29 @@ protected:
 public:
     DLLLOCAL static QoreProgram* getExecutionProgram(const UserVariantBase* uvb, CodeEvaluationHelper* ceh);
 
+    //! returns the Program that the call runs in, or nullptr if the call is refused (qore#7087)
+    /** A call that the expression of the background operator makes itself, of code of a Program that may not control
+        threads, is refused (qore_check_background_direct_entry(): the call's frame, which the CodeEvaluationHelper
+        pushed, is the current frame) and does not enter the Program; a call without a CodeEvaluationHelper (a
+        destructor) is not checked: it runs where the last reference of its object is released
+    */
+    DLLLOCAL static QoreProgram* getCheckedExecutionProgram(const UserVariantBase* uvb, CodeEvaluationHelper* ceh,
+            ExceptionSink* xsink) {
+        return ceh && qore_check_background_direct_entry(uvb->pgm, true, xsink) ? nullptr
+            : getExecutionProgram(uvb, ceh);
+    }
+
     DLLLOCAL UserVariantExecHelper(const UserVariantBase* n_uvb, CodeEvaluationHelper* ceh, ExceptionSink* n_xsink) :
-            ProgramThreadCountContextHelper(n_xsink, getExecutionProgram(n_uvb, ceh), true),
+            ProgramThreadCountContextHelper(n_xsink, getCheckedExecutionProgram(n_uvb, ceh, n_xsink), true),
             ThreadFrameBoundaryHelper(!*n_xsink),
             uvb(n_uvb), argv(n_xsink), xsink(n_xsink), exec_pgm(getExecutionProgram(n_uvb, ceh)) {
         assert(xsink);
-        if (*xsink || uvb->setupCall(ceh, argv, xsink))
+        // (code compiled in another Program than the one it runs in holds the Program that compiled it while the
+        // call runs, qore#7202; the context releases it when it is left, see holdForeignCodeProgram())
+        if (*xsink || (exec_pgm != uvb->pgm && holdForeignCodeProgram(uvb->pgm, xsink))
+                || uvb->setupCall(ceh, argv, xsink)) {
             uvb = nullptr;
+        }
     }
 
     DLLLOCAL ~UserVariantExecHelper();
@@ -2435,12 +2616,257 @@ public:
     }
 };
 
-// inheritance noce
-struct INode {
-    QoreFunction* func;
-    ClassAccess access;
+//! returns the copy of a class made when its Program's classes were copied (the class's \c new_copy)
+DLLLOCAL const qore_class_private* qore_class_private_get_new_copy(const qore_class_private* qc);
 
-    DLLLOCAL INode(QoreFunction* f, ClassAccess a) : func(f), access(a) {
+#ifdef DEBUG
+//! A numbered fault point of the copy of an imported class, for the fault-injection test of its exception safety
+//! (qore#7708); debug builds only
+/** Throws std::bad_alloc when the current thread armed the fault for this point (see qore_dbg_class_copy_fault()),
+    and does nothing otherwise
+*/
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_CLASS_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_CLASS_COPY_FAULT_POINT()
+#endif
+
+//! The classes of the private:internal edges of the paths in a class hierarchy, indexed for the sets of them
+//! (InternalOwnerSet) computed for the hierarchy of a class (qore#7410)
+/** A class has the index of its class ID, so that a class and its copies (which keep the ID) have the same one, as
+    qore_class_private::sameClass() compares them
+*/
+struct InternalOwnerIndex {
+    //! the classes by index: the first one of each class ID
+    std::vector<const qore_class_private*> classes;
+    //! the index of each class ID
+    std::unordered_map<qore_classid_t, size_t> ids;
+    //! the indexes of the classes for which another class is injected
+    std::vector<size_t> injected;
+
+    //! returns the index of the class, which it is given if it has none
+    DLLLOCAL size_t get(const qore_class_private* qc);
+};
+
+#ifdef DEBUG
+//! Number of live owner sets for the memory regression test (qore#7439).
+DLLLOCAL extern std::atomic<int64> qore_live_internal_owner_sets;
+#endif
+
+//! The classes whose private:internal inheritance makes an ancestor of a method accessible to their code (qore#7410)
+/** The child classes of the private:internal edges of the paths from the list's class to the ancestor's class (a path
+    with two such edges gives the ancestor Inaccessible access), as bits of an index shared by the sets of one
+    hierarchy: a union of two sets takes one operation for each 64 classes of the index
+*/
+struct InternalOwnerSet {
+    //! the index of the classes
+    std::shared_ptr<InternalOwnerIndex> index;
+    //! the bits of the indexes of the classes of the set
+    std::vector<uint64_t> bits;
+
+    DLLLOCAL InternalOwnerSet(std::shared_ptr<InternalOwnerIndex> i) : index(std::move(i)) {
+#ifdef DEBUG
+        qore_live_internal_owner_sets.fetch_add(1, std::memory_order_relaxed);
+#endif
+    }
+
+#ifdef DEBUG
+    DLLLOCAL ~InternalOwnerSet() {
+        qore_live_internal_owner_sets.fetch_sub(1, std::memory_order_relaxed);
+    }
+#endif
+
+    //! adds a reference
+    DLLLOCAL void ref() const {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    //! removes a reference; deletes the set with the last one
+    DLLLOCAL void deref() const {
+        if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
+
+    //! returns true if the set has the class, by identity (qore#7036): as qore_class_private::sameClass()
+    /** Constant time apart from injected classes, as it is checked by the run-time search of a call's variant for
+        each entry of the list that it passes
+    */
+    DLLLOCAL bool contains(const qore_class_private& qc) const;
+
+    //! returns true if the set has the class of the given index
+    DLLLOCAL bool test(size_t i) const {
+        size_t w = i / 64;
+        return w < bits.size() && (bits[w] & (uint64_t(1) << (i % 64)));
+    }
+
+    //! adds the class of the given index
+    DLLLOCAL void add(size_t i) {
+        size_t w = i / 64;
+        if (w >= bits.size()) {
+            bits.resize(w + 1);
+        }
+        bits[w] |= uint64_t(1) << (i % 64);
+    }
+
+    //! adds the classes of another set of the same index
+    DLLLOCAL void add(const InternalOwnerSet& o) {
+        assert(o.index == index);
+        if (o.bits.size() > bits.size()) {
+            bits.resize(o.bits.size());
+        }
+        for (size_t w = 0, e = o.bits.size(); w < e; ++w) {
+            bits[w] |= o.bits[w];
+        }
+    }
+
+private:
+    //! the references: of the entries of the lists and of the sets being computed
+    mutable std::atomic<unsigned> refs{0};
+};
+
+//! A reference to an InternalOwnerSet
+class owner_set_t {
+public:
+    DLLLOCAL owner_set_t() = default;
+
+    DLLLOCAL explicit owner_set_t(InternalOwnerSet* s) : p(s) {
+        if (p) {
+            p->ref();
+        }
+    }
+
+    DLLLOCAL owner_set_t(const owner_set_t& o) : p(o.p) {
+        if (p) {
+            p->ref();
+        }
+    }
+
+    DLLLOCAL owner_set_t(owner_set_t&& o) noexcept : p(o.p) {
+        o.p = nullptr;
+    }
+
+    DLLLOCAL ~owner_set_t() {
+        if (p) {
+            p->deref();
+        }
+    }
+
+    DLLLOCAL owner_set_t& operator=(owner_set_t o) noexcept {
+        std::swap(p, o.p);
+        return *this;
+    }
+
+    DLLLOCAL InternalOwnerSet* get() const {
+        return p;
+    }
+
+    DLLLOCAL InternalOwnerSet* operator->() const {
+        assert(p);
+        return p;
+    }
+
+    DLLLOCAL InternalOwnerSet& operator*() const {
+        assert(p);
+        return *p;
+    }
+
+    DLLLOCAL explicit operator bool() const {
+        return p != nullptr;
+    }
+
+    DLLLOCAL bool operator==(const owner_set_t& o) const {
+        return p == o.p;
+    }
+
+    DLLLOCAL bool operator!=(const owner_set_t& o) const {
+        return p != o.p;
+    }
+
+private:
+    InternalOwnerSet* p = nullptr;
+};
+
+//! returns a new set of the classes of private:internal edges of the given index
+DLLLOCAL inline owner_set_t make_owner_set(std::shared_ptr<InternalOwnerIndex> index) {
+    return owner_set_t(new InternalOwnerSet(std::move(index)));
+}
+
+//! An entry of the inheritance list of a method: an ancestor and its access, as small as a pointer and its access
+//! (qore#7410)
+struct INode {
+    //! the ancestor
+    QoreFunction* func;
+
+    DLLLOCAL INode(QoreFunction* f, ClassAccess a, const owner_set_t& o = owner_set_t()) : func(f) {
+        assert((a == Internal) == (bool)o);
+        set(a, o.get());
+    }
+
+    DLLLOCAL INode(const INode& o) : func(o.func), tag(o.tag) {
+        if (owners()) {
+            owners()->ref();
+        }
+    }
+
+    DLLLOCAL INode(INode&& o) noexcept : func(o.func), tag(o.tag) {
+        o.tag = Public;
+    }
+
+    DLLLOCAL ~INode() {
+        if (owners()) {
+            owners()->deref();
+        }
+    }
+
+    DLLLOCAL INode& operator=(const INode& o) {
+        if (this != &o) {
+            INode t(o);
+            swap(t);
+        }
+        return *this;
+    }
+
+    DLLLOCAL INode& operator=(INode&& o) noexcept {
+        swap(o);
+        return *this;
+    }
+
+    //! the access of the ancestor in the list
+    DLLLOCAL ClassAccess access() const {
+        return (ClassAccess)(tag & TagMask);
+    }
+
+    //! the classes whose code can call the ancestor's variants through the list, set only if its access is Internal
+    DLLLOCAL InternalOwnerSet* owners() const {
+        return reinterpret_cast<InternalOwnerSet*>(tag & ~TagMask);
+    }
+
+    //! replaces the classes; the access is unchanged
+    DLLLOCAL void setOwners(const owner_set_t& o) {
+        assert(access() == Internal && o);
+        INode t(func, Internal, o);
+        swap(t);
+    }
+
+private:
+    static constexpr uintptr_t TagMask = 3;
+    static_assert(alignof(InternalOwnerSet) > TagMask, "the access is kept in the low bits of the set's address");
+    static_assert(Inaccessible <= TagMask, "the access is kept in the low bits of the set's address");
+
+    //! the set of the classes (with a reference) and the access in its low bits
+    uintptr_t tag;
+
+    DLLLOCAL void set(ClassAccess a, InternalOwnerSet* o) {
+        if (o) {
+            o->ref();
+        }
+        tag = reinterpret_cast<uintptr_t>(o) | (uintptr_t)a;
+    }
+
+    DLLLOCAL void swap(INode& o) noexcept {
+        std::swap(func, o.func);
+        std::swap(tag, o.tag);
     }
 };
 
@@ -2448,8 +2874,37 @@ struct INode {
 typedef std::vector<INode> ilist_t;
 
 struct IList : public ilist_t {
-    DLLLOCAL QoreFunction* getFunction(const qore_class_private* class_ctx, const qore_class_private*& last_class,
-        const_iterator aqfi, bool& internal_access, bool& stop) const;
+    //! returns the function of the first ancestor from \a aqfi on that the class context can access
+    /** @param class_ctx the class context of the call
+        @param last_class the class of the function returned last, updated with that of the function returned
+        @param aqfi the position to search from, updated with the position of the function returned, or \a aqfe
+        @param aqfe the end of the list
+        @param internal_access set if the class of the function returned is the class context; then its
+        private:internal variants are accessible
+
+        @return the function found, or nullptr if no ancestor after \a aqfi is accessible (\a aqfi is then \a aqfe)
+
+        An inaccessible ancestor does not end the search: the ancestors after it are searched (qore#7381).  An ancestor
+        reached through private:internal inheritance is accessible only to the code of the classes whose
+        private:internal inheritance it is reached through (INode::owners), not to the code of the other classes of
+        the hierarchy (qore#7410)
+
+        Defined inline in Function.cpp, its only user: the run-time variant search calls it for every call whose
+        variant was not resolved at parse time; an entry that the context can access without the search is taken
+        without a call, and the search past inaccessible ancestors is getNextFunction()
+    */
+    DLLLOCAL inline QoreFunction* getFunction(const qore_class_private* class_ctx,
+        const qore_class_private*& last_class, const_iterator& aqfi, const_iterator aqfe, bool& internal_access) const;
+
+private:
+    //! returns the function at \a aqfi, which the class context can access; updates \a last_class and
+    //! \a internal_access
+    DLLLOCAL QoreFunction* getFunctionAt(const qore_class_private* class_ctx, const qore_class_private*& last_class,
+        const_iterator aqfi, bool& internal_access) const;
+
+    //! getFunction() for an ancestor at \a aqfi that the class context cannot access without the search
+    DLLLOCAL QoreFunction* getNextFunction(const qore_class_private* class_ctx, const qore_class_private*& last_class,
+        const_iterator& aqfi, const_iterator aqfe, bool& internal_access) const;
 };
 
 //! variant filter of QoreFunction::runtimeFindVariant(): only user variants
@@ -2621,6 +3076,9 @@ public:
     */
     DLLLOCAL bool hasInheritedVariants() const;
 
+    //! Returns the single own variant if an inherited overload cannot be selected for this positional call.
+    DLLLOCAL const AbstractQoreFunctionVariant* getSinglePositionalMethodVariant(unsigned nargs) const;
+
     //! Returns true if the inheritance list of the method has a method of a generic class
     /** The method of a class without type parameters that declares a method of the same name as one of a generic
         parent class has the variants of the generic class's method too (qore#6448)
@@ -2676,31 +3134,33 @@ public:
         return qc->getNamespacePath(true);
     }
 
-    DLLLOCAL void addAncestor(QoreFunction* ancestor, ClassAccess access) {
-        ilist.push_back(INode(ancestor, access));
-        noteAncestor(*ancestor);
-    }
-
-    DLLLOCAL void addNewAncestor(QoreFunction* ancestor, ClassAccess access) {
-        for (ilist_t::iterator i = ilist.begin(), e = ilist.end(); i != e; ++i)
-            if ((*i).func == ancestor)
-                return;
-        ilist.push_back(INode(ancestor, access));
-        noteAncestor(*ancestor);
-    }
-
-    //! gives an ancestor in the inheritance list the access of another path to its class if it is less restrictive
-    /** A class reached through several paths of the hierarchy has the access of the least restrictive one (qore#6498)
+    //! adds an ancestor to the inheritance list; returns its position in the list
+    /** @param owners the classes whose code can call the ancestor's variants if \a access is Internal
     */
-    DLLLOCAL void lowerAncestorAccess(const QoreFunction* ancestor, ClassAccess access) {
-        for (INode& i : ilist) {
-            if (i.func == ancestor) {
-                if (access < i.access) {
-                    i.access = access;
-                }
-                return;
+    DLLLOCAL size_t addAncestor(QoreFunction* ancestor, ClassAccess access, owner_set_t owners = owner_set_t()) {
+        ilist.push_back(INode(ancestor, access, std::move(owners)));
+        noteAncestor(*ancestor);
+        return ilist.size() - 1;
+    }
+
+    //! adds an ancestor to the inheritance list if it is not in it yet; returns its position in the list
+    DLLLOCAL size_t addNewAncestor(QoreFunction* ancestor, ClassAccess access, owner_set_t owners = owner_set_t()) {
+        for (size_t i = 0, e = ilist.size(); i < e; ++i) {
+            if (ilist[i].func == ancestor) {
+                return i;
             }
         }
+        return addAncestor(ancestor, access, std::move(owners));
+    }
+
+    //! removes the ancestors from the inheritance list, so that it can be built again
+    /** The list is built again when a parent class has created a method by resolving an abstract method after the
+        list was built (qore#7307)
+    */
+    DLLLOCAL void clearAncestors() {
+        assert(!ilist.empty());
+        assert(ilist.front().func == this);
+        ilist.erase(ilist.begin() + 1, ilist.end());
     }
 
     // resolves all types in signatures and return types in pending variants; called during the "parseInit" phase
@@ -2930,10 +3390,13 @@ public:
             const QoreTypeInfo** deferred_rt = nullptr) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
+    /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected
+        at run time (another variant can match then), false otherwise
+    */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariantNoDiagnostics(const type_vec_t& argTypeInfo,
             const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info = nullptr,
             QoreTypeParamInstantiation* type_param_inst = nullptr,
-            const type_vec_t* explicit_type_args = nullptr) const;
+            const type_vec_t* explicit_type_args = nullptr, bool* runtime_possible = nullptr) const;
 
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariantNamed(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const name_vec_t& argNames,
@@ -2946,8 +3409,9 @@ public:
 
     //! Returns the union of the return types of the variants that the arguments of a named call can be bound to by
     //! name, for a call resolved at run time by parameter name, or nullptr if it is not known
+    //! If supplied, \a matched distinguishes no matching parameter names from a match with an unknown return type.
     DLLLOCAL const QoreTypeInfo* parseRuntimeNamedReturnType(const type_vec_t& argTypeInfo, const name_vec_t& argNames,
-            const qore_class_private* class_ctx, QoreParseOptions po) const;
+            const qore_class_private* class_ctx, QoreParseOptions po, bool* matched = nullptr) const;
 
     //! Returns the return type of a call whose variant is resolved at run time (qore#5896, qore#6151)
     /** The type parameters of a generic variant's return type are those of the callee, not of the code that makes the
@@ -3288,7 +3752,7 @@ protected:
     (refineInterpreterEffectSummary()); their Programs free that code with their namespaces when they are deleted, also
     while another thread reads it.  Each Program reached is held (qore_program_private::tryHoldForCompile()), which its
     teardown waits for without the hold being visible to its code (qore#5874).  A Program that its teardown has marked
-    (UserVariantBase::pgm_deleted, or qore_program_private::ptid, which refuses the hold) is not held, and its code is
+    (UserVariantBase::pgmDeleted(), or qore_program_private::ptid, which refuses the hold) is not held, and its code is
     not read: the function is called through the call path, which refuses the call (qore#5822).  The root function's
     Program is held as well (holdRoot()): the thread that reads its code need not be counted in it (the fast call path
     can run code of the current Program without entering it).  The holds are released with release() or when the
@@ -3398,9 +3862,18 @@ protected:
 
     ClassAccess access;
 
+    //! the variants of parent classes that implement abstract variants of the method with an access more restrictive
+    //! than their own, which the abstract declaration gives them in this method: the variant objects are shared with
+    //! the methods of their classes (qore#7277)
+    std::vector<std::pair<const AbstractQoreFunctionVariant*, ClassAccess>> implemented_access;
+
     DLLLOCAL int checkFinalVariant(const MethodFunctionBase* m, const MethodVariantBase* v) const;
 
     DLLLOCAL void replaceAbstractVariantIntern(MethodVariantBase* variant);
+
+    //! returns the access of a variant of the method: the more restrictive of its own and of the abstract variant of
+    //! the method that it implements, if any (qore#7277)
+    DLLLOCAL ClassAccess getImplementedVariantAccess(const MethodVariantBase* v) const;
 
 public:
     DLLLOCAL MethodFunctionBase(const char* nme, const QoreClass* n_qc, bool n_is_static) : QoreFunction(nme),
@@ -3415,11 +3888,14 @@ public:
             has_final(old.has_final),
             is_abstract(old.is_abstract),
             has_private_internal_variants(old.has_private_internal_variants),
-            access(old.access) {
+            access(old.access),
+            implemented_access(old.implemented_access) {
         //printd(5, "MethodFunctionBase() copying old=%p -> new=%p %p %s::%s() %p %s::%s()\n",& old, this, old.qc, old.qc->getName(), old.getName(), qc, qc->getName(), old.getName());
 
-        // set a pointer to the new function
+        // set a pointer to the new function; the copy of the class restores the pointer that it replaces if it fails,
+        // also when this constructor fails afterwards (qore#7708)
         old.new_copy = this;
+        QORE_CLASS_COPY_FAULT_POINT();
 
         // copy ilist, will be adjusted for new class pointers after all classes have been copied
         ilist.reserve(old.ilist.size());
@@ -3429,6 +3905,16 @@ public:
             ilist.push_back(*i);
         }
         has_generic_class_ancestor = old.has_generic_class_ancestor;
+    }
+
+    //! returns the copy of the function made by the last copy of its class (only valid while the copy is made)
+    DLLLOCAL MethodFunctionBase* getNewCopy() const {
+        return new_copy;
+    }
+
+    //! restores the pointer to the copy of the function that a failed copy of its class replaced (qore#7708)
+    DLLLOCAL void restoreNewCopy(MethodFunctionBase* prev) const {
+        new_copy = prev;
     }
 
     DLLLOCAL void resolveCopy() {
@@ -3444,7 +3930,14 @@ public:
 #endif
             (*i).func = mfb->new_copy;
         }
+        resolveOwnerCopies();
     }
+
+    //! makes the sets of the classes of the private:internal paths of the inheritance list sets of their copies
+    /** The classes are in the hierarchy, which is copied with the class; a set shared by several entries is copied
+        once (qore#7410)
+    */
+    DLLLOCAL void resolveOwnerCopies();
 
     DLLLOCAL const MethodFunctionBase* findVariantOwnerFunction(const AbstractQoreFunctionVariant* variant) const {
         for (ilist_t::const_iterator ai = ilist.begin(), ae = ilist.end(); ai != ae; ++ai) {
@@ -3471,10 +3964,8 @@ public:
     DLLLOCAL void addBuiltinMethodVariant(MethodVariantBase* variant);
 
     // maintains access flag and commits user variants
-    DLLLOCAL void parseCommitMethod(QoreString& csig, const char* mod);
-
     DLLLOCAL void parseCommitMethod();
-    // processes method signatures
+    // processes method signatures (the variants in the order of the variant list)
     DLLLOCAL void parseSignatures(QoreString& csig, const char* mod) const;
 
     // if an identical signature is found to the passed variant, then it is removed from the abstract list
@@ -3485,7 +3976,12 @@ public:
     // runtime version - assumes signatures are already resolved
     DLLLOCAL MethodVariantBase* runtimeHasVariantWithSignature(MethodVariantBase* v, bool relaxed_match = false) const;
 
-    DLLLOCAL void replaceAbstractVariant(MethodVariantBase* variant);
+    //! replaces the abstract variant that \a variant of a parent class implements
+    /** @param variant the concrete variant of a parent class
+        @param min_access the more restrictive of the access of the abstract variant and of the access of \a variant
+        in the method of its class: the variant has at least this access in this method (qore#7277)
+    */
+    DLLLOCAL void replaceAbstractVariant(MethodVariantBase* variant, ClassAccess min_access);
 
     DLLLOCAL void parseRollbackMethod();
 
@@ -3497,9 +3993,39 @@ public:
         return is_abstract;
     }
 
+    //! returns the abstract variants of the method that concrete variants of parent classes implement
+    /** they are no longer in the variant list (see replaceAbstractVariant()); the AOT image keeps them, so that its
+        loader resolves them again (qore#7277)
+    */
+    DLLLOCAL const VList& getReplacedAbstractVariants() const {
+        return pending_save;
+    }
+
     DLLLOCAL ClassAccess getAccess() const {
         return access;
     }
+
+    //! returns true if a variant of a parent class has another access in this method (see getVariantAccess())
+    DLLLOCAL bool hasImplementedVariantAccess() const {
+        return !implemented_access.empty();
+    }
+
+    //! returns the access of the variant \a v in this method, whose own access is \a va: more restrictive for a
+    //! variant of a parent class that implements a more restrictive abstract variant of the method (qore#7277)
+    /** called only if hasImplementedVariantAccess() is true, so that ordinary calls do not search
+    */
+    DLLLOCAL ClassAccess getVariantAccess(const AbstractQoreFunctionVariant* v, ClassAccess va) const {
+        for (const std::pair<const AbstractQoreFunctionVariant*, ClassAccess>& i : implemented_access) {
+            if (i.first == v) {
+                return i.second;
+            }
+        }
+        return va;
+    }
+
+    //! returns true if the method inherits a public variant of an ancestor through a public path that none of its
+    //! own variants overrides (qore#7074); defined in QoreClass.cpp
+    DLLLOCAL bool hasInheritedPublicVariant() const;
 
     DLLLOCAL virtual const QoreClass* getClass() const {
         return qc;
@@ -3588,10 +4114,27 @@ public:
 
 class UserClosureVariant : public UserFunctionVariant {
 protected:
+    //! the location of the block of a closure read from an AOT image, which has no block; see getAOTBlockLocation()
+    const QoreProgramLocation* aot_block_loc = nullptr;
+
 public:
     DLLLOCAL UserClosureVariant(StatementBlock* b, int n_sig_first_line, int n_sig_last_line, QoreValue params, RetTypeInfo* rv, bool synced = false, int64 n_flags = QCF_NO_FLAGS) : UserFunctionVariant(b, n_sig_first_line, n_sig_last_line, params, rv, synced, n_flags) {
         is_closure = true;
         signature.closure = true;
+    }
+
+    //! Sets the location of the block of a closure read from an AOT image (see getAOTBlockLocation())
+    DLLLOCAL void setAOTBlockLocation(const QoreProgramLocation* loc) {
+        aot_block_loc = loc;
+    }
+
+    //! Returns the location of the block of a closure read from an AOT image, or nullptr
+    /** The debugger's events of the closure's code are given with a block at this location
+        (getAOTClosureDebugBlock()), as the AST interpreter gives them with the closure's block, while its signature has
+        the location of its declaration, as a parsed closure's has (qore#7787)
+    */
+    DLLLOCAL const QoreProgramLocation* getAOTBlockLocation() const {
+        return aot_block_loc;
     }
 
     DLLLOCAL virtual int parseInit(QoreFunction* f);
@@ -3644,6 +4187,18 @@ public:
     */
     DLLLOCAL QoreValue evalClosure(const QoreClosureBase& closure_base, QoreProgram* pgm, const QoreListNode* args,
         QoreObject* self, const qore_class_private* class_ctx, ExceptionSink* xsink, bool tmp_args = false) const;
+
+    //! evalClosure() for a closure whose own Program is not the one that compiled its code: runs it in the Program
+    //! that compiled it, which it holds before anything of the variant is read (qore#7202); out of line, so that the
+    //! other closures only test for it
+    DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalForeignClosure(const QoreClosureBase& closure_base, QoreProgram* pgm,
+        const QoreListNode* args, QoreObject* self, const qore_class_private* class_ctx, ExceptionSink* xsink,
+        bool tmp_args) const;
+
+    //! the call of evalClosure() and evalForeignClosure(); inlined into both, so that the call of a closure keeps one
+    //! frame on its path
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalClosureBody(const QoreClosureBase& closure_base, QoreProgram* pgm, const QoreListNode* args,
+        QoreObject* self, const qore_class_private* class_ctx, ExceptionSink* xsink, bool tmp_args) const;
 
     //! evalClosure() with arguments in source order with the names in \a arg_names, which are bound to the
     //! parameters of the closure's variant by name (M4 phase 3)

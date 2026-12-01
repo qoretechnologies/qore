@@ -48,28 +48,38 @@ public:
     }
 
     //! Compute per-feature min/max from training data
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful fit also sets the field names to @p names when it is not null; a failed fit leaves the
+        previous fit
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Scale data to [feature_min, feature_max]
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
+    //! transform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
+
     //! Reverse the scaling
     DLLLOCAL MatrixXd inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Fit and transform in one step
-    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink);
+    //! inverseTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd inverseTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Whether the scaler has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    //! Fit and transform in one step
+    /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
+        previous fit
+    */
+    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     DLLLOCAL std::string getAlgorithmName() const override { return "MinMaxScaler"; }
 
     //! Get scaler info
     DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink) const;
-
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
 
     //! Transform a single row (no lock, no fitted check)
     DLLLOCAL RowVectorXd transformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
@@ -78,7 +88,10 @@ public:
     DLLLOCAL RowVectorXd inverseTransformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
 
     //! Getters
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        MLStateLock lk(mtx);
+        return n_features;
+    }
     DLLLOCAL double getFeatureMin() const { return feature_min; }
     DLLLOCAL double getFeatureMax() const { return feature_max; }
 
@@ -88,12 +101,20 @@ public:
     //! Get per-feature data maximum values as a Qore list
     DLLLOCAL QoreListNode* getDataMaxList(ExceptionSink* xsink) const;
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreMinMaxScaler* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     double feature_min;
@@ -107,8 +128,6 @@ private:
     VectorXd min_adj;   // feature_min - data_min * scale
 
     std::vector<std::string> field_names;
-
-    mutable std::mutex mtx;
 
     //! Compute scale and min_adj from data_min/data_max
     DLLLOCAL void computeScaleFactors();

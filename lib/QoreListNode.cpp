@@ -38,9 +38,11 @@
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/VarRefNode.h"
 #include "qore/intern/SelfVarrefNode.h"
 #include "qore/intern/StaticClassVarRefNode.h"
+#include "qore/intern/ql_debug.h"
 
 #include <limits>
 #include <algorithm>
@@ -64,9 +66,9 @@ static QoreListNode* do_args(const QoreValue& e1, const QoreValue& e2) {
     return l;
 }
 
-QoreValue& QoreListNodeEvalOptionalRefHolder::getEntryReference(size_t index) {
+QoreListEntryEdit QoreListNodeEvalOptionalRefHolder::editEntry(size_t index) {
     editIntern();
-    return qore_list_private::get(*val)->getEntryReference(index);
+    return QoreListEntryEdit(*qore_list_private::get(*val), index);
 }
 
 // with this variant, we can edit and reuse references from "exp"
@@ -90,7 +92,8 @@ void QoreListNodeEvalOptionalRefHolder::evalIntern(QoreListNode* exp) {
         return;
     }
     // the arguments of a named call bound at parse time are placed at the positions of their parameters
-    if (qore_list_private::get(*exp)->hasCallArgEvalMap()) {
+    qore_list_private* ep = qore_list_private::get(*exp);
+    if (ep->hasCallArgEvalMap()) {
         evalInternMapped(exp);
         return;
     }
@@ -99,12 +102,20 @@ void QoreListNodeEvalOptionalRefHolder::evalIntern(QoreListNode* exp) {
     // allocated a list and its entries for each call; the caller keeps its reference and releases the list
     {
         bool evaluated = true;
-        for (size_t i = 0, e = exp->size(); i < e; ++i) {
-            const QoreValue& ev = exp->retrieveEntry(i);
-            if (ev.needsEval() && ev.getType() != NT_REFERENCE && ev.getType() != NT_WEAKREF
-                    && ev.getType() != NT_WEAKREF_HASH && ev.getType() != NT_WEAKREF_LIST) {
-                evaluated = false;
-                break;
+        // only a node can need evaluation; it is checked with the inline accessors, as this is done for every call
+        // (qore#6052)
+        for (size_t i = 0, e = ep->length; i < e; ++i) {
+            const QoreValue& ev = ep->entry[i];
+            if (!ev.isPointer()) {
+                continue;
+            }
+            const AbstractQoreNode* n = ev.getPtr();
+            if (n && n->needs_eval()) {
+                qore_type_t t = n->getType();
+                if (t != NT_REFERENCE && t != NT_WEAKREF && t != NT_WEAKREF_HASH && t != NT_WEAKREF_LIST) {
+                    evaluated = false;
+                    break;
+                }
             }
         }
         if (evaluated) {
@@ -120,14 +131,13 @@ void QoreListNodeEvalOptionalRefHolder::evalIntern(QoreListNode* exp) {
     vl->reserve(exp->size());
 
     for (unsigned i = 0; i < exp->size(); ++i) {
-        QoreValue& ev = exp->getEntryReference(i);
-        QoreValue& vv = val->getEntryReference(i);
+        QoreValue ev = exp->retrieveEntry(i);
         if (!ev.needsEval() || ev.getType() == NT_REFERENCE || ev.getType() == NT_WEAKREF
-            || ev.getType() == NT_WEAKREF_HASH || ev.getType() == NT_WEAKREF_LIST) {
-            vv.swap(ev);
+                || ev.getType() == NT_WEAKREF_HASH || ev.getType() == NT_WEAKREF_LIST) {
+            ep->moveEntryTo(i, *vl, i);
             continue;
         }
-        vv = ev.eval(xsink);
+        vl->pushIntern(ev.eval(xsink));
         if (*xsink) {
             return;
         }
@@ -139,7 +149,7 @@ void QoreListNodeEvalOptionalRefHolder::evalIntern(QoreListNode* exp) {
 // they are evaluated in source order and placed at the positions of their parameters, as qore_list_private::eval()
 // places them
 void QoreListNodeEvalOptionalRefHolder::evalInternMapped(QoreListNode* exp) {
-    const qore_list_private* ep = qore_list_private::get(*exp);
+    qore_list_private* ep = qore_list_private::get(*exp);
     const std::vector<size_t>& pos_map = *ep->getCallArgEvalMap();
     assert(pos_map.size() == exp->size());
     needs_deref = true;
@@ -147,15 +157,14 @@ void QoreListNodeEvalOptionalRefHolder::evalInternMapped(QoreListNode* exp) {
     qore_list_private* vl = qore_list_private::get(*val);
     vl->resize(ep->getCallArgEvalResultSize());
     for (size_t i = 0, e = exp->size(); i < e; ++i) {
-        QoreValue& ev = exp->getEntryReference(i);
         assert(pos_map[i] < val->size());
-        QoreValue& vv = val->getEntryReference(pos_map[i]);
+        QoreValue ev = exp->retrieveEntry(i);
         if (!ev.needsEval() || ev.getType() == NT_REFERENCE || ev.getType() == NT_WEAKREF
-            || ev.getType() == NT_WEAKREF_HASH || ev.getType() == NT_WEAKREF_LIST) {
-            vv.swap(ev);
+                || ev.getType() == NT_WEAKREF_HASH || ev.getType() == NT_WEAKREF_LIST) {
+            ep->moveEntryTo(i, *vl, pos_map[i]);
             continue;
         }
-        vv = ev.eval(xsink);
+        vl->initEntry(pos_map[i], ev.eval(xsink));
         if (*xsink) {
             return;
         }
@@ -170,6 +179,17 @@ void qore_list_private::raiseElementRemovalError(size_t ind, bool for_del, const
             "take; use splice or extract to remove elements from the list, or declare the lvalue with an element type "
             "that takes NOTHING (ex: list<*int>)", for_del ? "delete" : "remove", (int64)ind,
             QoreTypeInfo::getName(complexTypeInfo), QoreTypeInfo::getName(holder_type));
+    }
+}
+
+void qore_list_private::raiseWeakElementRemovalError(size_t ind, bool for_del, ExceptionSink* xsink) const {
+    if (xsink) {
+        xsink->raiseException("RUNTIME-TYPE-ERROR", "cannot %s element " QLLD " of a list of type '%s' through a weak "
+            "reference: the element would have no value (NOTHING), which the element type of the list does not take, "
+            "and the list, which its owners share, keeps its type; declare the list with an element type that takes "
+            "NOTHING (ex: list<*int>, or list<auto!> for a list whose type would be narrowed from its values, as "
+            "list<auto> l = (1, 2) is a list<int>)", for_del ? "delete" : "remove", (int64)ind,
+            QoreTypeInfo::getName(complexTypeInfo));
     }
 }
 
@@ -463,7 +483,7 @@ int qore_list_private::acceptConstructorArg(const QoreTypeInfo* vti, size_t inde
     // a value of a type that the element type does not accept raises the error that the parse raises for an argument
     // of such a type (issue #6172); another error (of the conversion of an accepted value) is raised as it is
     QoreValue err = arg_xsink.getExceptionErr();
-    if (err.getType() == NT_STRING && !strcmp(err.get<const QoreStringNode>()->c_str(), "RUNTIME-TYPE-ERROR")) {
+    if (QoreStringDataHelper(err) == "RUNTIME-TYPE-ERROR") {
         arg_xsink.clear();
         xsink->raiseException("RUNTIME-TYPE-ERROR", getConstructorArgErrorDesc(vti, index, arg_ti));
         return -1;
@@ -482,17 +502,37 @@ QoreListNode* qore_list_private::newComplexListFromValue(const QoreTypeInfo* typ
     return newComplexListFromValueImpl<true>(typeInfo, init, xsink, policy);
 }
 
+//! returns true if a list of type \a lti is kept with its type for the list type \a target: a list of typed callables
+//! for a list of code, whose values it accepts as they are (qore#6660)
+/** Before the signature of a typed callable was part of its type, list<code> and list<code<...>> were the same type,
+    and a list of closures kept the type of its closures when it was assigned or cast to list<code>
+*/
+static __attribute__((noinline)) bool qore_list_keeps_typed_callables(const QoreTypeInfo* target,
+        const QoreTypeInfo* lti) {
+    const QoreTypeInfo* tv = QoreTypeInfo::getReturnComplexListOrNothing(target);
+    if (tv != codeTypeInfo && tv != codeOrNothingTypeInfo) {
+        return false;
+    }
+    const QoreTypeInfo* sv = QoreTypeInfo::getReturnComplexListOrNothing(lti);
+    if (!sv || !sv->isComplexCode()) {
+        return false;
+    }
+    return tv == codeOrNothingTypeInfo || !static_cast<const QoreComplexCodeTypeInfo*>(sv)->isOrNothing();
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromValueImpl(const QoreTypeInfo* typeInfo, QoreValue init,
         ExceptionSink* xsink, LexicalSemanticPolicy policy, bool ctor_args) {
     ValueHolder holder(init, xsink);
 
     QoreListNode* l;
+    // the type of the list converted, if any
+    const QoreTypeInfo* lti = nullptr;
     if (init.getType() == NT_LIST) {
         l = init.get<QoreListNode>();
-        const QoreTypeInfo* lti = qore_list_private::get(*l)->complexTypeInfo;
-        if (lti && QoreTypeInfo::equal(typeInfo, lti)) {
-            return holder.release().get<QoreListNode>();
+        lti = qore_list_private::get(*l)->complexTypeInfo;
+        if (lti && (QoreTypeInfo::equal(typeInfo, lti) || qore_list_keeps_typed_callables(typeInfo, lti))) {
+            return holder.releaseAs<QoreListNode>();
         }
         // try to fold the type
         if (!l->is_unique()) {
@@ -503,7 +543,8 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         qore_list_private* ll = qore_list_private::get(*l);
         ListIterator i(l);
         while (i.next()) {
-            QoreValue& entry = ll->getEntryReference(i.index());
+            QoreListEntryEdit edit(*ll, i.index());
+            QoreValue& entry = edit.get();
             bool retyped;
             if constexpr (Lexical) {
                 retyped = QoreTypeInfo::retypeValue(entry, vti, xsink, policy);
@@ -517,7 +558,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return nullptr;
             }
 
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 if (ctor_args) {
                     if (acceptConstructorArg<Lexical>(vti, i.index(), entry, xsink, policy)) {
                         return nullptr;
@@ -539,18 +580,18 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         holder = init = l = new QoreListNode(autoTypeInfo);
     } else {
         const QoreTypeInfo* vti = QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
+        // the value is converted in the holder, which owns it: a conversion (ex: of a string to softint) replaces the
+        // value and releases the one it converted, which must not be released or read again (qore#7300)
         if (ctor_args) {
             // a single argument of the constructor, which is the element of the list
-            if (!QoreTypeInfo::superSetOf(vti, init.getTypeInfo())) {
-                acceptConstructorArg<Lexical>(vti, 0, init, xsink, policy);
+            if (!QoreTypeInfo::storesValueUnchecked(vti, *holder)) {
+                acceptConstructorArg<Lexical>(vti, 0, *holder, xsink, policy);
             }
         } else if constexpr (Lexical) {
-            QoreTypeInfo::acceptAssignment(vti, "<list assignment>", init, xsink, policy);
+            QoreTypeInfo::acceptAssignment(vti, "<list assignment>", *holder, xsink, policy);
         } else {
-            QoreTypeInfo::acceptAssignment(vti, "<list assignment>", init, xsink);
+            QoreTypeInfo::acceptAssignment(vti, "<list assignment>", *holder, xsink);
         }
-        holder.release();
-        holder = init;
         if (*xsink) {
            return nullptr;
         }
@@ -562,11 +603,21 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
 
     // mark new hash with new type
     assert(l->is_unique());
+    // the list converted to another type is a new list, which can be changed also when the list it was converted
+    // from was freed under a weak reference (qore#7199; see copyFreedState()); a list that keeps its type, also as the
+    // or-nothing type of an or-nothing cast (qore#6174), is the same list
+    if (!l->priv->valid && (!lti || !QoreTypeInfo::equal(get_or_nothing_type_check(lti),
+            get_or_nothing_type_check(typeInfo)))) {
+        l->priv->valid = true;
+    }
     l->priv->complexTypeInfo = typeInfo;
-    return holder.release().get<QoreListNode>();
+    return holder.releaseAs<QoreListNode>();
 }
 
 #ifdef DEBUG
+std::atomic<int64> qore_dbg_live_lists{0};
+std::atomic<int64> qore_dbg_spare_lists{0};
+
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
 
@@ -670,7 +721,7 @@ int QoreListNode::merge(const QoreListNode* list, ExceptionSink* xsink) {
 }
 
 int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     // a negative index cast to size_t arrives here as SIZE_MAX; "index + 1" would then wrap to 0, resize(0) would
     // be a no-op, and "priv->entry[index]" would address memory before the start of the entry array.  Callers must
     // resolve negative indices themselves (see PO_NEGATIVE_OFFSETS handling in the lvalue, JIT, AOT, and IR paths),
@@ -706,9 +757,11 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
         priv->incScanCount(-1);
     }
     priv->entry[index].discard(xsink);
+    // a weakly shared container is stored as a copy of its own (qore#7342)
+    bool scan = qore_store_needs_scan(val);
     priv->entry[index] = val;
 
-    if (needs_scan(val)) {
+    if (scan) {
         priv->incScanCount(1);
     }
     return xsink && *xsink ? -1 : 0;
@@ -723,6 +776,23 @@ int QoreListNode::push(QoreValue val, ExceptionSink* xsink) {
     return priv->pushNative(val, xsink);
 }
 
+int qore_list_private::raiseGrowFailure(ExceptionSink* xsink) {
+    if (!xsink) {
+        qore_throw_bad_alloc();
+    }
+    qore_raise_allocation_failure(xsink, "the growth of a list");
+    return -1;
+}
+
+int qore_list_private::pushCanonicalRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink) {
+    if (list.priv->checkValid(xsink)) {
+        // the value is owned by the list whatever the outcome, so a rejected value is released here
+        val.discard(xsink);
+        return -1;
+    }
+    return list.priv->pushRaising(val, nullptr, xsink);
+}
+
 int qore_list_private::pushCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink) {
     if (list.priv->checkValid(xsink)) {
         // the value is owned by the list whatever the outcome, so a rejected value is released here
@@ -733,7 +803,7 @@ int qore_list_private::pushCanonical(QoreListNode& list, QoreValue val, Exceptio
 }
 
 int QoreListNode::insert(QoreValue val, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     ValueHolder holder(val, xsink);
     // see setEntry(): a list whose last reference was released cannot be changed
     if (priv->checkValid(xsink) || priv->checkValNative(holder, xsink)) {
@@ -754,7 +824,7 @@ int QoreListNode::insert(QoreValue val, ExceptionSink* xsink) {
 }
 
 int qore_list_private::insertCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink) {
-    assert(list.reference_count() == 1);
+    assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
     ValueHolder holder(val, xsink);
     // see setEntry(): a list whose last reference was released cannot be changed
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, xsink)) {
@@ -768,7 +838,7 @@ int qore_list_private::insertCanonical(QoreListNode& list, QoreValue val, Except
     // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
     // it, as when a string is converted for a list<softint>
     list.priv->entry[0] = holder.release();
-    if (needs_scan(list.priv->entry[0])) {
+    if (qore_store_needs_scan(list.priv->entry[0])) {
         list.priv->incScanCount(1);
     }
     return 0;
@@ -785,7 +855,7 @@ int qore_list_private::push(QoreListNode& list, QoreValue val, ExceptionSink* xs
 
 int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    assert(list.reference_count() == 1);
+    assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
     ValueHolder holder(val, xsink);
     // see setEntry(): a list whose last reference was released cannot be changed
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, nullptr, xsink, policy)) {
@@ -799,14 +869,14 @@ int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* 
     // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
     // it, as when a string is converted for a list<softint>
     list.priv->entry[0] = holder.release();
-    if (needs_scan(list.priv->entry[0])) {
+    if (qore_store_needs_scan(list.priv->entry[0])) {
         list.priv->incScanCount(1);
     }
     return 0;
 }
 
 QoreValue QoreListNode::shift() {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     if (!priv->length) {
         return QoreValue();
     }
@@ -816,7 +886,10 @@ QoreValue QoreListNode::shift() {
     priv->entry[pos] = QoreValue();
     priv->resize(pos);
 
-    if (needs_scan(rv)) {
+    // no value of a list whose scan count is zero needs a scan, which, for a call reference, is a dynamic cast
+    // (qore#6052)
+    assert(priv->obj_count || !needs_scan(rv));
+    if (priv->obj_count && needs_scan(rv)) {
         priv->incScanCount(-1);
     }
 
@@ -824,7 +897,7 @@ QoreValue QoreListNode::shift() {
 }
 
 QoreValue QoreListNode::pop() {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     if (!priv->length) {
         return QoreValue();
     }
@@ -833,7 +906,10 @@ QoreValue QoreListNode::pop() {
     priv->entry[pos] = QoreValue();
     priv->resize(pos);
 
-    if (needs_scan(rv)) {
+    // no value of a list whose scan count is zero needs a scan, which, for a call reference, is a dynamic cast
+    // (qore#6052)
+    assert(priv->obj_count || !needs_scan(rv));
+    if (priv->obj_count && needs_scan(rv)) {
         priv->incScanCount(-1);
     }
 
@@ -883,7 +959,7 @@ QoreListNode* QoreListNode::copyListFrom(size_t index) const {
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     size_t n_offset = priv->checkOffset(offset);
     if (n_offset == priv->length) {
         return nullptr;
@@ -893,7 +969,7 @@ QoreListNode* QoreListNode::splice(ptrdiff_t offset) {
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset, ptrdiff_t len) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     size_t n_offset, n_len;
     priv->checkOffset(offset, len, n_offset, n_len);
     if (n_offset == priv->length) {
@@ -904,14 +980,14 @@ QoreListNode* QoreListNode::splice(ptrdiff_t offset, ptrdiff_t len) {
 }
 
 QoreListNode* QoreListNode::splice(ptrdiff_t offset, ptrdiff_t len, const QoreValue l, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     size_t n_offset, n_len;
     priv->checkOffset(offset, len, n_offset, n_len);
     return priv->spliceIntern<false, true>(n_offset, n_len, l, false, xsink);
 }
 
 QoreListNode* QoreListNode::extract(ptrdiff_t offset) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     size_t n_offset = priv->checkOffset(offset);
     if (n_offset == priv->length)
         return priv->getCopy();
@@ -920,23 +996,29 @@ QoreListNode* QoreListNode::extract(ptrdiff_t offset) {
 }
 
 QoreListNode* QoreListNode::extract(ptrdiff_t offset, ptrdiff_t len) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
+    return priv->extract(offset, len);
+}
+
+QoreListNode* qore_list_private::extract(ptrdiff_t offset, ptrdiff_t len) {
     size_t n_offset, n_len;
-    priv->checkOffset(offset, len, n_offset, n_len);
-    if (n_offset == priv->length)
-        return priv->getCopy();
-    return priv->spliceIntern(n_offset, n_len, true);
+    checkOffset(offset, len, n_offset, n_len);
+    if (n_offset == length) {
+        return getCopy();
+    }
+    return spliceIntern(n_offset, n_len, true);
 }
 
 QoreListNode* QoreListNode::extract(ptrdiff_t offset, ptrdiff_t len, const QoreValue l, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     size_t n_offset, n_len;
     priv->checkOffset(offset, len, n_offset, n_len);
     return priv->spliceIntern<false, true>(n_offset, n_len, l, true, xsink);
 }
 
 QoreListNode* QoreListNode::sort(ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         // issue #4355: our quicksort algorithm can exhaust the stack with larger lists
         // use mergesort for lists > 1000 elements
@@ -955,7 +1037,8 @@ QoreListNode* QoreListNode::sort(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreListNode::sortDescending(ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         // issue #4355: our quicksort algorithm can exhaust the stack with larger lists
         // use mergesort for lists > 1000 elements
@@ -974,7 +1057,8 @@ QoreListNode* QoreListNode::sortDescending(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreListNode::sortDescending(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         // issue #4355: our quicksort algorithm can exhaust the stack with larger lists
         // use mergesort for lists > 1000 elements
@@ -1018,6 +1102,11 @@ static QoreValue qore_list_eval_entry(const QoreValue& exp, ExceptionSink* xsink
     ValueEvalOptimizedRefHolder v(exp, xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    // The argument list copies a designated container. Keep the call's original temporary in
+    // the caller's statement scope through the call and the rest of the argument evaluation.
+    if (v.isTemp() && qore_weak_shared(*v) && qore_call_returns_argument_temp(exp)) {
+        QoreStatementTempScope::hold(exp.getInternalNode(), v, xsink);
     }
     return v.takeReferencedValue();
 }
@@ -1088,6 +1177,8 @@ int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascen
     // set length to 0 - the temporary lists own the entry references now
     length = 0;
 
+    obj_count = 0;
+
     // mergesort the two lists
     if (l->mergesort(fr, ascending, xsink) || r->mergesort(fr, ascending, xsink)) {
         return -1;
@@ -1157,12 +1248,14 @@ int qore_list_private::qsort(const ResolvedCallReferenceNode* fr, size_t left, s
                 safe_qorelist_t args(do_args(entry[right], pivot), xsink);
                 ValueHolder rv(fr->invoke(*args, xsink), xsink);
                 if (*xsink) {
+                    entry[left] = pivot;
                     return -1;
                 }
                 rc = (int)rv->getAsBigInt();
             } else {
                 rc = QoreLogicalComparisonOperatorNode::doComparison(entry[right], pivot, xsink);
                 if (*xsink) {
+                    entry[left] = pivot;
                     return -1;
                 }
             }
@@ -1186,12 +1279,14 @@ int qore_list_private::qsort(const ResolvedCallReferenceNode* fr, size_t left, s
                 safe_qorelist_t args(do_args(entry[left], pivot), xsink);
                 ValueHolder rv(fr->invoke(*args, xsink), xsink);
                 if (*xsink) {
+                    entry[right] = pivot;
                     return -1;
                 }
                 rc = (int)rv->getAsBigInt();
             } else {
                 rc = QoreLogicalComparisonOperatorNode::doComparison(entry[left], pivot, xsink);
                 if (*xsink) {
+                    entry[right] = pivot;
                     return -1;
                 }
             }
@@ -1224,7 +1319,8 @@ int qore_list_private::qsort(const ResolvedCallReferenceNode* fr, size_t left, s
 }
 
 QoreListNode* QoreListNode::sort(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         // issue #4355: our quicksort algorithm can exhaust the stack with larger lists
         // use mergesort for lists > 1000 elements
@@ -1243,7 +1339,8 @@ QoreListNode* QoreListNode::sort(const ResolvedCallReferenceNode* fr, ExceptionS
 }
 
 QoreListNode* QoreListNode::sortStable(ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         if (rv->priv->mergesort(0, true, xsink)) {
             return nullptr;
@@ -1254,7 +1351,8 @@ QoreListNode* QoreListNode::sortStable(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreListNode::sortDescendingStable(ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         if (rv->priv->mergesort(0, false, xsink)) {
             return nullptr;
@@ -1265,7 +1363,8 @@ QoreListNode* QoreListNode::sortDescendingStable(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreListNode::sortDescendingStable(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         if (rv->priv->mergesort(fr, false, xsink)) {
             return nullptr;
@@ -1276,7 +1375,8 @@ QoreListNode* QoreListNode::sortDescendingStable(const ResolvedCallReferenceNode
 }
 
 QoreListNode* QoreListNode::sortStable(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {
-    ReferenceHolder<QoreListNode> rv(copy(), xsink);
+    // a new value, which can be changed also when this list was freed
+    ReferenceHolder<QoreListNode> rv(priv->copyValue(), xsink);
     if (priv->length) {
         if (rv->priv->mergesort(fr, true, xsink)) {
             return nullptr;
@@ -1285,6 +1385,10 @@ QoreListNode* QoreListNode::sortStable(const ResolvedCallReferenceNode* fr, Exce
 
     return rv.release();
 }
+
+#ifdef DEBUG
+std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook{nullptr};
+#endif
 
 namespace {
 // the nesting depth of the lists and hashes whose entries this thread is freeing recursively
@@ -1379,12 +1483,26 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
     // A list that was already freed was referenced again through a weak reference, which keeps the node allocated
     // after its last reference is released.  Only what it was given since is freed: the weak reference that its
     // first release dropped must not be dropped again, which would delete the node under its weak holders.
-    if (!priv->valid) {
+    if (priv->freed) {
         for (size_t i = 0; i < priv->length; ++i) {
             priv->entry[i].discard(xsink);
         }
         priv->length = 0;
-        return false;
+        // the last reference of a freed list: its weak holders released theirs (qore#7163; see QoreContainerWeakRefs)
+        assert(!priv->weakRefs.reference_count());
+        return true;
+    }
+    // taken before the entries are freed, directly or by free_nested_containers(): a destructor of an entry can take a
+    // reference to the list through a weak holder (qore#7163; see QoreContainerWeakRefs)
+    if (priv->weakRefs.hasHolders()) [[unlikely]] {
+        priv->weak_hold = true;
+        ref();
+#ifdef DEBUG
+        // the free of a list that has weak holders starts; see dbg_hold_container_free()
+        if (qore_dbg_container_free_hook_t hook = qore_dbg_container_free_hook.load()) {
+            hook("list");
+        }
+#endif
     }
     qore_container_free_helper cfh(this, xsink);
     if (cfh.freeEntries()) {
@@ -1394,6 +1512,41 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
         qore_list_private::finishFree(*this);
     }
     return false;
+}
+
+// documented in qore_list_private.h
+bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+    qore_list_private* p = list.priv;
+    if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
+            || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
+            || p->weakRefs.hasHolders() || p->eval_pos_map
+            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
+            || p->allocated > LIST_PAD + 1) {
+        return false;
+    }
+    // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
+    // that its values are released when they would be (see qore_container_free_helper)
+    unsigned& depth = container_free_depth;
+    if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+        return false;
+    }
+    // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that frees
+    // them itself
+    ++depth;
+    for (size_t i = 0; i < p->length; ++i) {
+        p->entry[i].discard(xsink);
+    }
+    assert(depth);
+    --depth;
+    p->length = 0;
+    p->obj_count = 0;
+    // as a new list (see thread_push_single_implicit_arg())
+    p->complexTypeInfo = autoListTypeInfo;
+    // the storage is charged again when the list is reused (see prepareReuse())
+    p->sb.release();
+    // code that a destructor ran while the values were released and that took a reference to the list (the thread's
+    // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
+    return list.reference_count() == 1;
 }
 
 size_t QoreListNode::size() const {
@@ -1486,6 +1639,7 @@ QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 QoreListNode* QoreListNode::reverse() const {
     QoreListNode* l = priv->getCopy();
     l->priv->resize(priv->length);
+    l->priv->obj_count = priv->obj_count;
     for (size_t i = 0; i < priv->length; ++i) {
         l->priv->entry[i] = priv->entry[priv->length - i - 1].refSelf();
     }
@@ -1552,21 +1706,24 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.concat('-');
             QoreValue v = li.getValue();
             qore_type_t vtype = v.getType();
-            if (vtype == NT_LIST || vtype == NT_OBJECT) {
-                // List or object value: newline then indented content
+            if ((vtype == NT_LIST && !v.get<const QoreListNode>()->empty()) || vtype == NT_OBJECT) {
+                // List or object value: newline then indented content; an empty list is a simple value ("- []"),
+                // formatted below, as it is elsewhere (qore#7997)
                 str.concat('\n');
                 if (v.getAsString(str, foff - 2, xsink))
                     return -1;
-            } else if (vtype == NT_HASH) {
-                // Check if this is a simple single-key hash with non-complex value
+            } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
+                // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
+                // ("- {}"), formatted below (qore#7936)
                 const QoreHashNode* h = v.get<const QoreHashNode>();
                 if (h->size() == 1) {
                     ConstHashIterator hi(h);
                     hi.next();
                     QoreValue hv = hi.get();
                     qore_type_t hvtype = hv.getType();
-                    if (!q_yaml_block_value(hvtype)) {
-                        // Simple single-key hash: output inline "- key: value"
+                    if (!q_yaml_block_value(hvtype) || q_yaml_empty_container(hv)) {
+                        // Simple single-key hash: output inline "- key: value"; an empty container is inline too
+                        // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
                         str.sprintf("%s: ", hi.getKey());
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
@@ -1578,39 +1735,22 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                             return -1;
                     }
                 } else {
-                    // Multi-key hash: first key inline, rest indented on new lines
+                    // Multi-key hash: first key inline, rest indented on new lines; a key is only read for a position that
+                    // the iterator has reached (qore#7936)
                     str.concat(' ');
                     ConstHashIterator hhi(h);
-                    hhi.next();  // Move to first key
-                    str.sprintf("%s:", hhi.getKey());
-                    QoreValue hv = hhi.get();
-                    qore_type_t hvtype = hv.getType();
-                    if (q_yaml_block_value(hvtype)) {
-                        // First value is complex: newline and indent
-                        str.concat('\n');
-                        if (hv.getAsString(str, foff - 4, xsink))
-                            return -1;
-                    } else {
-                        // First value is simple: space and inline
-                        str.concat(' ');
-                        if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                            return -1;
-                    }
-                    // Output remaining key-value pairs
+                    bool first = true;
                     while (hhi.next()) {
-                        str.concat('\n');
-                        str.addch(' ', indent + 2);
-                        str.sprintf("%s:", hhi.getKey());
-                        hv = hhi.get();
-                        hvtype = hv.getType();
-                        if (q_yaml_block_value(hvtype)) {
+                        if (!first) {
                             str.concat('\n');
-                            if (hv.getAsString(str, foff - 4, xsink))
-                                return -1;
-                        } else {
-                            str.concat(' ');
-                            if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                                return -1;
+                            str.addch(' ', indent + 2);
+                        }
+                        first = false;
+                        str.sprintf("%s:", hhi.getKey());
+                        // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
+                        // container with entries on lines of its own (qore#7997)
+                        if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {
+                            return -1;
                         }
                     }
                 }
@@ -1627,7 +1767,7 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
     }
 
     if (!size()) {
-        qore_string_private::get(str)->concat(&EmptyListString);
+        qore_string_private::get(str)->concatAsciiName(EmptyListString);
         return 0;
     }
     str.concat("list: (");
@@ -1829,13 +1969,29 @@ const QoreTypeInfo* QoreListNode::getTypeInfo() const {
 }
 
 void QoreListNode::weakRef() {
-    priv->weakRef();
+    if (priv->weakRefs.refFromZero()) [[unlikely]] {
+        // a freed list whose weak holders released their reference, given a weak holder again by code that holds a
+        // reference to it: the holders take a reference again (qore#7163; see QoreContainerWeakRefs)
+        assert(priv->freed && priv->weak_hold);
+        ref();
+    }
+}
+
+namespace {
+// releases the reference that the weak holders of a freed list took (qore#7163; see QoreContainerWeakRefs)
+QORE_INTERN_NOINLINE void release_list_weak_hold(QoreListNode* l) {
+    ExceptionSink xsink;
+    l->deref(&xsink);
+}
 }
 
 bool QoreListNode::weakDeref() {
     bool b = priv->weakDeref();
     if (b) {
-        delete this;
+        // the last weak reference, which a freed list's weak holders release after the list released its own: the
+        // node is deleted by the release of its last reference (qore#7163; see QoreContainerWeakRefs)
+        assert(priv->weak_hold);
+        release_list_weak_hold(this);
     }
     return b;
 }

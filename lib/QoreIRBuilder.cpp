@@ -176,6 +176,38 @@ void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
     func->setValueFacts(value, facts);
 }
 
+bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti) {
+    // a type that NOTHING passes unchanged, as a member can have no value whatever its type
+    if (!QoreTypeInfo::hasType(ti) || !QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING)
+            || QoreTypeInfo::mayRequireFilter(ti, QoreValue()) || QoreTypeInfo::isReference(ti)
+            || QoreTypeInfo::isSoftListType(ti) || qore_type_contains_type_parameter(ti)) {
+        return false;
+    }
+    const QoreTypeInfo* value_type = qore_get_value_type(ti);
+    if (value_type == objectTypeInfo) {
+        return true;
+    }
+    // a class type is not one: an assignment checks the access of the class of the object from the class context
+    // of the assignment (private inheritance), which can differ from that of the member's assignment
+    return QoreTypeInfo::getUniqueReturnHashDecl(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexHash(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexList(value_type);
+}
+
+void QoreIRBuilder::setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type) {
+    if (!value.isValid() || QORE_ENV_IS_SET("QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE")
+            || !qore_ir_store_type_is_exact(member_type)) {
+        return;
+    }
+    QoreIRValueFacts facts;
+    if (const QoreIRValueFacts* old = func->getValueFacts(value)) {
+        facts = *old;
+    }
+    facts.representation = QoreIRValueRepresentation::Boxed;
+    facts.exact_lvalue_type = member_type;
+    func->setValueFacts(value, facts);
+}
+
 static void qore_ir_set_opcode_value_facts(QoreIRFunction* func, QoreIRValue value, QoreIROpcode opcode) {
     switch (opcode) {
         case QoreIROpcode::AddInt:
@@ -221,7 +253,7 @@ static void qore_ir_set_opcode_value_facts(QoreIRFunction* func, QoreIRValue val
             break;
         case QoreIROpcode::ToString:
         case QoreIROpcode::ToStringChecked:
-            if (!q_env_is_set("QORE_DISABLE_IR_ASSIGNED_STRING_CONVERSION_FACTS")) {
+            if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_ASSIGNED_STRING_CONVERSION_FACTS")) {
                 QoreIRValueFacts facts;
                 facts.type_info = stringTypeInfo;
                 facts.assigned_state = QoreIRAssignedState::Assigned;
@@ -1145,6 +1177,16 @@ QoreIRInstruction* QoreIRBuilder::createSetImplicitArgv(QoreIRValue argv_list, c
     return inst;
 }
 
+QoreIRInstruction* QoreIRBuilder::createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::SetImplicitArgv);
+    inst->loc = loc;
+    inst->operands.push_back(value0);
+    inst->operands.push_back(value1);
+    inst->result = func->createValue();  // Result is old context for later restoration
+    return inst;
+}
+
 QoreIRInstruction* QoreIRBuilder::createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc) {
     auto inst = append<QoreIRInstruction>(QoreIROpcode::PopImplicitArg);
     inst->loc = loc;
@@ -1166,6 +1208,17 @@ QoreIRInstruction* QoreIRBuilder::createPopImplicitElement(QoreIRValue old_eleme
     inst->loc = loc;
     inst->operands.push_back(old_element);
     // No result - this is just a context restoration
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createSetImplicitElement(QoreIRValue index, QoreIRValue saved,
+        const QoreProgramLocation* loc) {
+    assert(index.isValid() && saved.isValid());
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::PopImplicitElement);
+    inst->loc = loc;
+    // sets the element as a pop sets the element that it restores; the second operand names the push that stays open
+    inst->operands.push_back(index);
+    inst->operands.push_back(saved);
     return inst;
 }
 
@@ -1801,6 +1854,13 @@ QoreIRInstruction* QoreIRBuilder::createReleaseOwnedTemp(QoreIRValue value, cons
     return inst;
 }
 
+void QoreIRBuilder::createReleaseReplacedReturn(QoreIRValue value, const QoreProgramLocation* loc) {
+    auto* release = createReleaseOwnedTemp(value, loc);
+    if (getFunction()->emit_debug_statements) {
+        release->element_type = objectTypeInfo;
+    }
+}
+
 QoreIRInstruction* QoreIRBuilder::createHandlerReturn(QoreIRValue value, const QoreProgramLocation* loc) {
     auto inst = append<QoreIRInstruction>(QoreIROpcode::HandlerReturn);
     if (value.isValid()) {
@@ -1825,6 +1885,17 @@ QoreIRInstruction* QoreIRBuilder::createReleaseHandedOverReturn(const QoreProgra
     auto inst = append<QoreIRInstruction>(QoreIROpcode::ReleaseHandedOverReturn);
     if (result.isValid()) {
         inst->operands.push_back(result);
+    }
+    inst->loc = loc;
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createHandlerAbandonReturn(int rc, const QoreProgramLocation* loc) {
+    // the request that the run decides, as an integer constant (RC_BREAK or RC_CONTINUE), if any
+    QoreIRValue request = rc ? createConstInt(rc, loc)->result : QoreIRValue();
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::HandlerAbandonReturn);
+    if (request.isValid()) {
+        inst->operands.push_back(request);
     }
     inst->loc = loc;
     return inst;
@@ -2211,6 +2282,8 @@ QoreIRSwitchRegexMatchInstruction* QoreIRBuilder::createSwitchRegexMatch(const C
         ExceptionSink xsink;
         cloned_re = new QoreRegex(re->getPatternCStr(), re->getOptions(), &xsink);
         if (xsink) {
+            // the function is not lowered and runs in the AST interpreter, which reports any error itself
+            xsink.clear();
             delete cloned_re;
             return nullptr;
         }
@@ -2239,11 +2312,52 @@ QoreIRSwitchCaseMatchInstruction* QoreIRBuilder::createSwitchCaseMatch(const Cas
 
 // documented in QoreIR.h
 const QoreIRBasicBlock* QoreIRDebugFlowTargets::qore_ir_debug_flow_entry_path(const QoreIRBasicBlock* entry) {
-    // an entry block has one Br to its path (see QoreIRLowering::setDebugFlowTargets())
-    if (entry->instructions.size() != 1 || entry->instructions.front()->opcode != QoreIROpcode::Br) {
+    // an entry block has one Br to its path (see QoreIRLowering::setDebugFlowTargets()); the entry of a ScopeExit
+    // whose handlers can hand a value over starts with the release of the value handed over, which every request
+    // makes (QoreIRLowering::setHandOverScopeExitFlowTargets(), qore#7753)
+    const size_t n = entry->instructions.size();
+    if (!n || entry->instructions.back()->opcode != QoreIROpcode::Br) {
         return entry;
     }
-    return static_cast<const QoreIRBranchInstruction*>(entry->instructions.front().get())->target;
+    for (size_t i = 0; i + 1 < n; ++i) {
+        if (entry->instructions[i]->opcode != QoreIROpcode::ReleaseHandedOverReturn) {
+            return entry;
+        }
+    }
+    return static_cast<const QoreIRBranchInstruction*>(entry->instructions.back().get())->target;
+}
+
+// documented in QoreIR.h
+bool QoreIRDebugFlowTargets::qore_ir_debug_flow_same_branch(const QoreIRBasicBlock* a, const QoreIRBasicBlock* b) {
+    if (a->instructions.size() != 1 || b->instructions.size() != 1
+            || a->instructions.front()->opcode != QoreIROpcode::BrIf
+            || b->instructions.front()->opcode != QoreIROpcode::BrIf) {
+        return false;
+    }
+    const auto* x = static_cast<const QoreIRBranchIfInstruction*>(a->instructions.front().get());
+    const auto* y = static_cast<const QoreIRBranchIfInstruction*>(b->instructions.front().get());
+    return x->condition.id == y->condition.id && x->true_target == y->true_target
+        && x->false_target == y->false_target;
+}
+
+// documented in QoreIR.h
+bool QoreIRDebugFlowTargets::qore_ir_debug_flow_path_leaves(const QoreIRBasicBlock* path) {
+    // the instruction is in the blocks of the code of the request (QoreIRBasicBlock::debug_flow), which the code
+    // reaches through single branches from the path: the code of the handler's end follows the cleanups of the blocks
+    // of the handler's body (QoreIRLowering::getInlineHandlerFlowEndAt()); the walk is bounded
+    for (int i = 0; path && path->debug_flow && i < 16; ++i) {
+        for (const auto& inst : path->instructions) {
+            if (inst->opcode == QoreIROpcode::HandlerAbandonReturn && !inst->operands.empty()) {
+                return true;
+            }
+        }
+        const QoreIRInstruction* last = path->instructions.empty() ? nullptr : path->instructions.back().get();
+        if (!last || last->opcode != QoreIROpcode::Br) {
+            break;
+        }
+        path = static_cast<const QoreIRBranchInstruction*>(last)->target;
+    }
+    return false;
 }
 
 //! the request that the handler running in the thread ended with (#6201)

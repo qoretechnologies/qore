@@ -223,8 +223,9 @@ public class VoyageRestClientBase {
         @param requests_per_minute a configured limit; NOTHING uses the default (see @ref getDefaultRateLimits())
         @param tokens_per_minute a configured limit; NOTHING uses the default
 
-        @note Configured limits apply to every client of the account and model in the process; a client
-            without configured limits creates the limiter with the defaults but never replaces configured ones
+        @note Configured limits apply to every client of the account and model in the process (for the code of a
+            sandboxed %Program, to every client of its own %Program); a client without configured limits creates the
+            limiter with the defaults but never replaces configured ones
 
         @return the shared limiter
     */
@@ -250,6 +251,11 @@ public class VoyageRestClientBase {
         changed API key is a different account and gets its own client.  Clients are safe to share between
         threads.
 
+        The code of a sandboxed %Program, and code that acts for it, shares a client only with other code of the same
+        %Program: a client is an object that its users can configure and that carries their requests, so one tenant
+        does not get a client that the host or another tenant uses (qore#6749); where the %Program cannot be
+        identified, the client is not shared.
+
         @param url the endpoint URL; NOTHING for @ref DefaultUrl
         @param api_key the API key
         @param req_timeout the default request timeout of the client, if any
@@ -261,6 +267,16 @@ public class VoyageRestClientBase {
             *timeout connect_timeout) {
         string key = sprintf("%s|%s|%y|%y", getRateLimitAccount(url ?? DefaultUrl, api_key), url ?? "",
             req_timeout, connect_timeout);
+        # a sandboxed caller shares clients only with its own Program's code (qore#6749)
+        bool unshared;
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            *int pgm_id = SandboxManager::getCallerProgramId();
+            if (exists pgm_id) {
+                key += sprintf("|pgm:%d", pgm_id);
+            } else {
+                unshared = True;
+            }
+        }
         int now = clock_get_monotonic_us();
         AutoLock al(shared_client_lock);
         # release clients unused for the idle period
@@ -269,7 +285,7 @@ public class VoyageRestClientBase {
                 remove shared_clients{k};
             }
         }
-        if (*hash<auto> entry = shared_clients{key}) {
+        if (*hash<auto> entry = (unshared ? NOTHING : shared_clients{key})) {
             shared_clients{key}.last_used_us = now;
             return entry.client;
         }
@@ -284,12 +300,21 @@ public class VoyageRestClientBase {
             opts.connect_timeout = connect_timeout;
         }
         VoyageRestClientIo client(opts);
-        shared_clients{key} = {"client": client, "last_used_us": now};
+        if (!unshared) {
+            shared_clients{key} = {"client": client, "last_used_us": now};
+        }
         return client;
     }
 
     #! Returns the number of shared clients (see @ref getSharedClient())
-    static int getSharedClientCount() {
+    /** @return the number of shared clients in the process, or @ref nothing "NOTHING" for code that is sandboxed or
+        acts for sandboxed code, as the count covers the clients of every caller (qore#6749)
+    */
+    static *int getSharedClientCount() {
+        # the count covers the clients of every caller, also of other tenants: not given to sandboxed code
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
         AutoLock al(shared_client_lock);
         return shared_clients.size();
     }
@@ -905,6 +930,14 @@ public class VoyageEmbedder inherits AbstractEmbedder {
     #! Returns the process-wide limiter for this embedder's account and model
     private EmbedderRateLimiter getRateLimiter() {
         if (!rate_limiter) {
+            # the limiter of code that is sandboxed or acts for sandboxed code is its Program's, so the object does
+            # not keep it: the next caller can be the code of another Program (issue #7686)
+            if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+                return VoyageRestClient::VoyageRestClientBase::getRateLimiter(
+                    VoyageRestClient::VoyageRestClientBase::RateLimitEmbed,
+                    config.url ?? VoyageRestClient::VoyageRestClientBase::DefaultUrl, config.api_key, model_name,
+                    config.requests_per_minute, config.tokens_per_minute);
+            }
             AutoLock al(init_mutex);
             if (!rate_limiter) {
                 rate_limiter = VoyageRestClient::VoyageRestClientBase::getRateLimiter(
@@ -1402,6 +1435,14 @@ public class VoyageReranker inherits AbstractReranker {
     #! Returns the process-wide reranking limiter for this reranker's account and model
     private EmbedderRateLimiter getRateLimiter() {
         if (!rate_limiter) {
+            # the limiter of code that is sandboxed or acts for sandboxed code is its Program's, so the object does
+            # not keep it: the next caller can be the code of another Program (issue #7686)
+            if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+                return VoyageRestClient::VoyageRestClientBase::getRateLimiter(
+                    VoyageRestClient::VoyageRestClientBase::RateLimitRerank,
+                    config.url ?? VoyageRestClient::VoyageRestClientBase::DefaultUrl, config.api_key, model_name,
+                    config.requests_per_minute, config.tokens_per_minute);
+            }
             AutoLock al(init_mutex);
             if (!rate_limiter) {
                 rate_limiter = VoyageRestClient::VoyageRestClientBase::getRateLimiter(

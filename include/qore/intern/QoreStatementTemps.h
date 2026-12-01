@@ -104,9 +104,14 @@ public:
         variable is not a temporary: it is not kept after the variable is assigned another value in the same
         statement, as in the other execution modes
 
+        Inlined explicitly: the operand evaluation of every comparison operator calls it (QoreOperandEvalHolder), on
+        the hot path of a loop's condition, whose inlining depended on the size of the libqore unit (qore#7085;
+        tools/hot-inlining.txt)
+
         @param site the expression whose value the holder has (the receiver of a chain); see hold()
     */
-    DLLLOCAL static void holdReceiver(const QoreValue& site, ValueOptionalRefHolder& holder, ExceptionSink* xsink) {
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE void holdReceiver(const QoreValue& site, ValueOptionalRefHolder& holder,
+            ExceptionSink* xsink) {
         if (site.getType() == NT_VARREF) {
             return;
         }
@@ -218,9 +223,19 @@ public:
         @param exp the operand, which must outlive the holder (the operand of an operator node)
         @param xs the exception sink of the evaluation; null when an operator is folded at parse time (keys), when
         nothing is held
+        @param snapshot true if a later operand of the operator can change the value in place: a list, hash, string,
+        binary or number value that the operand gives without a reference of its own (the value of a variable) then
+        gets one, which the holder keeps while the operator runs and releases when it returns (it is not a temporary
+        of the statement), so that a later change of the variable copies the value first and the operand keeps the
+        value that it read, as in the other execution modes (qore#7722)
+
+        Always inlined: every operator of the AST evaluates its operands with it, and whether it is inlined must not
+        depend on the size of the code around it in the library's single compilation unit (as for
+        ProgramThreadCountContextHelper, qore#7009)
     */
-    DLLLOCAL QoreOperandEvalHolder(const QoreValue& exp, ExceptionSink* xs) : ValueEvalOptimizedRefHolder(xs) {
-        evalOperand(exp);
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreOperandEvalHolder(const QoreValue& exp, ExceptionSink* xs,
+            bool snapshot = false) : ValueEvalOptimizedRefHolder(xs) {
+        evalOperand(exp, snapshot);
     }
 
     QoreOperandEvalHolder(const QoreOperandEvalHolder&) = delete;
@@ -230,7 +245,38 @@ private:
     //! evaluates the operand as ValueEvalOptimizedRefHolder::eval() does, and hands a temporary node to the
     //! innermost scope of the thread (QoreStatementTempScope::holdReceiver()); one call, so that an operand that holds
     //! no reference costs only a test of the value that it has at hand
-    DLLLOCAL void evalOperand(const QoreValue& exp);
+    /** Always inlined with the constructor, in the header, so that whether every AST operator's operand evaluation is
+        inlined does not depend on the size of the code around it in the library's single compilation unit (qore#7052
+        callgrind rows; ProgramThreadCountContextHelper, qore#7009)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void evalOperand(const QoreValue& exp, bool snapshot) {
+        if (!exp.needsEval()) {
+            needs_deref = false;
+            v = exp;
+            return;
+        }
+        bool nd = true;
+        v = exp.eval(nd, xsink);
+        // a value that can be changed in place, given without a reference of its own, gets one when a later operand
+        // can change it (qore#7722)
+        if (snapshot && !nd && v.hasNode()) {
+            qore_type_t t = v.getType();
+            if (t == NT_LIST || t == NT_HASH || t == NT_STRING || t == NT_BINARY || t == NT_NUMBER) {
+                v.getInternalNode()->ref();
+                // the reference is the snapshot's, not a temporary of the statement: the holder releases it when the
+                // operator returns, after its later operands ran, as the other execution modes release the value
+                // that they read; held by the statement, it would keep the value (and the objects in it) to the end
+                // of the statement (in a functional operator, until the operand is evaluated again)
+                needs_deref = true;
+                return;
+            }
+        }
+        needs_deref = nd;
+        // a value folded at parse time (no exception sink) is not a temporary of a statement
+        if (nd && xsink && v.needsRef()) {
+            QoreStatementTempScope::holdReceiver(exp, *this, xsink);
+        }
+    }
 };
 
 //! returns true if the operand of a change to an lvalue is evaluated as a statement of its own
@@ -254,6 +300,9 @@ DLLLOCAL inline bool qore_mutation_operand_has_own_scope(const QoreValue& lvalue
         || QoreTypeInfo::isType(type_info, NT_FLOAT) || QoreTypeInfo::isType(type_info, NT_CHAR)
         || QoreTypeInfo::isType(type_info, NT_NOTHING) || QoreTypeInfo::isType(type_info, NT_NULL));
 }
+
+//! True for a call's result and conditional temporaries that an argument can take a copy of.
+DLLLOCAL bool qore_call_returns_argument_temp(const QoreValue& expr);
 
 //! Returns true if evaluating an expression can create a temporary besides its value whose release can be observed
 /** A value made by a call or a construction that the expression uses, and a value that can hold an object read from a

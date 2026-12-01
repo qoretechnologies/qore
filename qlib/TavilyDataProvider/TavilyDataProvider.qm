@@ -66,6 +66,15 @@ module TavilyDataProvider {
                 "citations, so the retrieval step of a RAG pipeline or an agent tool becomes one "
                 "call — and the research tasks handle the questions that no single search settles.",
             "scheme": "tavily",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "tavily.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "metered",
+                "source": "https://docs.tavily.com/documentation/api-credits",
+                "effective_date": 2026-11-25,
+            },
             "logo": TavilyLogo,
             "logo_file_name": "tavily-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -76,7 +85,8 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/search",
             "action": "search",
-            "display_name": "Search the Web",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Search the web",
             "short_desc": "Search the web and optionally get an answer written over the results",
             "desc": "Searches the web on meaning rather than keywords and returns ranked results, "
                 "each with the passage that matched.\n\n"
@@ -88,6 +98,7 @@ module TavilyDataProvider {
                 "to read, and `include_raw_content` to get each page's full text back with the "
                 "results instead of fetching it separately with **Read Pages**.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Search",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilySearchRequestDataType::Fields{"query",}, {
@@ -113,7 +124,8 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
-            "display_name": "Read Pages",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Read pages",
             "short_desc": "Fetch pages and return their main content",
             "desc": "Fetches the given pages and returns the main content of each, with the "
                 "navigation, advertising and boilerplate removed.\n\n"
@@ -124,6 +136,7 @@ module TavilyDataProvider {
                 "Pages that cannot be read are reported in `failed_results` rather than failing "
                 "the request, so a partial success is normal and worth checking.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Extract",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyExtractRequestDataType::Fields{"urls",}, {
@@ -145,7 +158,8 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/crawl",
             "action": "crawl",
-            "display_name": "Crawl a Site",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Crawl a site",
             "short_desc": "Follow links from a page and return the content of everything found",
             "desc": "Follows links from a starting page and returns the content of every page it "
                 "reads - a site walked and read in one call, rather than one request per URL.\n\n"
@@ -155,6 +169,7 @@ module TavilyDataProvider {
                 "`allow_external` defaults to `True`, so a crawl meant to stay on one site must "
                 "set it to `False`.  Use **Map a Site** first when only the URLs are wanted.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Crawl",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyCrawlRequestDataType::Fields{"url",}, {
@@ -178,13 +193,15 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/map",
             "action": "map",
-            "display_name": "Map a Site",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Map a site",
             "short_desc": "List the URLs reachable from a page without reading them",
             "desc": "Follows links from a starting page and returns the URLs it finds, without "
                 "fetching any page content.\n\n"
                 "This is the cheap survey step: map a site first to see what is there, then read "
                 "the pages that matter with **Read Pages** rather than crawling everything.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Crawl",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyMapRequestDataType::Fields{"url",}, {
@@ -208,7 +225,8 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/research",
             "action": "research",
-            "display_name": "Start Research",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Start research",
             "short_desc": "Set an agent to research a question and return the task it started",
             "desc": "Starts a research task: an agent searches, reads and reasons over the web "
                 "until it can answer, rather than returning what one search found.\n\n"
@@ -239,13 +257,15 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/get-research",
             "action": "get-research",
-            "display_name": "Get Research Report",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get research report",
             "short_desc": "Read a research task and its report once it has finished",
             "desc": "Reads a research task started by **Start Research**.\n\n"
                 "`status` says where it has got to - `pending`, `in_progress`, `completed` or "
                 "`failed` - and `content` and `sources` are present once it is `completed`.  A "
                 "task that is still running is not an error: read `status` and ask again.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Research",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyGetResearchRequestDataType::Fields{"request_id",}, {
@@ -259,13 +279,15 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/usage",
             "action": "usage",
-            "display_name": "Get Credit Usage",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get credit usage",
             "short_desc": "Report what the API key and the account have spent",
             "desc": "Reports what this API key and the whole account have spent in the current "
                 "billing period, broken down by endpoint, together with the plan's allowance.\n\n"
                 "Comparing `account.plan_usage` with `account.plan_limit` is what lets a flow "
                 "stop before it runs out of credits rather than discovering it mid-run.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Account",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyUsageRequestDataType::Fields
@@ -277,7 +299,8 @@ module TavilyDataProvider {
             "app": TavilyDataProvider::AppName,
             "path": "/logs",
             "action": "logs",
-            "display_name": "List API Usage Logs",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "List API usage logs",
             "short_desc": "List the requests made against the account, newest first",
             "desc": "Lists the requests made against the account, newest first, each with the "
                 "endpoint it called, what it cost and how long it took.\n\n"
@@ -285,6 +308,7 @@ module TavilyDataProvider {
                 "individual requests that produced it.  Narrow the listing with `endpoints`, a "
                 "date window, or `filter_by_api_key` to see only this key's own requests.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Account",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TavilyLogsRequestDataType::Fields{"limit", "endpoints",}, {

@@ -104,38 +104,12 @@ public:
             AutoLocker al(stream_lock);
             cp = connection_priv;
             connection_priv = nullptr;
-            h3_owner_ = nullptr;
         }
         if (cp) {
             ExceptionSink xs;
             cp->deref(&xs);
             xs.clear();
         }
-    }
-
-    //! Arms a handshake-phase observer for happy-eyeballs coordination.
-    /** When set, @c fireReadyCallback and @c setError route the CONNECTING
-        → outcome transition through the @ref Http3ClientConnection hooks
-        (@ref Http3ClientConnection::onInnerHandshakeReady /
-        @ref Http3ClientConnection::onInnerHandshakeFailed) instead of
-        directly calling the base-class @c onConnectionReady / @c setClosed.
-        The owner then decides whether to commit this attempt, cancel it
-        (it lost the race), or keep the connection CONNECTING (other
-        attempts are still pending).
-
-        Must be called while @c h3_state is @c CONNECTING and before the
-        operation is submitted to the controller.  Cleared automatically
-        after the first handshake outcome is reported (setError /
-        fireReadyCallback) so post-handshake errors (read-side closure)
-        go through the base-class setClosed path as before.
-
-        @param owner non-null raw back-pointer; lifetime must outlive
-            this poll op
-        @since %Qore 3.0
-    */
-    DLLLOCAL void armHappyEyeballsOwner(Http3ClientConnection* owner) {
-        AutoLocker al(stream_lock);
-        h3_owner_ = owner;
     }
 
     // --- SocketPollOperationBase overrides ---
@@ -191,7 +165,8 @@ public:
     //! Cancel a stream: removes and derefs the action
     /** @param stream_id the QUIC stream ID
         @param xsink for exception handling
-        @return true if the stream was found and cancelled
+        @return true if the stream was found and cancelled, or if its response had completed while the stream is still
+        open (it must then still be reset; qore#7443)
     */
     DLLLOCAL bool cancelStream(int64_t stream_id, ExceptionSink* xsink);
 
@@ -216,12 +191,12 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void installFrameState(int64_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink);
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink);
 
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink, bool aws_event_stream = false);
 
     //! Wait on stream_capacity_cond (for STREAM_ID_BLOCKED retry)
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
@@ -612,8 +587,10 @@ private:
 
     //! Stream IDs registered for onStreamData() notifications
     /** Populated by registerStreamNotify(); checked in handleReading() to signal
-        data_ready_streams after ChannelAction dispatch.
+        data_ready_streams after ChannelAction dispatch, and in notifyPendingStreams(), which removes the streams that
+        the failure of the connection notifies (issue #7695).  Guarded by stream_lock.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> notify_streams;
 
     //! Stream IDs that had data dispatched in the last continuePoll cycle
@@ -649,22 +626,6 @@ private:
     */
     AbstractHttpPollConnectionPriv* connection_priv = nullptr;
 
-    //! Optional happy-eyeballs coordinator for the CONNECTING phase.
-    /** When non-null, the first handshake outcome (success or failure) is
-        reported to this owner instead of directly signalling the base-class
-        condition variable on @c connection_priv.  Armed by
-        @ref armHappyEyeballsOwner from @ref Http3ClientConnection when the
-        enclosing connection is racing multiple address families.  Cleared
-        on the first outcome report and on @c disarmConnectionPriv so that
-        subsequent post-handshake events (read errors, remote close) fall
-        back to the normal @c setClosed path.
-
-        Raw pointer only while armed.  Before invoking it outside
-        @ref stream_lock, the callback path takes a temporary ref on
-        @ref connection_priv, which is the same underlying connection
-        object and prevents a concurrent disarm from destroying the owner.
-    */
-    Http3ClientConnection* h3_owner_ = nullptr;
 
     static constexpr int MAX_DRAIN_ITERATIONS = 100;
     static constexpr int MAX_EMPTY_READS = 100;

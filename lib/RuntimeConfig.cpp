@@ -283,6 +283,14 @@ void rc_tls_set_call_site_ptr(const QoreProgramLocation** call_site_ptr) {
     rc_get_tls_ref().implRef().call_site_ptr = call_site_ptr;
 }
 
+// documented in RuntimeConfig.h
+int rc_tls_swap_element(int element) {
+    RuntimeConfig::Impl& impl = tl_runtime_config_impl;
+    int old = impl.element;
+    impl.element = element;
+    return old;
+}
+
 RuntimeConfig::Impl* rc_get_tls_impl() {
     // the thread's RuntimeConfig is set up first
     rc_get_tls_ref();
@@ -292,7 +300,8 @@ RuntimeConfig::Impl* rc_get_tls_impl() {
 RuntimeConfig& rc_get_current_ref() {
     // Update fields not managed by helpers from TLS
     RuntimeConfig& tls_rc = rc_get_tls_ref();
-    if (!is_valid_qore_thread()) {
+    // the thread's data is looked up once for all the fields (qore#7336)
+    if (!rc_set_current_from_thread(tls_rc)) {
         // Shutdown or non-Qore threads: thread data is unavailable
         tls_rc.setProgram(nullptr);
         tls_rc.setThreadLocalProgramData(nullptr);
@@ -302,15 +311,6 @@ RuntimeConfig& rc_get_current_ref() {
         tls_rc.setReturnTypeInfo(nullptr);
         return tls_rc;
     }
-    tls_rc.setProgram(getProgram());
-    tls_rc.setThreadLocalProgramData(get_thread_local_program_data());
-    QoreObject* obj = nullptr;
-    const qore_class_private* cls = nullptr;
-    runtime_get_object_and_class(obj, cls);
-    tls_rc.setObject(obj);
-    tls_rc.setClass(cls);
-    tls_rc.setStackLocation(get_runtime_stack_location());
-    tls_rc.setReturnTypeInfo(getReturnTypeInfo());
     // closure_env is not directly accessible via getter - leave as nullptr
     // loc, stmt, po, element are managed by helpers - don't overwrite
     return tls_rc;
@@ -332,6 +332,16 @@ RuntimeConfigHelper::~RuntimeConfigHelper() {
     if (needs_sync) {
         rc_sync_to_thread(config);
     }
+}
+
+//! sets the statement and the location of the current thread, with the parse options of \a rc
+/** Out of line: the options are a temporary passed by reference, and a caller that takes the address of a local gets
+    the stack protector's check; RuntimeConfigLocationHelper, which calls this only when it is given no exception sink
+    or no parse options, runs on every AST statement
+*/
+static __attribute__((noinline, cold)) void rc_update_thread_location(const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, const RuntimeConfig& rc) {
+    update_runtime_statement_location(stmt, loc, rc.getParseOptions());
 }
 
 RuntimeConfigLocationHelper::RuntimeConfigLocationHelper(RuntimeConfig& rc,
@@ -357,7 +367,7 @@ RuntimeConfigLocationHelper::RuntimeConfigLocationHelper(RuntimeConfig& rc,
         swap_runtime_statement_location(xsink, rc.getStatement(), rc.getLocation(), rc.getParseOptions(),
             tls_old_stmt, tls_old_loc, tls_old_po);
     } else {
-        update_runtime_statement_location(rc.getStatement(), rc.getLocation(), rc.getParseOptions());
+        rc_update_thread_location(rc.getStatement(), rc.getLocation(), rc);
     }
 }
 
@@ -373,7 +383,7 @@ RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper() {
     } else if (used_swap) {
         update_runtime_statement_location(tls_old_stmt, tls_old_loc);
     } else {
-        update_runtime_statement_location(old_stmt, old_loc, rc.getParseOptions());
+        rc_update_thread_location(old_stmt, old_loc, rc);
     }
 }
 

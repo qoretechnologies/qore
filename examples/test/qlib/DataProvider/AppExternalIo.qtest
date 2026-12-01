@@ -539,7 +539,7 @@ public class AppExternalIoTest inherits QUnit::Test {
             },
         }.pairIterator()) {
             code reg = i.value;
-            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "sandboxed code cannot register", sub () {
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "restricted code cannot register", sub () {
                 p.callFunction("through", reg);
             }, NOTHING, i.key);
         }
@@ -573,15 +573,23 @@ public class AppExternalIoTest inherits QUnit::Test {
         # qore#5741: the default sandbox refuses the sandboxed code a policy barrier of its own at run time
         assertThrows("INVALID-FUNCTION-ACCESS", "uncontrolled API.*callWithSystemPolicy", \p.callFunction(),
             ("barrier", register_action), "registerAction under a policy barrier of the sandboxed code");
-        # under a sandbox that allows uncontrolled APIs, the sandboxed code's own barrier is established, and the
-        # catalog refuses the registration: what code that a sandbox governs registers carries that sandbox
-        Program trusting = getSandboxed(PO_NEW_STYLE, True);
-        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \trusting.callFunction(), ("barrier", register_action),
-            "registerAction under a policy barrier of code that a trusting sandbox governs");
-        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
-            trusting.callFunction("through", sub () { SandboxManager::callWithSystemPolicy(register_action); });
-        }, NOTHING, "registerAction under a policy barrier of trusted code for code that a trusting sandbox governs");
         assertNothing(DataProviderActionCatalog::getAppAction(owned, "tenant"));
+        # under a sandbox that allows uncontrolled APIs, the sandboxed code's own barrier is established, and the
+        # catalog takes an action that records no sandbox (a hash of data), as from trusted code (qore#7745; see
+        # DetachedRegistrations.qtest for the values that record a sandbox)
+        Program trusting = getSandboxed(PO_NEW_STYLE, True);
+        foreach hash<auto> i in ({
+            "trusting-barrier": sub (code c) { trusting.callFunction("barrier", c); },
+            "trusting-policy": sub (code c) {
+                trusting.callFunction("through", sub () { SandboxManager::callWithSystemPolicy(c); });
+            },
+        }.pairIterator()) {
+            hash<DataProviderActionInfo> trusting_action = cast<hash<DataProviderActionInfo>>(action + {
+                "action": i.key, "path": "/" + i.key, "display_name": i.key,
+            });
+            i.value(sub () { DataProviderActionCatalog::registerAction(trusting_action); });
+            assertEq(i.key, DataProviderActionCatalog::getAppActionEx(owned, i.key).action, i.key);
+        }
         # trusted code registers the same action
         DataProviderActionCatalog::registerAction(action);
         assertEq("tenant", DataProviderActionCatalog::getAppActionEx(owned, "tenant").action);
@@ -790,6 +798,7 @@ public class AppExternalIoTest inherits QUnit::Test {
     #! Sets a process environment variable until restoreEnv() is called
     private setEnv(string var, *string value) {
         if (!saved_env.hasKey(var)) {
+            # live-provider-optin: saves, sets and restores QORE_DATA_PROVIDERS and the fixture module variable of the test
             saved_env{var} = getenv(var);
         }
         if (exists value) {

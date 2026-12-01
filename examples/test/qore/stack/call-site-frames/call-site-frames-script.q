@@ -56,6 +56,11 @@ int sub mk() { D d(); return 1; }
 r = takes(new D(), 1) +
     g(9);
 r = g(mk()) + g(takes(new D(), 2));
+# a memberGate() method, which a member access calls without a call expression, is located at the statement
+class G { auto memberGate(string m) { fr("member gate"); return 1; } }
+G gt();
+r = 1 +
+    gt.zz;
 %ifndef NO_OUTPUT
 printf("%s\n", out.join("\n"));
 %endif

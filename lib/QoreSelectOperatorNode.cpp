@@ -80,7 +80,7 @@ QoreString* QoreSelectOperatorNode::getAsString(bool& del, int foff, ExceptionSi
 }
 
 int QoreSelectOperatorNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
-    qore_string_private::get(str)->concat(&select_str);
+    qore_string_private::get(str)->concatAsciiName(select_str);
     return 0;
 }
 
@@ -116,6 +116,8 @@ int QoreSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
         // the code runs for each element with the element's index as $# (qore#5690)
         QoreParseContextFlagHelper element_flag(parse_context);
         element_flag.setFlags(PF_IMPLICIT_ELEMENT);
+        // a $# in the code reads the index of this operator, not that of the code around it (qore#7270)
+        QoreParseImplicitElementScope element_scope(parse_context);
 
         QoreParseContextAnalysisHelper ah(parse_context);
         if (parse_init_value(right, parse_context) && !err) {

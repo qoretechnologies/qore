@@ -78,6 +78,15 @@ module GoogleCloudStorageDataProvider {
                 "Authentication uses a GCP service account or Application Default Credentials.\n\n"
                 "Google Cloud and Google Cloud Storage are trademarks of Google LLC",
             "scheme": "gcs",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "googleapis.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "metered",
+                "source": "https://cloud.google.com/storage/pricing",
+                "effective_date": 2026-11-25,
+            },
             "logo": GoogleCloudStorageLogo,
             "logo_file_name": "google-cloud-storage-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -121,12 +130,14 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/list-buckets",
             "action": "list-buckets",
-            "display_name": "List Buckets",
+            "billing": <DataProviderBillingInfo>{"unit": "request"},
+            "display_name": "List buckets",
             "short_desc": "List the buckets in the project",
             "desc": "Lists the buckets in the connection's GCP project.\n\n"
                 "A listing is capped at `1000` buckets; when a `next_page_token` is returned, pass it "
                 "back in `page_token` to retrieve the following page.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Buckets",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleCloudStorageListBucketsRequestDataType::Fields{"prefix",}, {
@@ -143,11 +154,13 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/get-bucket",
             "action": "get-bucket",
-            "display_name": "Get Bucket",
+            "billing": <DataProviderBillingInfo>{"unit": "request"},
+            "display_name": "Get bucket",
             "short_desc": "Get a bucket's metadata",
             "desc": "Retrieves a bucket's metadata: its location, storage class, versioning and "
                 "uniform bucket-level access settings, labels, and timestamps.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Buckets",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleCloudStorageGetBucketRequestDataType::Fields{"bucket",}, {
@@ -165,7 +178,8 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/list-objects",
             "action": "list-objects",
-            "display_name": "List Objects",
+            "billing": <DataProviderBillingInfo>{"unit": "request"},
+            "display_name": "List objects",
             "short_desc": "List the objects in a bucket",
             "desc": "Lists the objects in a bucket.\n\n"
                 "Object names are a flat key space, so `prefix` is how a subset is selected; it is "
@@ -175,6 +189,7 @@ module GoogleCloudStorageDataProvider {
                 "A listing is capped at `1000` objects; when a `next_page_token` is returned, pass it "
                 "back in `page_token` to retrieve the following page.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Objects",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleCloudStorageListObjectsRequestDataType::Fields{"bucket",}, {
@@ -197,11 +212,13 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/get-object-metadata",
             "action": "get-object-metadata",
-            "display_name": "Get Object Metadata",
+            "billing": <DataProviderBillingInfo>{"unit": "request"},
+            "display_name": "Get object metadata",
             "short_desc": "Get an object's metadata without its content",
             "desc": "Retrieves an object's metadata — size, content type, checksums, storage class, "
                 "generation, and user-defined metadata — without transferring its content.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Objects",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleCloudStorageGetObjectMetadataRequestDataType::Fields{"bucket", "object"}, {
@@ -219,7 +236,8 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/update-object-metadata",
             "action": "update-object-metadata",
-            "display_name": "Update Object Metadata",
+            "billing": <DataProviderBillingInfo>{"unit": "request"},
+            "display_name": "Update object metadata",
             "short_desc": "Update an object's metadata without rewriting it",
             "desc": "Updates an object's metadata in place, without re-uploading its content: the "
                 "content type, the cache and content headers served with it, a custom timestamp, and "
@@ -251,7 +269,7 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/upload-object",
             "action": "upload-object",
-            "display_name": "Upload Object",
+            "display_name": "Upload object",
             "short_desc": "Upload content to a bucket",
             "desc": "Uploads content to a bucket as an object of any size.\n\n"
                 "Large content, and any upload that also sets metadata, is sent as a resumable upload "
@@ -285,13 +303,14 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/download-object",
             "action": "download-object",
-            "display_name": "Download Object",
+            "display_name": "Download object",
             "short_desc": "Download an object's content",
             "desc": "Downloads an object's content and returns it as raw bytes in `content`, together "
                 "with the content type, size, and the checksums Google Cloud Storage reports.\n\n"
                 "`object` is used verbatim. Set `generation` to download a specific version of an "
                 "object in a bucket with versioning enabled.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Objects",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleCloudStorageDownloadObjectRequestDataType::Fields{"bucket", "object"}, {
@@ -309,7 +328,7 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/delete-object",
             "action": "delete-object",
-            "display_name": "Delete Object",
+            "display_name": "Delete object",
             "short_desc": "Delete an object",
             "desc": "Deletes an object.\n\n"
                 "In a bucket with versioning enabled, deleting without a `generation` removes the live "
@@ -333,7 +352,7 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/copy-object",
             "action": "copy-object",
-            "display_name": "Copy Object",
+            "display_name": "Copy object",
             "short_desc": "Copy an object without downloading it",
             "desc": "Copies an object to another name or bucket entirely within Google Cloud Storage, "
                 "without transferring the content through the caller.\n\n"
@@ -360,7 +379,7 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/compose",
             "action": "compose",
-            "display_name": "Compose Objects",
+            "display_name": "Compose objects",
             "short_desc": "Concatenate objects into one object",
             "desc": "Concatenates up to 32 objects into a single new object, entirely within Google "
                 "Cloud Storage and without transferring any content through the caller.\n\n"
@@ -388,7 +407,7 @@ module GoogleCloudStorageDataProvider {
             "app": GoogleCloudStorageDataProvider::AppName,
             "path": "/create-signed-url",
             "action": "create-signed-url",
-            "display_name": "Create Signed URL",
+            "display_name": "Create signed URL",
             "short_desc": "Create a time-limited URL granting access to one object",
             "desc": "Creates a V4 signed URL granting access to a single object for a single HTTP "
                 "method until it expires. Anyone holding the URL can use it with no credentials, "

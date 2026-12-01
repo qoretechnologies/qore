@@ -161,6 +161,9 @@ const FunctionEntry* qore_aot_resolve_deferred_source_function_entry(QoreProgram
 */
 std::string qore_aot_get_function_identity_name(const FunctionEntry* fe);
 
+//! Encodes a resolved function name and any explicit type arguments for qore_aot_resolve_function_ref().
+std::string qore_aot_encode_function_ref(std::string name, const QoreTypeParamInstantiation* inst);
+
 //! Returns the name that identifies the function of a function call reference in an AOT image
 /** The function's name, or "::name" if the parser resolved the reference to the function of that name in the root
     namespace (see qore_aot_get_function_identity_name())
@@ -290,6 +293,28 @@ class FunctionCallBase;
 class QoreAOTBinaryWriter;
 class QoreAOTBinaryReader;
 
+//! Common identity of inline and slot DOT_EVAL_TARGET records. The declaration can be bound before overload selection.
+struct QoreAOTDotTarget {
+    std::string name;
+    std::string type_args;
+    QoreAOTNamedCallArgs named;
+    const QoreClass* receiver = nullptr;
+    const QoreMethod* method = nullptr;
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    uint8_t flags = 0;
+};
+
+DLLLOCAL std::string qore_aot_dot_method_ref(const char* name, const QoreMethod* method,
+        const AbstractQoreFunctionVariant* variant, bool pseudo);
+DLLLOCAL uint8_t qore_aot_dot_target_flags(const QoreMethod* method, bool pseudo, bool name_dispatch);
+DLLLOCAL void qore_aot_write_dot_target_family(QoreAOTBinaryWriter& writer, const QoreMethod* method, bool pseudo);
+//! returns the method that a call bound to \a method and \a variant is written with (qore#7411)
+DLLLOCAL const QoreMethod* qore_aot_dot_target_method(const QoreMethod* method,
+        const AbstractQoreFunctionVariant* variant);
+bool qore_aot_read_dot_target(const QoreAOTBinaryReader& reader, const uint8_t*& ptr, const uint8_t* end,
+    QoreProgram* pgm, bool slot, QoreAOTDotTarget& target, std::string& error);
+
+
 //! writes the names of the arguments of a named call reference call (AOTExprKind::CALLREF_CALL_NAMED): u8 count, then
 //! a string ref per name; returns false if there are more than 255
 DLLLOCAL bool qore_aot_write_callref_arg_names(QoreAOTBinaryWriter& writer, const name_vec_t& names);
@@ -304,6 +329,17 @@ DLLLOCAL const name_vec_t* qore_aot_read_callref_arg_names(const QoreAOTBinaryRe
     arguments are written in source order); the arguments of a compiled call are passed at their positions
 */
 DLLLOCAL std::string qore_aot_named_call_arg_prefix(const FunctionCallBase* call, bool with_map = true);
+
+//! The AOT variant key name(type1,type2,...), using serializable parameter type paths.
+std::string getVariantKey(const char* name, const AbstractQoreFunctionVariant* variant);
+
+//! Encodes an inline constructor's class and, for named arguments, the binding and selected constructor signature.
+DLLLOCAL std::string qore_aot_inline_constructor_ref(const FunctionCallBase* call, std::string class_ref,
+        const char* deferred_signature = nullptr);
+
+//! Finds the exact constructor selected by a named call when the class's variants are available.
+DLLLOCAL const AbstractQoreFunctionVariant* qore_aot_find_constructor_variant(const QoreClass* qc,
+        const char* signature);
 
 //! sets the binding of the arguments of a named call read with qore_aot_parse_named_call_arg_prefix() on the call
 /** a function call resolved at run time by parameter name is replaced with a RuntimeNamedFunctionCallNode
@@ -415,8 +451,8 @@ struct QoreAOTContext {
     QoreIRLValuePathInstruction** lv_path_insts = nullptr;  //!< LValuePath instruction pointers
     int num_lv_path_insts = 0;
 
-    //! All body locals from the fresh IR (needed by evalTiered for instantiation)
-    std::vector<LocalVar*> all_body_locals;
+    //! Body locals whose stack slots the standard native entry uses, in instantiation order.
+    std::vector<LocalVar*> runtime_body_locals;
 
     //! True if all body locals are IR-only (enables skipping instantiation in fast call path)
     bool all_body_locals_ir_only = false;
@@ -514,6 +550,20 @@ struct QoreAOTContext {
 
     void validateBuiltinTypePath(size_t slot) {
         builtin_type_path_validated[slot / 64].fetch_or(uint64_t{1} << (slot % 64), std::memory_order_relaxed);
+    }
+
+    //! The stack slots required by the standard native entry. The full table retains declaration identities
+    //! for deserialization of nested closures and handlers. A context built from source can lack ownership
+    //! information for its already-compiled entry, in which case the wrapper instantiates the full list.
+    struct NativeBodyLocals {
+        std::vector<LocalVar*> declarations;
+        uint64_t (*entry)(QoreAOTContext*, ExceptionSink*) = nullptr;
+        std::vector<LocalVar*> omitted;
+    };
+    std::unique_ptr<NativeBodyLocals> native_body_locals;
+
+    const std::vector<LocalVar*>& getDeclaredBodyLocals() const {
+        return native_body_locals ? native_body_locals->declarations : runtime_body_locals;
     }
 
     //! Destructor: deref all held expression values, then free arrays.
@@ -694,20 +744,12 @@ inline bool qore_aot_func_has_closure_context(const QoreAOTFunc& func) {
     return static_cast<uint32_t>(func.num_regex_cases) & QORE_AOT_FUNC_HAS_CLOSURE_CONTEXT;
 }
 
-//! C ABI entry point called by AOT-compiled binaries from their generated main()
-/** Initializes the Qore runtime, re-parses the embedded source to build the AST/type system,
-    registers pre-compiled function pointers, and runs the program.
-    Functions without pre-compiled pointers fall back to runtime JIT compilation.
+//! The C ABI entry point of the generated main() of executables compiled by the first qcc versions
+/** Refuses the executable: it was compiled before the AOT runtime identity check of executables (issue #6898), so its
+    native code was generated for a different Qore library (see qore_aot_run_v4())
 
-    @param argc command-line argument count
-    @param argv command-line argument vector
-    @param source embedded Qore source text
-    @param source_len length of source text in bytes
     @param label label for the source (e.g. script filename)
-    @param parse_options parse options used during original compilation
-    @param functions array of pre-compiled function descriptors
-    @param num_functions number of entries in functions array
-    @return exit code (0 = success)
+    @return 2
 */
 extern "C" int qore_aot_run(
     int argc, char** argv,
@@ -717,20 +759,12 @@ extern "C" int qore_aot_run(
     const QoreAOTFunc* functions, int num_functions
 );
 
-//! C ABI entry point called by source-stripped AOT binaries from their generated main()
-/** Deserializes binary metadata to reconstruct the namespace tree (instead of re-parsing
-    source), builds AOT contexts from slot maps, and runs the program.
-    Functions with unsupported expression types are rejected during AOT compilation.
+//! The C ABI entry point of the generated main() of executables compiled before the 128-bit parse options
+/** Refuses the executable: it was compiled before the AOT runtime identity check of executables (issue #6898), so its
+    native code was generated for a different Qore library (see qore_aot_run_v4())
 
-    @param argc command-line argument count
-    @param argv command-line argument vector
-    @param metadata serialized binary metadata blob
-    @param metadata_len length of metadata blob in bytes
     @param label label for the source (e.g. script filename)
-    @param parse_options parse options used during original compilation
-    @param functions array of pre-compiled function descriptors
-    @param num_functions number of entries in functions array
-    @return exit code (0 = success)
+    @return 2
 */
 extern "C" int qore_aot_run_v2(
     int argc, char** argv,
@@ -776,8 +810,12 @@ extern "C" QoreStringNode* qore_aot_module_init_v2(
     const QoreAOTFunc* functions, int num_functions
 );
 
-//! C ABI entry point called by source-stripped AOT binaries from their generated main() (v3 - full 128-bit parse_options)
-/** Like qore_aot_run_v2, but accepts full 128-bit parse options as two int64_t values.
+//! The C ABI entry point of the generated main() of executables compiled before the AOT runtime identity check
+/** Refuses the executable: such an executable records a different AOT runtime identity than this runtime, whose
+    sources include this entry point (issue #6898; see qore_aot_run_v4())
+
+    @param label label for the source (e.g. script filename)
+    @return 2
 */
 extern "C" int qore_aot_run_v3(
     int argc, char** argv,
@@ -786,6 +824,63 @@ extern "C" int qore_aot_run_v3(
     int64_t parse_options_lo, int64_t parse_options_hi,
     const QoreAOTFunc* functions, int num_functions
 );
+
+//! C ABI entry point called by qcc-compiled executables from their generated main()
+/** Checks the AOT runtime identity that the executable was compiled for before anything else: an executable compiled
+    by a qcc whose libqore has another identity is refused with an \c AOT-RUNTIME-MISMATCH error on stderr naming both
+    identities and exit code 2, before the runtime is initialized and before anything of its image is read or any of
+    its native code runs, as an AOT module is refused when it is loaded (issue #6898; see
+    design/aot-object-files-and-module-artifacts.md "AOT Module Runtime Identity").  Otherwise it deserializes the
+    binary metadata to reconstruct the namespace tree, builds AOT contexts from slot maps, and runs the program.
+
+    The generated main() references this function weakly: run with a libqore that predates it, main() reports the
+    mismatch itself.
+
+    @param argc command-line argument count
+    @param argv command-line argument vector
+    @param identity the AOT runtime identity of the libqore of the qcc that compiled the executable
+    @param metadata serialized binary metadata blob
+    @param metadata_len length of metadata blob in bytes
+    @param label label for the source (e.g. script filename)
+    @param parse_options_lo the low 64 bits of the parse options used during original compilation
+    @param parse_options_hi the high 64 bits of the parse options used during original compilation
+    @param functions array of pre-compiled function descriptors
+    @param num_functions number of entries in functions array
+    @return exit code (0 = success)
+*/
+extern "C" DLLEXPORT int qore_aot_run_v4(
+    int argc, char** argv,
+    const char* identity,
+    const uint8_t* metadata, int metadata_len,
+    const char* label,
+    int64_t parse_options_lo, int64_t parse_options_hi,
+    const QoreAOTFunc* functions, int num_functions
+);
+
+//! Registers a script object (a script-context \c .qo) into a Program; called by the native code of the object
+/** Like qore_aot_script_register(), but checks the AOT runtime identity that the object was compiled for first: an
+    object compiled by a qcc whose libqore has another identity is refused with an \c AOT-RUNTIME-MISMATCH error on
+    stderr before anything of it is read or registered, and an active batch of the Program then fails in
+    qore_aot_script_end_batch() before anything of the batch runs (issue #6898)
+
+    @param identity the AOT runtime identity of the libqore of the qcc that compiled the object
+
+    @return 0 on success, 14 if the object was refused, another non-zero value on another failure
+*/
+extern "C" DLLEXPORT int qore_aot_script_register_v2(const char* identity, QoreProgram* tpgm,
+        const uint8_t* metadata, int metadata_len, const char* label, const QoreAOTFunc* functions,
+        int num_functions);
+
+//! Registers the native code of a script object whose declarations an aggregate object registered
+/** The identity is checked as by qore_aot_script_register_v2()
+
+    @param identity the AOT runtime identity of the libqore of the qcc that compiled the object
+
+    @return 0 on success, 14 if the object was refused, another non-zero value on another failure
+*/
+extern "C" DLLEXPORT int qore_aot_script_register_native_v2(const char* identity, QoreProgram* tpgm,
+        const uint8_t* metadata, int metadata_len, const char* label, const QoreAOTFunc* functions,
+        int num_functions);
 
 //! C ABI entry point called by source-stripped AOT modules from their generated qore_module_init() (v3 - full 128-bit parse_options)
 /** Like qore_aot_module_init_v2, but accepts full 128-bit parse options as two int64_t values.
@@ -822,6 +917,126 @@ extern "C" void qore_aot_register_module_fast_entries_v1(const char* mod_name, c
 //! Removes the registration of qore_aot_register_module_fast_entries_v1(); called by the module's delete function
 extern "C" void qore_aot_unregister_module_fast_entries_v1(const char* mod_name, const QoreAOTFastEntry* entries,
     int32_t num_entries);
+
+//! The highest number of parameters of a function with a call-reference entry (QoreAOTCallRefEntry)
+//! The highest number of parameters and captured values together of a closure with a call-reference entry
+constexpr unsigned QORE_AOT_CALLREF_MAX_PARAMS = 15;
+
+//! The highest number of captured values of a closure with a call-reference entry (as many as
+//! qore_ir_get_readonly_scalar_closure_captures() admits)
+constexpr unsigned QORE_AOT_CALLREF_MAX_CAPTURES = 4;
+
+//! The native entry of an AOT function that a call through a reference to it can take (qore#5578)
+/** The entry takes the arguments in an array of raw slots, one for each parameter, in the kind of the parameter
+    (BatchCalleeParamKind): the bits of an int, a float or a bool (0 or 1) or a borrowed NaN-boxed value, and returns its
+    value in the same raw form, in the kind of its return (BatchCalleeReturnKind).  qcc generates it as an adapter that
+    calls the function's native fast entry, which reads nothing of its own AOT context (a context-independent fast
+    entry), with the AOT context of the callee's Program; see QoreIRToLLVM::emitAOTCallRefEntries().
+
+    The entry of a closure (QoreAOTCallRefEntry::ncaptures) takes the values of the variables that the closure captures
+    after its arguments, one slot for each, in the order of QoreAOTCallRefEntry::capture_names, each in the native kind
+    of its variable: the adapter calls the closure's native fast entry
+    (<tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt>), which takes them as parameters.
+*/
+using QoreAOTCallRefFn = uint64_t (*)(const uint64_t* raw_args, QoreAOTContext* callee_ctx, ExceptionSink* xsink);
+
+//! Encodes the signature of a call-reference entry: the return kind in the low two bits, then two bits for each
+//! parameter kind, the first parameter's first (the code of qore#5578: ret | arg << 2); for a closure, the kinds of
+//! its captured values follow those of its parameters
+constexpr uint32_t qore_aot_callref_sig_code(uint8_t ret_kind, const uint8_t* kinds, unsigned nparams) {
+    uint32_t code = ret_kind & 3;
+    for (unsigned i = 0; i < nparams; ++i) {
+        code |= static_cast<uint32_t>(kinds[i] & 3) << (2 + 2 * i);
+    }
+    return code;
+}
+
+//! A call-reference entry of an AOT function in the table that its image registers (qore#5578)
+/** The layout is the one that qcc generates (QoreIRToLLVM::emitAOTCallRefEntries()); an image gives its table to
+    qore_aot_register_callref_entries_v2().  A change of the layout needs registration functions of a new version, as
+    the image's constructor function registers its table before the reader checks the image's format.
+*/
+struct QoreAOTCallRefEntry {
+    //! the function's standard native entry, which its variant holds (UserVariantBase::getCachedAOTFunction())
+    AotFunctionPtr fn;
+    //! the call-reference entry
+    QoreAOTCallRefFn cref_fn;
+    //! the signature: qore_aot_callref_sig_code() of the return kind and the parameter kinds
+    uint32_t sig_code;
+    //! the number of parameters; with ncaptures, at most QORE_AOT_CALLREF_MAX_PARAMS
+    uint8_t nparams;
+    //! the kind of each parameter (BatchCalleeParamKind), then of each captured value of a closure
+    uint8_t kinds[QORE_AOT_CALLREF_MAX_PARAMS];
+    //! the number of captured values that the entry of a closure takes after its arguments (0 for a function), at
+    //! most QORE_AOT_CALLREF_MAX_CAPTURES
+    /** Each is a native int, float or bool (the closure captures read-only variables of those exact types only, see
+        qore_ir_get_readonly_scalar_closure_captures()), and the closure's body makes no call (qore#5578 A2: the
+        runtime reads them when the call is made, see qore_rt_call_ref_closure_t())
+    */
+    uint8_t ncaptures;
+    //! the names of the captured variables in the order of the entry's slots, or nullptr if it takes none
+    /** The order of a closure's captured variables at run time (the declaration order of the variables of the code
+        that the image loaded) is not the one that the compiler saw, so the runtime maps them by name (unique among
+        the variables that a closure captures: an inner declaration hides an outer one)
+    */
+    const char* const* capture_names;
+
+    //! returns the kind of the value that the entry returns (BatchCalleeReturnKind)
+    DLLLOCAL uint8_t retKind() const {
+        return sig_code & 3;
+    }
+};
+
+//! Registers the call-reference entries of an AOT image; called by a constructor function of the image when it is
+//! loaded (qore#5578)
+/** The entries are found by the standard native entry of their function (qore_aot_find_callref_entry()), which
+    publishes the entry on the function's variant (UserVariantBase::getAOTCallRefEntry()).  The array is the image's own
+    data: it stays valid until a destructor function of the image unregisters it with
+    qore_aot_unregister_callref_entries_v2() when the image is unloaded.  Malformed entries are ignored.
+
+    The records have the layout of QoreAOTCallRefEntry with the captured values of closures (48 bytes, qore#5578 A2);
+    the 40-byte records (without them) of the images of qcc of qore#5578 A1b are given to
+    qore_aot_register_callref_entries_v1(), which registers nothing.
+*/
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
+    int32_t num_entries);
+
+//! Removes the registration of qore_aot_register_callref_entries_v2(); called by a destructor function of the image
+//! when it is unloaded
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
+    int32_t num_entries);
+
+//! Does nothing: the registration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The constructor function of such an image calls it when the image is loaded, before Qore checks the image (its AOT
+    runtime identity and format) and refuses it, with a table of 40-byte records (QoreAOTCallRefEntry without
+    \c ncaptures and \c capture_names).  The table is not read: read as an array of QoreAOTCallRefEntry, its
+    records would be misaligned and read beyond its end, and the bytes after a record's kinds and the next record's
+    standard entry would be taken as the number and the names of captured values.  Nothing is registered, so a call
+    through a reference to a function of such an image would take the generic call path.  Images with the 48-byte
+    records register through qore_aot_register_callref_entries_v2().
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void* entries, int32_t num_entries);
+
+//! Does nothing: the unregistration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The destructor function of such an image calls it with the table that its constructor function gave to
+    qore_aot_register_callref_entries_v1(), which registered nothing; the table is not read.
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void* entries, int32_t num_entries);
+
+//! Returns the call-reference entry of the function whose standard native entry is \a fn, or nullptr (qore#5578)
+/** @param generation set to the generation of the registrations that the lookup saw, which a variant compares with
+    qore_aot_callref_registration_generation() to know whether a lookup that found nothing must be made again
+*/
+DLLLOCAL const QoreAOTCallRefEntry* qore_aot_find_callref_entry(AotFunctionPtr fn, uint32_t& generation);
+
+//! Returns the generation of the registrations of call-reference entries, which every registration increments
+DLLLOCAL uint32_t qore_aot_callref_registration_generation();
 
 //! Returns the native fast entry of the function whose standard native entry is \a fn, or nullptr
 /** @param fn the standard native entry of the function
@@ -940,6 +1155,26 @@ extern "C" DLLEXPORT const char* qore_aot_runtime_identity;
     which only tests use to compile a module for a different runtime.
 */
 DLLLOCAL std::string qore_aot_get_compile_runtime_identity();
+
+//! The builtin API identity of this libqore build (qore#7183)
+/** A digest of the API metadata of libqore's qpp files: the names, parents, functional domains, code flags and
+    signatures of its builtin classes, methods and functions, and its builtin constants, hashdecls and enums, without
+    their documentation; generated at build time by cmake/QoreWriteBuiltinApiIdentity.cmake and defined in
+    lib/qore_aot_runtime_identity.cpp.  qcc records it in the module metadata record of every AOT module it compiles
+    (QoreAOTModuleFileInfo::builtin_api_identity), as the module's code can have such metadata built in, and the
+    module loader takes a module that records a different identity for out of date: it loads the module's source
+    instead, or refuses the module.  Unlike the AOT runtime identity, a change to the code of libqore does not change
+    it, so the AOT modules are rebuilt only when the builtin API that they were compiled against changes.
+
+    @see design/aot-object-files-and-module-artifacts.md "AOT Module Builtin API Identity"
+*/
+extern "C" DLLEXPORT const char* qore_builtin_api_identity;
+
+//! Returns the builtin API identity that qcc records in the modules it compiles
+/** This is \c qore_builtin_api_identity unless the \c QORE_AOT_TEST_BUILTIN_API_IDENTITY environment variable is set,
+    which only tests use to compile a module against different builtin API metadata (qore#7183).
+*/
+DLLLOCAL std::string qore_aot_get_compile_builtin_api_identity();
 
 //! C ABI helper recording the AOT runtime identity that an AOT module was compiled for
 /** Called by the generated module descriptor function after qore_aot_fill_module_desc() in every AOT module with
@@ -1079,6 +1314,34 @@ DLLLOCAL ParseObjectMethodReferenceNode* qore_aot_make_object_method_ref(QorePro
 */
 DLLLOCAL const QoreMethod* qore_aot_find_loading_method(const QoreClass* qc, const char* name, bool is_static);
 
+//! Encodes the method of a static method call reference for AOT metadata
+/** The method's name, followed by a newline and the class reference of the class that declares the method when that
+    is not the class that the reference names (@a scope_qc), so that the method that the compiler resolved is loaded:
+    a lookup of the name in the named class finds the first parent class that has a method of the name, which can be
+    another one than the compiler resolved with the access of the code that makes the reference (qore#6679)
+
+    @param method the method of the reference
+    @param scope_qc the class that the reference names
+*/
+DLLLOCAL std::string qore_aot_encode_static_method_ref_target(const QoreMethod* method, const QoreClass* scope_qc);
+
+//! Resolves the method of a static method call reference encoded by qore_aot_encode_static_method_ref_target()
+/** @param pgm the Program the image is loaded into
+    @param scope_qc the class that the reference names
+    @param target the encoded method
+    @param have_class set to true if @a target names the class that declares the method, in which case the method is
+    found only in that class, which must be @a scope_qc or one of its parent classes, and nullptr is returned if it is
+    not found there; set to false if it does not, in which case nullptr is returned and the caller looks the name up
+    as for a reference written before the class was recorded
+
+    @return the method, or nullptr
+*/
+DLLLOCAL const QoreMethod* qore_aot_resolve_static_method_ref_target(QoreProgram* pgm, const QoreClass* scope_qc,
+        const char* target, bool& have_class);
+
+//! Returns the method name of a static method call reference encoded by qore_aot_encode_static_method_ref_target()
+DLLLOCAL std::string qore_aot_static_method_ref_target_name(const char* target);
+
 //! Clears namespace/global/static data for all registered AOT user modules.
 /** AOT user modules are loaded as binary modules, so they are skipped by
     QoreModuleManager::delUser().  This helper lets shutdown clear their global
@@ -1104,6 +1367,17 @@ DLLLOCAL void qore_aot_clear_all_module_opaque_targets(ExceptionSink& xsink);
 
 //! Gets the modules that the registered AOT user module \a name requires; returns false if it is not one
 DLLLOCAL bool qore_aot_get_module_dependencies(const char* name, std::vector<std::string>& deps);
+
+//! Gets the direct requirements and the reexports of the registered AOT user module \a name
+/** @param name the module's feature name
+    @param required receives the modules that the directives of the module's source required directly, in their
+    order: \c %%requires, \c %%requires(reexport) and the \c %%try-module requests that succeeded when it was compiled
+    @param reexported receives the modules that its \c %%requires(reexport) directives reexport
+
+    @return false if \a name is not a registered AOT user module (the lists are then unchanged)
+ */
+DLLLOCAL bool qore_aot_get_module_requirements(const char* name, std::vector<std::string>& required,
+    std::vector<std::string>& reexported);
 
 //! Returns true if a registered AOT user module other than \a name requires the module \a name
 /** Used at shutdown to delete an AOT user module only after the AOT user modules that require it

@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Hl7v2Util
+
+%exec-class Hl7v2SchemaProcessWideRegistrationsTest
+
+#! The process-wide HL7 v2 schema registry for code that a sandbox governs (qore#7838)
+/** Code that a trusted (governed) sandbox governs, without an isolation domain, registers a schema that records no
+    sandbox provenance and runs no code of its sandboxed Program (one that the host created, or that it created in
+    SandboxManager::callDetached()); a schema that records its sandbox, an object of a class of its own Program and a
+    schema whose member holds a closure of its own Program are refused, as is every registration of restricted code and
+    of code under an isolation domain.  The host's code plays the library.
+*/
+
+#! a schema of the host with a private member that holds a value that its caller gives it
+class HostSchema inherits Hl7v2Schema {
+    private {
+        auto p;
+    }
+
+    constructor(string version) : Hl7v2Schema(version) {
+    }
+
+    setPrivate(auto v) {
+        p = v;
+    }
+}
+
+our int seq;
+
+#! returns a schema version of this process
+string sub new_version() {
+    return sprintf("q7838-%d-%d", getpid(), ++seq);
+}
+
+#! a schema that the host created before any tenant runs
+our HostSchema fixed_schema;
+
+#! the host gives its caller its existing schema
+HostSchema sub host_fixed() {
+    return fixed_schema;
+}
+
+#! a schema that the host created for the next case
+our *HostSchema given;
+
+#! the host gives its caller the schema that it created for the case
+HostSchema sub host_given() {
+    return given;
+}
+
+#! the host creates a schema for its caller
+HostSchema sub host_schema(string version) {
+    return new HostSchema(version);
+}
+
+class Hl7v2SchemaProcessWideRegistrationsTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%requires Hl7v2Util
+
+class TSchema inherits Hl7v2Schema {
+    constructor(string version) : Hl7v2Schema(version) {}
+}
+
+string sub run(code c) {
+    try {
+        c();
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! returns the schema of the given kind
+object sub value(string kind, string version) {
+    switch (kind) {
+        case 'fixed':
+            return host_fixed();
+        case 'given':
+            return host_given();
+        case 'detached':
+            return SandboxManager::callDetached(sub () { return host_schema(version); });
+        case 'plain':
+            return host_schema(version);
+        case 'own':
+            return SandboxManager::callDetached(sub () { return new TSchema(version); });
+        case 'member':
+            return SandboxManager::callDetached(sub () {
+                object s = host_schema(version);
+                s.setPrivate(sub () {});
+                return s;
+            });
+        case 'member_data':
+            return SandboxManager::callDetached(sub () {
+                object s = host_schema(version);
+                s.setPrivate({'a': (1, 'two')});
+                return s;
+            });
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+string sub register(string kind, string version) {
+    return run(sub () { Hl7v2SchemaRegistry::registerSchema(value(kind, version)); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("Hl7v2SchemaProcessWideRegistrationsTest", "1.0") {
+        fixed_schema = new HostSchema(new_version());
+        addTestCase("a trusted governed caller registers a schema without sandbox code", \trustedTest());
+        addTestCase("a schema that records the sandbox or holds the code of the governed Program is refused",
+            \ownCodeTest());
+        addTestCase("a restricted caller is refused", \restrictedTest());
+        addTestCase("a caller with an isolation domain is refused", \domainTest());
+        set_return_value(main());
+    }
+
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
+    private static SandboxManager manager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_fixed", "host_given", "host_schema")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    trustedTest() {
+        Program p = tenant(manager(True));
+        assertEq("registered", p.callFunction("register", "fixed", fixed_schema.version));
+        assertEq(fixed_schema, Hl7v2SchemaRegistry::getRegisteredSchema(fixed_schema.version));
+        # the registered schema is returned to every caller: marked as shared
+        assertTrue(SandboxManager::isSharedObject(fixed_schema));
+        foreach string kind in (("detached", "member_data")) {
+            string version = new_version();
+            assertEq("registered", p.callFunction("register", kind, version), kind);
+            assertEq(version, Hl7v2SchemaRegistry::getRegisteredSchema(version).version, kind);
+        }
+    }
+
+    ownCodeTest() {
+        Program p = tenant(manager(True));
+        foreach string kind in (("plain", "own", "member")) {
+            string version = new_version();
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", kind, version), kind);
+            assertNothing(Hl7v2SchemaRegistry::getRegisteredSchema(version), kind);
+        }
+    }
+
+    restrictedTest() {
+        Program p = tenant(manager(False));
+        string version = new_version();
+        given = new HostSchema(version);
+        on_exit remove given;
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", "given", version));
+        assertNothing(Hl7v2SchemaRegistry::getRegisteredSchema(version));
+    }
+
+    domainTest() {
+        Program p = tenant(manager(True, "q7838-hl7-domain"));
+        string version = new_version();
+        given = new HostSchema(version);
+        on_exit remove given;
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", "given", version));
+        assertNothing(Hl7v2SchemaRegistry::getRegisteredSchema(version));
+    }
+}

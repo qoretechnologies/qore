@@ -55,6 +55,15 @@ module MewsRestDataProvider {
             "short_desc": "Mews server",
             "desc": "Mews server",
             "scheme": "mewsrest",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "mews.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "contract",
+                "source": "https://www.mews.com/en/pricing",
+                "effective_date": 2026-11-25,
+            },
             "logo": MewsLogoWhite,
             "logo_file_name": "mews-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -67,7 +76,7 @@ module MewsRestDataProvider {
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/orderitems",
             "action": "get-order-items",
-            "display_name": "Retrieve Order Items",
+            "display_name": "Retrieve order items",
             "short_desc": "Retrieve order item information from Mews",
             "desc": "Retrieve order item information from Mews",
             "action_code": DPAT_FIND,
@@ -249,7 +258,7 @@ module MewsRestDataProvider {
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/payments",
             "action": "get-payments",
-            "display_name": "Retrieve Payment Information",
+            "display_name": "Retrieve payment information",
             "short_desc": "Retrieve payment information from Mews",
             "desc": "Retrieve payment information from Mews",
             "action_code": DPAT_FIND,
@@ -408,7 +417,7 @@ module MewsRestDataProvider {
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/customers",
             "action": "get-customers",
-            "display_name": "Retrieve Customer Information",
+            "display_name": "Retrieve customer information",
             "short_desc": "Retrieve customer information from Mews",
             "desc": "Retrieve customer information from Mews",
             "action_code": DPAT_FIND,
@@ -554,6 +563,9 @@ module MewsRestDataProvider {
     @section mewsrestdataprovider_relnotes Release Notes
 
     @subsection mewsrestdataprovider_v1_1 MewsRestDataProvider v1.1
+    - fixed bulk reads of tables: a record without a field no longer leaves its column short, which made the block
+      invalid, and the read ends after a full last page instead of requesting that page again, without end when it
+      had no cursor (<a href="https://github.com/qoretechnologies/qore/issues/7934">issue 7934</a>)
     - order-item and payment search examples now use stable, nonempty UTC date ranges instead of the load time
     - migrated from @ref MewsRestClient::MewsRestClient "MewsRestClient" (synchronous HTTP/1.x) to
       @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" (async HTTP/1.x, HTTP/2, and HTTP/3,

@@ -160,6 +160,9 @@ struct qore_qf_private {
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
     std::string filename;
+    //! the process's current directory that the file name derives from (a file opened with Dir::openFile() in a Dir
+    //! object whose path derives from it), or empty (qore#7662)
+    std::string cwd_base;
     mutable QoreThreadLock m;
     Queue* event_queue = nullptr;
     //! argument for the event queue
@@ -177,11 +180,52 @@ struct qore_qf_private {
         descriptor (see clearFifoEndRead())
     */
     mutable bool fifo_end_read = false;
+#ifdef DARWIN
+    //! whether read() waits for the descriptor to be readable before it reads it (qore#8008): 1 if it does, 0 if not,
+    //! -1 until the first read of the descriptor has found out (see needsReadWait())
+    /** A blocking read(2) of a named pipe or a socket on Darwin can miss the end of the input and wait for ever: when
+        the last writer closes while the read is about to sleep, soreceive() has dropped the socket lock to update the
+        sender and rechecks only for data before it sleeps.  select(2) checks and registers under the lock that the
+        close takes, so it sees the end (qore#7998).  Regular files, anonymous pipes and devices do not take this path
+        and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
+    */
+    mutable signed char read_wait = -1;
+#endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
 
     DLLLOCAL qore_qf_private(const QoreEncoding* cs) : charset(cs) {
     }
+
+    //! sets the process's current directory that the name of the open file derives from (qore#7662)
+    DLLLOCAL void setCwdBase(const std::string& base) {
+        AutoLocker al(m);
+        if (is_open) {
+            cwd_base = base;
+        }
+    }
+
+    //! returns the name of the file for the code running on the thread, or nullptr if no file is open
+    /** A name that derives from the process's current directory (see setCwdBase()) is given relative to it to code
+        that is not given host directories that it did not give itself (qore#7662)
+    */
+    DLLLOCAL QoreStringNode* getFileNameForCaller() const {
+        AutoLocker al(m);
+        if (filename.empty()) {
+            return nullptr;
+        }
+        if (!cwd_base.empty() && qore_caller_no_host_dirs()) {
+            return new QoreStringNode(qore_path_relative_to_base(filename.c_str(), cwd_base));
+        }
+        return new QoreStringNode(filename.c_str());
+    }
+
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The event argument and the values in the event queue; the lock is only tried (Qore code runs with it held when
+        an event argument is released), and nullptr is returned when it is busy or an allocation fails, so that the
+        object is refused (fails closed)
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
 
     //! returns the private implementation of the given file
     DLLLOCAL static qore_qf_private* get(QoreFile& f) {
@@ -237,8 +281,10 @@ struct qore_qf_private {
     */
     DLLLOCAL int close_intern(bool detach = false) {
         filename.clear();
+        cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
+        resetReadWait();
 
         int rc;
         if (is_open) {
@@ -290,18 +336,28 @@ struct qore_qf_private {
         // the descriptor now refers to the other file
         clearFifoEndRead();
         int rc = dup2(file.fd, fd);
+        // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
+        resetReadWait();
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
         }
         filename = file.filename;
+        cwd_base = file.cwd_base;
         // text from the new target starts in the initial shift state
         decoder.reset();
 
         return 0;
     }
 
-    DLLLOCAL int open_intern(const char* fn, int flags, int mode, const QoreEncoding* cs) {
+    //! opens the file
+    /** @param xsink a denial of the sandbox filesystem policy for the file actually opened is raised here; if
+        nullptr, the open fails with errno EACCES
+
+        @return 0 for OK, -1 for an error: errno is set, or an exception has been raised in xsink
+    */
+    DLLLOCAL int open_intern(const char* fn, int flags, int mode, const QoreEncoding* cs,
+            ExceptionSink* xsink = nullptr) {
         close_intern();
 
         if (!flags)
@@ -315,13 +371,7 @@ struct qore_qf_private {
 
         do_open_event_unlocked(fn, flags, mode, cs);
 
-        // a file opened by the library is never inherited by a program the process starts (with system(),
-        // backquote(), fork() and exec(), or a module)
-#ifdef O_CLOEXEC
-        fd = ::open(fn, flags | O_CLOEXEC, mode);
-#else
-        fd = ::open(fn, flags, mode);
-#endif
+        fd = openFd(fn, flags, mode, xsink);
         if (fd < 0)
             return fd;
 
@@ -332,6 +382,7 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
+        resetReadWait();
         return 0;
     }
 
@@ -340,12 +391,31 @@ struct qore_qf_private {
     */
     DLLLOCAL static int checkOpenAccess(const char* fn, int flags, ExceptionSink* xsink);
 
-    DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs) {
+    //! opens a file descriptor (close-on-exec) for a name that the sandbox filesystem policy, if any, allowed
+    /** With a policy, the file actually opened is checked too (q_check_opened_file_policy()), and O_TRUNC is applied
+        only once it is allowed
+
+        @param xsink a denial is raised here; if nullptr, the open fails with errno EACCES
+
+        @return the descriptor, or -1 for an error: errno is set, or an exception has been raised in xsink
+    */
+    DLLLOCAL static int openFd(const char* fn, int flags, int mode, ExceptionSink* xsink);
+
+#ifndef _Q_WINDOWS
+    //! opens a file under a sandbox policy relative to its pinned path (qore#7518)
+    /** @return the descriptor, -1 for an error of the open (errno is set), or -2 for a denial (an exception is raised
+        in xsink if given, otherwise errno is EACCES)
+    */
+    DLLLOCAL static int openPinned(QoreSandboxManager& sm, const char* fn, int oflags, int mode, int access_mode,
+            ExceptionSink* xsink);
+#endif
+
+    DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink = nullptr) {
         if (!fn || special_file)
             return -1;
 
         AutoLocker al(m);
-        return open_intern(fn, flags, mode, cs);
+        return open_intern(fn, flags, mode, cs, xsink);
     }
 
     // returns -1 for exception
@@ -432,7 +502,7 @@ struct qore_qf_private {
         // qore_cancellable_poll(), which also waits on a named pipe with select(2) on Darwin, where poll(2) misses
         // the end of the pipe (see QorePollCompat.h)
         pollfd fds = {fd, static_cast<short>(read ? POLLIN : POLLOUT), 0};
-        int rc = qore_cancellable_poll(&fds, 1, timeout_ms, xsink, read ? "file read" : "file write");
+        int rc = qore_quiescent_cancellable_poll(&fds, 1, timeout_ms, xsink, read ? "file read" : "file write");
         if (rc == QORE_POLL_CANCELLED) {
             return -1;
         }
@@ -574,7 +644,8 @@ struct qore_qf_private {
     //! reads up to @p bs bytes; the lock must be held
     /** Waits for data when the descriptor is nonblocking and has none (see qore_fd_wait_ready()): the file's reads
         are blocking, also when another holder of its open file description (an embedded runtime, a parent process)
-        has set \c O_NONBLOCK on it.
+        has set \c O_NONBLOCK on it.  On Darwin, a named pipe or a socket is read once it is readable (see
+        read_wait), so that the read cannot miss the end of the input.
 
         @param buf the buffer for the data
         @param bs the size of the buffer
@@ -587,6 +658,17 @@ struct qore_qf_private {
     DLLLOCAL ssize_t read(void* buf, size_t bs, ExceptionSink* xsink) const {
         // must be called with the lock held
         assert(m.trylock());
+
+#ifdef DARWIN
+        // a named pipe or a socket is read once it is readable, so that the read sees the end of the input
+        // (see read_wait)
+        if (read_wait && needsReadWait() && bs) {
+            int ready = waitReadable(xsink);
+            if (ready <= 0) {
+                return ready;
+            }
+        }
+#endif
 
         ssize_t rc;
         while (true) {
@@ -640,6 +722,50 @@ struct qore_qf_private {
         }
 #endif
     }
+
+    //! forgets whether read() waits for the descriptor (see read_wait); call when the descriptor changes
+    DLLLOCAL void resetReadWait() const {
+#ifdef DARWIN
+        read_wait = -1;
+#endif
+    }
+
+#ifdef DARWIN
+    //! returns true if read() waits for the descriptor to be readable before it reads it (see read_wait); the lock
+    //! must be held
+    /** The kind of the descriptor is found out at the first read after it changed (see classifyReadWait()); read()
+        checks the flag for zero first, so that a read of a regular file costs only that check
+    */
+    DLLLOCAL bool needsReadWait() const {
+        if (read_wait < 0) {
+            return classifyReadWait();
+        }
+        return read_wait > 0;
+    }
+
+    //! finds out with fstat(2) whether read() waits for the descriptor (see read_wait) and returns the result; the
+    //! lock must be held
+    /** Out of line, so that the reads of a regular file do not pay for it.  If fstat(2) fails, false is returned and
+        the descriptor is checked again at the next read, whose error the read reports
+    */
+    DLLLOCAL __attribute__((noinline)) bool classifyReadWait() const;
+
+    //! waits until a read of the descriptor, a named pipe or a socket, returns at once (see read_wait); the lock must
+    //! be held
+    /** Waits as readData() does: with select(2) for a named pipe, which reports its end, and with the thread's
+        cancellation and its Program's interruption if @p xsink is given (see qore_fd_wait_ready()).  At the end of a
+        named pipe that a read has returned (see fifo_end_read), the end is returned again unless the pipe has data at
+        once, as readData() does; a nonblocking descriptor is then read at once, as the read tells the end from a new
+        writer.
+
+        @param xsink for the exception raised when the thread is cancelled or its Program is interrupted while waiting;
+        if nullptr, the wait cannot be cancelled
+
+        @return 1 if the descriptor can be read, 0 if the end of the pipe is returned again, -1 for an error, with
+        \c errno set, or with an exception raised in @p xsink
+    */
+    DLLLOCAL __attribute__((noinline)) int waitReadable(ExceptionSink* xsink) const;
+#endif
 
 #ifdef DARWIN
     //! Returns 1 if a read with a wait at the end of a named pipe returns now, 0 if it returns the end, -1 for an error
@@ -1410,6 +1536,23 @@ struct qore_qf_private {
         return (bool)isatty(fd);
     }
 
+    DLLLOCAL bool isForegroundTty() const {
+        AutoLocker al(m);
+        assert(!in_non_block);
+
+        if (!is_open || !isatty(fd)) {
+            return false;
+        }
+#ifdef _Q_WINDOWS
+        // there are no process groups or job control
+        return true;
+#else
+        // tcgetpgrp() fails if the terminal is not the controlling terminal of the process
+        pid_t pgrp = tcgetpgrp(fd);
+        return pgrp != -1 && pgrp == getpgrp();
+#endif
+    }
+
     DLLLOCAL int detachFd() {
         AutoLocker al(m);
         assert(!in_non_block);
@@ -1641,5 +1784,12 @@ struct qore_qf_private {
 
     DLLLOCAL QoreObject* startPollRead(ExceptionSink* xsink, QoreObject* self, const char* path, int64 to_read);
 };
+
+//! the private data visitor of the File and ReadOnlyFile classes (qore#7848)
+DLLLOCAL QoreListNode* qore_file_check_values(AbstractPrivateData* pd);
+
+//! the private data visitor of the AbstractPollableIoObjectBase class: the values of a File, refused for any other
+//! private data (qore#7848)
+DLLLOCAL QoreListNode* qore_pollable_base_check_values(AbstractPrivateData* pd);
 
 #endif

@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode and in qcc executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class AllocFailureTest
+
+#! Memory that cannot be allocated fails the operation that needed it with a catchable exception, and the process goes
+#! on (issue #7466)
+/** The allocation fails with dbg_fail_allocation() (debug builds only) in the storage of a string or a list.  Before
+    the fix, the storage was replaced with a null pointer and the process ended with SIGSEGV, or the std::bad_alloc of
+    the allocation ended it with std::terminate(); in the IR, JIT and tiered modes and in code compiled with qcc, an
+    operation of the code itself (not of builtin code) ended the process with std::terminate() until the call of the
+    code failed with the exception.  The scenarios run in child processes in each execution mode and compiled with
+    qcc.
+*/
+class AllocFailureTest inherits QUnit::Test {
+    public {
+        #! the scenarios of the child and what each prints
+        const Scenarios = {
+            "builtin": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            # an operation of compiled code itself fails the call, which the caller catches
+            "compiled": "list: caught MEMORY-ALLOCATION-ERROR\nlist: again: 100000\n"
+                "string: caught MEMORY-ALLOCATION-ERROR\nstring: again: 100000\n"
+                "closure-local: caught MEMORY-ALLOCATION-ERROR\nclosure-local: again: 100000\n"
+                "nested: caught MEMORY-ALLOCATION-ERROR\nnested: again: 100000\n"
+                "method: caught MEMORY-ALLOCATION-ERROR\nmethod: again: 100000\n"
+                "caller local: caller\n",
+            # a function that holds a lock and has an on_exit handler: the lock is released and the handler runs
+            "locked": "caught MEMORY-ALLOCATION-ERROR\nlock free: True\ncaught MEMORY-ALLOCATION-ERROR\n"
+                "log: [\"on_exit 100000\"]\nagain: 100000\n",
+            "callback": "caught MEMORY-ALLOCATION-ERROR\nagain: 10\n",
+            "thread": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "server": "ping: 200 pong\nfail: 503 MEMORY-ALLOCATION-ERROR\nping: 200 pong\n"
+                "fail-uncaught: 500 MEMORY-ALLOCATION-ERROR\nping: 200 pong\n",
+        };
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the scenarios of an allocation of native code that no runtime helper handles and what each prints in the AST
+        #! and IR modes, where the call fails with the exception; native code ends the process
+        const UnhandledScenarios = {
+            "unhandled-direct": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "unhandled-nested": "caught MEMORY-ALLOCATION-ERROR\nagain: 100000\n",
+            "locked-unhandled": "caught MEMORY-ALLOCATION-ERROR\nlock free: True\nagain: 100000\n",
+        };
+    }
+
+    private {
+        string child = get_script_dir() + "/alloc-failure-child.q";
+        FsUtil::TmpDir tmp("alloc-failure-");
+
+        #! the child compiled with qcc for each optimization level, once compiled
+        hash<string, string> exes;
+    }
+
+    constructor() : Test("AllocFailureTest", "1.0") {
+        addTestCase("operations that fail for lack of memory", \operationTest());
+        addTestCase("a statement that fails for lack of memory", \statementTest());
+        addTestCase("compiled code", \compiledTest());
+        addTestCase("allocations of native code that no runtime helper handles", \unhandledTest());
+        addTestCase("the value stored when a list cannot grow is released", \countsTest());
+        addTestCase("the values and the new hash when a hash member cannot be created", \memberCountsTest());
+        addTestCase("the argument lists of calls that fail for lack of memory", \argListsTest());
+        addTestCase("the list of a map that cannot get its storage is released", \sizedListTest());
+        set_return_value(main());
+    }
+
+    operationTest() {
+        checkDebug();
+        foreach string mode in (Modes) {
+            foreach hash<auto> s in (Scenarios.pairIterator()) {
+                hash<auto> r = run(sprintf("%s %s", interpreter(mode), s.key));
+                assertEq(0, r.rc, sprintf("%s, %s: the process goes on: %s", mode, s.key, r.out));
+                assertEq(s.value, r.out, sprintf("%s, %s", mode, s.key));
+            }
+        }
+    }
+
+    #! the operation fails with the exception, which the try block around it in the same function catches: in the AST
+    #! interpreter the statement, in the other modes and in compiled code the runtime helper of the operation
+    statementTest() {
+        checkDebug();
+        list<hash<auto>> runs;
+        foreach string mode in (Modes) {
+            runs += {"name": mode, "cmd": interpreter(mode)};
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            foreach int opt in ((0, 3)) {
+                *string exe = compiledChild(qcc, opt);
+                if (exe) {
+                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe)};
+                }
+            }
+        }
+        foreach hash<auto> c in (runs) {
+            hash<auto> r = run(sprintf("%s statement", c.cmd), True);
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
+            assertEq("caught MEMORY-ALLOCATION-ERROR\nlist: True\ncaught MEMORY-ALLOCATION-ERROR\nstring: True\n"
+                "again: 100000\n", r.out, c.name);
+        }
+    }
+
+    compiledTest() {
+        checkDebug();
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("no qcc");
+        }
+        foreach int opt in ((0, 3)) {
+            *string exe = compiledChild(qcc, opt);
+            if (!exe) {
+                continue;
+            }
+            foreach hash<auto> s in (Scenarios.pairIterator()) {
+                hash<auto> r = run(sprintf("%s %s", quote(exe), s.key));
+                assertEq(0, r.rc, sprintf("qcc -O%d, %s: the process goes on: %s", opt, s.key, r.out));
+                assertEq(s.value, r.out, sprintf("qcc -O%d, %s", opt, s.key));
+            }
+        }
+    }
+
+    #! in the AST and IR modes the call fails with the exception, which the caller catches; native code (the JIT and
+    #! tiered modes, compiled with qcc) ends the process with the message of the terminate handler (SIGABRT), as its
+    #! frames were left without their cleanup
+    unhandledTest() {
+        checkDebug();
+        list<hash<auto>> runs;
+        foreach string mode in (Modes) {
+            runs += {"name": mode, "cmd": interpreter(mode), "native": mode == "jit" || mode == "tiered"};
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            foreach int opt in ((0, 3)) {
+                *string exe = compiledChild(qcc, opt);
+                if (exe) {
+                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe), "native": True};
+                }
+            }
+        }
+        foreach hash<auto> c in (runs) {
+            foreach hash<auto> s in (UnhandledScenarios.pairIterator()) {
+                string name = sprintf("%s, %s", c.name, s.key);
+                hash<auto> r = run(sprintf("%s %s", c.cmd, s.key), True);
+                if (!c.native) {
+                    assertEq(0, r.rc, sprintf("%s: the process goes on: %s", name, r.out));
+                    assertEq(s.value, r.out, name);
+                    continue;
+                }
+                assertEq(134, r.rc, sprintf("%s: SIGABRT: %s", name, r.out));
+                assertRegex("qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that cannot "
+                    "fail", r.out, name);
+                assertNRegex("caught|Assertion|Segmentation", r.out, name);
+            }
+        }
+    }
+
+    #! the operations of compiled code (IR, JIT, tiered, qcc) release the object that they were storing when the
+    #! list could not grow; the AST interpreter's push and map do not (the generic push of the runtime, which is not
+    #! changed)
+    countsTest() {
+        checkDebug();
+        list<hash<auto>> runs;
+        foreach string mode in (Modes) {
+            if (mode != "ast") {
+                runs += {"name": mode, "cmd": interpreter(mode)};
+            }
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            foreach int opt in ((0, 3)) {
+                *string exe = compiledChild(qcc, opt);
+                if (exe) {
+                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe)};
+                }
+            }
+        }
+        string expected;
+        foreach string name in (("push", "map", "index", "hash")) {
+            expected += sprintf("%s: caught MEMORY-ALLOCATION-ERROR\n%s: balanced: True\n", name, name);
+        }
+        foreach hash<auto> c in (runs) {
+            hash<auto> r = run(sprintf("%s counts", c.cmd));
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
+            assertEq(expected, r.out, c.name);
+        }
+    }
+
+    #! the operations that make or change a hash release its values and the new hash once when a member cannot be
+    #! created, and a removal leaves the value that it could not store in its result in the hash (qore#7763): in
+    #! each mode and in compiled code
+    memberCountsTest() {
+        checkDebug();
+        list<hash<auto>> runs;
+        foreach string mode in (Modes) {
+            runs += {"name": mode, "cmd": interpreter(mode)};
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (qcc) {
+            foreach int opt in ((0, 3)) {
+                *string exe = compiledChild(qcc, opt);
+                if (exe) {
+                    runs += {"name": sprintf("qcc -O%d", opt), "cmd": quote(exe)};
+                }
+            }
+        }
+        string expected;
+        foreach string name in (("hash-new", "hash-new-result", "hash-new-dynamic", "make-hash", "make-hash-1",
+                "make-hash-2", "make-hash-3", "hash-map", "hash-copy", "slice", "object-slice")) {
+            if (name == "slice") {
+                expected += "slice: kept: [\"b\"]\n";
+            } else if (name == "object-slice") {
+                expected += "object-slice: kept: a: False b: True\n";
+            }
+            expected += sprintf("%s: caught MEMORY-ALLOCATION-ERROR\n%s: balanced: True\n%s: hashes: 0\n", name,
+                name, name);
+        }
+        foreach hash<auto> c in (runs) {
+            hash<auto> r = run(sprintf("%s member-counts", c.cmd), True);
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
+            assertEq(expected, r.out, c.name);
+        }
+    }
+
+    #! a call whose argument list, or another allocation of the call, cannot get its storage fails with the exception
+    #! and releases the argument lists that it made (qore#7466; the IR interpreter lost an argument list whose storage
+    #! could not be allocated): in the AST and IR modes, as every allocation of the calls fails in turn, which native
+    #! code (the JIT and tiered modes, qcc) reaches also in operations without a runtime helper that handles it, where
+    #! it ends the process (see unhandledTest())
+    argListsTest() {
+        checkDebug();
+        # the AST interpreter's evaluation of an argument list does not release the object that it could not store
+        # (see countsTest()): its objects are not counted
+        list<hash<auto>> runs = (
+            {"name": "ast", "cmd": interpreter("ast"), "objects": False},
+            {"name": "ir", "cmd": interpreter("ir"), "objects": True},
+        );
+        foreach hash<auto> c in (runs) {
+            string expected;
+            foreach string name in (("named-builtin", "named-method", "function", "static", "method", "self",
+                    "closure", "call-function")) {
+                expected += sprintf("%s: lists: 0\n", name);
+                if (c.objects) {
+                    expected += sprintf("%s: balanced: True\n", name);
+                }
+            }
+            expected += "failed: True\n";
+            hash<auto> r = run(sprintf("%s %s", c.cmd, c.objects ? "arg-lists" : "arg-lists-no-objects"), True);
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
+            assertEq(expected, r.out, c.name);
+        }
+    }
+
+    #! a map whose result, made with the size of its source (the IR's CreateSizedList), cannot get its storage fails
+    #! with the exception and releases the list (qore#7466): in the AST and IR modes, as native code (the JIT and
+    #! tiered modes, qcc) ends the process when the storage of the list of a map cannot be allocated (see
+    #! qore_rt_list_append_element())
+    sizedListTest() {
+        checkDebug();
+        list<hash<auto>> runs = (
+            {"name": "ast", "cmd": interpreter("ast"), "count": False},
+            {"name": "ir", "cmd": interpreter("ir"), "count": True},
+        );
+        foreach hash<auto> c in (runs) {
+            string expected = "caught MEMORY-ALLOCATION-ERROR\n" + (c.count ? "lists: 0\n" : "") + "again: 99999\n";
+            hash<auto> r = run(sprintf("%s %s", c.cmd, c.count ? "sized-list" : "sized-list-no-count"), True);
+            assertEq(0, r.rc, sprintf("%s: the process goes on: %s", c.name, r.out));
+            assertEq(expected, r.out, c.name);
+        }
+    }
+
+    #! returns the child compiled with qcc at the given optimization level, compiled once, or nothing if it could not
+    #! be compiled
+    private *string compiledChild(string qcc, int opt) {
+        string key = opt.toString();
+        if (exes{key}) {
+            return exes{key};
+        }
+        string exe = sprintf("%s/child-O%d", tmp.path, opt);
+        hash<auto> c = run(sprintf("%s -O%d -o %s %s", quote(qcc), opt, quote(exe), quote(child)), True);
+        assertEq(0, c.rc, sprintf("qcc -O%d: %s", opt, c.out));
+        if (c.rc) {
+            return;
+        }
+        return exes{key} = exe;
+    }
+
+    #! the command of the child in a mode; the JIT and tiered modes compile synchronously, so that the functions run
+    #! as native code once compiled, and not in the IR interpreter while they are compiled in the background
+    private string interpreter(string mode) {
+        string opts = mode == "tiered" ? "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10"
+            : "--exec-mode=" + mode;
+        string env = mode == "jit" || mode == "tiered" ? "QORE_JIT_SYNC_COMPILE=1 " : "";
+        return sprintf("%s%s %s %s", env, quote(TestInterpreter::qore_interpreter()), opts, quote(child));
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! runs the command with no core dump: a child that ends with std::terminate() would dump core
+    private hash<auto> run(string cmd, *bool with_stderr) {
+        int rc;
+        string out = backquote(sprintf("ulimit -c 0; %s%s", cmd, with_stderr ? " 2>&1" : " 2>/dev/null"), \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+    }
+}

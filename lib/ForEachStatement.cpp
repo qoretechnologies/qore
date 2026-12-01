@@ -39,6 +39,33 @@
 #include "qore/intern/QoreDeferredRelease.h"
 
 namespace {
+//! sets the thread's implicit index (\c $#) for an element of a foreach statement whose body reads it, and restores
+//! the index of the code around the statement when it goes out of scope (qore#7270)
+/** A body that reads no implicit index of its own (ForEachStatement::readsImplicitElement()) runs with the index of
+    the code around the statement, which nothing in it can read.
+*/
+class ForEachElementHelper {
+public:
+    ForEachElementHelper(bool set, int n_element) : set(set),
+            element(set ? save_implicit_element(n_element) : 0) {
+    }
+
+    ~ForEachElementHelper() {
+        if (set) {
+            save_implicit_element(element);
+        }
+    }
+
+    ForEachElementHelper(const ForEachElementHelper&) = delete;
+    ForEachElementHelper& operator=(const ForEachElementHelper&) = delete;
+
+private:
+    //! true if the helper set the index
+    bool set;
+    //! the index that the helper replaced
+    int element;
+};
+
 class LexicalForEachStatement : public ForEachStatement {
 public:
     using ForEachStatement::ForEachStatement;
@@ -68,6 +95,18 @@ int ForEachStatement::assignLoopValue(LValueHelper& lvalue, QoreValue value, con
     } else {
         return lvalue.assign(value, desc);
     }
+}
+
+template <bool Lexical>
+QORE_INTERN_NOINLINE QORE_INTERN_COLD int ForEachStatement::assignLoopValueBindRetry(LValueHelper& lvalue,
+        RuntimeConfig* rc, const char* desc) const {
+    auto op = [this, desc](LValueHelper& h, QoreValue value) -> int {
+        return assignLoopValue<Lexical>(h, value, desc);
+    };
+    // the loop variable has no path keys: it is resolved again as for the first round
+    return rc
+        ? qore_ast_store_bind_retry(lvalue, var, *rc, nullptr, op)
+        : qore_ast_store_bind_retry(lvalue, var, nullptr, op);
 }
 
 ForEachStatement::ForEachStatement(int start_line, int end_line, QoreValue v, QoreValue l, StatementBlock* cd) : AbstractStatement(start_line, end_line), var(v), list(l), code(cd) {
@@ -129,17 +168,22 @@ int ForEachStatement::execCommon(QoreValue& return_value, ExceptionSink* xsink) 
             LValueHelper n(var, xsink);
             if (!n)
                 break;
+            // a store whose check records reference elements is made again out of line after they have been bound
+            // with no lvalue lock held (qore#7391)
+            n.enableBindRetry();
 
             // assign variable to current value
-            if (assignLoopValue<Lexical>(n, iv.takeReferencedValue(), "<foreach lvalue assignment>"))
+            if (assignLoopValue<Lexical>(n, iv.takeReferencedValue(), "<foreach lvalue assignment>")
+                    && (!n.isBindPending()
+                        || assignLoopValueBindRetry<Lexical>(n, nullptr, "<foreach lvalue assignment>")))
                 break;
         }
 
-        // set offset in thread-local data for "$#"
-        ImplicitElementHelper eh(i++);
+        // set offset in thread-local data for "$#" if the body reads it (qore#7270)
+        ForEachElementHelper eh(reads_implicit_element, i++);
 
         // execute "foreach" body
-        if (((rc = code->execImpl(return_value, xsink)) == RC_BREAK) || *xsink) {
+        if (((rc = code->execLoopBody(return_value, xsink)) == RC_BREAK) || *xsink) {
             rc = 0;
             break;
         }
@@ -202,17 +246,22 @@ int ForEachStatement::execCommon(RuntimeConfig& rc, QoreValue& return_value, Exc
             LValueHelper n(var, rc, xsink);
             if (!n)
                 break;
+            // a store whose check records reference elements is made again out of line after they have been bound
+            // with no lvalue lock held (qore#7391)
+            n.enableBindRetry();
 
             // assign variable to current value
-            if (assignLoopValue<Lexical>(n, iv.takeReferencedValue(), "<foreach lvalue assignment>"))
+            if (assignLoopValue<Lexical>(n, iv.takeReferencedValue(), "<foreach lvalue assignment>")
+                    && (!n.isBindPending()
+                        || assignLoopValueBindRetry<Lexical>(n, &rc, "<foreach lvalue assignment>")))
                 break;
         }
 
-        // set offset in thread-local data for "$#"
-        ImplicitElementHelper eh(i++);
+        // set offset in thread-local data for "$#" if the body reads it (qore#7270)
+        ForEachElementHelper eh(reads_implicit_element, i++);
 
         // execute "foreach" body
-        if (((rc_state = code->execImpl(rc, return_value, xsink)) == RC_BREAK) || *xsink) {
+        if (((rc_state = code->execLoopBody(rc, return_value, xsink)) == RC_BREAK) || *xsink) {
             rc_state = 0;
             break;
         }
@@ -273,18 +322,22 @@ int ForEachStatement::execRef(QoreValue& return_value, ExceptionSink* xsink) {
             if (!n) {
                 return 0;
             }
+            // a store whose check records reference elements is made again out of line after they have been bound
+            // with no lvalue lock held (qore#7391)
+            n.enableBindRetry();
 
             // assign variable to current value in list
-            if (assignLoopValue<Lexical>(n, l_tlist ? l_tlist->getReferencedEntry(i) : tlist.release())) {
+            if (assignLoopValue<Lexical>(n, l_tlist ? l_tlist->getReferencedEntry(i) : tlist.release())
+                    && (!n.isBindPending() || assignLoopValueBindRetry<Lexical>(n, nullptr))) {
                 return 0;
             }
         }
 
-        // set offset in thread-local data for "$#"
-        ImplicitElementHelper eh(l_tlist ? (int)i : 0);
+        // set offset in thread-local data for "$#" if the body reads it (qore#7270)
+        ForEachElementHelper eh(reads_implicit_element, l_tlist ? (int)i : 0);
 
         // execute "for" body
-        rc = code->execImpl(return_value, xsink);
+        rc = code->execLoopBody(return_value, xsink);
         if (*xsink) {
             return 0;
         }
@@ -332,17 +385,24 @@ int ForEachStatement::execRef(QoreValue& return_value, ExceptionSink* xsink) {
         return 0;
     }
 
-    // write the value back to the lvalue
-    LValueHelper val(**vr, xsink);
-    if (!val) {
-        return 0;
-    }
+    // write the value back to the lvalue; a store whose check records reference elements is made again after they have
+    // been bound with no lvalue lock held, and the reference is resolved again for it (qore#7391)
+    QoreBindRetry retry;
+    do {
+        LValueHelper val(**vr, xsink);
+        if (!val) {
+            return 0;
+        }
+        val.setBindRetry(retry);
 
-    if (assignLoopValue<Lexical>(val, ln.release())) {
-        return 0;
-    }
+        QoreValue value = retry.hasValue() ? retry.takeValue() : ln.release();
+        if (assignLoopValue<Lexical>(val, value)) {
+            continue;
+        }
 
-    return rc;
+        return rc;
+    } while (retry.again());
+    return 0;
 }
 
 template <bool Lexical>
@@ -391,18 +451,22 @@ int ForEachStatement::execRef(RuntimeConfig& rc, QoreValue& return_value, Except
             if (!n) {
                 return 0;
             }
+            // a store whose check records reference elements is made again out of line after they have been bound
+            // with no lvalue lock held (qore#7391)
+            n.enableBindRetry();
 
             // assign variable to current value in list
-            if (assignLoopValue<Lexical>(n, l_tlist ? l_tlist->getReferencedEntry(i) : tlist.takeReferencedValue())) {
+            if (assignLoopValue<Lexical>(n, l_tlist ? l_tlist->getReferencedEntry(i) : tlist.takeReferencedValue())
+                    && (!n.isBindPending() || assignLoopValueBindRetry<Lexical>(n, &rc))) {
                 return 0;
             }
         }
 
-        // set offset in thread-local data for "$#"
-        ImplicitElementHelper eh(l_tlist ? (int)i : 0);
+        // set offset in thread-local data for "$#" if the body reads it (qore#7270)
+        ForEachElementHelper eh(reads_implicit_element, l_tlist ? (int)i : 0);
 
         // execute "for" body
-        rc_state = code->execImpl(rc, return_value, xsink);
+        rc_state = code->execLoopBody(rc, return_value, xsink);
         if (*xsink) {
             return 0;
         }
@@ -460,17 +524,24 @@ int ForEachStatement::execRef(RuntimeConfig& rc, QoreValue& return_value, Except
         return 0;
     }
 
-    // write the value back to the lvalue
-    LValueHelper val(**vr, rc, xsink);
-    if (!val) {
-        return 0;
-    }
+    // write the value back to the lvalue; a store whose check records reference elements is made again after they have
+    // been bound with no lvalue lock held, and the reference is resolved again for it (qore#7391)
+    QoreBindRetry retry;
+    do {
+        LValueHelper val(**vr, rc, xsink);
+        if (!val) {
+            return 0;
+        }
+        val.setBindRetry(retry);
 
-    if (assignLoopValue<Lexical>(val, ln.release())) {
-        return 0;
-    }
+        QoreValue value = retry.hasValue() ? retry.takeValue() : ln.release();
+        if (assignLoopValue<Lexical>(val, value)) {
+            continue;
+        }
 
-    return rc_state;
+        return rc_state;
+    } while (retry.again());
+    return 0;
 }
 
 int ForEachStatement::parseInitImpl(QoreParseContext& parse_context) {
@@ -542,10 +613,13 @@ int ForEachStatement::parseInitImpl(QoreParseContext& parse_context) {
         QoreParseContextFlagHelper fh0(parse_context);
         // the body runs for each element with the element's index as $# (qore#5690)
         fh0.setFlags(PF_BREAK_OK | PF_CONTINUE_OK | PF_IMPLICIT_ELEMENT);
+        // a $# in the body reads the index of this statement, not that of the code around it (qore#7270)
+        QoreParseImplicitElementScope element_scope(parse_context);
 
         if (code->parseInitImpl(parse_context) && !err) {
             err = -1;
         }
+        reads_implicit_element = element_scope.readsImplicitElement();
 
         nth.recordBranchAndRestore();
         ash.recordBranchAndRestore();
@@ -555,6 +629,9 @@ int ForEachStatement::parseInitImpl(QoreParseContext& parse_context) {
         ash.mergeAndApply();
         // break and continue leave the body before its end (qore#5937)
         ash.applyChangesSinceSave();
+    } else {
+        // a statement without a body has no code that could read its index
+        reads_implicit_element = false;
     }
 
     qore_type_t typ = list.getType();

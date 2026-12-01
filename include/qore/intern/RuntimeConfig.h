@@ -146,6 +146,14 @@ DLLLOCAL RuntimeConfig rc_get_parse_time();
  */
 DLLLOCAL RuntimeConfig& rc_get_current_ref();
 
+//! sets the fields of \a rc that rc_get_current_ref() takes from the current thread's data, with one lookup of it
+/** The Program, its thread-local data, the object and class context, the stack location and the return type
+    (qore#7336); defined in thread.cpp, which holds the thread's data
+
+    @return false (and \a rc unchanged) if the current thread has no Qore thread data
+*/
+DLLLOCAL bool rc_set_current_from_thread(RuntimeConfig& rc);
+
 //! returns the current Program from a RuntimeConfig that rc_get_current_ref() returned, without a call
 /** rc_get_current_ref() always sets the Program in the thread-local RuntimeConfig, so its implementation exists
 */
@@ -215,6 +223,13 @@ DLLLOCAL void rc_sync_to_thread(const RuntimeConfig& rc);
 /** Called on the thread when its thread data is created and before it is deleted; see QoreRcCallSiteHelper
 */
 DLLLOCAL void rc_tls_set_call_site_ptr(const QoreProgramLocation** call_site_ptr);
+
+//! Sets the implicit element of the thread's RuntimeConfig and returns the old one
+/** The element is read and written directly in the thread's RuntimeConfig data, which is constant-initialized and needs
+    none of the set-up of rc_get_tls_ref(): the implicit element is set and restored for each element of a map, select
+    or streaming operator whose code reads it (qore#5694)
+*/
+DLLLOCAL int rc_tls_swap_element(int element);
 
 //! Sets the location of a call for the call stack frame of the called code for the helper's lifetime
 /** A call node sets it immediately before the code that creates the frame of the called code, after evaluating any
@@ -321,6 +336,11 @@ private:
  */
 class RuntimeConfigObjectHelper {
 public:
+    //! Returns the active thread configuration when switching or restoring its object and class together.
+    DLLLOCAL static RuntimeConfig::Impl& currentThreadImpl() {
+        return rc_get_tls_ref().implRef();
+    }
+
     DLLLOCAL RuntimeConfigObjectHelper(RuntimeConfig& rc,
         QoreObject* new_obj,
         const qore_class_private* new_cls);

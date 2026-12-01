@@ -72,7 +72,7 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/copy",
             "action": "copy",
-            "display_name": "Copy File",
+            "display_name": "Copy file",
             "short_desc": "Copy a file on the server filesystem",
             "desc": "Copy a file on the server filesystem",
             "action_code": DPAT_API,
@@ -91,7 +91,7 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/create",
             "action": "create",
-            "display_name": "Create File",
+            "display_name": "Create file",
             "short_desc": "Create a file on the server filesystem",
             "desc": "Create a file on the server filesystem",
             "action_code": DPAT_API,
@@ -110,7 +110,7 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/delete",
             "action": "delete",
-            "display_name": "Delete File",
+            "display_name": "Delete file",
             "short_desc": "Delete a file on the server filesystem",
             "desc": "Delete a file on the server filesystem",
             "action_code": DPAT_API,
@@ -127,10 +127,11 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/get",
             "action": "get",
-            "display_name": "Get File",
+            "display_name": "Get file",
             "short_desc": "Get a file on the server filesystem",
             "desc": "Get a file on the server filesystem",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "output_type": FileGetResponseDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FileGetRequestDataType::Fields{"path", "text"}, {
@@ -146,10 +147,11 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/list",
             "action": "list",
-            "display_name": "List Files",
+            "display_name": "List files",
             "short_desc": "List files and subdirectories in a folder on the server filesystem",
             "desc": "List files and subdirectories in a folder on the server filesystem",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "output_type": FileListResponseDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FilePathDataType::Fields{"path",}, {
@@ -163,7 +165,7 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/mkdir",
             "action": "mkdir",
-            "display_name": "Create Directory",
+            "display_name": "Create directory",
             "short_desc": "Create a directory on the server filesystem",
             "desc": "Create a directory on the server filesystem",
             "action_code": DPAT_API,
@@ -180,7 +182,7 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/move",
             "action": "move",
-            "display_name": "Move File",
+            "display_name": "Move file",
             "short_desc": "Move a file or directory on the server filesystem",
             "desc": "Move a file or directory on the server filesystem",
             "action_code": DPAT_API,
@@ -199,10 +201,11 @@ module FileDataProvider {
             "app": FileDataProvider::AppName,
             "path": "/stat",
             "action": "stat",
-            "display_name": "Get Info",
+            "display_name": "Get info",
             "short_desc": "Get details about a file or directory on the server filesystem",
             "desc": "Get details about a file or directory on the server filesystem",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "output_type": FileStatResponseDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FileStatRequestDataType::Fields{"path",}, {
@@ -248,13 +251,86 @@ module FileDataProvider {
     - @ref FileDataProvider::FileStatResponseDataType "FileStatResponseDataType"
     - @ref FileDataProvider::FileTargetResponseDataType "FileTargetResponseDataType"
 
+    @section filedataprovider_root_lock Root Directory and Lock
+
+    With the \c root option, relative paths are relative to the root directory; with \c lock as well (the default),
+    every path of a request must be under the root directory, which then confines the provider (the data provider of a
+    @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" is confined to the connection's directory,
+    for example):
+    - a path is checked as given (after \c "." and \c ".." are removed) and by its real path, with symbolic links
+      resolved: a symbolic link that leads outside of the root directory is refused with \c SANDBOX-ERROR for every
+      action, also for one on the link itself (\c delete, the source of \c move, \c stat with \c symlink), as the
+      file-system policy of a sandbox refuses it; links that stay under the root directory work as usual
+    - a \c delete of a directory that holds such a link (or one that cannot be resolved) is refused before anything is
+      removed; such links (which a \c move of a directory can also make of relative links in it) are removed by
+      code that the root directory does not confine
+    - for a path that is created (\c create, \c mkdir, the target of \c copy and \c move), the real path of its
+      nearest existing parent directory is checked, and an existing symbolic link as its last component must lead
+      under the root directory
+    - a path that cannot be resolved (a dangling symbolic link, a loop of links, a directory that cannot be searched)
+      is refused
+    - a listing (and so a \c copy of a directory) leaves out the entries that are symbolic links that lead outside
+      of the root directory
+    - the action is run with
+      @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" in the real path
+      of the root directory, so that every file that it reaches is under the root directory by its real path, also a
+      file that a \c copy with \c follow_symlinks reaches, and also if a path is changed concurrently after it was
+      checked (a component replaced by a symbolic link, for example): such a file is refused with
+      \c FILESYSTEM-ACCESS-DENIED
+    - a hard link names its file by another path, so a hard link under the root directory to a file elsewhere reaches
+      that file; the root directory must not hold hard links to files that the users of the provider may not reach
+    - on Windows, a path is checked by its name before it is used, without the pinning of the file reached against a
+      concurrent change of the path
+    - the \c SANDBOX-ERROR of a refused path names the path and the root directory, except for code restricted from
+      external information (see
+      @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+      code that the provider is lent to: it names the path as that code gave it (or, for a link in a directory that
+      a \c delete removes, relative to the root directory) and not the root directory
+    - for code restricted from external information, the root directory is the root of the paths that the provider
+      gives (qore#7954): the paths of the responses are relative to the root directory (\c "." for the root
+      directory itself): the \c path of \c get, \c create, \c delete and \c mkdir, the \c target of \c copy
+      and \c move, and the \c filepath of \c stat, whose \c name is \c "." for the root directory; in a listing,
+      the \c link of a symbolic link with an absolute target that the link resolves to under the root directory
+      (as the system resolves it, with a \c ".." after a symbolic link leading to the parent of its target) is the
+      real path of the target relative to the link's directory, as a relative target names it, and the \c link of a
+      relative target that leads above the root directory (followed on disk from the link's directory), or of an
+      absolute one that resolves outside of it, has no value; the host paths of the root directory (as given and by
+      its real path) in the errors of the actions, including their error codes and arguments (also the strings in a
+      hash or a list) and the exceptions chained to them, are given relative to it: by their bytes (in the text's
+      encoding and as they are), so also in text that is not valid in its encoding, and in UTF-8 for a text in an
+      encoding that is not compatible with ASCII (UTF-16, for example); a text that still holds a path of the root
+      directory after that (a text whose bytes are not in its encoding, the path of a directory next to the root
+      directory whose name starts with its name), or that cannot be rewritten, is given as
+      <tt>"&lt;path not shown&gt;"</tt>, and a binary value that holds a path of the root directory as the bytes of
+      that text.  An error with a chained exception that names the
+      root directory is raised again by the provider with the chained exceptions rewritten: only their error codes,
+      descriptions and arguments are kept, and their call stacks start in the provider.  A provider without \c lock
+      gives all code the paths as before
+
     @section filedataprovider_relnotes Release Notes
 
     @subsection filedataprovider_v2_2 FileDataProvider v2.2
+    - the actions refuse code restricted from the file system (\c PERMISSION-DENIED), also when the provider was lent
+      to it, unless code that may use the file system confined the provider to a \c root directory with \c lock
+      (the data provider of a file connection, for example); see
+      @ref Util::check_caller_file_access() "check_caller_file_access()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
+    - the \c lock of a \c root directory holds against symbolic links: paths are checked by their real paths, and
+      the actions are confined to the real path of the root directory, also against a concurrent change of a path;
+      a path in a directory next to the root directory whose name is the root directory's name followed by \c "?" is
+      refused too (see @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
     - the get request checks text in its encoding and takes the \c encoding_errors field: \c "raise" (the default)
       raises \c INVALID-ENCODING, \c "latin1" returns text that is not valid as \c ISO-8859-1, \c "keep" returns it
       without a check (see @ref encoding_errors)
       (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+    - the error of a refused path names no host directory to code restricted from external information (see
+      @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
+    - the responses of a locked provider give code restricted from external information the paths relative to the
+      root directory, and its errors give the paths in their arguments and chained exceptions relative to it as
+      well (see @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
 
     @subsection filedataprovider_v2_1_2 FileDataProvider v2.1.2
     - now respects the root directory provided by a connection

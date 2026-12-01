@@ -226,7 +226,102 @@ int qore_number_private::getRoundTripString(QoreString& str, bool scientific, Ex
     return qore_format_round_trip_digits(str, selected, static_cast<int64>(exponent), scientific, xsink);
 }
 
-void qore_number_private::getAsString(QoreString& str, bool round, int base) const {
+// At the guarded storage precision, adjacent decimal candidates are many binary ulps apart.
+// Rounding to that grid skips any trailing run of zeros (or carries a run of nines). If the
+// result restores the input, no shorter decimal can restore it with a different value:
+// every shorter decimal is also on this grid. Otherwise use the general shortest-string search.
+static int qore_decimal_round_trip(QoreString& str, const qore_number_private& value, size_t digits,
+        ExceptionSink* xsink) {
+    if (qore_check_cancel(xsink, "formatting a round-trip number")) {
+        return -1;
+    }
+    mpfr_exp_t exponent;
+    std::unique_ptr<char, decltype(&mpfr_free_str)> raw(
+        mpfr_get_str(nullptr, &exponent, 10, digits, value.num, QORE_MPFR_RND), &mpfr_free_str);
+    if (raw) {
+        QoreString input;
+        input.sprintf("%se" QLLD, raw.get(), static_cast<int64>(exponent) - static_cast<int64>(digits));
+        qore_number_private restored(mpfr_get_prec(value.num));
+        if (!mpfr_set_str(restored.num, input.c_str(), 10, QORE_MPFR_RND) && mpfr_equal_p(value.num, restored.num)) {
+            return qore_format_round_trip_digits(str, raw.get(), static_cast<int64>(exponent), false, xsink);
+        }
+    }
+    return value.getRoundTripString(str, false, xsink);
+}
+
+int qore_number_private::getDecimalString(QoreString& str, int precision, int scale, ExceptionSink* xsink) const {
+    size_t start = str.size();
+    qore_number_rounding_info_t rounding;
+    getAsString(str, true, 10, &rounding);
+    // the display string is the value, unless its rounding removed digits after a run of 0 or 9 digits
+    if (!rounding.sig_digits) {
+        return 0;
+    }
+    // the most significant digits of an exact decimal value: the decimal digits of the precision less the guard
+    // digits; log10(2) < 0.30103
+    size_t prec_digits = static_cast<size_t>(getPrec()) * 30103 / 100000;
+    if (prec_digits <= QORE_NUM_EXACT_DECIMAL_GUARD_DIGITS) {
+        return 0;
+    }
+    size_t max_digits = prec_digits - QORE_NUM_EXACT_DECIMAL_GUARD_DIGITS;
+    // a decimal value other than the display string that converts back to the number has at least the significant
+    // digits and the digits after the decimal point through the end of the run that the rounding removed (it ends
+    // with the run of 9 digits that the rounding rounded up, or with the digit after the run of 0 or 9 digits)
+    if (rounding.sig_digits > max_digits || (scale >= 0 && rounding.frac_digits > static_cast<size_t>(scale))) {
+        return 0;
+    }
+    QoreString exact;
+    size_t digits = precision > 0 ? std::min(max_digits, static_cast<size_t>(precision)) : max_digits;
+    if (qore_decimal_round_trip(exact, *this, digits, xsink)) {
+        return -1;
+    }
+    // the significant, integer and fractional digits of the exact value
+    size_t first = 0;
+    size_t last = 0;
+    size_t count = 0;
+    size_t int_digits = 0;
+    size_t frac_digits = 0;
+    bool frac = false;
+    for (const char* p = exact.c_str(); *p; ++p) {
+        if (*p == '.') {
+            frac = true;
+            continue;
+        }
+        if (*p < '0' || *p > '9') {
+            continue;
+        }
+        ++count;
+        if (frac) {
+            ++frac_digits;
+        }
+        if (*p != '0') {
+            if (!first) {
+                first = count;
+            }
+            last = count;
+        }
+        if (first && !frac) {
+            ++int_digits;
+        }
+    }
+    if (!first || (last - first + 1) > max_digits) {
+        return 0;
+    }
+    if (scale >= 0) {
+        if (frac_digits > static_cast<size_t>(scale)
+                || (precision > 0 && int_digits + static_cast<size_t>(scale) > static_cast<size_t>(precision))) {
+            return 0;
+        }
+    } else if (precision > 0 && int_digits + frac_digits > static_cast<size_t>(precision)) {
+        return 0;
+    }
+    str.terminate(start);
+    str.concat(exact.c_str(), exact.size());
+    return 0;
+}
+
+void qore_number_private::getAsString(QoreString& str, bool round, int base,
+        qore_number_rounding_info_t* rounding) const {
     // first check for zero
     if (zero()) {
         str.concat("0");
@@ -285,7 +380,7 @@ void qore_number_private::getAsString(QoreString& str, bool round, int base) con
         // try to do some rounding (noise reduction with binary->decimal conversions)
         if (dp && round) {
             applyRoundingHeuristic(str, dp, str.size(), QORE_MPFR_ROUND_THRESHOLD, QORE_MPFR_ROUND_THRESHOLD_2,
-                len - (sgn < 0 ? 1 : 0));
+                len - (sgn < 0 ? 1 : 0), rounding);
         }
     } else
         str.concat(buf);
@@ -294,7 +389,7 @@ void qore_number_private::getAsString(QoreString& str, bool round, int base) con
 }
 
 void qore_number_private::applyRoundingHeuristic(QoreString& str, size_t dp, size_t last, int round_threshold_1,
-        int round_threshold_2, size_t num_start) {
+        int round_threshold_2, size_t num_start, qore_number_rounding_info_t* rounding) {
     // the position of the last significant digit
     qore_offset_t pos = (qore_offset_t)dp;
     size_t i = dp;
@@ -315,6 +410,8 @@ void qore_number_private::applyRoundingHeuristic(QoreString& str, size_t dp, siz
     // 0 or 9 count
     unsigned cnt = 0;
     ssize_t has_e = str.find('e');
+    // the offset of the digit after the run that stopped the scan
+    size_t stop = 0;
     // don't check the last character
     --last;
     // check all except the last digit
@@ -329,6 +426,7 @@ void qore_number_private::applyRoundingHeuristic(QoreString& str, size_t dp, siz
 
             // check for 2nd threshold
             if (cnt > (unsigned)round_threshold_2) {
+                stop = i - 1;
                 break;
             }
 
@@ -337,6 +435,7 @@ void qore_number_private::applyRoundingHeuristic(QoreString& str, size_t dp, siz
         } else {
             // check for 2nd threshold
             if (cnt > (unsigned)round_threshold_2) {
+                stop = i - 1;
                 break;
             }
             // no 0 or 9 digit found
@@ -354,6 +453,21 @@ void qore_number_private::applyRoundingHeuristic(QoreString& str, size_t dp, siz
 
     // round the number for display
     if (cnt > (unsigned)round_threshold_1) {
+        if (rounding) {
+            // a run at the end of the scan is followed by the last digit, which is removed too
+            if (!stop) {
+                stop = last;
+            }
+            // count the significant digits before the digit after the run: the characters from the first nonzero
+            // digit, less the decimal point
+            const char* buf = str.c_str();
+            size_t first = num_start;
+            while (first < stop && (buf[first] < '1' || buf[first] > '9')) {
+                ++first;
+            }
+            rounding->sig_digits = stop - first - (first < dp ? 1 : 0);
+            rounding->frac_digits = stop - dp - 1;
+        }
         //printd(5, "ROUND BEFORE: (pos: %d dp: %d cnt: %d has_e: %d lc: '%c') '%s'\n", pos, dp, cnt, (int)has_e, lc,
         //    str.c_str());
         // if rounding right after the decimal point, then remove the decimal point
@@ -532,6 +646,107 @@ void qore_mpz_div_round(mpz_t q, const mpz_t num, const mpz_t den, QoreDecimalRo
 constexpr __int128 LOG2_10_LOW = 332192809;
 constexpr __int128 LOG2_10_HIGH = 332192810;
 constexpr __int128 LOG2_10_UNIT = 100000000;
+}
+
+mpfr_prec_t qore_number_private::getDecimalRoundPrec(const mpfr_t x, q_mpfr_unary_nr_func_t func, int64 prec) {
+    assert(mpfr_regular_p(x));
+    assert(prec > 0);
+    QoreDecimalRounding mode = func == mpfr_ceil
+        ? QoreDecimalRounding::Ceil
+        : (func == mpfr_floor ? QoreDecimalRounding::Floor : QoreDecimalRounding::HalfAway);
+
+    const bool neg = mpfr_signbit(x);
+    // 2^(e - 1) <= |x| < 2^e
+    const __int128 e = mpfr_get_exp(x);
+    const __int128 k = prec;
+
+    // |x * 10^k| < 1/2 (as in roundDecimal()): the result is zero, or 10^-k
+    if (e * LOG2_10_UNIT + k * LOG2_10_HIGH <= -LOG2_10_UNIT) {
+        if ((mode == QoreDecimalRounding::Ceil && !neg) || (mode == QoreDecimalRounding::Floor && neg)) {
+            return getDecimalPrec(1, -prec);
+        }
+        return QORE_DEFAULT_PREC;
+    }
+
+    // a value whose magnitude is a power of 10 of more than QORE_MAX_PREC / 5 has the maximum precision, as has a
+    // nonzero result of it: a large value is its own result but for the digits after the decimal point
+    const __int128 max_magnitude = QORE_MAX_PREC / 5 + 2;
+    if ((e - 1) * LOG2_10_UNIT >= max_magnitude * LOG2_10_HIGH) {
+        return QORE_MAX_PREC;
+    }
+    if (e * LOG2_10_UNIT <= -max_magnitude * LOG2_10_HIGH) {
+        // a small value: |x * 10^k| >= 1 (2^(e - 1) * 10^k >= 1), so the result is not zero and has at most the
+        // magnitude of 10 |x|
+        if ((e - 1) * LOG2_10_UNIT + k * LOG2_10_LOW >= 0) {
+            return QORE_MAX_PREC;
+        }
+        // otherwise |x * 10^k| < 2, so the result is zero, 10^-k or 2 * 10^-k; |x * 10^k| >= 1/4 (else the result
+        // is zero, above), so 10^-k <= 4|x| and k > QORE_MAX_PREC / 5: a nonzero result has the maximum precision
+        if ((mode == QoreDecimalRounding::Ceil && !neg) || (mode == QoreDecimalRounding::Floor && neg)) {
+            return QORE_MAX_PREC;
+        }
+        // the result is zero if |x| < t * 10^-k, with t = 1/2 when rounded half away from zero and t = 1 when
+        // rounded toward zero (|x| is never t * 10^-k, which is not a binary number); 10^-k is bounded in intervals of
+        // increasing precision until |x| is on one side of the bound
+        const bool half = mode == QoreDecimalRounding::HalfAway;
+        QoreMpfrValue ax(mpfr_get_prec(x));
+        mpfr_abs(ax.v, x, MPFR_RNDN);
+        QoreMpfrValue kv(64);
+        mpfr_set_sj(kv.v, -prec, MPFR_RNDN);
+        for (mpfr_prec_t q = mpfr_get_prec(x) + 64;; q *= 2) {
+            QoreMpfrValue t_lo(q), t_hi(q);
+            mpfr_exp10(t_lo.v, kv.v, MPFR_RNDD);
+            mpfr_exp10(t_hi.v, kv.v, MPFR_RNDU);
+            if (half) {
+                mpfr_div_2ui(t_lo.v, t_lo.v, 1, MPFR_RNDN);
+                mpfr_div_2ui(t_hi.v, t_hi.v, 1, MPFR_RNDN);
+            }
+            if (mpfr_less_p(ax.v, t_lo.v)) {
+                return QORE_DEFAULT_PREC;
+            }
+            if (mpfr_greater_p(ax.v, t_hi.v)) {
+                return QORE_MAX_PREC;
+            }
+        }
+    }
+
+    // the result is n * 10^-kk exactly, with the integer n; when x * 10^k is an integer, x is its own result, and the
+    // decimal digits of x are those of x * 10^kk with the number of binary digits of x after the binary point; |e|
+    // is at most about 5500 here, so n has at most about 14000 decimal digits
+    __int128 kk = k;
+    const __int128 frac_bits = static_cast<__int128>(mpfr_min_prec(x)) - e;
+    if (k >= frac_bits) {
+        kk = frac_bits > 0 ? frac_bits : 0;
+    }
+    // x = z * 2^ze exactly
+    QoreMpz z;
+    mpfr_exp_t ze = mpfr_get_z_2exp(z.z, x);
+    QoreMpz num;
+    mpz_ui_pow_ui(num.z, 5, static_cast<unsigned long>(kk));
+    mpz_mul(num.z, num.z, z.z);
+    QoreMpz n;
+    __int128 shift = static_cast<__int128>(ze) + kk;
+    if (shift >= 0) {
+        mpz_mul_2exp(n.z, num.z, static_cast<mp_bitcnt_t>(shift));
+    } else {
+        QoreMpz den;
+        mpz_set_ui(den.z, 1);
+        mpz_mul_2exp(den.z, den.z, static_cast<mp_bitcnt_t>(-shift));
+        qore_mpz_div_round(n.z, num.z, den.z, mode);
+    }
+    if (!mpz_sgn(n.z)) {
+        return QORE_DEFAULT_PREC;
+    }
+    mpz_abs(n.z, n.z);
+    // the decimal digits of n, and its trailing zeros, which are not significant digits of the result
+    std::string str(mpz_sizeinbase(n.z, 10) + 2, '\0');
+    mpz_get_str(&str[0], 10, n.z);
+    int64_t len = static_cast<int64_t>(strlen(str.c_str()));
+    int64_t digits = len;
+    while (digits > 1 && str[digits - 1] == '0') {
+        --digits;
+    }
+    return getDecimalPrec(digits, len - 1 - static_cast<int64_t>(kk));
 }
 
 void qore_number_private::roundDecimal(mpfr_t rv, const mpfr_t x, q_mpfr_unary_nr_func_t func, int64 prec) {
@@ -1166,6 +1381,10 @@ void QoreNumberNode::toString(QoreString& str, int fmt) const {
 
 int QoreNumberNode::toStringRoundTrip(QoreString& str, bool scientific, ExceptionSink* xsink) const {
     return priv->getRoundTripString(str, scientific, xsink);
+}
+
+int QoreNumberNode::getDecimalString(QoreString& str, int precision, int scale, ExceptionSink* xsink) const {
+    return priv->getDecimalString(str, precision, scale, xsink);
 }
 
 unsigned QoreNumberNode::getPrec() const {

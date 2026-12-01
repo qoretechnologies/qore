@@ -32,7 +32,9 @@
 #ifndef _QORE_INTERN_QOREAOTBINARY_H
 #define _QORE_INTERN_QOREAOTBINARY_H
 
+#include <atomic>
 #include <cassert>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -43,6 +45,7 @@
 #include <functional>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -58,12 +61,14 @@
 #include "qore/intern/SyncParseOptions.h"
 
 class AbstractQoreNode;
+class AbstractQoreZoneInfo;
 class QoreValue;
 class QoreProgram;
 class QoreTypeInfo;
 class qore_class_private;
 class qore_ns_private;
 class QoreIRFunction;
+class QoreNumberNode;
 class LocalVar;
 class Var;
 class UserVariantBase;
@@ -243,6 +248,15 @@ bool qore_aot_resolve_runtime_constant_path(const RuntimeConstantRefNode* node,
 //! Resolves a top-level or encoded nested AOT constant path to a runtime value.
 QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* path,
     bool defer_if_pending, bool wrap_top_level_if_ready = false, bool* resolved = nullptr);
+
+//! Resolves the time zone of a date literal for the loading Program
+/** A zoneinfo file path (other than the name of the local zone) is refused with \c ILLEGAL-FILESYSTEM-ACCESS if
+    \a pgm is restricted, before anything else, also if the zone is loaded already; otherwise a zone that is loaded
+    already is found by its exact name (QoreTimeZoneManager::findLoadedZone()) without access to a file, a path is
+    loaded from its file, and a region subject to the restrictions of \a pgm.  A null Program permits only region
+    names and UTC offsets.
+*/
+DLLLOCAL const AbstractQoreZoneInfo* qore_aot_date_zone(const char* name, QoreProgram* pgm, ExceptionSink* xsink);
 
 //! Returns the canonical AOT-serializable type path for \a ti.
 std::string qore_get_aot_serializable_type_path(const QoreTypeInfo* ti, bool no_narrow = false);
@@ -609,16 +623,248 @@ constexpr uint32_t QORE_AOT_BINARY_MAGIC = 0x44524F51;
 //!        "\x02<declared class reference>\x01<method class reference>\x01<method name>" for a normal method of a
 //!        parent class that the compiler resolved for the receiver's declared class (qore_aot_object_method_ref_name(),
 //!        qore#6680); an earlier reader would take it for the name of a method that does not exist
+//! v49 (batch AM; the reader refuses v48 and older images, also those that a qcc executable embeds):
+//!      - the class string of a NEW_OBJECT expression (also the base class constructor calls that a SCOPED_NEW_OBJECT
+//!        record gives) of a call with named arguments starts with the named-call prefix that gives the binding of
+//!        its arguments (qore_aot_named_call_arg_prefix()) and ends with a line feed and the key of the constructor
+//!        variant that the call selected by parameter name (its parameter types and ellipsis), so that the arguments
+//!        keep their source evaluation order and bind to the selected overload (qore_aot_inline_constructor_ref(),
+//!        qore#6699); a v48 reader would take the string for a class name or bind the arguments by position
+//!      - static method call references in compiled code, also one through an object, record the class that declares
+//!        the method (name + LF + declaring-class ref when it differs from the written class; qore#6679)
+//!      - no format change, but the code and the IR that a v48 compiler wrote differ (an image must be rebuilt):
+//!        the accumulator of a fold is released once the fold's value has a reference of its own (qore#6442); the
+//!        exception targets of the handlers that a ScopeExit runs after it has closed its scope and of the end of a try
+//!        statement (qore#6658); the location of an exception raised by a summary that replaces a call in native code
+//!        (qore#6673)
+//! v50 (batch AN; the reader refuses v49 and older images, also those that a qcc executable embeds):
+//!      - each serialized IR instruction ends, after its runtime location, with its temp scope id and the id of the
+//!        innermost temp scope that an exception at it unwinds (two varu32: QoreIRInstruction::temp_scope_id and
+//!        unwind_inner_temp_scope_id), so that the IR rebuilt from an image (debug IR, closure bodies without native
+//!        code, handler and background helper IR) drains the temp scopes on the paths of exceptions as the IR that the
+//!        compiler lowered, and the IR verification follows them; a v49 image has none, and its temp scope ids are all
+//!        0 (qore#6742)
+//!      - no format change, but the code and the IR that a v49 compiler wrote differ (an image must be rebuilt): an
+//!        indexed map no longer releases an element after its read becomes borrowed (qore#5959); the cleanups of a
+//!        return past the handler cap keep the return's value when one of them raises (qore#6762, qore#6763); a closure
+//!        that an outlined helper creates finds the coordinator's locals that it captures, and an outlined helper's
+//!        calls of a bound private:internal method and the locals that it can write (qore#6653, qore#6654); native
+//!        code calls the debugger-aware binder for the direct calls and typed native entries of a frame that a
+//!        debugger attached to mid-frame (qore#6601)
+//! v51 (batch AO; the reader refuses v50 and older images, also those that a qcc executable embeds):
+//!      - each serialized IR function appends a u16 count after its catch tables, followed by (u32 local slot, enclosing
+//!        statement location) pairs in strictly increasing slot order; a None location selects the saved caller
+//!        statement (qore#6672)
+//!      - DOT_EVAL_TARGET (kind 35, inline and slot) and DotEvalMethodDirect / InvokeDotEvalMethodDirect (debug and lazy
+//!        IR groups 14/15) encode the parsed instance or static method family and its declaring class independently of
+//!        overload selection (qore#6805)
+//!      - the flags byte of a body-local record has bit 0x04 (QORE_AOT_BODY_LOCAL_NATIVE_ONLY) for an unshadowed root
+//!        declaration that the standard native entry owns; the loader omits the runtime stack value only with a
+//!        matching native-written slot; widths, ordinals and the IR are unchanged (qore#5946)
+//!      - no format change, but the code that a v50 compiler wrote differs (an image must be rebuilt): string literals
+//!        that an earlier compiler folded with the encoding of the source tagged as the default encoding are
+//!        materialized as UTF-8 CONST_STRING values, as the source is decoded as UTF-8 (qore#6816, qore#6815)
+//! v52 (the AOT-identity batch; the reader refuses v51 and older images, also those that a qcc executable embeds):
+//!      - wildcard bounds in type paths record the declaring type parameter owner and index recursively;
+//!        older readers cannot safely restore these bounds (qore#7184)
+//!      - METHODS records carry the position of each method in the declaration order of the user methods of its map
+//!        (instance or static) after the static flag, as a u32; the records keep the order of the method maps, so
+//!        the loader builds the maps as the parser did, and restores the declaration order that reflection
+//!        enumerates (qore#7169)
+//!      - a serialized background instruction of the helper kind (group 62) has an i32 after the helper's self mode:
+//!        the callee of its expression as the lowering classified it (QoreIRBackgroundInstruction::helper_callee:
+//!        the index of the parameter that holds the callee, QBH_CHECK_IN_THREAD or QBH_CALLEE_UNKNOWN; qore#7087)
+//!      - the class flags of a CLASSES record have QORE_AOT_CLASS_DECLARED_BY_PROGRAM (qore#7049)
+//!      - the module-info record is version 5 (QORE_AOT_MODULE_INFO_VERSION): it carries the builtin API identity of
+//!        the libqore that compiled the module (qore#7183)
+//!      - no other format change, but the code that a v51 compiler wrote calls other runtime entry points: a qcc
+//!        executable or script object calls qore_aot_run_v4(), qore_aot_script_register_v2() and
+//!        qore_aot_script_register_native_v2() and checks the AOT runtime identity, and the earlier entry points refuse
+//!        (qore#6898)
+//! The shared format version for the changes of the AOT-identity batch (see v52 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT_IDENTITY_VERSION = 52;
+//! v53 (the second AOT-identity batch; the reader refuses v52 and older images, also those that a qcc executable
+//! embeds):
+//!      - the catch tables of each serialized IR function (QORE_AOT_CATCH_TABLES_VERSION) end with a third table of the
+//!        same form, the exit restorations: the instructions whose implicit context the frame's exit on an exception
+//!        restores (QoreIRInstruction::restore_on_exception_exit) with its QoreIRExceptionExitRestore value (1 before
+//!        the frame's handlers: the implicit arguments, element and iterator of an operator; 2 after them: the
+//!        element of a foreach statement), so that the IR interpreter that runs a module's debug IR restores them as
+//!        the IR that it was made from (qore#7379)
+//!      - PopImplicitElement (opcode 278, Base group) can have a second operand, the element that a foreach statement
+//!        saved before its loop, with which it sets the index of the loop's next element (its first operand) and
+//!        leaves the push open (qore#7379)
+//!      - ReleaseOwnedTemp (opcode 411) can be in the TypedBase group, with the type object and one operand: in debug
+//!        IR, the release of a pending return that a return replaces, which releases the value only if that can run
+//!        an object destructor (an object, or a value that owns one), and keeps any other value for a debugger request
+//!        that resumes the replaced return (qore#7022)
+//!      - no format change, but the class signature hashes of the CLASSES records that a v52 compiler wrote differ (an
+//!        image must be rebuilt): the signature of a user class starts with the path of its namespace
+//!        (qore_class_private::initializeIntern(), qore#7397), so that classes with the same name and declarations in
+//!        different namespaces are different types; the hashes of an earlier image do not have it, and its classes of
+//!        the same name and declarations in different namespaces would be one type
+//!      - type paths retain the variance of concrete wildcard bounds, including class bounds in local variable
+//!        declarations, as they do for bounds containing a type parameter (qore#7152)
+//!      - the signature of a user class includes the resolved declared types of its members and static variables and
+//!        the return types of its methods, with namespace paths (qore#7457): the hashes of an earlier image have
+//!        \c any for the member types that were not resolved yet, and its classes that differ only in such a type
+//!        would be one type
+//!      - the methods of a user class are in its signature in the order of their names (qore#7458), not in the
+//!        iteration order of its method map: the hashes of an earlier image of a class with several method names
+//!        depend on the hash map of the compiler's build
+//!      - statement-location table entries and the source locations of debug-step instructions carry the start
+//!        and exclusive end column (two u16 values, 0xffff for unknown), for source-level stepping (qore#7490)
+//!      - native date literals use the checked zone constructor; recompile earlier native code (qore#7496)
+//!      - IR can encode CopyCallArg (opcode 444, Base group), which takes an argument's own reference and copies a list
+//!        or hash that a weak reference designates, and ReleaseCallArgSource (opcode 445, Base group), which releases
+//!        the owned source of CopyCallArg (qore#7426)
+//!      - IR can encode ReadReferenceThrough (opcode 446, Base group, one operand, a result), which reads the value
+//!        of the lvalue that a reference element names for a typed assignment (qore#6662); the maximum opcode in the
+//!        AOT header is 446
+//!      - an expression that reads through a reference element (QoreReadReferenceOperatorNode) is written natively
+//!        (AOTExprKind::READ_REFERENCE, 134: the operand; its node form EN_READ_REFERENCE, 56) (qore#6662); a reader
+//!        of an earlier format refuses the kind
+//! The shared format version for the changes of the second AOT-identity batch (see v53 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT_IDENTITY2_VERSION = 53;
+//! v54 (the AOT3 batch; the reader refuses v53 and older images, also those that a qcc executable embeds):
+//!      - IR can encode HandlerAbandonReturn (opcode 447, Base group, no result; QoreIROpcode::HandlerAbandonReturn),
+//!        only on the paths of a debugger's requests in the debug IR of the body of a handler compiled as a function
+//!        of its own: the release of what the handler run has handed over to the function that it runs for when a
+//!        break or a continue request abandons the return of the block that it leaves, where the block decides it, as
+//!        the AST interpreter's block releases the return (qore#7625); no operand: the function takes the request;
+//!        one operand, the request (an integer constant): the run decides; the maximum opcode in the AOT header is 447
+//!      - header flag QORE_AOT_FLAG_DEBUGGING (0x0008): the code was compiled with debugging (qcc -g; qore#7676);
+//!        readers before v54 ignore it, and qcc refuses to link objects with and without it
+//!      - no other format change, but the code that a v53 compiler wrote calls other runtime entry points: images
+//!        register call-reference entries from constructor/destructor functions (qore_aot_register_callref_entries_v1()
+//!        / qore_aot_unregister_callref_entries_v1(), weak) and call qore_rt_call_ref_*_v1() (qore#5578 A1b)
+//!      - no format change of the image, but a change of the native ABI (native code must be recompiled): the
+//!        runtime helper qore_rt_coerce_nothing_return_by_type_path_aot(), which the fast entry of code that ends
+//!        without a return statement calls to apply its declared return type to the missing value, takes the
+//!        location of the code's signature (a constant source location of the image) after the type path, and locates
+//!        the error of a type that rejects NOTHING there, as the caller of a standard entry does (qore#7787)
+//!      - a closure record (CLOSURE_CREATE) has the location of the closure's signature after the location of its
+//!        block (qore_aot_write_closure_locations()): the signature of a closure that is read gets it, as a parsed
+//!        closure's signature has it, and the debugger's block of the closure keeps the location of its block
+//!        (UserClosureVariant::getAOTBlockLocation()); the signature had the location of the block, and the errors
+//!        located at the signature, such as the error of a missing return value, had another line than in AST
+//!        (qore#7787)
+//! The shared format version for the changes of the AOT3 batch (see v54 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT3_VERSION = 54;
+//! First format version whose debug IR can have HandlerAbandonReturn (see v54 above, qore#7625).
+constexpr uint16_t QORE_AOT_HANDLER_ABANDON_RETURN_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! First format version whose native code passes the location of the signature to the missing return value helper
+//! of a fast entry (see v54 above, qore#7787)
+constexpr uint16_t QORE_AOT_MISSING_RETURN_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! First format version whose closure records have the location of the closure's signature (see v54 above, qore#7787)
+constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! v55 (the AOT4 batch; the reader refuses v54 and older images, also those that a qcc executable embeds):
+//!      - the signature flags of a user variant (a function, constructor, method or static method variant) have the
+//!        bit QORE_AOT_SIG_FLAG_DEPRECATED (0x0020) when the variant is declared deprecated: the variant read gets
+//!        QCF_DEPRECATED, and a call to it gives the DEPRECATED warning that a call to the variant parsed from source
+//!        gives; no record grows (qore#7899)
+//!      - call-reference entry records (QoreAOTCallRefEntry) are 48 bytes: a closure's entry (<closure>_direct_fast_cref)
+//!        has the number (ncaptures) and names (capture_names) of its captured values after the parameter kinds, and
+//!        images register them with qore_aot_register_callref_entries_v2() / qore_aot_unregister_callref_entries_v2()
+//!        (weak); qore_aot_register_callref_entries_v1() / _unregister_..._v1(), which v54 images call from their
+//!        constructor functions with 40-byte records before the reader can refuse them, are kept as no-ops (qore#5578 A2)
+//!      - no other format change, but the code that a v54 compiler wrote calls other runtime entry points:
+//!        qore_rt_call_ref_*_v1() also call closures and calls into a module's Program, and call sites keep no per-site
+//!        slot (qore#5578 A2)
+//!      - SetImplicitArgv (opcode 275, Base group) can have two operands, the values of a fold's implicit argument
+//!        list (the accumulator and the element), which it sets in one of the thread's spare lists; its result, the
+//!        old arguments, is borrowed by the IR interpreter (no ReleaseOwnedTemp of it follows the PopImplicitArg) and
+//!        referenced by native code (its PopImplicitArg releases it); no other format change, but the code that a v55
+//!        compiler writes calls qore_rt_push_implicit_args2() for it instead of building the list per element
+//!        (qore#5809)
+//!      - debugger steps record their matching statement end, and source throw and rethrow records can name
+//!        the fallthrough block used when a debugger dismisses the exception (qore#5825, qore#7919)
+//!      - the exit restoration table of a serialized IR function (qore_aot_write_ir_catch_tables()) is followed by the
+//!        exit releases of its iterators: a u32 count and, sorted by position, (u16 block index, u16 instruction
+//!        index, u16 value count, u32 value id for each value) entries, the values that the frame's exit on an
+//!        exception releases before the iterator of a fold whose expression has no handler around it (its accumulator
+//!        and its element, QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a
+//!        module's debug IR releases in the AST interpreter's order (qore#7930); each entry's values are followed by a
+//!        u16 count and the u32 value ids of the temporaries of the fold's expression, which the exit releases before
+//!        them (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976), in which a value id 0 separates their
+//!        temp scopes; an entry has values or temporaries
+//!      - the exit release table of a serialized IR function is followed by its exception cleanup releases: a u32
+//!        count and, sorted by position, (u16 block index, u16 instruction index, u32 value 1) entries, the
+//!        ReleaseOwnedTemp instructions of the exception cleanup of a functional operator
+//!        (QoreIRInstruction::exception_cleanup_release), which the IR interpreter that runs a module's debug IR does
+//!        not count as uses of the values that they release, as for the IR that it was made from: a fold over an
+//!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
+//! The shared format version for the changes of the AOT4 batch (see v55 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
+//! qore#7899)
+constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the values that the frame's exit releases before the
+//! iterator of a fold, and the temporaries of the fold's expression released before them (see v55 above, qore#7930,
+//! qore#7976)
+constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the releases of the exception cleanup of their
+//! functional operators (see v55 above, qore#7975)
+constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
-//! Old compiled artifacts must be rebuilt for AL's handler and source-release semantics.
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AL_VERSION;
+//! The shared format version for the changes in batch AM (see v49 above).
+constexpr uint16_t QORE_AOT_BATCH_AM_VERSION = 49;
+//! The shared format version for the changes in batch AN (see v50 above).
+constexpr uint16_t QORE_AOT_BATCH_AN_VERSION = 50;
+//! The shared format version for the changes in batch AO (see v51 above).
+constexpr uint16_t QORE_AOT_BATCH_AO_VERSION = 51;
+//! First format version that resolves owner-qualified type parameters inside wildcard bounds (see v52 above, qore#7184).
+constexpr uint16_t QORE_AOT_WILDCARD_BOUND_VERSION = 52;
+//! First format version whose METHODS records carry the declaration index of their method (see v52 above, qore#7169).
+constexpr uint16_t QORE_AOT_METHOD_DECL_INDEX_VERSION = 52;
+//! First format version whose static method call references record the class that declares their method (see v49
+//! above, qore#6679): the method name of a STATIC_METHOD_REF or EN_STATIC_METH_REF expression, and the name that
+//! native code passes to qore_rt_create_static_method_call_ref_aot(), is followed by a newline and the class
+//! reference of the class that declares the method when that is not the class that the reference names
+//! (qore_aot_encode_static_method_ref_target())
+constexpr uint16_t QORE_AOT_STATIC_METHOD_REF_TARGET_VERSION = 49;
+static_assert(QORE_AOT_STATIC_METHOD_REF_TARGET_VERSION == QORE_AOT_BATCH_AM_VERSION,
+    "the format changes of batch AM share one format version (v49)");
+//! First format version whose serialized background helpers record the callee of their expression (see v52 above,
+//! qore#7087)
+constexpr uint16_t QORE_AOT_BACKGROUND_HELPER_CALLEE_VERSION = 52;
+static_assert(QORE_AOT_WILDCARD_BOUND_VERSION == QORE_AOT_BATCH_AOT_IDENTITY_VERSION
+    && QORE_AOT_METHOD_DECL_INDEX_VERSION == QORE_AOT_BATCH_AOT_IDENTITY_VERSION
+    && QORE_AOT_BACKGROUND_HELPER_CALLEE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY_VERSION,
+    "the format changes of the AOT-identity batch share one format version (v52)");
+//! Serialized IR functions record the implicit contexts that the frame's exit on an exception restores (see v53 above,
+//! qore#7379)
+constexpr uint16_t QORE_AOT_EXIT_RESTORE_VERSION = QORE_AOT_BATCH_AOT_IDENTITY2_VERSION;
+//! First format version whose debug IR can have the typed ReleaseOwnedTemp of a replaced pending return (see v53
+//! above, qore#7022)
+constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AOT_IDENTITY2_VERSION;
+//! Old compiled artifacts must be rebuilt (see v53 above): the reader refuses older images, the program image of a qcc
+//! executable included (qore_aot_run_v4() reads it before anything else), before it reads any record; the reader of a
+//! v53 image always has the temp scopes of its IR (qore#6742), the local unwind locations of its IR functions
+//! (qore#6672), the owner-qualified wildcard bounds of its type paths (qore#7184), the declaration index of each
+//! METHODS record (qore#7169), the callee of each background helper (qore#7087), the exit restorations of its IR
+//! functions (qore#7379), the layout of the typed ReleaseOwnedTemp of its debug IR (qore#7022) and class signature
+//! hashes with the namespace path of their class (qore#7397), the declared types of their members, static variables
+//! and method return types (qore#7457) and their methods in the order of their names (qore#7458).
+//! Old compiled artifacts must be rebuilt (see v54 above): the reader refuses v53 and older images the same way; the
+//! debug IR of a v54 image has the release of what a handler compiled as a function of its own handed over on the
+//! paths of a debugger's requests that abandon its return (qore#7625), its closure records have the location of the
+//! closure's signature, and its native code passes the location of the signature to the missing return value helper
+//! of a fast entry (qore#7787).
+//! Old compiled artifacts must be rebuilt (see v55 above): the reader refuses v54 and older images the same way; the
+//! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899), and its IR
+//! functions record the exit releases of their iterators (qore#7930)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_SYNCHRONIZED = 0x01;
 //! Variant-flags bit of FUNCTIONS records (QORE_AOT_VARIANT_PUBLIC_VERSION): the variant is module-public
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
+//! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
+constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! First format version with source locations of calls, members and default arguments (see v26 above).
 constexpr uint16_t QORE_AOT_SOURCE_LOCATIONS_VERSION = 26;
 //! First format version whose ListIndexSlice steps record which selectors are ranges (see v27 above).
@@ -696,6 +942,15 @@ constexpr uint16_t QORE_AOT_MODULE_DEPENDENCY_RESTRICTIONS_VERSION = 44;
     record of an earlier version is refused, asking for the module to be rebuilt (qore#6351, qore#6352)
 */
 constexpr uint16_t QORE_AOT_MODULE_INFO_DOMAINS_VERSION = 45;
+//! First format version whose modules have the module metadata record with the builtin API identity (see v52 above)
+/** The record is outside the metadata, and its own version (QORE_AOT_MODULE_INFO_VERSION, 5 from this format) gives
+    its readers its layout; the format version of the artifacts that carry it changes with it, so that the format that
+    a module reports (qcc --dump-info, the aot-format-version of its build information) tells which record it has; a
+    record of an earlier version is refused, asking for the module to be rebuilt (qore#7183)
+*/
+constexpr uint16_t QORE_AOT_MODULE_INFO_API_IDENTITY_VERSION = 52;
+static_assert(QORE_AOT_MODULE_INFO_API_IDENTITY_VERSION == QORE_AOT_BATCH_AOT_IDENTITY_VERSION,
+    "the format changes of the AOT-identity batch share one format version (v52)");
 //! First format version whose debug IR has the paths of a debugger's flow requests (see v46 above).
 constexpr uint16_t QORE_AOT_DEBUG_FLOW_VERSION = 46;
 //! The format version of the format changes of batch AK (see v47 above)
@@ -734,7 +989,37 @@ static_assert(QORE_AOT_INHERITED_OBJECT_METHOD_REF_VERSION == QORE_AOT_BATCH_AL_
 //! The current format version: the newest version of the history above, which is the newest feature version above
 //! when a reader branches on it (a merge with another format change takes the next version after the newest, here and
 //! in the history above)
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AL_VERSION;
+//! First format version whose inline constructor records give the binding of named arguments and the constructor
+//! variant that they selected (see v49 above, qore#6699)
+constexpr uint16_t QORE_AOT_INLINE_CONSTRUCTOR_BINDING_VERSION = 49;
+static_assert(QORE_AOT_INLINE_CONSTRUCTOR_BINDING_VERSION == QORE_AOT_BATCH_AM_VERSION,
+    "the format changes of batch AM share one format version (v49)");
+//! The format version from which the IR of an image carries the temp scopes of its instructions (qore#6742)
+/** QoreIRInstruction::temp_scope_id and QoreIRInstruction::unwind_inner_temp_scope_id are written after the runtime
+    location of each instruction, so that the IR interpreter drains the temp scopes of IR read from an image on the
+    paths of exceptions as it does those of IR that it lowered, and the verification of the IR follows them.  Part of
+    the format bump of batch AN (see v50 above).
+*/
+constexpr uint16_t QORE_AOT_TEMP_SCOPES_VERSION = 50;
+static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
+    "the format changes of batch AN share one format version (v50)");
+//! Serialized IR functions end with a map of local slots to their enclosing statement at destruction (#6672).
+constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
+static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
+    "the format changes of batch AO share one format version (v51)");
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
+    && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
+    "the format changes of the second AOT-identity batch share one format version (v53)");
+static_assert(QORE_AOT_HANDLER_ABANDON_RETURN_VERSION == QORE_AOT_BATCH_AOT3_VERSION
+    && QORE_AOT_MISSING_RETURN_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION
+    && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
+    "the format changes of the AOT3 batch share one format version (v54)");
+static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
+    "the format changes of the AOT4 batch share one format version (v55), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -753,6 +1038,8 @@ constexpr uint16_t QORE_AOT_HANDLER_OWN_LOCALS_VERSION = 23;
 constexpr uint16_t QORE_AOT_CLASS_FLAGS_VERSION = 22;
 //! Class-flags bit: the class has a public member declaration in its hierarchy (has_public_memdecl)
 constexpr uint8_t QORE_AOT_CLASS_FLAG_PUBLIC_MEMDECL = 0x01;
+//! The declaring Program is the one serialized in this CLASSES record (16-bit class flags).
+constexpr uint16_t QORE_AOT_CLASS_DECLARED_BY_PROGRAM = 0x0040;
 //! First format version whose function records have no location table (see v21 above).
 constexpr uint16_t QORE_AOT_NO_LOCATION_TABLE_VERSION = 21;
 //! First format version in which a serialized background instruction can be of the helper kind.
@@ -795,6 +1082,13 @@ constexpr uint16_t QORE_AOT_FLAG_HAS_TOPLEVEL = 0x0001;
 constexpr uint16_t QORE_AOT_FLAG_IS_MODULE    = 0x0002;
 //! The encoded metadata is followed by its checksum (QORE_AOT_METADATA_CHECKSUM_VERSION)
 constexpr uint16_t QORE_AOT_FLAG_METADATA_CHECKSUM = 0x0004;
+//! The code was compiled with debugging (qcc -g; qore#7676): its calls check whether a debugger is attached, and the
+//! functions whose native code's IR is not one that a debugger can interpret have debug IR of their own
+/** Without it, a debugger can miss the entry and exit of its calls, and such functions run their native code under a
+    debugger; a debugger that attaches while such code is loaded gets a warning once
+    (qore_aot_note_code_without_debugging()).  A flag of the AOT3 format (v54), which readers before it ignore.
+*/
+constexpr uint16_t QORE_AOT_FLAG_DEBUGGING = 0x0008;
 
 //! Returns the length of the encoded AOT metadata at \a data without its checksum, from its header
 /** The data can be longer than the metadata (\a avail): a symbol of an object file, whose size is taken up to the next
@@ -857,7 +1151,9 @@ constexpr uint64_t QORE_AOT_FEAT_BCA_LINES = 1ULL << 29; //!< BCA records includ
 constexpr uint64_t QORE_AOT_FEAT_BCA_NATIVE_ARGS = 1ULL << 30; //!< BCA arg blobs contain native inline AOT expressions, not legacy EXPR_TREE blobs
 constexpr uint64_t QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS = 1ULL << 31; //!< closure records split effective varargs from signature ellipsis
 constexpr uint64_t QORE_AOT_FEAT_CONTAINER_TYPEINFO = 1ULL << 32; //!< MakeList/MakeHash records carry parse-time container typeInfo
-constexpr uint64_t QORE_AOT_FEAT_CLASS_HASH = 1ULL << 33; //!< CLASSES records carry parser-produced class signature hashes
+//! CLASSES records carry parser-produced class signature hashes (with the namespace path of the class from v53, see
+//! QORE_AOT_BATCH_AOT_IDENTITY2_VERSION)
+constexpr uint64_t QORE_AOT_FEAT_CLASS_HASH = 1ULL << 33;
 constexpr uint64_t QORE_AOT_FEAT_METHOD_SYNC = 1ULL << 34; //!< FUNCTIONS/METHODS variant flags preserve synchronized gates
 constexpr uint64_t QORE_AOT_FEAT_TYPED_VALUE_CONTAINERS = 1ULL << 35; //!< Serialized list/hash values preserve complex/hashdecl runtime typeInfo
 constexpr uint64_t QORE_AOT_FEAT_MODULE_COMMANDS = 1ULL << 36; //!< `%module-cmd` directives replayed from source-stripped AOT metadata
@@ -1301,7 +1597,7 @@ enum class QoreAOTValueTag : uint8_t {
 };
 
 //! Returns true if a string constant cannot be an AOTExprKind::CONST_STRING (see format version 24)
-/** which is text in the default encoding up to its first null byte; such a string is a CONST_VALUE
+/** which is UTF-8 text up to its first null byte; such a string is a CONST_VALUE
 */
 inline bool qore_aot_string_needs_value(const char* str, size_t len, const QoreEncoding* enc) {
     return enc != QCS_UTF8 || memchr(str, '\0', len);
@@ -1312,6 +1608,9 @@ inline bool qore_aot_string_needs_value(const QoreValue& v) {
     QoreStringDataHelper str(v);
     return qore_aot_string_needs_value(str.c_str(), str.size(), str.getEncoding());
 }
+
+//! Returns true for values that a CONST_VALUE slot can serialize without a runtime reference.
+DLLLOCAL bool qoreAOTContainerHoldsPlainData(const QoreValue& v);
 
 //! Returns true if a hash or list value has a type that a literal of it does not give (#5895); false for a container
 //! that needs evaluation, which is an expression, and for one that holds anything but plain data (such as an object)
@@ -1431,6 +1730,9 @@ public:
 
 //! Binary format writer for AOT metadata
 struct AOTIRLocalBindingSource;
+
+//! Formats a decimal value for AOT metadata; the writer records the number's precision separately.
+DLLLOCAL bool qore_aot_format_number(const QoreNumberNode& number, QoreString& str);
 
 class QoreAOTBinaryWriter {
 public:
@@ -1698,6 +2000,9 @@ public:
     */
     bool writeValue(const QoreValue& v);
 
+    //! Write a literal computed by a deferred initializer without referring back to its pending constant.
+    bool writeDeferredLiteral(const QoreValue& v, const std::string& path);
+
     //! Get current write position in buffer
     uint32_t position() const { return static_cast<uint32_t>(buffer.size()); }
 
@@ -1820,14 +2125,95 @@ private:
     QoreAOTReadBounds saved;
 };
 
+//! The decompressed metadata of an opened AOT image, which every reader of the open shares (qore#6702)
+/** QoreAOTBinaryReader::open() decompresses compressed metadata into an object of this type, once; a copy of the
+    reader, or a reader that it is moved to (a deserializer, the debug metadata of the image), reads the same buffers,
+    which live as long as one of the readers that refer to them.
+
+    The body (metadata compressed whole) and the string pool (sectioned metadata) are set by open() before the
+    object is shared, and are not changed afterwards.  A section of sectioned metadata is decompressed the first time
+    a reader reads it, once, under @ref section_mutex, so that readers in several threads can share the object.  The
+    buffers are shared themselves, so that a reader kept for later (QoreAOTBinaryReaderRef) can keep only the parts
+    that it reads.
+*/
+struct QoreAOTDecodedMetadata {
+    //! The metadata after the header, if it was compressed whole (QORE_AOT_COMPRESSION_ZLIB or _ZSTD)
+    std::shared_ptr<const std::vector<uint8_t>> body;
+
+    //! The string pool of sectioned metadata (QORE_AOT_COMPRESSION_SECTIONED_ZSTD), if it was compressed
+    std::shared_ptr<const std::vector<uint8_t>> string_pool;
+
+    //! A section of sectioned metadata, decompressed when first read
+    struct Section {
+        //! true once @ref data holds the decompressed section; set with release order, under @ref section_mutex
+        std::atomic<bool> ready{false};
+        //! the decompressed section; not changed once @ref ready is set
+        std::shared_ptr<const std::vector<uint8_t>> data;
+    };
+
+    //! The sections of sectioned metadata, indexed like the section directory; null for other metadata
+    std::unique_ptr<Section[]> sections;
+
+    //! The number of entries in @ref sections
+    size_t section_count = 0;
+
+    //! Serializes the decompression of the sections
+    std::mutex section_mutex;
+};
+
+class QoreAOTBinaryReader;
+
+//! A reader of an opened AOT image kept for later use, which shares the decompressed metadata of the open (qore#6702)
+/** A later reader of the image (the debug metadata of its lazily built function contexts) is made from it instead
+    of opening the image again, so that its metadata is not decompressed again.  The reference to the decompressed
+    metadata is either strong, which keeps it alive, or weak, which lets the readers of the load free it when they are
+    done (QoreAOTBinaryReader::releaseDecompressedBody()); lock() then fails, and the caller opens the image again.
+
+    The image's encoded metadata must outlive the reference: it is metadata mapped with the image of a native binary.
+*/
+class QoreAOTBinaryReaderRef {
+public:
+    DLLLOCAL QoreAOTBinaryReaderRef();
+    DLLLOCAL ~QoreAOTBinaryReaderRef();
+
+    //! Makes this a reference to the open of \a reader, which must be open
+    /** @param reader the reader of the open
+        @param strong true to keep the decompressed metadata alive, false to refer to it weakly
+        @param keep_types the sections that the later reader reads, if \a strong: the sections of sectioned metadata
+        that are kept decompressed; the other sections that the readers of the load decompressed are freed with them,
+        and are decompressed again if the later reader reads them
+        @param keep_count the number of entries in \a keep_types
+    */
+    DLLLOCAL void set(const QoreAOTBinaryReader& reader, bool strong, const QoreAOTSectionType* keep_types = nullptr,
+            size_t keep_count = 0);
+
+    QoreAOTBinaryReaderRef(const QoreAOTBinaryReaderRef&) = delete;
+    QoreAOTBinaryReaderRef& operator=(const QoreAOTBinaryReaderRef&) = delete;
+
+    //! Returns a new reader of the open, or nullptr if there is none or its decompressed metadata was freed
+    DLLLOCAL std::unique_ptr<QoreAOTBinaryReader> lock() const;
+
+private:
+    //! a copy of the reader without its reference to the decompressed metadata
+    std::unique_ptr<QoreAOTBinaryReader> shell;
+    //! the decompressed metadata, if it is held strongly
+    std::shared_ptr<QoreAOTDecodedMetadata> strong_decoded;
+    //! the decompressed metadata, if it is held weakly
+    std::weak_ptr<QoreAOTDecodedMetadata> weak_decoded;
+    //! true if the reader reads decompressed metadata
+    bool needs_decoded = false;
+};
+
 //! Binary format reader for AOT metadata
-/** Reader instances are confined to one metadata deserialization session and
-    are not thread-safe. Sectioned metadata populates lazy decompression buffers
-    from getSectionData().
+/** A reader instance is used by one thread at a time; its copies can be used in other threads.  The decompressed
+    metadata is shared by the copies of a reader (QoreAOTDecodedMetadata): the sections of sectioned metadata are
+    decompressed by getSectionData() when first read, once, for all of them (qore#6702).
 
     The reads of a section are bounded by QoreAOTSectionBounds (qore#6265).
 */
 class QoreAOTBinaryReader {
+    friend class QoreAOTBinaryReaderRef;
+
     const uint8_t* data = nullptr;
     //! true if the last open() refused the metadata because it does not match its checksum
     bool checksum_mismatch = false;
@@ -1849,22 +2235,19 @@ class QoreAOTBinaryReader {
     const uint8_t* data_area = nullptr;
     uint32_t data_area_size = 0;
 
-    // Holds decompressed data if compression was used
-    std::vector<uint8_t> decompressed_body;
+    // The decompressed metadata, if it was compressed: the whole body, or the string pool and the lazily
+    // decompressed sections of QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata; shared by the readers of this open
+    // (qore#6702)
+    std::shared_ptr<QoreAOTDecodedMetadata> decoded;
 
-    // Holds the eagerly decompressed shared string pool for sectioned metadata.
-    std::vector<uint8_t> decompressed_string_pool;
-
-    // Physical section sizes and lazily decompressed section payloads for
-    // QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata.
+    // Physical section sizes of QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata.
     std::vector<uint32_t> section_stored_sizes;
-    mutable std::vector<std::vector<uint8_t>> decompressed_sections;
 
 public:
-    //! Releases the decompressed metadata pool and invalidates the reader
-    /** Whole-body compressed metadata is inflated into @ref decompressed_body at
-        open() time. Sectioned metadata uses @ref decompressed_string_pool and
-        lazily populated @ref decompressed_sections instead. For a large program
+    //! Releases this reader's reference to the decompressed metadata pool and invalidates the reader
+    /** Whole-body compressed metadata is inflated into @ref decoded at
+        open() time. Sectioned metadata uses the string pool and the
+        lazily populated sections of @ref decoded instead. For a large program
         these buffers are substantial, and they are only needed while the namespace
         tree, classes, functions, and slot maps are being deserialized.
 
@@ -1875,15 +2258,15 @@ public:
         once registration is done to return the pool to the allocator instead of
         holding it for the life of the process.
 
+        The buffers are freed unless another reader of the same open still refers to them (qore#6702).
+
         The reader is unusable afterwards: all section pointers are cleared so that
         any use-after-release faults immediately rather than reading recycled memory.
     */
     DLLLOCAL void releaseDecompressedBody() {
+        decoded.reset();
         // free the buffer's storage (clear() alone would keep the capacity)
-        std::vector<uint8_t>().swap(decompressed_body);
-        std::vector<uint8_t>().swap(decompressed_string_pool);
         std::vector<uint32_t>().swap(section_stored_sizes);
-        std::vector<std::vector<uint8_t>>().swap(decompressed_sections);
         data = nullptr;
         total_size = 0;
         input_data = nullptr;
@@ -2024,9 +2407,11 @@ public:
     }
 
     //! Returns true if \a n bytes at \a ptr are in the section that is read, if any (see QoreAOTSectionBounds)
-    /** If they are not, the read pointer is set to the end of the section and the read is marked as overrun
+    /** If they are not, the read pointer is set to the end of the section and the read is marked as overrun.
+        Keep the inline readers local to the binary that establishes the section bounds: libqore and its tools
+        each have their own qore_aot_read_bounds.
     */
-    static bool readFits(const uint8_t*& ptr, size_t n) {
+    DLLLOCAL __attribute__((always_inline)) static bool readFits(const uint8_t*& ptr, size_t n) {
         const uint8_t* end = qore_aot_read_bounds.end;
         // a read of another buffer while a section is bounded is a reader that sets no bounds of its own
         assert(!end || ptr >= qore_aot_read_bounds.start);
@@ -2039,7 +2424,7 @@ public:
     }
 
     //! Read an unsigned 8-bit integer from a data pointer
-    static uint8_t readU8(const uint8_t*& ptr) {
+    DLLLOCAL static uint8_t readU8(const uint8_t*& ptr) {
         if (!readFits(ptr, 1)) {
             return 0;
         }
@@ -2047,7 +2432,7 @@ public:
     }
 
     //! Read an unsigned 16-bit integer (little-endian) from a data pointer
-    static uint16_t readU16(const uint8_t*& ptr) {
+    DLLLOCAL static uint16_t readU16(const uint8_t*& ptr) {
         if (!readFits(ptr, 2)) {
             return 0;
         }
@@ -2058,7 +2443,10 @@ public:
     }
 
     //! Read an unsigned 32-bit integer (little-endian) from a data pointer
-    static uint32_t readU32(const uint8_t*& ptr) {
+    /** Always inlined: the record readers read most of their fields with it, and a call per field is a large part of
+        the cost of reading a record
+    */
+    DLLLOCAL __attribute__((always_inline)) static uint32_t readU32(const uint8_t*& ptr) {
         if (!readFits(ptr, 4)) {
             return 0;
         }
@@ -2071,7 +2459,7 @@ public:
     }
 
     //! Read an unsigned 64-bit integer (little-endian) from a data pointer
-    static uint64_t readU64(const uint8_t*& ptr) {
+    DLLLOCAL static uint64_t readU64(const uint8_t*& ptr) {
         if (!readFits(ptr, 8)) {
             return 0;
         }
@@ -2084,7 +2472,7 @@ public:
     }
 
     //! Read a signed 64-bit integer (little-endian) from a data pointer
-    static int64_t readI64(const uint8_t*& ptr) {
+    DLLLOCAL static int64_t readI64(const uint8_t*& ptr) {
         if (!readFits(ptr, 8)) {
             return 0;
         }
@@ -2099,7 +2487,7 @@ public:
     }
 
     //! Read a 64-bit float (little-endian, IEEE 754) from a data pointer
-    static double readF64(const uint8_t*& ptr) {
+    DLLLOCAL static double readF64(const uint8_t*& ptr) {
         if (!readFits(ptr, 8)) {
             return 0;
         }
@@ -2114,13 +2502,14 @@ public:
     }
 
     //! Read a string reference (offset into string pool) from a data pointer
-    const char* readStringRef(const uint8_t*& ptr) const {
+    DLLLOCAL const char* readStringRef(const uint8_t*& ptr) const {
         uint32_t offset = readU32(ptr);
         return getString(offset);
     }
 
     //! Read a serialized QoreValue from a data pointer
-    /** @param ptr data pointer (advanced past the value)
+    /** @param loading_pgm Program whose restrictions apply to a date literal that names a zone file
+        @param ptr data pointer (advanced past the value)
         @param end pointer past the end of valid data
         @param error receives error message on failure
         @return the deserialized value, or NOTHING on failure
@@ -2128,7 +2517,8 @@ public:
         @note After an error, the read pointer is past the value, or at \a end if the value is malformed: a reader
         that reads on after the error must check it against \a end (qore#5848)
     */
-    QoreValue readValue(const uint8_t*& ptr, const uint8_t* end, std::string& error) const;
+    QoreValue readValue(const uint8_t*& ptr, const uint8_t* end, std::string& error,
+            QoreProgram* loading_pgm = nullptr) const;
 
     //! Skip a serialized QoreValue without reading it; returns false if it is malformed
     bool skipValue(const uint8_t*& ptr, const uint8_t* end, std::string& error) const;
@@ -2141,7 +2531,8 @@ public:
 
 private:
     //! Reads a value for readValue(), which places the read pointer after an error
-    QoreValue readValueIntern(const uint8_t*& ptr, const uint8_t* end, std::string& error) const;
+    QoreValue readValueIntern(const uint8_t*& ptr, const uint8_t* end, std::string& error,
+            QoreProgram* loading_pgm) const;
 };
 
 //! Serializes a source line number in the current wire format.
@@ -2167,6 +2558,34 @@ static inline void qore_aot_write_line(QoreAOTBinaryWriter& writer, int line) {
     negative lines in stack traces) as soon as a location is built from it.  Only the 0xffff sentinel is read back
     as -1, and only for the signed call sites.
 */
+//! Writes an unsigned 32-bit value in 7-bit groups, least significant first (a small value takes one byte)
+static inline void qore_aot_write_varu32(QoreAOTBinaryWriter& writer, uint32_t v) {
+    while (v >= 0x80) {
+        writer.writeU8(static_cast<uint8_t>(v | 0x80));
+        v >>= 7;
+    }
+    writer.writeU8(static_cast<uint8_t>(v));
+}
+
+//! Reads a value written by qore_aot_write_varu32(); returns false if it is truncated or too long
+static inline bool qore_aot_read_varu32(const uint8_t*& ptr, const uint8_t* end, uint32_t& v) {
+    v = 0;
+    for (unsigned shift = 0; shift < 35; shift += 7) {
+        if (ptr >= end) {
+            return false;
+        }
+        uint8_t b = *ptr++;
+        if (shift == 28 && (b & 0xf0)) {
+            return false;
+        }
+        v |= static_cast<uint32_t>(b & 0x7f) << shift;
+        if (!(b & 0x80)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static inline int qore_aot_read_line(const QoreAOTBinaryReader& reader, const uint8_t*& ptr,
         bool signed_legacy = true) {
     if (reader.getHeader().version >= 11) {
@@ -2180,7 +2599,7 @@ static inline int qore_aot_read_line(const QoreAOTBinaryReader& reader, const ui
 }
 
 //! Serializes a source location: start and end line, offset, file and source label
-/** As the entries of the statement-location table; a missing location is written with lines 0 (see
+/** A missing location is written with lines 0 (see
     qore_aot_read_source_location())
 */
 DLLLOCAL void qore_aot_write_source_location(QoreAOTBinaryWriter& writer, const QoreProgramLocation* loc);
@@ -2190,10 +2609,17 @@ DLLLOCAL bool qore_aot_has_source_location(const QoreProgramLocation* loc);
 
 class UserClosureFunction;
 //! Returns the source location of a closure, which its record carries from format version 26 (#5816)
-/** the location of the block of its code, which the debugger's events of the closure are given with; its signature
-    when read from an AOT image gets it
+/** the location of the block of its code, which the debugger's events of the closure are given with (its signature
+    gets the location of its signature, which the record has after it from v54: qore_aot_write_closure_locations())
 */
 DLLLOCAL const QoreProgramLocation* qore_aot_closure_location(const UserClosureFunction* ucf);
+
+//! Serializes the locations of a closure in its record: its block's (qore_aot_closure_location()), then its signature's
+/** The location of the signature (v54, qore#7787) locates the errors that the AST interpreter locates at the
+    declaration of the closure, such as the error of a missing return value; both are written without a location when
+    the writer omits source locations (QoreAOTBinaryWriter::omit_source_locations)
+*/
+DLLLOCAL void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClosureFunction* ucf);
 
 //! Deserializes a source location written by qore_aot_write_source_location()
 /** @return the location, interned in the Program, or nullptr if none was written (lines 0) or there is no Program
@@ -2741,12 +3167,24 @@ bool readEmbeddedSource(const uint8_t* data, uint32_t size, const char*& source,
 
 // ---- Slot Map Serialization (Phase 5) ----
 
-//! Expression identity kinds for serialized slot maps
 //! AOTExprKind::DOT_EVAL_TARGET flag: a pseudo-method call
 constexpr uint8_t QORE_AOT_DOT_EVAL_TARGET_PSEUDO = (1 << 0);
 //! AOTExprKind::DOT_EVAL_TARGET flag: the call is dispatched by name; the class, method and variant recorded are those
 //! resolved at parse time, used only by the check of the call's target (issue #5824)
 constexpr uint8_t QORE_AOT_DOT_EVAL_TARGET_NAME_DISPATCH = (1 << 1);
+//! AO v51 (#6805): kind 35 and direct/invoke instruction groups 14/15 store the parsed method family here.
+//! A bound family appends its declaring-class StringRef even when overload selection is deferred.
+//! The name-dispatch bit belongs only to slot records for the separate CheckCallTarget operation.
+constexpr uint8_t QORE_AOT_DOT_EVAL_TARGET_INSTANCE = 0x04;
+constexpr uint8_t QORE_AOT_DOT_EVAL_TARGET_STATIC = 0x08;
+constexpr uint8_t QORE_AOT_DOT_EVAL_TARGET_FAMILY = 0x0c;
+
+inline bool qore_aot_valid_dot_target_flags(uint8_t flags, bool slot) {
+    const uint8_t allowed = QORE_AOT_DOT_EVAL_TARGET_PSEUDO | QORE_AOT_DOT_EVAL_TARGET_FAMILY
+        | (slot ? QORE_AOT_DOT_EVAL_TARGET_NAME_DISPATCH : 0);
+    return !(flags & ~allowed) && (flags & QORE_AOT_DOT_EVAL_TARGET_FAMILY) != QORE_AOT_DOT_EVAL_TARGET_FAMILY;
+}
+
 
 enum class AOTExprKind : uint8_t {
     UNSUPPORTED        = 0,   //!< Compile-time-only invalid marker; never serialized in new AOT output
@@ -2785,7 +3223,7 @@ enum class AOTExprKind : uint8_t {
     CONST_NOTHING      = 32,  //!< Nothing constant: no data
     LIST_LITERAL       = 33,  //!< List literal: count(u8) + [value(AOTExprKind)] * N
     CONST_NULL         = 34,  //!< NULL constant: no data
-    DOT_EVAL_TARGET    = 35,  //!< Dot-eval method target: ref1=class_path, ref2=method_name[\nvariant_class\nvariant_sig], flags=QORE_AOT_DOT_EVAL_TARGET_*
+    DOT_EVAL_TARGET    = 35,  //!< Receiver class, encoded method, flags, and declaring class when bound
     FUNC_CALL_REF      = 36,  //!< Function call reference (\func): ref1=function_name
     BOUND_METHOD_REF   = 37,  //!< Bound method reference (\method): ref1=class_path, ref2=method_name
     STATIC_METHOD_REF  = 38,  //!< Static method reference (\Class::method): ref1=class_path, ref2=method_name
@@ -2898,6 +3336,8 @@ enum class AOTExprKind : uint8_t {
     //! list assignment operator: lvalue list (LIST_LITERAL; read as a parse list) + value(AOTExprKind) (qore#6229)
     LIST_ASSIGN        = 132,
     BACKQUOTE          = 133, //!< Backquote (shell command) expression: command(stringref) (qore#6302)
+    //! read through a reference element (QoreReadReferenceOperatorNode): operand(AOTExprKind) (qore#6662)
+    READ_REFERENCE     = 134,
     EXPR_TREE          = 0xFE, //!< Legacy recursive expression tree marker; rejected for new AOT output
     GENERIC_EVAL       = 0xFF //!< Legacy unsupported expression marker; rejected for new AOT output
 };
@@ -2959,6 +3399,7 @@ enum class AOTExprNodeKind : uint8_t {
     EN_LOG_NOT       = 53,  //!< no metadata
     EN_BIT_NOT       = 54,  //!< no metadata
     EN_SHIFT         = 55,  //!< no metadata (shift list)
+    EN_READ_REFERENCE = 56, //!< no metadata (read through a reference element, qore#6662)
 
     // Binary operators (2 children = [left, right])
     EN_PUSH          = 60,  //!< no metadata
@@ -3137,7 +3578,7 @@ struct AOTExprSlotId {
     AOTExprKind kind = AOTExprKind::UNSUPPORTED; //!< expression kind; UNSUPPORTED is compile-time-only
     std::string ref1;        //!< kind-specific: function name or class path
     std::string ref2;        //!< kind-specific: method name (for method calls)
-    std::string ref3;        //!< kind-specific: instantiated object type path for NEW_OBJECT
+    std::string ref3;        //!< instantiated type for NEW_OBJECT or declaring class for a bound DOT_EVAL_TARGET
     uint8_t flags = 0;       //!< kind-specific flags (e.g., DOT_EVAL_TARGET: QORE_AOT_DOT_EVAL_TARGET_*)
     QoreAOTCallRelocationTargetKind call_relocation_kind = QoreAOTCallRelocationTargetKind::NONE;
     std::string reloc_qore_path; //!< canonical symbol-index path for safe direct-call relocation
@@ -3148,12 +3589,16 @@ struct AOTExprSlotId {
     const name_vec_t* arg_names = nullptr; //!< For CALLREF_CALL_NAMED: the names of the arguments (interned)
 };
 
+//! In the body-local record's flags byte: the runtime wrapper may omit the value slot.
+constexpr uint8_t QORE_AOT_BODY_LOCAL_NATIVE_ONLY = 0x04;
+
 //! Identity for a body local variable (needed for instantiation management)
 struct AOTBodyLocalId {
     std::string name;        //!< variable name
     std::string type_path;   //!< type path
     bool is_closure = false; //!< true if closure variable
     bool read_only = false;  //!< true if read-only binding
+    bool native_only = false; //!< the standard native entry owns the value
     uint32_t slot_id = UINT32_MAX; //!< local slot id when available
     const void* local_var_ptr = nullptr; //!< compile-time only: pointer to LocalVar for identity matching
 };
@@ -3196,6 +3641,13 @@ struct AOTRegexCaseSlotId {
     int64_t options = 0;     //!< PCRE2 options (from re->getOptions())
     bool is_negated = false; //!< true for CaseNodeNegRegex (~! match)
 };
+
+//! Converts a constant hash key of an AOT image to the default encoding of the process (qore#6840)
+/** qcc compiles in UTF-8, while the code of an image runs in the default encoding of its process, in which the keys of
+    the hashes that it makes at run time are stored: a key that is not ASCII is converted; one that is not valid UTF-8,
+    or that the process encoding cannot represent, is kept as it is, and names no key of a hash in that encoding
+*/
+DLLLOCAL void qore_aot_key_to_process_encoding(std::string& key);
 
 //! Identity for a single step in an LValuePath instruction
 struct AOTLVPathStepId {
@@ -3288,6 +3740,8 @@ struct AOTCompiledFuncWithSlots {
     std::string source_file;
     //! Source-stripped metadata-only statement locations for ProgramControl::findStatementId().
     struct AOTStmtLocEntry {
+        int16_t start_column = -1;
+        int16_t end_column = -1;
         int32_t start_line = 0;
         int32_t end_line = 0;
         int64_t offset = 0;
@@ -3377,7 +3831,19 @@ struct QoreAOTModuleFileInfo {
     /** QDOM_ALL if an entry of dependency_restrictions has QMDR_INEXACT (qore#6386)
     */
     int64 restricted_domains = 0;
+    //! the builtin API identity of the libqore that compiled the module (version 5; qore#7183)
+    /** The digest of the API metadata of libqore's builtin classes, functions and constants (qore_builtin_api_identity,
+        64 lowercase hexadecimal digits): the module's code can have such metadata built in (the functional domains
+        that a class inherits from a builtin base class, those that the module's code uses, calls of builtin functions
+        folded because they are pure, ...), so the module loader takes a module that records another identity than
+        its own for out of date, as one whose sources have changed: it loads the module's source instead, or refuses
+        the module (AOT-MODULE-STALE)
+    */
+    std::string builtin_api_identity;
 };
+
+//! The length of a builtin API identity: a SHA-256 digest in lowercase hexadecimal digits (qore#7183)
+static constexpr size_t QORE_BUILTIN_API_IDENTITY_LEN = 64;
 
 //! The magic number of an AOT module metadata record: 'QAMI' little-endian
 static constexpr uint32_t QORE_AOT_MODULE_INFO_MAGIC = 0x494d4151u;
@@ -3387,10 +3853,10 @@ static constexpr uint32_t QORE_AOT_MODULE_INFO_MAGIC = 0x494d4151u;
     (qore#6386), from AOT format version 44 (QORE_AOT_MODULE_DEPENDENCY_RESTRICTIONS_VERSION); version 4 the
     functional domains that the module declares in its header, the dependencies it requires only after its header and
     the functional domains its own code restricts (qore#6351), from AOT format version 45
-    (QORE_AOT_MODULE_INFO_DOMAINS_VERSION).  A record of another version is refused, asking for the module to be
-    rebuilt.
+    (QORE_AOT_MODULE_INFO_DOMAINS_VERSION); version 5 the builtin API identity of the libqore that compiled the module
+    (qore#7183), from AOT format version 52 (QORE_AOT_MODULE_INFO_API_IDENTITY_VERSION).  A record of another version is refused, asking for the module to be rebuilt.
 */
-static constexpr uint32_t QORE_AOT_MODULE_INFO_VERSION = 4u;
+static constexpr uint32_t QORE_AOT_MODULE_INFO_VERSION = 5u;
 //! The size of the header of an AOT module metadata record: magic, version and payload size
 static constexpr size_t QORE_AOT_MODULE_INFO_HEADER_SIZE = 12;
 //! The segment of the Mach-O section holding AOT module metadata
@@ -3420,6 +3886,10 @@ struct QoreAOTModuleInfoLocation {
     //! the size of the record in bytes
     uint64_t size = 0;
 };
+
+//! Returns true if the string is a builtin API identity: QORE_BUILTIN_API_IDENTITY_LEN lowercase hexadecimal digits
+//! (qore#7183)
+bool qoreAOTIsBuiltinApiIdentity(const std::string& identity);
 
 //! Encodes AOT module metadata as a record
 /** @param info the metadata
@@ -3871,6 +4341,24 @@ class QoreAOTBinaryDeserializer {
     // Map from hashdecl pointer to pending members
     std::vector<std::pair<TypedHashDecl*, std::vector<PendingHashdeclMember>>> pending_hashdecl_members;
 
+    //! The expression default value of a hashdecl member, which is read after the member is added (qore#7493)
+    /** The expression can reference functions, global variables, static class members and methods, which are
+        registered after the members of the hashdecl (resolveTypes()); it is read by
+        resolveHashdeclMemberExprDefaults() in resolveMembers(), when they are all registered
+    */
+    struct PendingHashdeclMemberExpr {
+        //! the hashdecl
+        TypedHashDecl* hd;
+        //! the name of the member
+        std::string name;
+        //! a VT_EXPR_TREE default value
+        std::vector<uint8_t> expr_tree_blob;
+        //! a VT_EXPR_NATIVE default value
+        std::vector<uint8_t> expr_native_blob;
+    };
+    //! the hashdecl member expression default values that are read in resolveMembers() (qore#7493)
+    std::vector<PendingHashdeclMemberExpr> pending_hashdecl_member_exprs;
+
     // Pending typedef info for two-pass resolution
     struct PendingTypedef {
         QoreAOTStringRef name;
@@ -4022,6 +4510,8 @@ private:
     bool resolveNamespaceConstants(std::string& error);
     bool resolveClassConstants(std::string& error);
     bool resolveHashdeclMembers(std::string& error);
+    //! reads the expression default values of hashdecl members (qore#7493); see PendingHashdeclMemberExpr
+    bool resolveHashdeclMemberExprDefaults(std::string& error);
     bool resolveTypedefs(std::string& error);
     bool resolveEnumBaseTypes(std::string& error);
     bool resolveBCAExpressions(std::string& error);
@@ -4141,6 +4631,22 @@ public:
     //! Resolve bases, types, and hashdecl defaults after constant-shell registration.
     bool resolveTypes(std::string& error);
 
+    //! Refuses a class injected in place of a class that reaches it through the classes that it references (the
+    //! classes that they are injected in place of, their base classes and import sources; qore#7664)
+    /** Run once base classes are attached, whatever the result of the type resolution, which can fail after
+        attaching some of them: after resolveTypes() for a single blob (resolveTypesAndMembers()); after the type
+        resolution of all the sessions of a batch, as a class of one blob can reach the class that it is injected in
+        place of through the classes of another one; and, when a source is parsed with the blobs preloaded, again
+        after the source is committed, which attaches the base classes of the source's classes that an AOT class can
+        inherit (QoreAOTBinaryMultiDeserializer::finalizeAfterSourceParse()).  Every class that leads back to itself
+        releases its reference before the image is refused, so that none of them keeps its classes alive.  The walk
+        follows the base classes attached so far: a class whose own base classes are not attached yet, because the
+        type resolution failed before reaching it, is still found as the end of a cycle that the base classes attached
+        before it form.  A compile that ends between the source-parse resolution and finalizeAfterSourceParse() checks
+        them with QoreAOTBinaryMultiDeserializer::checkSourceParseClassInjections().
+    */
+    bool checkClassInjectionCycles(std::string& error);
+
     //! Register constant names before resolving types and hashdecl defaults.
     /** Run across all sessions before resolveTypes(): defaults can refer to
         constants in sibling fragments. Constant types and values are resolved
@@ -4187,10 +4693,12 @@ public:
         the first successful call. */
     bool resolveStaticsAndConstants(std::string& error);
 
-    //! Phase-split 2a-3 — resolve this session's OWN instance members.
+    //! Phase-split 2a-3 — resolve this session's OWN instance members and the expression defaults of its hashdecl
+    //! members.
     /** Must run after resolveConstants() and resolveStaticMembersPhase() so
         expression-tree member defaults can resolve constants and static vars,
-        and after deserializeFunctionsAndMethods() so defaults can call class
+        after resolveStaticsAndConstants() so they can reference global variables (qore#7493),
+        and after deserializeFunctionsAndMethods() so defaults can call functions and class
         static methods. */
     bool resolveMembers(std::string& error);
 
@@ -4230,6 +4738,29 @@ public:
     //! finished resolveMembers() so base classes' member maps are
     //! populated. */
     bool importInheritedMembersPhase(std::string& error);
+
+    //! a class of a batch of images: (the index of its image's session, its index in the session's class_list)
+    typedef std::pair<uint32_t, uint32_t> batch_class_ref_t;
+
+    //! Returns the classes of all the images of a batch in one topological order (bases before derived, qore#7591)
+    /** The phases that process the classes of a batch bases first (rebuildBaseClassSmlOf(), importInheritedMembersOf(),
+        commitClassPrepareOf(), commitClassDoCommitOf(), commitClassImportAbstractOf() and
+        commitClassResolveAbstractOf()) process them in this order: a class of an image can inherit a class of a later
+        image, and processed image by image, the class was processed before its base classes, and the import of its
+        inherited members and its commit recursed through the hierarchy of its base classes, once per level.  The
+        classes of an image whose base classes are in the same image or in an earlier one keep the topological order
+        of their image.  Must run after the base classes of every image have been resolved.
+
+        @return false if a cycle of base classes across the images was found or if the thread was cancelled, with
+        \a error set
+    */
+    static bool getBatchClassOrder(const std::vector<std::unique_ptr<QoreAOTBinaryDeserializer>>& sessions,
+        std::vector<batch_class_ref_t>& order, std::string& error);
+
+    //! rebuildBaseClassSmlPhase() for one class; @p i is its index in class_list
+    void rebuildBaseClassSmlOf(uint32_t i);
+    //! importInheritedMembersPhase() for one class; @p i is its index in class_list
+    bool importInheritedMembersOf(uint32_t i, std::string& error);
 
     //! Phase-split 2a-2c — deserialize functions and methods.
     /** Adds method variants to every class's pending method map
@@ -4276,6 +4807,14 @@ public:
     bool commitClassesDoCommit(std::string& error);
     bool commitClassesImportAbstract(std::string& error);
     bool commitClassesResolveAbstract(std::string& error);
+    //! the phases above for one class; @p i is its index in class_list
+    void commitClassPrepareOf(uint32_t i);
+    void commitClassDoCommitOf(uint32_t i);
+    void commitClassImportAbstractOf(uint32_t i);
+    void commitClassResolveAbstractOf(uint32_t i);
+    //! releases the abstract variants that the classes have implemented, once they have resolved their abstract
+    //! methods (the end of commitClassesResolveAbstract())
+    void releaseResolvedAbstractVariants();
     bool commitClassesValidate(std::string& error);
     bool resolveBCAExpressionsPhase(std::string& error) {
         return resolveBCAExpressions(error);
@@ -4422,6 +4961,11 @@ class QoreAOTBinaryMultiDeserializer {
     QoreProgram* pgm = nullptr;
     std::vector<std::unique_ptr<QoreAOTBinaryDeserializer>> sessions;
 
+    //! the classes of all the sessions, bases before derived, when there is more than one session (qore#7591)
+    /** Set by setBatchClassOrder() once the base classes of every session have been resolved
+    */
+    std::vector<QoreAOTBinaryDeserializer::batch_class_ref_t> batch_class_order;
+
     //! Propagated to every session added after it is set; see
     //! QoreAOTBinaryDeserializer::preload_parse_constant_values.
     bool preload_parse_constant_values = false;
@@ -4467,6 +5011,63 @@ class QoreAOTBinaryMultiDeserializer {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         return (uint64_t)ts.tv_sec * 1000000ULL + ts.tv_nsec / 1000ULL;
+    }
+
+    //! Sets batch_class_order once the base classes of every session have been resolved (qore#7591)
+    bool setBatchClassOrder(std::string& error) {
+        batch_class_order.clear();
+        if (sessions.size() < 2) {
+            return true;
+        }
+        return QoreAOTBinaryDeserializer::getBatchClassOrder(sessions, batch_class_order, error);
+    }
+
+    //! Releases the abstract variants that the classes of a batch ordered across its sessions have implemented
+    /** Once every class of the batch has resolved its abstract methods; a session that resolves its own classes
+        (commitClassesResolveAbstract()) releases them itself
+    */
+    void releaseResolvedAbstractVariants() {
+        if (batch_class_order.empty()) {
+            return;
+        }
+        for (auto& sess : sessions) {
+            sess->releaseResolvedAbstractVariants();
+        }
+    }
+
+    //! Runs a phase that processes the classes bases first on every class of the batch (qore#7591)
+    /** The classes of a batch of more than one session are processed in batch_class_order with @p class_fn, so that
+        a class whose base classes are in a later session is not processed before them; otherwise each session
+        processes its classes in its own order with @p session_fn.
+    */
+    template <typename SessionFn, typename ClassFn>
+    bool runClassPhase(const char* context, std::string& error, SessionFn&& session_fn, ClassFn&& class_fn) {
+        if (batch_class_order.empty()) {
+            size_t i = 0;
+            for (auto& sess : sessions) {
+                if (i && !(i % 100) && qore_check_cancel(nullptr, context)) {
+                    error = std::string("operation cancelled during ") + context;
+                    return false;
+                }
+                if (!session_fn(*sess)) {
+                    return false;
+                }
+                ++i;
+            }
+            return true;
+        }
+        size_t i = 0;
+        for (const auto& ref : batch_class_order) {
+            if (i && !(i % 100) && qore_check_cancel(nullptr, context)) {
+                error = std::string("operation cancelled during ") + context;
+                return false;
+            }
+            if (!class_fn(*sessions[ref.first], ref.second)) {
+                return false;
+            }
+            ++i;
+        }
+        return true;
     }
 
 public:
@@ -4530,6 +5131,57 @@ public:
                 failure (error populated) */
     bool addBlob(const uint8_t* data, uint32_t size, std::string& error) {
         uint64_t t0 = timingEnabled() ? nowMicros() : 0;
+        QoreAOTBinaryReader reader;
+        if (!reader.open(data, size, error)) {
+            return false;
+        }
+        return addBlobIntern(std::move(reader), error, t0);
+    }
+
+    //! Phase 1 for a blob whose metadata the caller has already opened (and so decompressed) (qore#6702)
+    /** The session takes over the reader, so the metadata is not decompressed again
+        @return true on success; false on shell-phase failure (error populated)
+    */
+    bool addBlob(QoreAOTBinaryReader&& reader, std::string& error) {
+        return addBlobIntern(std::move(reader), error, timingEnabled() ? nowMicros() : 0);
+    }
+
+private:
+    //! Checks the class injections of every session once the base classes of all of them are attached (qore#7664)
+    /** A class of one blob can reach the class that it is injected in place of through the classes of another one,
+        whose base classes are attached by its own session's type resolution.  Every session is checked, also after
+        one has failed, so that each releases the references of its refused classes.
+    */
+    bool checkClassInjectionCycles(std::string& error) {
+        bool ok = true;
+        for (auto& sess : sessions) {
+            std::string sess_error;
+            if (!sess->checkClassInjectionCycles(sess_error) && ok) {
+                error = std::move(sess_error);
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    //! Runs the type resolution of every session, then checks the class injections of all of them (qore#7664)
+    /** The injections are checked also if the type resolution of a session failed, as the base classes that it and
+        the sessions before it attached can close a cycle; the error of the type resolution is reported then.
+    */
+    template <typename F>
+    bool resolveTypesAndCheckInjections(F& runSessionPhase, std::string& error) {
+        bool ok = runSessionPhase("AOT type resolution",
+            [&error](QoreAOTBinaryDeserializer& sess) {
+                return sess.resolveTypes(error);
+            });
+        std::string injection_error;
+        if (!checkClassInjectionCycles(ok ? error : injection_error)) {
+            ok = false;
+        }
+        return ok;
+    }
+
+    bool addBlobIntern(QoreAOTBinaryReader&& reader, std::string& error, uint64_t t0) {
         // Apply this blob's %prepend-module-path / %append-module-path lists to
         // the target Program BEFORE shell deserialization runs — so any module
         // dependency loads triggered during shell creation see the expected
@@ -4538,13 +5190,13 @@ public:
         {
             std::vector<std::string> prepended, appended;
             std::string mp_err;
-            if (readModulePathLists(data, size, prepended, appended, mp_err)) {
+            if (readModulePathLists(reader, prepended, appended, mp_err)) {
                 applyModulePathListsToProgram(pgm, prepended, appended);
             }
         }
         auto deser = std::make_unique<QoreAOTBinaryDeserializer>();
         deser->setPreloadParseConstantValues(preload_parse_constant_values);
-        if (!deser->openAndDeserializeShells(pgm, data, size, error)) {
+        if (!deser->openAndDeserializeShells(pgm, std::move(reader), error)) {
             return false;
         }
         // Install the shared type-resolver cache so this session's
@@ -4557,6 +5209,7 @@ public:
         return true;
     }
 
+public:
     //! Phase 2: run all resolution passes for every blob added since
     //! construction.  Must be called exactly once after all
     //! addBlob()s, before any user code depends on the deserialized
@@ -4642,10 +5295,7 @@ public:
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.registerConstantShellsPhase(error);
                     })) return false;
-            if (!runSessionPhase("AOT type resolution",
-                    [&error](QoreAOTBinaryDeserializer& sess) {
-                        return sess.resolveTypes(error);
-                    })) return false;
+            if (!resolveTypesAndCheckInjections(runSessionPhase, error)) return false;
             if (!runSessionPhase("AOT namespace constant resolution",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveNamespaceConstantsPhase(error);
@@ -4684,19 +5334,29 @@ public:
                     })) return false;
         });
         // 2a-sml: re-propagate super-class map lists now that
-        // every session has attached its direct bases.
+        // every session has attached its direct bases.  From here on, the
+        // phases that process the classes bases first process the classes
+        // of all the sessions in one order (qore#7591).
         AOT_PHASE_TIME(2, {
-            if (!runSessionPhase("AOT base class map rebuild",
+            if (!setBatchClassOrder(error)) return false;
+            if (!runClassPhase("AOT base class map rebuild", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.rebuildBaseClassSmlPhase(error);
+                    },
+                    [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        sess.rebuildBaseClassSmlOf(i);
+                        return true;
                     })) return false;
         });
         // 2a-import: copy base-class members into derived classes
         // only AFTER every session has finished resolveTypesAndMembers.
         AOT_PHASE_TIME(3, {
-            if (!runSessionPhase("AOT inherited member import",
+            if (!runClassPhase("AOT inherited member import", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.importInheritedMembersPhase(error);
+                    },
+                    [&error](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        return sess.importInheritedMembersOf(i, error);
                     })) return false;
         });
         // 2a-post: top-level globals.  Already performed before
@@ -4714,28 +5374,45 @@ public:
         // sessions so a session's parseCommit walk can find
         // sibling sessions' classes prepared.
         AOT_PHASE_TIME(6, {
-            if (!runSessionPhase("AOT class commit prepare",
+            if (!runClassPhase("AOT class commit prepare", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.commitClassesPrepare(error);
+                    },
+                    [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        sess.commitClassPrepareOf(i);
+                        return true;
                     })) return false;
         });
         AOT_PHASE_TIME(7, {
-            if (!runSessionPhase("AOT class commit",
+            if (!runClassPhase("AOT class commit", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.commitClassesDoCommit(error);
+                    },
+                    [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        sess.commitClassDoCommitOf(i);
+                        return true;
                     })) return false;
         });
         AOT_PHASE_TIME(8, {
-            if (!runSessionPhase("AOT abstract import",
+            if (!runClassPhase("AOT abstract import", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.commitClassesImportAbstract(error);
+                    },
+                    [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        sess.commitClassImportAbstractOf(i);
+                        return true;
                     })) return false;
         });
         AOT_PHASE_TIME(9, {
-            if (!runSessionPhase("AOT abstract resolution",
+            if (!runClassPhase("AOT abstract resolution", error,
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.commitClassesResolveAbstract(error);
+                    },
+                    [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                        sess.commitClassResolveAbstractOf(i);
+                        return true;
                     })) return false;
+            releaseResolvedAbstractVariants();
         });
         AOT_PHASE_TIME(10, {
             if (!runSessionPhase("AOT class validation",
@@ -4816,10 +5493,7 @@ public:
                 })) {
             return false;
         }
-        if (!runSessionPhase("AOT type resolution",
-                [&error](QoreAOTBinaryDeserializer& sess) {
-                    return sess.resolveTypes(error);
-                })) {
+        if (!resolveTypesAndCheckInjections(runSessionPhase, error)) {
             return false;
         }
         if (!runSessionPhase("AOT namespace constant resolution",
@@ -4870,21 +5544,37 @@ public:
                 })) {
             return false;
         }
-        if (!runSessionPhase("AOT base class map rebuild",
+        // the phases that process the classes bases first process the classes of all the sessions in one order
+        // (qore#7591)
+        if (!setBatchClassOrder(error)) {
+            return false;
+        }
+        if (!runClassPhase("AOT base class map rebuild", error,
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.rebuildBaseClassSmlPhase(error);
+                },
+                [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                    sess.rebuildBaseClassSmlOf(i);
+                    return true;
                 })) {
             return false;
         }
-        if (!runSessionPhase("AOT inherited member import",
+        if (!runClassPhase("AOT inherited member import", error,
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.importInheritedMembersPhase(error);
+                },
+                [&error](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                    return sess.importInheritedMembersOf(i, error);
                 })) {
             return false;
         }
-        if (!runSessionPhase("AOT class commit prepare",
+        if (!runClassPhase("AOT class commit prepare", error,
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.commitClassesPrepare(error);
+                },
+                [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                    sess.commitClassPrepareOf(i);
+                    return true;
                 })) {
             return false;
         }
@@ -4908,8 +5598,23 @@ public:
             });
     }
 
+    //! Checks the class injections of every session after resolveForSourceParse() (qore#7664)
+    /** For a compile that ends before finalizeAfterSourceParse(), which checks them itself: the commit of the source
+        can have attached base classes that close a cycle.  A class whose reference was already released is skipped.
+    */
+    bool checkSourceParseClassInjections(std::string& error) {
+        return checkClassInjectionCycles(error);
+    }
+
     //! Finish AOT-only post-commit work after source parseCommit().
     bool finalizeAfterSourceParse(std::string& error) {
+        // an AOT class can have a base class of the source parsed, whose own base classes are attached when the
+        // source is committed: the class injections are checked again once it is, before anything else, so that
+        // nothing that can fail before skips the check (qore#7664)
+        if (!checkClassInjectionCycles(error)) {
+            return false;
+        }
+
         auto runSessionPhase = [this, &error](const char* context, auto&& fn) -> bool {
             size_t i = 0;
             for (auto& sess : sessions) {
@@ -4941,18 +5646,27 @@ public:
             }
         } batch_class_lookup_scope{sessions};
 
-        if (!runSessionPhase("AOT abstract import",
+        if (!runClassPhase("AOT abstract import", error,
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.commitClassesImportAbstract(error);
+                },
+                [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                    sess.commitClassImportAbstractOf(i);
+                    return true;
                 })) {
             return false;
         }
-        if (!runSessionPhase("AOT abstract resolution",
+        if (!runClassPhase("AOT abstract resolution", error,
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.commitClassesResolveAbstract(error);
+                },
+                [](QoreAOTBinaryDeserializer& sess, uint32_t i) {
+                    sess.commitClassResolveAbstractOf(i);
+                    return true;
                 })) {
             return false;
         }
+        releaseResolvedAbstractVariants();
         if (!runSessionPhase("AOT class validation",
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.commitClassesValidate(error);
@@ -5116,10 +5830,14 @@ typedef std::function<QoreValue(const QoreAOTBinaryReader& reader, const uint8_t
 bool serializeIRFunction(QoreAOTBinaryWriter& writer, const QoreIRFunction& func,
     const AOTExprWriteFunc& writeExpr);
 
-//! Writes the catch-exit depths and the catch-cleanup results of an IR function, after its blocks (see
-//! QORE_AOT_CATCH_TABLES_VERSION, qore#6733)
-/** Each table is a u32 count and (u16 block index, u16 instruction index, u32 value) entries sorted by position; the
-    index of an instruction is that of the written IR, in which a PushTempMarkPair is two instructions.
+//! Writes the catch-exit depths, the catch-cleanup results, the exit restorations and the exit releases of an IR
+//! function, after its blocks (see QORE_AOT_CATCH_TABLES_VERSION, qore#6733, QORE_AOT_EXIT_RESTORE_VERSION, qore#7379,
+//! and QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930)
+/** Each of the first three tables is a u32 count and (u16 block index, u16 instruction index, u32 value) entries
+    sorted by position; the exit releases are a u32 count and (u16 block index, u16 instruction index, u16 value count,
+    u32 value id for each value, u16 temporary count, u32 value id for each temporary of the fold's expression)
+    entries sorted by position.  The index of an instruction is that of the written IR, in which a PushTempMarkPair is
+    two instructions.
 
     @return true on success, false (with the serialization error set) if an instruction is out of the format's range
 */
@@ -5130,7 +5848,8 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
     @param end the end of the data
     @param func the function read, whose blocks and instructions are complete
     @param error receives the error message if an entry is malformed: an index beyond the blocks or the instructions
-    of a block, or an instruction given twice
+    of a block, an instruction given twice, or an exit restoration of an instruction that sets no implicit context or
+    with an invalid kind
 
     @return true on success, false otherwise
 */

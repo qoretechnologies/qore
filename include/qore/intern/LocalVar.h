@@ -74,6 +74,19 @@ public:
 */
 DLLLOCAL QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink);
 
+//! Returns the value of the lvalue that a reference element names, for a member or element access through it
+/** A container element or member that holds an lvalue reference is read as the reference itself; an access to a
+    member or an element of it reads the referenced value (qore#6662).  The value given is borrowed: it can be an
+    element of a container that reading the lvalue releases, so the reference is held while it is read.
+
+    @param ref a value that is a reference (NT_REFERENCE)
+    @param xsink for exceptions
+
+    @return the value of the referenced lvalue, with a reference for the caller
+*/
+DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_read_access_base(const QoreValue& ref,
+        ExceptionSink* xsink);
+
 template <class T>
 class LValueRefHelper : public LocalRefHelper<T> {
 protected:
@@ -290,13 +303,15 @@ public:
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
-            needs_deref = false;
-            return val.get<WeakHashReferenceNode>()->get();
+            // a new reference, or a new empty hash if the hash was freed (qore#7198)
+            needs_deref = true;
+            return val.get<WeakHashReferenceNode>()->lock();
         }
 
         if (val.getType() == NT_WEAKREF_LIST) {
-            needs_deref = false;
-            return val.get<WeakListReferenceNode>()->get();
+            // a new reference, or a new empty list if the list was freed (qore#7198)
+            needs_deref = true;
+            return val.get<WeakListReferenceNode>()->lock();
         }
 
         return val.getReferencedValue(needs_deref);
@@ -322,11 +337,11 @@ public:
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
-            return val.get<WeakHashReferenceNode>()->get()->refSelf();
+            return val.get<WeakHashReferenceNode>()->lock();
         }
 
         if (val.getType() == NT_WEAKREF_LIST) {
-            return val.get<WeakListReferenceNode>()->get()->refSelf();
+            return val.get<WeakListReferenceNode>()->lock();
         }
 
         return val.getReferencedValue();
@@ -417,9 +432,10 @@ public:
             && !rset.load(std::memory_order_acquire);
     }
 
-    //! Evaluates the variable, returning the target of a weak reference without a reference of its own
-    /** @param weak set to true if the variable holds a weak reference, in which case the value returned is its
-        target, borrowed from the variable; otherwise the value returned is referenced for the caller
+    //! Evaluates the variable, returning the target of a weak reference to an object without a reference of its own
+    /** @param weak set to true if the variable holds a weak reference to an object, in which case the value returned
+        is the object, borrowed from the variable; otherwise the value returned is referenced for the caller, also the
+        list or hash of a weak reference, which is never read without a reference of its own (qore#7198)
 
         The type of the value is read under the lock, since other threads can change the variable.
     */
@@ -430,12 +446,6 @@ public:
                 case NT_WEAKREF:
                     weak = true;
                     return val.get<WeakReferenceNode>()->get();
-                case NT_WEAKREF_HASH:
-                    weak = true;
-                    return val.get<WeakHashReferenceNode>()->get();
-                case NT_WEAKREF_LIST:
-                    weak = true;
-                    return val.get<WeakListReferenceNode>()->get();
                 default:
                     break;
             }
@@ -451,6 +461,43 @@ public:
             return nullptr;
         }
         return val.get<ReferenceNode>()->refRefSelf();
+    }
+
+    //! Reads the variable's value if it is an int, under the variable's lock, as its read at run time takes it
+    /** For the call-reference entries of closures, which read the captured values of a closure when it is called
+        (qore#5578; see qore_rt_call_ref_closure_t() in JITRuntime.cpp); no reference is evaluated and no user code
+        runs
+
+        @param result set to the value only if the variable holds an int
+        @return false if the variable holds no value, a reference or a value of another type
+    */
+    DLLLOCAL bool tryReadNativeInt(int64_t& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_INT) {
+            return false;
+        }
+        result = val.getAsBigInt();
+        return true;
+    }
+
+    //! Reads the variable's value if it is a float; see tryReadNativeInt()
+    DLLLOCAL bool tryReadNativeFloat(double& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_FLOAT) {
+            return false;
+        }
+        result = val.getAsFloat();
+        return true;
+    }
+
+    //! Reads the variable's value if it is a bool; see tryReadNativeInt()
+    DLLLOCAL bool tryReadNativeBool(bool& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_BOOLEAN) {
+            return false;
+        }
+        result = val.getAsBool();
+        return true;
     }
 
     DLLLOCAL const void* getLValueId() const;
@@ -543,13 +590,15 @@ public:
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
-            needs_deref = false;
-            return val.get<WeakHashReferenceNode>()->get();
+            // a new reference, or a new empty hash if the hash was freed (qore#7198)
+            needs_deref = true;
+            return val.get<WeakHashReferenceNode>()->lock();
         }
 
         if (val.getType() == NT_WEAKREF_LIST) {
-            needs_deref = false;
-            return val.get<WeakListReferenceNode>()->get();
+            // a new reference, or a new empty list if the list was freed (qore#7198)
+            needs_deref = true;
+            return val.get<WeakListReferenceNode>()->lock();
         }
 
         return val.getReferencedValue();
@@ -577,11 +626,11 @@ public:
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
-            return val.get<WeakHashReferenceNode>()->get()->refSelf();
+            return val.get<WeakHashReferenceNode>()->lock();
         }
 
         if (val.getType() == NT_WEAKREF_LIST) {
-            return val.get<WeakListReferenceNode>()->get()->refSelf();
+            return val.get<WeakListReferenceNode>()->lock();
         }
 
         return val.getReferencedValue();
@@ -603,6 +652,12 @@ public:
     DLLLOCAL static std::atomic<dbg_after_rescan_t> dbg_after_rescan;
 #endif
 
+    //! the value of a variable collected with its recursive set, taken when the collection was checked; see
+    //! takeCollectedValue()
+    QoreValue collected_value;
+    //! true once takeCollectedValue() has taken the value, until a deletion has taken it from collected_value
+    std::atomic<bool> value_collected{false};
+
     DLLLOCAL virtual void releaseCycleReference(ExceptionSink* xsink) override {
         deref(xsink);
     }
@@ -613,8 +668,39 @@ public:
     DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) override {
         // releasing the value can re-enter deref() for this variable (a closure that captured it), which the weak
         // reference keeps allocated
-        del(xsink);
+        if (value_collected.load(std::memory_order_relaxed)
+                && value_collected.exchange(false, std::memory_order_acq_rel)) {
+            // the value of a variable collected with its recursive set was taken when the collection was checked
+            // (takeCollectedValue()); the exchange gives it to one deletion only: the collection's, and the one that
+            // the variable's last reference makes, can run at the same time.  The other runs del(), as does the one
+            // that the last reference makes later, which releases a value that a closure has assigned to the
+            // variable since (through a reference to the closure taken after the decision, #7556): the variable has
+            // no reference then, so nothing else uses its value
+            QoreValue v = collected_value;
+            collected_value = QoreValue();
+            v.discard(xsink);
+        } else {
+            del(xsink);
+        }
         tDeref();
+    }
+
+    //! takes the value of a variable whose collection with its recursive set has been checked, under its lock
+    /** In the same critical section as the check (ClosureVarValue::deref(), qore#7546), so that a thread that still
+        reaches the variable (a closure that captured it, called through a weak reference) and reads or writes it under
+        its lock finds either the value, with a reference to the variable that made the check abandon the collection,
+        or no value; the value is released when the deletion is made (deleteNow()).
+    */
+    DLLLOCAL void takeCollectedValue() {
+        block_cleared = true;
+        if (val.static_assignment) {
+            // static_assignment variables (e.g. "self") have borrowed references that must not be decremented
+            val.unassignIgnore();
+        } else {
+            collected_value = val.removeValue(true);
+        }
+        // published after the value, for the deletion that takes it (deleteNow())
+        value_collected.store(true, std::memory_order_release);
     }
 
     // returns the name of the object
@@ -917,6 +1003,11 @@ public:
     }
 
     DLLLOCAL void instantiateIntern(QoreValue nval, bool assign, const QoreTypeInfo* runtimeTypeInfo = nullptr) {
+        // a weakly designated container is bound as a copy of its own (qore#7342); a variable instantiated without a
+        // value has none to test
+        if (assign && qore_weak_shared(nval)) [[unlikely]] {
+            nval = qore_weak_share_copy(nval, nullptr);
+        }
         if (!closure_use) {
             const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : typeInfo;
             LocalVarValue* val = thread_instantiate_lvar();
@@ -1080,6 +1171,14 @@ public:
         reference whose target does not exist (nothing to remove; no exception is raised)
     */
     DLLLOCAL int getLValue(LValueHelper& lvh, bool for_remove, bool initial_assignment) const {
+        return getLValueInline(lvh, for_remove, initial_assignment);
+    }
+
+    //! getLValue(), always inlined: for the JIT runtime's assignments to local variables, which inlined getLValue()
+    //! until the size of their unity chunk changed the compiler's choice; getLValue() itself is left to the compiler,
+    //! which calls it from the IR interpreter's large function (issue #6419)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE int getLValueInline(LValueHelper& lvh, bool for_remove,
+            bool initial_assignment) const {
         LocalVarLValueLookup rc = tryGetLValue(lvh, for_remove, initial_assignment);
         if (rc == LocalVarLValueLookup::Found) {
             return 0;
@@ -1118,7 +1217,11 @@ public:
         return val.getLValue(lvh, false, ti, rti);
     }
 
-    DLLLOCAL LocalVarLValueLookup tryGetLValue(LValueHelper& lvh, bool for_remove, bool initial_assignment) const {
+    // always inlined, as the compiler did at both call sites (getLValue() and the IR interpreter's lvalue lookup)
+    // until the size of the unity chunks that compile them changed its choice: the assignments to local variables of
+    // the AST interpreter then took about 20 more instructions (issue #6419)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE LocalVarLValueLookup tryGetLValue(LValueHelper& lvh, bool for_remove,
+            bool initial_assignment) const {
         //printd(5, "LocalVar::tryGetLValue() this: %p '%s' for_remove: %d closure_use: %d ti: '%s' rti: '%s'\n", this,
         //  getName(), for_remove, closure_use, QoreTypeInfo::getName(typeInfo), QoreTypeInfo::getName(refTypeInfo));
         if (read_only && !initial_assignment) {

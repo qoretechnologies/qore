@@ -4,7 +4,7 @@
 
     Qore programming language exception handling support
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -62,6 +62,12 @@ struct QoreExceptionBase {
     int32_t diagnostic_index = -1;
     //! the generation of the diagnostics of that Program that the index refers to (issue #6555)
     uint32_t diagnostic_gen = 0;
+    //! the ID of the sandboxed Program whose code raised the exception or for which it was raised (see
+    //! qore_caller_is_sandboxed()), or 0 if it is not known (see \a sandboxed)
+    qore_program_id_t sandboxed_pgm_id = 0;
+    //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
+    //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
+    bool sandboxed = false;
 
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
         qore_call_t n_type = CT_BUILTIN);
@@ -70,7 +76,13 @@ struct QoreExceptionBase {
         type(old.type), callStack(old.callStack->copy()),
         err(old.err.refSelf()), desc(old.desc.refSelf()),
         arg(old.arg.refSelf()), debug_id(old.debug_id), diagnostic_pgm_id(old.diagnostic_pgm_id),
-        diagnostic_index(old.diagnostic_index), diagnostic_gen(old.diagnostic_gen) {
+        diagnostic_index(old.diagnostic_index), diagnostic_gen(old.diagnostic_gen),
+        sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
+    }
+
+    //! returns true if code that is sandboxed or acts for sandboxed code raised the exception (qore#7139)
+    DLLLOCAL bool isSandboxed() const {
+        return sandboxed;
     }
 
     DLLLOCAL ~QoreExceptionBase() {
@@ -137,7 +149,21 @@ public:
 
     // called for generic exceptions
     DLLLOCAL QoreHashNode* makeExceptionObjectAndDelete(ExceptionSink *xsink);
+    //! Returns a hash<ExceptionInfo> of this exception for the code running on the thread
+    /** The code running on the thread receives the exception (a catch block, for example): code restricted from
+        external information (see runtime_no_external_info()) is given the locations with the file names of the
+        sources only (qore#7507)
+    */
     DLLLOCAL QoreHashNode* makeExceptionObject(int level = 0) const;
+    //! Returns a hash<ExceptionInfo> of this exception for code restricted from external information or not
+    /** @param no_external_info if true, the locations (\c file, \c source, the \c callstack, those of the chained
+        exceptions) are given with the file names of the sources only (qore#7507)
+        @param level the level of the exception in the chain
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectFor(bool no_external_info, int level = 0) const;
+    //! Returns a hash<ExceptionInfo> of this exception, for code restricted from external information or not
+    template <bool no_external_info>
+    DLLLOCAL QoreHashNode* makeExceptionObjectImpl(int level) const;
     //! Returns a hash<ExceptionInfo> of this exception without the exceptions chained to it
     DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChain() const;
 
@@ -472,5 +498,17 @@ public:
         return &xsink;
     }
 };
+
+//! Replaces the paths of the location hash \a h (\c file and \c source), which the caller owns alone, with the file
+//! names of the sources, for code restricted from external information (qore#7507)
+DLLLOCAL void qore_restrict_location_paths(QoreHashNode& h);
+
+//! Returns a copy of the call stack \a stack with the file names of the sources only, for code restricted from
+//! external information (qore#7507)
+DLLLOCAL QoreListNode* qore_restrict_call_stack_paths(const QoreListNode& stack);
+
+//! Replaces the paths of the call stack \a stack, whose list and hashes the caller owns alone, with the file names of
+//! the sources, for code restricted from external information (qore#7507)
+DLLLOCAL void qore_restrict_call_stack_paths_in_place(QoreListNode& stack);
 
 #endif

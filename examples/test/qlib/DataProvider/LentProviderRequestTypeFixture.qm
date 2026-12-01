@@ -1,0 +1,138 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# LentProviderRequestTypeFixture.qm: data providers that build their request types per call, for
+# LentProviderRequestType.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module LentProviderRequestTypeFixture {
+    version = "1.0";
+    desc = "data providers that build their request types per call";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! The data providers of the fixture; an object that trusted code creates of one of these module classes is lent
+#! to the code that it is handed to
+public namespace LentProviderRequestTypeFixture {
+#! The base class of the fixture's providers: a request returns the request's \c sql value
+public class LentRequestProviderBase inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "lent-request",
+            "supports_request": True,
+        };
+    }
+
+    string getName() {
+        return "lent-request";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *AbstractDataProviderType getRequestTypeWithDataImpl(auto req) {
+        return getRequestTypeImpl();
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        return req.sql;
+    }
+}
+
+#! Builds its request type per call and adds its fields with HashDataType::addField()
+public class LentAddFieldProvider inherits LentRequestProviderBase {
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        HashDataType rt(AutoHashType, "LentAddFieldRequest");
+        rt.addField(new QoreDataField("sql", "the query", AbstractDataProviderType::get("string")));
+        rt.addField(new QoreDataField("n", "a number", AbstractDataProviderType::get("*int")));
+        return rt;
+    }
+}
+
+#! Builds its request type per call from a QoreDataType with options
+public class LentOptionsProvider inherits LentRequestProviderBase {
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        QoreDataType sql(StringType, {"qore.no_null": True});
+        HashDataType rt(AutoHashType, "LentOptionsRequest");
+        rt.addField(new QoreDataField("sql", "the query", sql));
+        return rt;
+    }
+}
+
+#! The child provider of LentParentProvider: builds its request type per call from a hash of field descriptions
+public class LentChildProvider inherits LentRequestProviderBase {
+    public {
+        const RequestFields = {
+            "sql": {
+                "display_name": "SQL Query",
+                "desc": "the query",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+            "args": {
+                "display_name": "Query Arguments",
+                "desc": "the arguments of the query",
+                "type": AbstractDataProviderTypeMap."*list",
+            },
+        };
+    }
+
+    string getName() {
+        return "query";
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new HashDataType("LentChildRequest", RequestFields);
+    }
+}
+
+#! Creates its child provider when it is asked for it
+public class LentParentProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "lent-parent",
+        };
+    }
+
+    string getName() {
+        return "lent-parent";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *list<string> getChildProviderNamesImpl() {
+        return ("query",);
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        if (name == "query") {
+            return new LentChildProvider();
+        }
+    }
+}
+
+#! Builds its request type per call and registers it in the process-wide type cache under the given path
+public class LentRegisteringProvider inherits LentRequestProviderBase {
+    private {
+        string path;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        HashDataType rt(AutoHashType, "LentRegisteringRequest");
+        rt.addField(new QoreDataField("sql", "the query", AbstractDataProviderType::get("string")));
+        DataProvider::registerType(path, rt);
+        return rt;
+    }
+}
+}

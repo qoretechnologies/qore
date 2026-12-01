@@ -37,7 +37,7 @@
 //! Abstract class that defines the interface for logger appenders
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target
 */
-qclass LoggerAppenderWithLayout [ns=Qore::Logger; arg=QoreLoggerAppenderWithLayout* a; vparent=LoggerAppender; internal_members=*LoggerLayout layout];
+qclass LoggerAppenderWithLayout [ns=Qore::Logger; arg=QoreLoggerAppenderWithLayout* a; vparent=LoggerAppender; internal_members=*LoggerLayout layout; values_visitor=qore_logger_appender_check_values];
 
 //! Destroys the appender
 /** The private data of the appender, which a Logger can still reference, keeps its filters, queue and layout
@@ -67,6 +67,10 @@ LoggerAppenderWithLayout::constructor(*string name, LoggerLayout layout) {
 
 //! Assigns a layout to the appender
 /** @param layout the layout for the appender
+
+    @note if code restricted from external information sets the layout (here or when it creates the appender), the
+    layout formats no values of the host (\c %%h, \c %%P, \c %%E of a @ref Qore::Logger::LoggerLayoutPattern
+    "LoggerLayoutPattern") for the appender (see @ref sandbox_ambient_host_data)
 */
 LoggerAppenderWithLayout::setLayout(LoggerLayout layout) {
     a->setLayout(xsink, layout);

@@ -630,8 +630,24 @@ static int do_json_string(ExceptionSink* xsink, QoreString* str, const QoreStrin
 static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
         QoreSandboxManager* sm, ExceptionSink* xsink) {
     // a value read through the language unwraps itself, but walking a container gives the stored
-    // representation, so a value assigned with ':=' or '@=' arrives here as the reference itself
-    v = v.resolveIndirect();
+    // representation, so a value assigned with ':=' or '@=' arrives here as the reference itself; the target of a
+    // weak reference is read with a reference of its own, as another thread can free its list or hash while it is
+    // written (qore#7231)
+    ValueHolder target(xsink);
+    switch (v.getType()) {
+        case NT_WEAKREF:
+        case NT_WEAKREF_HASH:
+        case NT_WEAKREF_LIST:
+            target = v.resolveIndirectRef();
+            v = *target;
+            break;
+        default:
+            // the target of an opaque reference is held by the container that holds the reference
+            if (v.isOpaque()) {
+                v = v.resolveIndirect();
+            }
+            break;
+    }
 
     if (v.isNullOrNothing()) {
         str->concat("null");
@@ -892,6 +908,8 @@ QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* wh
 
     int line_number = 1;
     const char* buf = str->c_str() + skip;
+    // the end of the text: a NUL byte in the text is not its end (issue #6718)
+    const char* end = str->c_str() + str->size();
     const unsigned char* data = reinterpret_cast<const unsigned char*>(buf);
     if (str->size() - skip >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) { // Skip UTF-8 BOM.
         buf += 3;
@@ -904,11 +922,13 @@ QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* wh
     // ignore empty values; return NOTHIN in this case
     bool empty = false;
     ValueHolder rv(get_json_value(buf, line_number, str->getEncoding(), empty, 0, smh.get(), xsink), xsink);
-    // a value that is false, such as null, 0 or false, is checked too
-    if (!*xsink && !empty && *buf) {
+    // a value that is false, such as null, 0 or false, is checked too; so is an empty value: the text up to its end
+    // is whitespace, and a NUL byte is not JSON whitespace (RFC 8259 section 2), so that the text after a NUL byte is
+    // extra text as any other (issue #6718)
+    if (!*xsink && buf < end) {
         // check for excess text after JSON data
         skip_whitespace(buf, line_number);
-        if (*buf) {
+        if (buf < end) {
             xsink->raiseException("JSON-PARSE-ERROR", "extra text after JSON data on line %d", line_number);
             return QoreValue();
         }

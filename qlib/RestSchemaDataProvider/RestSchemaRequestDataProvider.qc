@@ -69,9 +69,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         self.pio := pio;
         self.op := op;
 
-        if (cb_value_needs_resolution) {
-            resolve_uri = cb_value_needs_resolution(uri_path);
-        }
+        resolve_uri = valueNeedsResolution(uri_path);
 
         # check for any successful response data structure
         RestSchemaValidator::AbstractResponsesObject responses = op.getResponses();
@@ -92,9 +90,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         self.pio := pio;
         self.op := op;
 
-        if (cb_value_needs_resolution) {
-            resolve_uri = cb_value_needs_resolution(uri_path);
-        }
+        resolve_uri = valueNeedsResolution(uri_path);
 
         # check for any successful response data structure
         RestSchemaValidator::AbstractResponsesObject responses = op.getResponses();
@@ -139,7 +135,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         string type = isSwagger() ? "Swagger/OpenAPI 2.0" : "OpenAPI 3.0";
         return sprintf("%s data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
-            type, rest.getUrl(), uri_path, method.upr(), summary, desc);
+            type, rest.getSafeUrl(), uri_path, method.upr(), summary, desc);
     }
 
     #! Returns data provider info
@@ -177,12 +173,23 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     */
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         if (!record_type) {
-            record_type = getRecordTypeIntern();
+            *hash<string, AbstractDataField> rt = getRecordTypeIntern();
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+            # that caller and is not kept in the instance for the others (qore#7104)
+            if (!DataProvider::mayRegisterShared()) {
+                return rt;
+            }
+            record_type = rt;
         }
         return record_type;
     }
 
     private *hash<string, AbstractDataField> getRecordTypeIntern() {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(*hash<string, AbstractDataField> sub () { return buildRecordType(); });
+    }
+
+    private *hash<string, AbstractDataField> buildRecordType() {
         *RestSchemaValidator::AbstractResponseObject response = getSuccessResponse();
         if (!response) {
             return;
@@ -207,13 +214,21 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             return request_type;
         }
 
-        if (isSwagger()) {
-            return request_type = getSwaggerRequestType();
+        # the schema's own fields are built in a type build of the schema, without the defaults of the REST client,
+        # so that a schema that is shared by every Program keeps them for every caller; the type with the defaults is
+        # then made from them outside the build (qore#6843)
+        AbstractDataProviderType rt = schema.runTypeBuild(AbstractDataProviderType sub () {
+            return isSwagger() ? getSwaggerRequestType() : getOpenApi3RequestType();
+        });
+        if (rest) {
+            rt = isSwagger() ? getSwaggerRequestType(rest) : getOpenApi3RequestType(rest);
         }
-        return request_type = getOpenApi3RequestType();
+        # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+        # that caller and is not kept in the instance for the others (qore#7104)
+        return DataProvider::mayRegisterShared() ? (request_type = rt) : rt;
     }
 
-    private AbstractDataProviderType getSwaggerRequestType() {
+    private AbstractDataProviderType getSwaggerRequestType(*AbstractRestClient rest_client) {
         SwaggerSchema swagger = cast<SwaggerSchema>(schema);
         Swagger::PathItemObject swagger_pio = cast<Swagger::PathItemObject>(pio);
         Swagger::OperationObject swagger_op = cast<Swagger::OperationObject>(op);
@@ -226,7 +241,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         *Swagger::AbstractSwaggerParameterObject body = swagger_op.body ?? swagger_pio.body;
         if (body) {
             AbstractDataField body_field = swagger.getFieldFromSchema("body", "REST request body argument",
-                cast<Swagger::BodyParameter>(body).schema, body.required ?? False, rest);
+                cast<Swagger::BodyParameter>(body).schema, body.required ?? False, rest_client);
             rv.addField(body_field);
             if (!required && body.required) {
                 required = True;
@@ -246,7 +261,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         return required ? rv : rv.getOrNothingType();
     }
 
-    private AbstractDataProviderType getOpenApi3RequestType() {
+    private AbstractDataProviderType getOpenApi3RequestType(*AbstractRestClient rest_client) {
         OpenApi3Schema openapi3 = cast<OpenApi3Schema>(schema);
         OpenApi3::PathItemObject openapi3_pio = cast<OpenApi3::PathItemObject>(pio);
         OpenApi3::OperationObject openapi3_op = cast<OpenApi3::OperationObject>(op);
@@ -259,7 +274,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         # In OpenAPI 3.0, body is converted to a ParameterObject just like in Swagger
         *OpenApi3::ParameterObject body = openapi3_op.body ?? openapi3_pio.body;
         if (body && body.schema) {
-            AbstractDataField body_field = openapi3_op.getRequestBodyField(openapi3_pio, rest);
+            AbstractDataField body_field = openapi3_op.getRequestBodyField(openapi3_pio, rest_client);
             rv.addField(body_field);
             if (!required && body.required) {
                 required = True;
@@ -276,7 +291,10 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
         *RestSchemaValidator::AbstractResponseObject response = getSuccessResponse();
         if (response) {
-            return response_type = getResponseTypeFromResponse(response, "success");
+            AbstractDataProviderType rt = getResponseTypeFromResponse(response, "success");
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private
+            # to that caller and is not kept in the instance for the others (qore#7104)
+            return DataProvider::mayRegisterShared() ? (response_type = rt) : rt;
         }
     }
 
@@ -311,6 +329,13 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
     #! Returns a data provider type object for a response using abstract types
     private AbstractDataProviderType getResponseTypeFromResponse(RestSchemaValidator::AbstractResponseObject response,
+            string label) {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(AbstractDataProviderType sub () { return buildResponseType(response, label); });
+    }
+
+    #! Builds a data provider type object for a response using abstract types
+    private AbstractDataProviderType buildResponseType(RestSchemaValidator::AbstractResponseObject response,
             string label) {
         label += " response";
         HashDataType rv();
@@ -575,7 +600,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     private string getUriPath() {
         string uri_path = self.uri_path;
         if (resolve_uri) {
-            uri_path = cb_resolve_value(uri_path);
+            uri_path = resolveValue(uri_path);
         }
         return uri_path;
     }

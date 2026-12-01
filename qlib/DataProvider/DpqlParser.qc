@@ -283,6 +283,9 @@ public class DpqlParser {
 
         @since %DataProvider 3.11 the description gives the position of the first diagnostic before its message, as a
         message is a sentence that says how to make the text valid
+        @throw PERMISSION-DENIED a list or hash literal has an expression (\c %EVAL=, see
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()"), and the calling code is restricted from the
+        @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain; also raised by parseWithInfo()
     */
     hash<DataProviderExpression> parse(string text) {
         hash<DpqlParseResult> result = parseWithInfo(text);
@@ -353,6 +356,10 @@ public class DpqlParser {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a literal that the calling code may not have evaluated (%EVAL=) is refused (qore#6954)
+            if (ex.err == "PERMISSION-DENIED") {
+                rethrow;
+            }
             parse_failed = True;
             if (ex.err != "DPQL-PARSE-ERROR") {
                 addError(sprintf("Internal parser error: %s", ex.desc), "DPQL-E001",
@@ -642,7 +649,7 @@ public class DpqlParser {
         record must not descend into it (DPQL validation does not).  The arguments evaluated for each item are:
         - \c map (<tt>map body, source[, filter]</tt>): the body and the filter
         - \c hash_map (<tt>hash_map key, value, source[, filter]</tt>): the key, the value and the filter
-        - \c select (<tt>select source, predicate</tt>): the predicate
+        - \c select (<tt>select source, predicate</tt>) and \c count_if: the predicate
         - \c first, \c any and \c count with two arguments (<tt>first predicate, source</tt>): the predicate; with
           one argument, it is the source
         - \c all, \c takewhile and \c takeuntil (<tt>all predicate, source</tt>): the predicate
@@ -684,6 +691,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             case DP_OP_HASH_MAP:
                 return pos != 2;
             case DP_OP_SELECT:
+            case DP_FUNC_COUNT_IF:
                 return pos == 1;
             case DP_OP_FIRST:
             case DP_OP_ANY:
@@ -2391,6 +2399,11 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         try {
             return parse_to_qore_value(tok.value);
         } catch (hash<ExceptionInfo> ex) {
+            # an expression (%EVAL=) that the calling code may not have evaluated is refused, not a syntax error
+            # (qore#6954)
+            if (ex.err == "PERMISSION-DENIED") {
+                rethrow;
+            }
             addError(tok.type == DPQL_TOK_HASH
                     ? "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."
                     : "This list can't be read: write its values between parentheses, separated by commas, such as "

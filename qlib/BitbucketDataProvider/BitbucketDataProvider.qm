@@ -46,6 +46,11 @@ module BitbucketDataProvider {
     url = "https://qore.org";
     license = "MIT";
     init = sub () {
+        # the codecs that the app's actions name are registered here, in the module's initialization, which no sandbox
+        # governs: the process-wide codec registry refuses sandboxed callers, and the action set can be built first
+        # by a sandboxed caller (qore#6747)
+        BitbucketCodecs::register();
+
         # register the data provider factory
         DataProvider::registerFactory(new BitbucketDataProviderFactory());
 
@@ -71,6 +76,15 @@ module BitbucketDataProvider {
                 "product with a different API.\n\n"
                 "Bitbucket is a trademark of Atlassian Pty Ltd.",
             "scheme": "bitbucket",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "bitbucket.org",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "included",
+                "source": "https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/",
+                "effective_date": 2026-11-25,
+            },
             "logo": Priv::BitbucketLogo,
             "logo_file_name": "bitbucket-logo.svg",
             "logo_mime_type": MimeTypeSvg,

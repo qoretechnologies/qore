@@ -73,13 +73,15 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/search",
             "action": "search",
-            "display_name": "Search for Messages",
+            "display_name": "Search for messages",
             "short_desc": "Search a mailbox for messages",
             "desc": "Search a mailbox with server-side IMAP criteria and return the UIDs of the "
                 "matching messages.\n\n"
                 "Searching on the server means a mailbox with thousands of messages can be narrowed to "
                 "the handful that matter without transferring the rest",
             "action_code": DPAT_API,
+            # SEARCH changes no message, also with read_only False (a read-write SELECT) (qore#7454)
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapSearchRequestDataType::Fields),
             "output_type": ImapSearchResponseType,
@@ -89,13 +91,17 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/get-message",
             "action": "get-message",
-            "display_name": "Retrieve a Message",
+            "display_name": "Retrieve a message",
             "short_desc": "Retrieve a message by UID",
             "desc": "Retrieve a complete message by UID, including its headers, decoded body text, and "
                 "a summary of its attachments.\n\n"
                 "Retrieval does not change any flags unless `mark_seen` is set, so a message can be "
                 "inspected without the account showing it as read",
             "action_code": DPAT_API,
+            "mutates_state": True,
+            "read_only_options": (
+                {"path": ("mark_seen",), "values": (False,)},
+            ),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapGetMessageRequestDataType::Fields),
             "output_type": ImapMessageResponseType,
@@ -105,13 +111,14 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/get-attachment",
             "action": "get-attachment",
-            "display_name": "Retrieve an Attachment",
+            "display_name": "Retrieve an attachment",
             "short_desc": "Retrieve a single MIME part of a message",
             "desc": "Retrieve a single MIME part of a message without transferring the whole message.\n\n"
                 "This matters when one attachment is needed from a message carrying several large "
                 "ones; use the `attachments` list returned by `Retrieve a Message` to find the part "
                 "specifier",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapGetAttachmentRequestDataType::Fields),
             "output_type": ImapAttachmentResponseType,
@@ -121,12 +128,13 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/list-mailboxes",
             "action": "list-mailboxes",
-            "display_name": "List Mailboxes",
+            "display_name": "List mailboxes",
             "short_desc": "List the mailboxes in the account",
             "desc": "List the mailboxes in the account, optionally restricted to those the account is "
                 "subscribed to.\n\n"
                 "A mailbox carrying the `\\Noselect` flag is a hierarchy node that cannot hold messages",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapListMailboxesRequestDataType::Fields),
             "output_type": ImapListMailboxesResponseType,
@@ -136,7 +144,7 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/set-flags",
             "action": "set-flags",
-            "display_name": "Change Message Flags",
+            "display_name": "Change message flags",
             "short_desc": "Add, remove, or replace message flags",
             "desc": "Add, remove, or replace the flags on a set of messages.\n\n"
                 "Flags are how IMAP records state such as read (`\\Seen`), flagged (`\\Flagged`), and "
@@ -152,7 +160,7 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/move-messages",
             "action": "move-messages",
-            "display_name": "Move Messages",
+            "display_name": "Move messages",
             "short_desc": "Move or copy messages to another mailbox",
             "desc": "Move or copy messages to another mailbox.\n\n"
                 "Moving processed mail into an archive mailbox keeps the working mailbox small and "
@@ -168,7 +176,7 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/append-message",
             "action": "append-message",
-            "display_name": "Store a Message",
+            "display_name": "Store a message",
             "short_desc": "Store a message in a mailbox",
             "desc": "Store a complete RFC 822 message in a mailbox.\n\n"
                 "Use this to file a copy of a message that was sent by other means, or to import mail "
@@ -183,7 +191,7 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/watch",
             "action": "watch",
-            "display_name": "New Email",
+            "display_name": "New email",
             "short_desc": "React to new emails",
             "desc": "React to new emails arriving in a mailbox.\n\n"
                 "When a message matching the search criteria arrives, the whole message — headers, "
@@ -191,6 +199,12 @@ module ImapClientDataProvider {
                 "that support `IDLE` the message is reported as soon as it arrives rather than on the "
                 "next poll interval",
             "action_code": DPAT_EVENT,
+            # mark_seen and delete_messages flag or delete the reported messages (qore#7454)
+            "mutates_state": True,
+            "read_only_options": (
+                {"path": ("mark_seen",), "values": (False,)},
+                {"path": ("delete_messages",), "values": (False,)},
+            ),
             "action_val": EVENT_IMAP_MESSAGE_MATCHED,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapMessageWatchDataProvider::WatchOptions - keys
@@ -202,7 +216,7 @@ module ImapClientDataProvider {
             "app": ImapClientDataProvider::AppName,
             "path": "/watch-attachment",
             "action": "watch-attachment",
-            "display_name": "New Email Attachments",
+            "display_name": "New email attachments",
             "short_desc": "React to new email attachments",
             "desc": "React to attachments on new emails arriving in a mailbox.\n\n"
                 "One event is raised per matching attachment, so a message carrying several files "
@@ -210,6 +224,12 @@ module ImapClientDataProvider {
                 "files of interest, and leave `retrieve_attachments` off to receive metadata only when "
                 "attachments are large",
             "action_code": DPAT_EVENT,
+            # mark_seen and delete_messages flag or delete the reported messages (qore#7454)
+            "mutates_state": True,
+            "read_only_options": (
+                {"path": ("mark_seen",), "values": (False,)},
+                {"path": ("delete_messages",), "values": (False,)},
+            ),
             "action_val": EVENT_IMAP_ATTACHMENT_MATCHED,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapAttachmentWatchDataProvider::AttachmentWatchOptions - keys

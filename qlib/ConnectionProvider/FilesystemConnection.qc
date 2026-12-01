@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Qore FilesystemConnection class definition
 
-/*  FilesystemConnection.qc Copyright 2016 - 2024 Qore Technologies, s.r.o.
+/*  FilesystemConnection.qc Copyright 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -28,12 +28,44 @@ public namespace ConnectionProvider {
 /** this can be used to monitor filesystem free space or to ensure a network filesystem is mounted, for example
 
     supports the following option:
-    - \c "readonly": does not mark the connection as down if the directory is read-only; use for example if the
-      connection should point to a read-only base directory; interface directories should normally be writable
+    - \c "readonly": does not mark the connection as down if the directory is read-only, and makes the data
+      providers that the connection returns read-only; use for example if the connection should point to a
+      read-only base directory; interface directories should normally be writable
+
+    The connection defines the location and the access of its data providers: the
+    @ref FileDataProvider::FileDataProvider "FileDataProvider" that getDataProvider() returns has the connection's
+    directory as its root and is locked to it, and it is read-only if the connection is read-only; constructor
+    options that the caller gives cannot change them (a caller may make the data provider of a writable connection
+    read-only with the \c "readonly" constructor option)
+
+    The \c "filepoller" data provider subtype polls the connection's directory: a \c "path" constructor option is
+    accepted only if it is an absolute path that names that directory after normalization (symbolic links and
+    environment variables in it are not resolved), and any other value raises \c DATA-PROVIDER-ERROR; a caller that
+    needs to poll another directory uses a connection to that directory
+
+    Code restricted from external information (see
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+    code that the connection is lent to, is not given the connection's directory, which is a host directory: for it,
+    the connection's directory is the root directory: getUrl(), getSafeUrl(), getInfo(), getInfoAsData(),
+    getExtendedInfo(), getExtendedInfoAsData(), getConfigHash(), ping(), startPollConnect() and startPollRequest()
+    give the URL as <tt>file://</tt> (with the connection's scheme) and the \c path of the \c url_hash as
+    <tt>"/"</tt>, and the \c CONNECTION-ERROR of get() does not name the directory; the data provider of the
+    connection gives it the paths of its responses and errors relative to the connection's directory (see its
+    documentation).  The \c url, \c safe_url, \c real_url and \c urlh members are public, and reading them is not
+    restricted (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>); neither is the
+    location of getFileLocationRedirect(), which the file location handlers use to reach the file, and the path of
+    the @ref Qore::Dir "Dir" that get() returns (qore#7954).  As such code is given <tt>file://</tt> as the URL, a
+    connection that is made from what it is given (getUrl(), getConfigHash()) has the root directory of the file
+    system as its directory, not the connection's; code that makes connections for it uses the connection itself.
 
     @note the path will be subject to environment variable substitutions
 */
 public class FilesystemConnection inherits AbstractConnectionWithInfo {
+    #! The connection's clients use the file system (qore#6981)
+    private final int getConnectionDomainsImpl() {
+        return DOM_FILESYSTEM;
+    }
+
     public {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
@@ -49,11 +81,12 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             "options": {
                 "readonly": <ConnectionOptionInfo>{
                     "display_name": "Read-Only",
-                    "short_desc": "Sets the read-only flag on the connection",
+                    "short_desc": "Makes the connection and its data providers read-only",
                     "type": "bool",
-                    "desc": "Does not mark the connection as down if the filesystem location is read only; use for "
-                        "example if the connection should point to a read-only base directory; interface directories "
-                        "should normally be writable",
+                    "desc": "Does not mark the connection as down if the filesystem location is read only, and makes "
+                        "the data providers that the connection returns read-only: they cannot create, delete, move, "
+                        "copy to or make directories in the location; use for example if the connection should point "
+                        "to a read-only base directory; interface directories should normally be writable",
                     "default_value": False,
                 },
             },
@@ -73,7 +106,9 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     private {
         #! Data provider subtype info
         static hash<string, *hash<string, hash<DataProviderOptionInfo>>> subtype_info = {};
+    }
 
+    private:internal {
         #! Data provider subtype lock
         static Mutex subtype_lck();
     }
@@ -123,6 +158,52 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         return "file";
     }
 
+    #! Returns the connection URL
+    /** @return the connection URL; for code restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), the
+        URL of the root directory with the connection's scheme, as the connection's directory is a host directory
+        (qore#7954)
+    */
+    string getUrl() {
+        if (SandboxManager::callerMayReadExternalInfo()) {
+            return AbstractConnectionWithInfo::getUrl();
+        }
+        return getRootUrl();
+    }
+
+    #! Returns a @ref ConnectionInfo hash of information about the connection
+    /** @param opts connection information options; see AbstractConnection::getInfo()
+
+        @return a @ref ConnectionInfo hash of information about the connection; for code restricted from external
+        information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), the
+        \c url is the URL of the root directory with the connection's scheme and the \c path of the \c url_hash is
+        <tt>"/"</tt>, as the connection's directory is a host directory (qore#7954)
+    */
+    hash<ConnectionInfo> getInfo(*hash<auto> opts) {
+        hash<ConnectionInfo> h = AbstractConnectionWithInfo::getInfo(opts);
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            h.url = getRootUrl();
+            h.url_hash.path = "/";
+        }
+        return h;
+    }
+
+    #! returns a @ref ConfigInfo hash of static configuration information about the connection
+    /** @returns a @ref ConfigInfo hash of static configuration information about the connection; for code
+        restricted from external information (see
+        @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), the
+        \c url is the URL of the root directory with the connection's scheme, as the connection's directory is a host
+        directory (qore#7954)
+    */
+    hash<ConfigInfo> getConfigHash() {
+        hash<ConfigInfo> h = AbstractConnectionWithInfo::getConfigHash();
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            h.url = getRootUrl();
+        }
+        return h;
+    }
+
     #! returns @ref True
     /** @return @ref True
     */
@@ -131,16 +212,30 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     }
 
     #! Returns a data provider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** @param constructor_options any additional constructor options for the data provider; the \c "root" and
+        \c "lock" options are ignored, and the \c "readonly" option is ignored if the connection is read-only
 
-        @return a data provider object for this connection
+        @return a @ref FileDataProvider::FileDataProvider "FileDataProvider" whose root is the connection's directory,
+        which is locked to it, and which is read-only if the connection is read-only (or if \a constructor_options
+        sets \c "readonly")
     */
     AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the data provider is created from the connection's members and its constructor options: for restricted code
+        # that was lent the connection, from its creator's members, and with options that cannot change the target
+        # (qore#7327)
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
         load_module("FileDataProvider");
-        return create_object("FileDataProvider", {
-            "root": urlh.path ?? "/",
-            "readonly": False,
-        } + constructor_options);
+        # the connection defines the location and the access of the data provider: its directory is the root that the
+        # provider is locked to, and a read-only connection gives a read-only provider; the caller's options cannot
+        # change them (qore#7806)
+        hash<auto> dp_opts = constructor_options + {
+            "root": src.urlh.path ?? "/",
+            "lock": True,
+        };
+        if (src.opts.readonly) {
+            dp_opts.readonly = True;
+        }
+        return create_object("FileDataProvider", dp_opts);
     }
 
     #! Returns a \c "file" scheme redirect for the given path
@@ -163,6 +258,42 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             "scheme": "file",
             "location": AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path),
         };
+    }
+
+    #! Raises \c UNSUPPORTED: file connections do not support the polling API
+    /** The error names the connection's URL as getSafeUrl() shows it to the caller (qore#7954)
+
+        @throw UNSUPPORTED file connections do not support the polling API
+    */
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        throw "UNSUPPORTED", sprintf("connection %y (%s) does not support the polling API", name, getShownUrl());
+    }
+
+    #! Raises \c UNSUPPORTED: file connections do not support the async request API
+    /** The error names the connection's URL as getSafeUrl() shows it to the caller (qore#7954)
+
+        @throw UNSUPPORTED file connections do not support the async request API
+    */
+    Qore::AbstractPollOperation startPollRequest(string method, string path, auto body, *hash<auto> headers,
+            *Logger::LoggerInterface logger) {
+        throw "UNSUPPORTED", sprintf("connection %y (%s) does not support the async request API", name,
+            getShownUrl());
+    }
+
+    #! Returns the safe URL that the connection shows
+    /** For code restricted from external information, the URL of the root directory with the connection's scheme
+        (qore#7954); see AbstractConnection::getShownUrl()
+    */
+    private string getShownUrl() {
+        if (SandboxManager::callerMayReadExternalInfo()) {
+            return AbstractConnectionWithInfo::getShownUrl();
+        }
+        return getRootUrl();
+    }
+
+    #! Returns the URL of the root directory with the connection's scheme, for code restricted from external info
+    private:internal string getRootUrl() {
+        return getSafeUrl(urlh + {"path": "/"});
     }
 
     #! Returns connection features
@@ -193,6 +324,8 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
 
         # sanitize / normalize the path
         urlh.path = normalize_dir(urlh.path);
+        # the members are normalized after the base class took its snapshot of them (qore#7327)
+        takeLentTargetSnapshot();
     }
 
     #! Verifies that subtype info has been loaded from external modules
@@ -237,9 +370,11 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         providers
         @param constructor_options any additional constructor options required by the data provider
 
-        @return a data provider object for the connection and subtype passed as an argument
+        @return a data provider object for the connection and subtype passed as an argument; a subtype with a
+        \c "path" option (the \c "filepoller" subtype) has the connection's directory as its path
 
-        @throw DATA-PROVIDER-ERROR the given subtype is not valid
+        @throw DATA-PROVIDER-ERROR the given subtype is not valid; the \c "path" constructor option is not an absolute
+        path that names the connection's directory
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
@@ -253,14 +388,29 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         }
         checkSubtypeInfo();
         constructor_options = {} + constructor_options;
-        if (subtype_info{subtype}.path && !constructor_options.path) {
-            constructor_options.path = urlh.path;
+        if (subtype_info{subtype}.path) {
+            # the connection's directory is the subtype's path; a caller cannot point it at another directory, and is
+            # told so rather than having its path replaced, as the poller hands the files of the directory that it
+            # polls to handlers that move or delete them (qore#7806); a relative path is refused, so that the result
+            # does not depend on the process's working directory
+            string dir = urlh.path ?? "/";
+            auto path = constructor_options.path;
+            if (exists path && path !== ""
+                && (path.typeCode() != NT_STRING || !absolute_path(cast<string>(path))
+                    || normalize_dir(cast<string>(path)) != dir)) {
+                throw "DATA-PROVIDER-ERROR", sprintf("file connection %y: the %y data provider uses the connection's "
+                    "directory %y; the \"path\" option %y names another directory; use a connection to that "
+                    "directory instead", name, subtype, dir, path);
+            }
+            constructor_options.path = dir;
         }
-        if (subtype_info{subtype}.readonly && !exists constructor_options.readonly) {
+        # a subtype with a "readonly" option is read-only unless the caller makes it writable, and always for a
+        # read-only connection (qore#7806); no subtype has the option at present (the file poller only reads)
+        if (subtype_info{subtype}.readonly && (opts.readonly || !exists constructor_options.readonly)) {
             constructor_options.readonly = True;
         }
-        hash<auto> opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", opts);
+        hash<auto> dp_opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
+        return create_object(conf."class", dp_opts);
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -287,9 +437,16 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             dir.chdir(urlh.path);
         }
         if (connect) {
-            if (!opts.readonly && (!is_writeable(urlh.path) || !dir.exists()))
+            if (!opts.readonly && (!is_writeable(urlh.path) || !dir.exists())) {
+                # the directory is a host directory: not named to code restricted from external information
+                # (qore#7954)
+                if (!SandboxManager::callerMayReadExternalInfo()) {
+                    throw "CONNECTION-ERROR", sprintf("connection %y (type %y) points to a non-existent, "
+                        "inaccessible, or read-only directory", name, urlh.protocol);
+                }
                 throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
                     "inaccessible, or read-only directory %y", name, urlh.protocol, safe_url, urlh.path);
+            }
         }
         return dir;
     }

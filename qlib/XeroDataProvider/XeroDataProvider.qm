@@ -48,6 +48,11 @@ module XeroDataProvider {
     url = "https://qore.org";
     license = "MIT";
     init = sub () {
+        # the codecs that the app's actions name are registered here, in the module's initialization, which no sandbox
+        # governs: the process-wide codec registry refuses sandboxed callers, and the action set can be built first
+        # by a sandboxed caller (qore#6747)
+        XeroCodecs::register();
+
         # register the data provider factory
         DataProvider::registerFactory(new XeroDataProviderFactory());
 
@@ -82,6 +87,15 @@ module XeroDataProvider {
 "
                 "Xero is a trademark of Xero Limited.",
             "scheme": "xero",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "xero.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "unknown",
+                "source": "https://developer.xero.com/pricing",
+                "effective_date": 2026-11-25,
+            },
             "logo": Priv::XeroLogo,
             "logo_file_name": "xero-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -113,6 +127,9 @@ module XeroDataProvider {
                     "short_desc": XeroEmployeesDataProvider::ShortDescs{action},
                     "desc": XeroEmployeesDataProvider::Descs{action},
                     "action_code": DPAT_API,
+                    # getEmployees only GETs the employee list; updateOrCreateEmployees POSTs employees
+                    # (qore#7454)
+                    "mutates_state": action != XeroEmployeesDataProvider::ActionGetEmployees,
                     "groups": ("Payroll",),
                 });
             }

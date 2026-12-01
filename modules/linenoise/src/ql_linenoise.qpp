@@ -52,8 +52,16 @@ while (True) {
     @endcode
 
     @see @ref basic_usage
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 string line(string prompt) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("read a line with the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     char * ret = linenoise(prompt->c_str());
@@ -72,8 +80,16 @@ string line(string prompt) {
     if it hits the maximum history size.
 
     @param line a string to be added
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int history_add(string line) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("add to the history of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     return linenoiseHistoryAdd(line->c_str());
@@ -82,8 +98,16 @@ int history_add(string line) {
 //! Set size of the history
 /**
     @param len a new size
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int history_set_max_len(int len) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the history size of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     return linenoiseHistorySetMaxLen(len);
@@ -108,8 +132,16 @@ int history_get_max_len() {
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow the file to be written
     @throw SANDBOX-PATH-ERROR the sandbox of the calling program cannot resolve the path
     @throw LINENOISE-HISTORY-SAVE-ERROR
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing history_save(string filename) [dom=FILESYSTEM] {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("save the history of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     // a path with a NUL character would name the file before the NUL character
     if (q_check_path(*filename, "LINENOISE-HISTORY-SAVE-ERROR", xsink)) {
         return QoreValue();
@@ -138,8 +170,16 @@ nothing history_save(string filename) [dom=FILESYSTEM] {
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow the file to be read
     @throw SANDBOX-PATH-ERROR the sandbox of the calling program cannot resolve the path
     @throw LINENOISE-HISTORY-LOAD-ERROR
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing history_load(string filename) [dom=FILESYSTEM] {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("load the history of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     // a path with a NUL character would name the file before the NUL character
     if (q_check_path(*filename, "LINENOISE-HISTORY-LOAD-ERROR", xsink)) {
         return QoreValue();
@@ -160,7 +200,15 @@ nothing history_load(string filename) [dom=FILESYSTEM] {
 }
 
 //! Clear the history
+/** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
+*/
 nothing history_free() {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("clear the history of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoiseHistoryFree();
@@ -173,8 +221,16 @@ nothing history_free() {
     @return list a list with histroy items. 0 index is the oldest.
 
     @see @ref history_handling
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 list<auto> history() {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("read the history of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreListNode> ret(new QoreListNode(autoTypeInfo), xsink);
 
     LinenoiseLockHelper al;
@@ -215,8 +271,19 @@ int rows() {
 
     @warning The callback must accept a string argument; otherwise a
              \c RUNTIME-OVERLOAD-ERROR exception is thrown when completion is requested.
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_callback(code callback) {
+    // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the callback runs for every later caller of the line editor: it must not record the provenance of a
+    // sandbox (qore#7745)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(callback));
+    if (qore_check_process_wide_registration_of("set the completion callback of the line editor",
+            &registered, 1, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     if (callbackNode) {
@@ -247,8 +314,16 @@ Linenoise::preload_buffer("        ");
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing preload_buffer(string text) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("preload the buffer of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoisePreloadBuffer(text->c_str());
@@ -272,8 +347,17 @@ Linenoise::set_auto_dedent("    ", "}");
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_auto_dedent(string indent_str, string dedent_char) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the auto-dedent setting of the line editor",
+            nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     char32_t dc = 0;
@@ -304,8 +388,18 @@ Linenoise::set_hints_callback();
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_hints_callback(*code callback) {
+    // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the callback runs for every later caller of the line editor: it must not record the provenance of a
+    // sandbox (qore#7745)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(callback));
+    if (qore_check_process_wide_registration_of("set the hints callback of the line editor", &registered, 1, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     if (hintsCallbackNode) {
@@ -340,8 +434,16 @@ Linenoise::set_mask_mode(False);
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_mask_mode(bool enable) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the mask mode of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     if (enable) {
@@ -367,8 +469,17 @@ Linenoise::set_menu_complete(True);
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_menu_complete(bool enable) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the menu completion setting of the line editor",
+            nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoiseSetMenuComplete(enable ? 1 : 0);
@@ -387,8 +498,17 @@ Linenoise::set_completion_case_insensitive(True);
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_completion_case_insensitive(bool enable) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the completion setting of the line editor",
+            nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoiseSetCompletionCaseInsensitive(enable ? 1 : 0);
@@ -409,8 +529,17 @@ Linenoise::set_filename_completion(True);
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_filename_completion(bool enable) [dom=FILESYSTEM] {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("change the filename completion setting of the line editor",
+            nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoiseSetFilenameCompletion(enable ? 1 : 0);
@@ -441,8 +570,16 @@ try {
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 *string line_with_timeout(string prompt, int timeout_ms) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("read a line with the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     if (timeout_ms <= 0) {
         xsink->raiseException("LINENOISE-TIMEOUT-ERROR",
                               "timeout_ms must be > 0; got %d", (int)timeout_ms);
@@ -502,8 +639,18 @@ Linenoise::set_syntax_callback(sub (string input) {
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_syntax_callback(*code callback) {
+    // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the callback runs for every later caller of the line editor: it must not record the provenance of a
+    // sandbox (qore#7745)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(callback));
+    if (qore_check_process_wide_registration_of("set the syntax callback of the line editor", &registered, 1, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     if (syntaxCallbackNode) {
@@ -535,8 +682,16 @@ Linenoise::set_right_prompt();  # clear the right prompt
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_right_prompt(*string prompt) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("set the right prompt of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     if (prompt && prompt->strlen() > 0) {
@@ -582,8 +737,15 @@ Linenoise::bind_key("ctrl-x", hash<auto> sub (hash<auto> info) {
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing bind_key(string key_spec, code callback) {
+    // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
+    if (qore_check_process_wide_registration_of("bind a key of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     int keyCode = parseKeySpec(key_spec->c_str(), xsink);
@@ -624,8 +786,15 @@ Linenoise::unbind_key("ctrl-x");
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing unbind_key(string key_spec) {
+    // the line editor and its callbacks are process-wide: refused to restricted code (issue #6743, qore#7745)
+    if (qore_check_process_wide_registration_of("unbind a key of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     int keyCode = parseKeySpec(key_spec->c_str(), xsink);
@@ -696,10 +865,20 @@ Linenoise::set_history_provider();
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the callbacks
+    of the line editor, which is process-wide (see @ref linenoise_sandbox)
  */
 nothing set_history_provider(*AbstractHistoryProvider[HistoryProviderPriv] provider) {
     // Check for error from private data extraction (e.g., object already deleted)
     if (*xsink) {
+        return QoreValue();
+    }
+    // the line editor and its history provider are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the provider is used for every later caller of the line editor: it must not record the provenance of a
+    // sandbox (qore#7745)
+    QoreValue registered = get_param_value(args, 0);
+    if (qore_check_process_wide_registration_of("set the history provider of the line editor", &registered, 1, xsink)) {
         return QoreValue();
     }
 
@@ -755,8 +934,16 @@ Linenoise::edit_stop(sid);
     @endcode
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int edit_start(string prompt) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("start an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     linenoiseState* state = linenoiseEditStart(prompt->c_str());
@@ -799,8 +986,16 @@ if (rv == 1) {
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int edit_feed(int session, int byte_val) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -835,8 +1030,16 @@ if (Linenoise::edit_feed(sid, byte_val) == 1) {
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 *string edit_get_line(int session) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -865,8 +1068,16 @@ if (Linenoise::edit_feed(sid, byte_val) == 1) {
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing edit_stop(int session) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -899,8 +1110,16 @@ int fd = Linenoise::edit_fd(sid);
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int edit_fd(int session) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -933,8 +1152,16 @@ printf("buffer: '%s' cursor=%d len=%d\n", buf.text, buf.cursor, buf.len);
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 hash<auto> edit_get_buffer(int session) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -972,8 +1199,16 @@ Linenoise::edit_set_silent(sid, True);
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 nothing edit_set_silent(int session, bool silent) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);
@@ -1010,8 +1245,16 @@ if (rv != 0) {
     @throw LINENOISE-SESSION-ERROR invalid session ID
 
     @since linenoise 1.2.0
+
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
+    which is process-wide (see @ref linenoise_sandbox)
  */
 int edit_key_type(int session) {
+    // the line editor, its history, settings and editing sessions are process-wide: refused to sandboxed code
+    // (qore#6846)
+    if (qore_check_process_wide_registration_of("use an editing session of the line editor", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
     LinenoiseLockHelper al;
 
     auto it = activeSessions.find(session);

@@ -1,0 +1,488 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/*
+  QoreLazyShared.cpp
+
+  Qore Programming Language
+
+  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the "Software"),
+  to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
+  Note that the Qore library is released under a choice of three open-source
+  licenses: MIT (as above), LGPL 2+, or GPL 2+; see README-LICENSE for more
+  information.
+*/
+
+#include <qore/Qore.h>
+#include "qore/intern/QC_LazySharedValue.h"
+#include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/qore_thread_intern.h"
+
+#include <unistd.h>
+
+#include <map>
+#include <memory>
+#include <new>
+
+namespace {
+//! The waits of the threads for the values that other threads build, for the cycle check (qore#7684)
+/** A thread that waits for a value records the entry here while it waits; a thread that would wait for a value whose
+    builder waits, directly or through other builders, for a value that the thread builds, raises an exception
+    instead
+*/
+class QoreLazySharedWaits {
+public:
+    //! Records the wait of the current thread for \a entry, or returns -1 if it would close a cycle
+    int add(int tid, const std::shared_ptr<QoreLazySharedEntry>& entry) {
+        AutoLocker al(l);
+        // the builder of the entry, the entry that it waits for, its builder, ...: bounded by the threads that wait
+        int builder = entry->builder_tid.load(std::memory_order_acquire);
+        for (size_t i = 0, e = waits.size() + 1; builder && i < e; ++i) {
+            if (builder == tid) {
+                return -1;
+            }
+            auto w = waits.find(builder);
+            if (w == waits.end()) {
+                break;
+            }
+            builder = w->second->builder_tid.load(std::memory_order_acquire);
+        }
+        waits[tid] = entry;
+#ifdef DEBUG
+        cond.broadcast();
+#endif
+        return 0;
+    }
+
+    //! Removes the wait of the current thread
+    void remove(int tid) {
+        AutoLocker al(l);
+        waits.erase(tid);
+    }
+
+#ifdef DEBUG
+    //! Waits until the thread waits for a value that another thread builds; returns false on timeout
+    bool dbgWaitWaiting(int tid, int64 timeout_ms) {
+        AutoLocker al(l);
+        while (waits.find(tid) == waits.end()) {
+            if (cond.wait2(&l, timeout_ms)) {
+                return waits.find(tid) != waits.end();
+            }
+        }
+        return true;
+    }
+#endif
+
+private:
+    QoreThreadLock l;
+#ifdef DEBUG
+    //! signaled when a wait is added, for dbgWaitWaiting()
+    QoreCondition cond;
+#endif
+    //! the entry that each waiting thread waits for
+    std::map<int, std::shared_ptr<QoreLazySharedEntry>> waits;
+};
+
+QoreLazySharedWaits& lazy_shared_waits() {
+    static QoreLazySharedWaits waits;
+    return waits;
+}
+}
+
+#ifdef DEBUG
+bool qore_lazy_shared_dbg_wait_waiting(int tid, int64 timeout_ms) {
+    return lazy_shared_waits().dbgWaitWaiting(tid, timeout_ms);
+}
+#endif
+
+namespace {
+
+//! Removes the wait of the current thread on every path out of the wait
+class QoreLazySharedWaitHelper {
+public:
+    QoreLazySharedWaitHelper(int tid) : tid(tid) {
+    }
+
+    ~QoreLazySharedWaitHelper() {
+        lazy_shared_waits().remove(tid);
+    }
+
+private:
+    int tid;
+};
+
+//! Returns 0 if the value that a builder returned can be published, or raises SHARED-INIT-ERROR and returns -1
+/** The value is published as it is: an object or callable value in it (also in lists and hashes, and with \a deep in
+    the members of objects and the values of closures) that sandboxed code created or that records the restrictions of
+    the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
+    becomes the value of every caller
+*/
+int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
+    // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
+    // restrictions of the creating code, no code of a sandboxed Program; fails closed
+    try {
+        std::string desc;
+        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
+            return 0;
+        }
+        xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
+            "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+            desc.c_str());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+    return -1;
+}
+}
+
+QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool require_shared,
+        ExceptionSink* xsink) {
+    // a bound callback (a system-policy or trusted build capability) as the builder would run its rights for whoever
+    // calls get(): refused in both modes; a capability of SandboxManager::createSystemThreadCall() is not refused in a
+    // private object, whose builder is called as its holder could call it, and is refused in a process-shared one by
+    // qore_create_trusted_build_call()
+    if (qore_get_sandbox_bound_callback(b)) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the builder of a lazy shared value must be a plain "
+            "callback, not a bound callback or a capability");
+        return;
+    }
+    // the mode is fixed here: process-shared if the creating code may create a trusted build of the builder (the
+    // checks of SandboxManager::createTrustedBuildCall()), private otherwise: code that a trusted (governed) sandbox
+    // governs creates a process-shared value (qore#7737)
+    bool shared = !qore_caller_is_restricted();
+    if (shared) {
+        QoreSandboxContext* creation = qore_get_call_reference_provenance(b);
+        if (creation) {
+            shared = !qore_sandbox_context_is_restricted(creation);
+            // a builder that code which a sandbox governs created runs under that provenance, whoever creates the
+            // value: what it returns is checked in depth when it is published (qore#7838)
+            if (creation->manager || creation->policy_manager || creation->provenance_manager
+                    || creation->provenance_policy_manager || creation->origin_sandboxed
+                    || creation->capturer_sandboxed) {
+                deep_publish = true;
+            }
+            creation->deref();
+        }
+        // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
+        // calls it (qore#7838)
+        if (!deep_publish && qore_program_is_sandboxed(qore_call_reference_code_program(b))) {
+            deep_publish = true;
+        }
+    }
+    if (shared) {
+        QoreParseOptions po;
+        bool code_restricted = false;
+        int rc = qore_call_reference_code_parse_options(b, po, xsink, &code_restricted);
+        if (*xsink) {
+            return;
+        }
+        if (rc > 0 && code_restricted) {
+            shared = false;
+        }
+    }
+    if (shared) {
+        build_cap = qore_create_trusted_build_call(b, xsink);
+        if (!build_cap) {
+            return;
+        }
+        // code that a trusted (governed) sandbox governs: the build is detached from the sandboxes that govern it now,
+        // so that what the builder creates (an object or a callback of library code) records none of them and can be
+        // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
+        // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
+        if (qore_caller_is_sandboxed()) {
+            // checked in depth when it is published, whether or not the build is detached (fails closed: also if
+            // the sandbox cannot be resolved)
+            deep_publish = true;
+            try {
+                std::string domain = qore_caller_isolation_domain();
+                if (domain.empty()) {
+                    QoreSandboxContext* ctx = new QoreSandboxContext(false);
+                    bool domains = ctx->restricted;
+                    for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                            ctx->provenance_policy_manager}) {
+                        if (sm && !domains && (QoreSandboxComposition::foldIsolationDomain(sm, domain)
+                                || !sm->trustsUncontrolledApis())) {
+                            domains = true;
+                        }
+                    }
+                    if (domains) {
+                        ctx->deref();
+                    } else {
+                        detach_ctx = ctx;
+                    }
+                }
+            } catch (std::bad_alloc&) {
+                // nothing is detached: what the builder creates keeps its provenance and is not published
+            }
+        }
+    } else if (require_shared) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a process-shared lazy value is required, but the creating "
+            "code is restricted or acts for restricted code, or the builder has restricted sandbox provenance or "
+            "belongs to a restricted Program");
+        return;
+    }
+    builder = b->refRefSelf();
+}
+
+void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
+    if (builder) {
+        builder->deref(xsink);
+        builder = nullptr;
+    }
+    if (build_cap) {
+        build_cap->deref(xsink);
+        build_cap = nullptr;
+    }
+    if (detach_ctx) {
+        detach_ctx->deref();
+        detach_ctx = nullptr;
+    }
+}
+
+int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
+        const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
+    int tid = q_gettid();
+    int pid = getpid();
+    QoreWaitDeadline deadline(timeout_ms);
+    while (true) {
+        if (entry->built) {
+            rv = entry->value.refSelf();
+            return 1;
+        }
+        int builder_tid = entry->builder_tid.load(std::memory_order_relaxed);
+        // checked before the PID: a builder that forked during its build is refused its own value in the child (a
+        // thread of the child whose TID is that of a builder of the parent is refused too; every other thread of the
+        // child builds the value again, as the PID differs)
+        if (builder_tid == tid) {
+            xsink->raiseException("SHARED-INIT-ERROR", "%s is needed by its own builder", what);
+            return -1;
+        }
+        // no build, or one of another process (a fork during a build): this thread builds the value
+        if (!builder_tid || entry->builder_pid != pid) {
+            break;
+        }
+        // the wait would close a cycle of waits: raised instead of a deadlock
+        int wrc;
+        try {
+            wrc = lazy_shared_waits().add(tid, entry);
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+            return -1;
+        }
+        if (wrc) {
+            // a distinct code: which thread closes the cycle depends on the order of the threads, so the caller can
+            // tell this error, which another order avoids, from the ones that repeat on every call (qore#7712)
+            xsink->raiseException("SHARED-INIT-CYCLE", "%s cannot be waited for: its builder waits, directly or "
+                "through other builders, for a value that this thread builds", what);
+            return -1;
+        }
+        QoreLazySharedWaitHelper wh(tid);
+        int rc;
+        // a timeout of 0 or less is no limit
+        if (!deadline.active()) {
+            rc = cond.waitWithInterrupt(&l, xsink);
+        } else {
+            int64 wait_ms = deadline.remainingMs();
+            rc = wait_ms ? cond.waitWithInterrupt(&l, wait_ms, xsink) : QORE_COND_RESULT_TIMEOUT;
+        }
+        if (rc == QORE_COND_RESULT_INTERRUPTED) {
+            return -1;
+        }
+        if (rc == QORE_COND_RESULT_TIMEOUT) {
+            xsink->raiseException("SHARED-INIT-TIMEOUT", "timed out after %lld ms waiting for %s to be built by "
+                "another thread", timeout_ms, what);
+            return -1;
+        }
+        // a build that failed (and, in a map, removed the entry): the caller looks the entry up again
+        if (!entry->built && !entry->builder_tid.load(std::memory_order_relaxed)) {
+            return 0;
+        }
+    }
+
+    // this thread builds the value
+    entry->builder_pid = pid;
+    entry->builder_tid.store(tid, std::memory_order_release);
+    sl.unlock();
+    // a process-shared value is built as trusted code: directly when the barrier of a trusted build would hide nothing
+    // of the caller, otherwise behind it, so that what it creates never takes the sandbox or the restrictions of the
+    // caller; a private value's builder runs as a call of the code that created the object, with its own provenance
+    // and restrictions, whoever calls get(), and its value crosses no trust boundary
+    ResolvedCallReferenceNode* call = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
+    ValueHolder value(xsink);
+    {
+        // the build of a value that code which a trusted (governed) sandbox governs created is detached from that
+        // sandbox (qore#7745): the builder still runs governed by it (it runs its creator's code), but what it creates
+        // does not record it
+        std::unique_ptr<QoreSandboxDetachHelper> detach;
+        if (detach_ctx) {
+            try {
+                detach.reset(new QoreSandboxDetachHelper(detach_ctx));
+            } catch (std::bad_alloc&) {
+                xsink->outOfMemory();
+            }
+        }
+        if (!*xsink) {
+            value = call->invoke(args, xsink);
+        }
+    }
+    if (!*xsink && build_cap) {
+        // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
+        // registration of such code (qore#7745)
+        lazy_shared_check_value(*value, what, deep_publish, xsink);
+    }
+    sl.lock();
+    entry->builder_tid.store(0, std::memory_order_release);
+    if (*xsink) {
+        // nothing is published: the waiters build the value again, or fail on their own
+        buildFailed(entry);
+        cond.broadcast();
+        return -1;
+    }
+    entry->value = value.release();
+    entry->built = true;
+    cond.broadcast();
+    rv = entry->value.refSelf();
+    return 1;
+}
+
+QoreValue QoreLazySharedValue::getSlow(int64 timeout_ms, ExceptionSink* xsink) {
+    SafeLocker sl(&l);
+    QoreValue rv;
+    while (true) {
+        int rc = getIntern(sl, entry, nullptr, timeout_ms, "a lazy shared value", rv, xsink);
+        if (rc < 0) {
+            return QoreValue();
+        }
+        if (rc > 0) {
+            built.store(true, std::memory_order_release);
+            return rv;
+        }
+    }
+}
+
+void QoreLazySharedValue::cleanup(ExceptionSink* xsink) {
+    entry->value.discard(xsink);
+    entry->value = QoreValue();
+    QoreLazySharedBase::cleanup(xsink);
+}
+
+QoreValue QoreLazySharedMap::get(const QoreStringNode* key, int64 timeout_ms, ExceptionSink* xsink) {
+    TempEncodingHelper k(key, QCS_UTF8, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::string kstr;
+    try {
+        kstr.assign(k->c_str(), k->size());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return QoreValue();
+    }
+    QoreString what;
+    what.sprintf("the lazy shared value of key '%s'", kstr.c_str());
+
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+    // the builder gets the key in UTF-8, as it is compared
+    args->push(new QoreStringNode(k->c_str(), k->size(), QCS_UTF8), xsink);
+
+    SafeLocker sl(&l);
+    while (true) {
+        std::shared_ptr<QoreLazySharedEntry> entry;
+        auto i = entries.find(kstr);
+        if (i != entries.end()) {
+            entry = i->second;
+        } else {
+            if (max_size > 0 && static_cast<int64>(entries.size()) >= max_size) {
+                xsink->raiseException("SHARED-INIT-ERROR", "cannot build %s: the map already holds its maximum of "
+                    "%lld values", what.c_str(), max_size);
+                return QoreValue();
+            }
+            try {
+                entry = std::make_shared<QoreLazySharedEntry>();
+                entry->key = kstr;
+                entries[kstr] = entry;
+            } catch (std::bad_alloc&) {
+                xsink->outOfMemory();
+                return QoreValue();
+            }
+        }
+        QoreValue rv;
+        int rc = getIntern(sl, entry, *args, timeout_ms, what.c_str(), rv, xsink);
+        if (rc < 0) {
+            return QoreValue();
+        }
+        if (rc > 0) {
+            return rv;
+        }
+    }
+}
+
+void QoreLazySharedMap::buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) {
+    // a key whose build fails leaves no entry, so that keys that callers give cannot make the map grow; removed by key,
+    // and only if the entry is still the one of the key
+    auto i = entries.find(entry->key);
+    if (i != entries.end() && i->second == entry) {
+        entries.erase(i);
+    }
+}
+
+bool QoreLazySharedMap::isBuilt(const QoreStringNode* key, ExceptionSink* xsink) const {
+    TempEncodingHelper k(key, QCS_UTF8, xsink);
+    if (*xsink) {
+        return false;
+    }
+    AutoLocker al(l);
+    auto i = entries.find(std::string(k->c_str(), k->size()));
+    return i != entries.end() && i->second->built;
+}
+
+int64 QoreLazySharedMap::size() const {
+    AutoLocker al(l);
+    return entries.size();
+}
+
+void QoreLazySharedMap::cleanup(ExceptionSink* xsink) {
+    for (auto& i : entries) {
+        i.second->value.discard(xsink);
+        i.second->value = QoreValue();
+    }
+    entries.clear();
+    QoreLazySharedBase::cleanup(xsink);
+}
+
+QoreListNode* QoreLazySharedBase::getValuesForCheck() const {
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        AutoLocker al(l);
+        // the builder runs for whoever builds the value
+        if (builder) {
+            rv->push(builder->refSelf(), nullptr);
+        }
+        addValuesForCheck(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_lazy_shared_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLazySharedBase*>(pd)->getValuesForCheck();
+}

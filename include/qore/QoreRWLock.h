@@ -84,6 +84,8 @@ public:
     DLLEXPORT int rdlock();
 
     //! tries to grab the read lock; does not block if unsuccessful; returns 0 if successful
+    /** Unsuccessful also when the current thread holds the write lock
+    */
     DLLEXPORT int tryrdlock();
 
     

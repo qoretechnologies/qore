@@ -35,6 +35,8 @@
 %allow-weak-references
 
 %requires Mime >= 1.7
+%requires HttpServerUtil
+%requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
@@ -175,6 +177,47 @@ printf("%Y\n", ans.body);
 
 
     @section restclientv2_7 RestClient v2.7
+    - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
+      sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
+      client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+    - added @ref RestClient::RestRequestContext::path_is_encoded "RestRequestContext::path_is_encoded", which tells a
+      signer that canonicalizes the path that the caller percent-encoded the path variables of the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/7648">issue 7648</a>)
+    - a ping of a @ref RestClient::RestConnection "RestConnection" without the \c ping_method option connects to the
+      server, as its polling ping does, instead of succeeding without a check, and every ping, also a polling ping,
+      of a connection whose configuration cannot work (not yet authorized, for example) fails with its error
+      (<a href="https://github.com/qoretechnologies/qore/issues/7236">issue 7236</a>)
+    - OAuth2 client credentials that trusted code supplies can be sealed into a client with
+      @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" and the \c oauth2_sealed_credentials option:
+      the client makes its token requests with them, but the secret is never given out, and it is sent only to its
+      sealed \c https token endpoint, with the certificate verified with an in-memory trust store
+      (@ref Qore::SSLTrustStore "SSLTrustStore"), without redirects and through a proxy only as a \c CONNECT tunnel
+      (<a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
+    - the \c ssl_trust_store option is passed to @ref Qore::HTTPClient "HTTPClient"
+    - a client with invalid OAuth2 options raises \c OAUTH2-ERROR when it is created also with \c do_not_connect, as
+      @ref restclientiointro "RestClientIo" does, instead of being created with a grant type that cannot acquire a
+      token; an empty value of an option that the grant type requires counts as missing, also for a connection's
+      status (see @ref RestClient::RestClient::checkOAuth2GrantOptions() "RestClient::checkOAuth2GrantOptions()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>); in detail:
+      - a connection with an empty value of an option its grant type requires is reported as down
+      - the \c password grant requires a password as well as a username
+      - an empty \c oauth2_client_secret is refused, as RestClientIo already refused it
+      - a client that subclasses %RestClient (for example CdsRestClient and SalesforceRestClient) reports missing
+        OAuth2 client credentials with \c OAUTH2-ERROR, raised by %RestClient before the subclass's own checks
+      - a \c RestClientIo client with a non-string OAuth2 option raises \c OAUTH2-ERROR instead of
+        \c RUNTIME-TYPE-ERROR
+      - @ref RestClient::AbstractRestConnection::getAsync() "AbstractRestConnection::getAsync()" with \a connect
+        @ref False creates the client without logging in, as @ref RestClient::AbstractRestConnection::get() "get()"
+        does, so a connection that awaits OAuth2 authorization returns an unconnected client instead of an error
+    - a connection whose \c required_options offer OAuth2 with a key as the fallback and that is configured with the
+      key does not use its defaulted OAuth2 grant type: it is not reported as down for missing OAuth2 options, does
+      not need authorization, claims no OAuth2 features and creates clients without the OAuth2 options (see
+      @ref RestClient::AbstractRestConnection::usesNonOAuth2Credential() "usesNonOAuth2Credential()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6901">issue 6901</a>)
+    - the \c headers of a @ref RestClient::RestResponseInfo "RestResponseInfo" hash are the header fields of the
+      response, without the \c headers and \c trailers sub-hashes that an @ref Qore::HTTPClient "HTTPClient" response
+      now has. RestClient also supports the HTTPClient option \c http_fields_at_top_level set to @ref False
+      (see @ref httpclient_response_fields, issues #6811 and #6869).
     - a response body that is not valid in its encoding is given in ISO-8859-1 with its bytes when it is HTML or other
       text and raises \c INVALID-ENCODING when it is of a structured type, as with
       @ref Qore::HTTPClient "HTTPClient", also for streamed and polled responses (see
@@ -666,6 +709,15 @@ public hashdecl RestRequestContext {
     string path;
     #! The validator that owns this request's namespace and response
     AbstractRestSchemaValidator validator;
+    #! @ref True if the caller percent-encoded the path variables of the target
+    /** A signer that canonicalizes the path, such as AWS Signature V4, then does not encode the path once more as
+        it would encode a path of unencoded variables; set by the client methods that take encoded paths (ex:
+        @ref AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestAsyncTargetWithNotifier()
+        "AwsRestClientIo::restDoEncodedRawRequestAsyncTargetWithNotifier()")
+
+        @since RestClient 2.7
+    */
+    bool path_is_encoded = False;
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target
@@ -1187,6 +1239,358 @@ class RestClientResponseOutputStream inherits Qore::OutputStream {
     }
 }
 
+#! OAuth2 client credentials that a client uses for its token requests but never gives out
+/** Trusted code, such as a platform or an app catalogue, creates the object with an OAuth2 client secret and the token
+    endpoint that the secret is for, and gives it to a client with the \c oauth2_sealed_credentials option of
+    @ref RestClient::RestClient::constructor() "RestClient" or @ref restclientiointro "RestClientIo": the client
+    then makes its OAuth2 token requests with the secret, while the secret is never returned by the client, its
+    options, its connection or this object (qoretechnologies/qore#7248).
+
+    The object can be used by any code that has it, but only as the trusted code that created it allows:
+    - the secret is sent only to the sealed token endpoint (an \c https URL), with the server's certificate verified
+      and without following redirects, whatever the options of the client are; a proxy of the client is used only as
+      an HTTPS \c CONNECT tunnel, so it never sees the secret
+    - only the grant types given when the object was created can use it
+    - the request is made with a client of its own: no logger, header, signer or other setting of the client that uses
+      the object takes part in it
+    - the server's certificate is verified with an in-memory @ref Qore::SSLTrustStore "SSLTrustStore" made when the
+      object was created: from the CA certificates given, or else from those that TLS connections trust by default at
+      that time (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); the request reads no file, so
+      it works under the filesystem policy of any caller, and a later change of the process environment or of the
+      files does not change the certificates; create the object in trusted code
+    - only the token fields of a response are returned (@ref TokenResponseFields), and errors give the HTTP status and
+      the OAuth2 error code of the response, never the request, the response or the secret
+
+    The object cannot be changed after it has been created, it cannot be serialized, and a copy holds the same
+    credentials.  Code that a sandbox governs cannot read its members, also not with the reflection module; trusted
+    code can read the members of any object with the reflection module.
+
+    @par Example:
+    @code{.py}
+SealedOAuth2Credentials creds({
+    "client_id": "my-client",
+    "client_secret": secret,
+    "token_url": "https://auth.example.com/oauth/token",
+    "grant_types": ("authorization_code", "refresh_token"),
+});
+RestClient rest({"url": "https://api.example.com", "oauth2_grant_type": "authorization_code",
+    "oauth2_client_id": "my-client", "oauth2_sealed_credentials": creds, ...});
+    @endcode
+
+    @since %RestClient 2.7
+*/
+public final class SealedOAuth2Credentials {
+    public {
+        #! The grant types that the object can be used with when none are given
+        const DefaultGrantTypes = ("authorization_code", "refresh_token");
+
+        #! The fields of a token response that are returned
+        const TokenResponseFields = ("access_token", "token_type", "expires_in", "refresh_token", "scope", "id_token");
+    }
+
+    private:internal {
+        string client_id;
+        string client_secret;
+        string token_url;
+        hash<string, bool> grant_types;
+        bool use_basic_auth;
+        bool secret_only;
+        SSLTrustStore trust_store;
+        timeout timeout_ms;
+        timeout connect_timeout_ms;
+    }
+
+    #! Creates the object
+    /** @param opts the options of the object:
+        - \c client_id (required): the OAuth2 client ID
+        - \c client_secret (required): the OAuth2 client secret
+        - \c token_url (required): the absolute \c https URL of the token endpoint; the secret is sent only there
+        - \c grant_types: the grant types that can use the secret (default: @ref DefaultGrantTypes)
+        - \c token_use_basic_auth: send the client ID and secret with HTTP basic authentication
+        - \c token_auth_secret_only: send only the secret with HTTP basic authentication
+        - \c ssl_trust_store: an @ref Qore::SSLTrustStore "SSLTrustStore" with the CA certificates that verify the
+          token endpoint's certificate
+        - \c ssl_ca_file: a file of CA certificates in PEM format that verify the token endpoint's certificate; read
+          now, into a trust store
+        - \c ssl_ca_path: a directory of CA certificates in PEM format, as with \c ssl_ca_file; read now
+        - if none of them is given, the CA certificates that TLS connections trust by default are read now
+          (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); only one of them can be given
+        - \c timeout: the I/O timeout of a token request (default: 30 seconds)
+        - \c connect_timeout: the connect timeout of a token request (default: 30 seconds)
+
+        @throw OAUTH2-SEALED-ERROR an option is missing or invalid
+        @throw ILLEGAL-FILESYSTEM-ACCESS \c ssl_ca_file or \c ssl_ca_path is given by code that is restricted from
+        the filesystem (the code that calls a lent object's method counts; see @ref sandbox_lent_objects)
+    */
+    constructor(hash<auto> opts) {
+        foreach string k in ("client_id", "client_secret", "token_url") {
+            if (opts{k}.typeCode() != NT_STRING || !opts{k}.val()) {
+                # only the option's name: its value can be the secret
+                throw "OAUTH2-SEALED-ERROR", sprintf("option %y is required and must be a non-empty string", k);
+            }
+        }
+        if (opts.token_url !~ /^https:\/\/[^\/?#]+/i) {
+            # not the value, which can be anything
+            throw "OAUTH2-SEALED-ERROR", "the token URL must be an absolute \"https\" URL";
+        }
+        client_id = opts.client_id;
+        client_secret = opts.client_secret;
+        token_url = opts.token_url;
+        softlist<auto> gl = opts.grant_types ?? DefaultGrantTypes;
+        if (!gl) {
+            throw "OAUTH2-SEALED-ERROR", "at least one grant type is required";
+        }
+        foreach auto g in (gl) {
+            if (g.typeCode() != NT_STRING || !RestClient::OAuth2GrantOptions{g} && g != "refresh_token") {
+                throw "OAUTH2-SEALED-ERROR", sprintf("invalid grant type %y; known grant types: %y", g,
+                    keys RestClient::OAuth2GrantOptions + ("refresh_token",));
+            }
+            grant_types{g} = True;
+        }
+        use_basic_auth = opts.token_use_basic_auth ?? False;
+        secret_only = opts.token_auth_secret_only ?? False;
+        # the CA certificates are read now, into an in-memory trust store: the token requests read no file, so they
+        # work under the filesystem policy of any caller, and a later change of the files or of the environment that
+        # OpenSSL reads its default locations from does not change them (qoretechnologies/qore#7248)
+        list<string> given = (map $1, ("ssl_trust_store", "ssl_ca_file", "ssl_ca_path"), exists opts{$1}) ?? ();
+        if (given.size() > 1) {
+            throw "OAUTH2-SEALED-ERROR", sprintf("only one of the options %y can be given", given);
+        }
+        if (exists opts.ssl_trust_store) {
+            if (!(opts.ssl_trust_store instanceof SSLTrustStore)) {
+                throw "OAUTH2-SEALED-ERROR", sprintf("option \"ssl_trust_store\" must be an SSLTrustStore object; got "
+                    "type %y", opts.ssl_trust_store.fullType());
+            }
+            trust_store = opts.ssl_trust_store;
+        } else {
+            foreach string k in ("ssl_ca_file", "ssl_ca_path") {
+                if (exists opts{k} && (opts{k}.typeCode() != NT_STRING || !opts{k}.val())) {
+                    throw "OAUTH2-SEALED-ERROR", sprintf("option %y must be a non-empty string", k);
+                }
+            }
+            # the CA locations are read here, for the code that gave them, which can be restricted (qore#7052)
+            if ((opts.ssl_ca_file || opts.ssl_ca_path) && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                throw "ILLEGAL-FILESYSTEM-ACCESS", "reading the CA locations of the token endpoint requires "
+                    "filesystem access";
+            }
+            trust_store = opts.ssl_ca_file
+                ? SSLTrustStore::fromFile(opts.ssl_ca_file)
+                : (opts.ssl_ca_path
+                    ? SSLTrustStore::fromDirectory(opts.ssl_ca_path)
+                    : SSLTrustStore::getDefault());
+        }
+        timeout_ms = opts.timeout ?? 30s;
+        connect_timeout_ms = opts.connect_timeout ?? 30s;
+    }
+
+    #! Returns the OAuth2 client ID
+    string getClientId() {
+        return client_id;
+    }
+
+    #! Returns the token endpoint that the secret is sent to
+    string getTokenUrl() {
+        return token_url;
+    }
+
+    #! Returns the grant types that can use the secret
+    list<string> getGrantTypes() {
+        return keys grant_types;
+    }
+
+    #! Makes an OAuth2 token request with the secret and returns the deserialized response body
+    /** @param form the form arguments of the request, with its \c grant_type; the client authentication arguments
+        (\c client_id, \c client_secret, client assertions) and the arguments of an alternate token endpoint are
+        replaced or removed
+        @param proxy the URL of a proxy, used only as an HTTPS \c CONNECT tunnel
+
+        @return the deserialized response body
+
+        @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret, or the request failed: the exception gives
+        the HTTP status and the OAuth2 \c error code of the response, never the request or the secret
+    */
+    hash<auto> requestToken(hash<auto> form, *string proxy) {
+        hash<auto> info;
+        hash<auto> hdr;
+        RestClient rc = getClient(\form, \hdr, proxy);
+        try {
+            auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
+            if (body.typeCode() != NT_HASH || !body.access_token.val()) {
+                throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token", token_url);
+            }
+            return SealedOAuth2Credentials::getTokenFields(body);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OAUTH2-SEALED-ERROR") {
+                rethrow;
+            }
+            throw "OAUTH2-SEALED-ERROR", errorText(info, ex);
+        }
+    }
+
+    #! Returns the token fields of a token response (@ref TokenResponseFields)
+    static hash<auto> getTokenFields(hash<auto> body) {
+        return body{TokenResponseFields} - (map $1, TokenResponseFields, !exists body{$1});
+    }
+
+    #! Starts an OAuth2 token request with the secret in a non-blocking I/O operation
+    /** @param form the form arguments of the request; see requestToken()
+        @param proxy the URL of a proxy, used only as an HTTPS \c CONNECT tunnel
+
+        @return the poll operation; its output has the \c "code", \c "response-body" and \c "info" keys of an HTTP
+        response: the body is a JSON object with only the token fields of the response (@ref TokenResponseFields), or
+        only its OAuth2 \c error code, and \c "info" has only the JSON \c "content-type" response header and the
+        \c "response-uri" and \c "request-uri" of the response: no other part of the request or the response
+
+        @throw OAUTH2-SEALED-ERROR the grant type cannot use the secret
+    */
+    AbstractPollOperation startPollRequestToken(hash<auto> form, *string proxy) {
+        hash<auto> hdr;
+        RestClient rc = getClient(\form, \hdr, proxy);
+        hdr."Content-Type" = MimeTypeFormUrlEncoded;
+        return new SealedOAuth2PollOperation(rc, rc.startPollSendRecv("POST", "", mime_get_form_urlencoded_string(form),
+            hdr), client_secret);
+    }
+
+    #! Returns a client for a token request and prepares its form arguments and headers
+    private:internal RestClient getClient(reference<hash<auto>> form, reference<hash<auto>> hdr, *string proxy) {
+        if (form.grant_type.typeCode() != NT_STRING || !grant_types{form.grant_type}) {
+            throw "OAUTH2-SEALED-ERROR", sprintf("grant type %y cannot use the sealed credentials; allowed grant "
+                "types: %y", form.grant_type, keys grant_types);
+        }
+        form -= ("client_id", "client_secret", "client_assertion", "client_assertion_type", "oauth2_token_url",
+            "oauth2_token_use_basic_auth", "oauth2_token_auth_secret_only");
+        hdr = {"Accept": MimeTypeJson + "," + MimeTypeFormUrlEncoded};
+        if (use_basic_auth) {
+            # OAuth2 Basic credentials are individually form-encoded (RFC 6749 section 2.3.1)
+            hdr.Authorization = "Basic " + sprintf("%s:%s", mime_get_urlencoded_string(client_id),
+                mime_get_urlencoded_string(client_secret)).toBase64();
+        } else if (secret_only) {
+            hdr.Authorization = "Basic " + sprintf("%s:", client_secret).toBase64();
+        } else {
+            form += {"client_id": client_id, "client_secret": client_secret};
+        }
+        hash<auto> opts = {
+            "url": token_url,
+            "data": "url",
+            "ssl_verify_cert": True,
+            "max_redirects": 0,
+            "timeout": timeout_ms,
+            "connect_timeout": connect_timeout_ms,
+        };
+        if (proxy.val()) {
+            opts.proxy = proxy;
+        }
+        opts.ssl_trust_store = trust_store;
+        return new RestClient(opts, True);
+    }
+
+    #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
+    private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
+        string rv = sprintf("the OAuth2 token request to %y failed", token_url);
+        if (info."response-code") {
+            rv += sprintf(" with HTTP status %d", info."response-code");
+        }
+        *string error_code;
+        try {
+            auto body = info."response-body";
+            if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
+                body = parse_json(body);
+            }
+            # an error code that holds the secret is not given
+            if (body.typeCode() == NT_HASH && body.error.typeCode() == NT_STRING
+                    && body.error.find(client_secret) < 0) {
+                error_code = body.error;
+            }
+        } catch () {
+        }
+        if (error_code.val()) {
+            rv += sprintf(" (OAuth2 error %y)", error_code);
+        } else {
+            rv += sprintf(" (%s)", ex.err);
+        }
+        return rv;
+    }
+}
+
+#! The non-blocking I/O operation of a token request with sealed credentials
+/** Its output has only the parts of the response that a client needs: no request header or body, which can hold the
+    secret (qoretechnologies/qore#7248)
+
+    @since %RestClient 2.7
+*/
+public final class SealedOAuth2PollOperation inherits Qore::AbstractPollOperation<auto> {
+    private:internal {
+        RestClient rc;
+        AbstractPollOperation poller;
+        string secret;
+    }
+
+    #! Creates the object from a client, its poll operation and the secret to mask in its output
+    constructor(RestClient rc, AbstractPollOperation poller, string secret) {
+        self.rc = rc;
+        self.poller = poller;
+        self.secret = secret;
+    }
+
+    #! Returns the goal
+    string getGoal() {
+        return poller.getGoal();
+    }
+
+    #! Returns the current state
+    string getState() {
+        return poller.getState();
+    }
+
+    #! Returns @ref True when the goal has been reached
+    bool goalReached() {
+        return poller.goalReached();
+    }
+
+    #! Returns a socket poll hash if polling should continue or @ref nothing if complete
+    *hash<SocketPollInfo> continuePoll() {
+        return poller.continuePoll();
+    }
+
+    #! Aborts the operation
+    nothing abort() {
+        poller.abort();
+    }
+
+    #! Returns the response: its code, a JSON body with only its token fields or OAuth2 error code, and its URIs
+    *hash<auto> getOutput() {
+        *hash<auto> h = poller.getOutput();
+        if (!h) {
+            return;
+        }
+        hash<auto> body = {};
+        try {
+            string text = RestClient::getPollResponseBodyText(h);
+            *string ct = h.info."response-headers"."content-type";
+            auto parsed = ct =~ /form-urlencoded/i
+                ? mime_parse_form_urlencoded_string(text)
+                : parse_json(text);
+            if (parsed.typeCode() == NT_HASH) {
+                if ((h."code" / 100) == 2) {
+                    body = SealedOAuth2Credentials::getTokenFields(parsed);
+                } else if (parsed.error.typeCode() == NT_STRING && parsed.error.find(secret) < 0) {
+                    # an error code that holds the secret is not given
+                    body.error = parsed.error;
+                }
+            }
+        } catch () {
+            # an unparsable response gives no body
+        }
+        return {
+            "code": h."code",
+            "response-body": make_json(body),
+            "info": h.info{"response-uri", "request-uri"} + {
+                "response-headers": {"content-type": MimeTypeJson},
+            },
+        };
+    }
+}
+
 #! this class provides the REST client API
 public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, ConnectionProvider::UpdateOptionsInterface,
         ConnectionProvider::OptionHelper, AbstractRestClient {
@@ -1330,7 +1734,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         const CompressionThreshold = 1024;
 
         #! Option requirements per OAuth2 grant type
-        /** @note the \c authorization_code grant type cannot be handled automatically
+        /** Each option must have a value that is not empty; the \c password grant type also requires \c username and
+            \c password.  Clients check them when they are created, also with \c do_not_connect (see
+            @ref checkOAuth2GrantOptions()).  \c oauth2_redirect_url has a default value
+            (@ref DefaultOAuth2RedirectUrl), which a client and a connection's status check also use when it is empty.
+
+            @note the \c authorization_code grant type cannot be handled automatically
             @note the \c implicit grant type returns the token directly in the redirect URL fragment,
             so no token URL is required
         */
@@ -1386,6 +1795,32 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             "S256": True,
             "none": True,
         };
+    }
+
+    private:internal {
+        #! TLS objects for same-origin siblings. Serializable omits transient members.
+        transient *hash<RestConnectionTlsCredentials> connection_tls_credentials;
+        #! The original native target of the connection-owned credentials
+        *hash<UrlInfo> connection_tls_origin;
+        #! Paths that must be omitted when reconstructing a sibling after serialization dropped its TLS objects
+        *list<string> connection_tls_paths;
+    }
+
+    # the sealed OAuth2 credentials: not visible to subclasses (qoretechnologies/qore#7248)
+    private:internal {
+        #! OAuth2 credentials that the client uses for its token requests but never gives out; set once
+        /** transient: they are never serialized, and a deserialized client has none (qoretechnologies/qore#7248)
+        */
+        transient *SealedOAuth2Credentials sealed_creds;
+
+        #! The program of the code that the options, tokens and headers of the client are of (qore#7864)
+        /** The creator of the client, or for the client that a connection creates for a restricted borrower of it, the
+            creator of the connection (see setSecretOwner()); copies made with copyWithUrl() have the owner of the
+            original.  Code that a sandbox restricts, and tenants, that are not the owner are refused by the methods that
+            give the secrets of the client (see SandboxManager::checkSecretAccess()).  transient: a deserialized
+            client has none
+        */
+        transient *int owner_pgm_id;
     }
 
     private {
@@ -1576,6 +2011,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
           to acquire an access token
         - \c oauth2_client_id: The OAuth2 client ID; ignored if the \c token option is set
         - \c oauth2_client_secret: the OAuth2 client secret; ignored if the \c token option is set
+        - \c oauth2_sealed_credentials: a @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object
+          that trusted code created: the client makes its token requests with it and never gives its secret out; it
+          replaces \c oauth2_client_secret and \c oauth2_token_url, and cannot be replaced once set
+          (qoretechnologies/qore#7248)
         - \c oauth2_grant_type: the OAuth2 grant type; ignored if the \c token option is set; possible values:
           - \c authorization_code: requires \c oauth2_client_id, \c oauth2_client_secret, \c oauth2_auth_url, as well
             as \c oauth2_token_url; note that this grant type cannot be handled automatically but rather must be
@@ -1644,7 +2083,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @param do_not_connect if \c False (the default), then a connection will be immediately established to the
         remote server
 
-        @throw RESTCLIENT-ERROR invalid option passed to constructor, unsupported data serialization, etc
+        @throw RESTCLIENT-ERROR invalid option passed to constructor or unsupported data serialization
 
         @since
         - %RestClient 1.2 the \a send_encoding option was added
@@ -1653,14 +2092,49 @@ RestClient rest({"url": "http://localhost:8001/rest"});
     constructor(*hash<auto> opts, *softbool do_not_connect)
             : HTTPClient(getRestClientHttpClientConstructorOptions(opts)
                 + ((opts.url || !opts.validator) ? NOTHING : {"url": opts.validator.getTargetUrl()})) {
+        initRestClient(opts, do_not_connect);
+    }
+
+    #! Creates a client using the connection's parsed TLS credentials
+    /** The original file locations remain in getConstructorOptions(). The separately supplied credentials are
+        used for TLS and omitted from getHttpConfig() and serialization.
+    */
+    constructor(hash<auto> opts, *softbool do_not_connect, hash<RestConnectionTlsCredentials> credentials)
+            : HTTPClient(getRestClientHttpClientConstructorOptions(opts)
+                + ((opts.url || !opts.validator) ? NOTHING : {"url": opts.validator.getTargetUrl()}),
+                credentials.cert, credentials.key, credentials.additional_origins ?? ()) {
+        if (credentials.cert || credentials.key) {
+            connection_tls_credentials = credentials;
+            if (*string origin = opts.url ?: HTTPClient::getURL(UC_TARGET)) {
+                connection_tls_origin = HttpRedirectFollower::parseOrigin(origin);
+            }
+            if (credentials.cert && exists opts.ssl_cert_path) {
+                push connection_tls_paths, "ssl_cert_path";
+            }
+            if (credentials.key && exists opts.ssl_key_path) {
+                push connection_tls_paths, "ssl_key_path";
+            }
+        }
+        initRestClient(opts, do_not_connect);
+    }
+
+    private:internal initRestClient(*hash<auto> opts, *softbool do_not_connect) {
         # capture caller options verbatim for copyWithUrl() sibling construction
-        saved_opts = opts ?? {};
+        # the sealed credentials are kept in their transient member only, so the client can be serialized
+        # (qoretechnologies/qore#7248); getConstructorOptions() and copyWithUrl() give them to other clients
+        saved_opts = (opts ?? {}) - "oauth2_sealed_credentials";
+        # the secrets of the client are the creator's (qore#7864)
+        owner_pgm_id = SandboxManager::getCallerProgramId();
         # set logger, if any
         self.logger = remove opts.logger;
         # set update token code, if any
         update_options = remove opts.update_options;
         # apply default option values
         opts = DefaultOptions + opts;
+        # an empty redirect URL takes the default, as with RestClientIo (qore#6906)
+        if (!opts.oauth2_redirect_url.val()) {
+            opts.oauth2_redirect_url = DefaultOAuth2RedirectUrl;
+        }
 
         setSerialization(opts."data");
         if (opts.send_encoding) {
@@ -1833,6 +2307,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.1
     */
     setOAuth2Options(hash<auto> new_opts) {
+        if (exists new_opts.oauth2_sealed_credentials) {
+            setSealedOAuth2Credentials(new_opts.oauth2_sealed_credentials);
+        }
         if (new_opts.username.val()) {
             setUserPassword(new_opts.username, new_opts.password ?? "");
         }
@@ -1845,7 +2322,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.2
     */
     hash<auto> getOAuth2Options() {
-        return {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "OAuth2 options");
+        # sealed credentials are given only when set: the object gives out no secret (qoretechnologies/qore#7248)
+        return (sealed_creds ? {"oauth2_sealed_credentials": sealed_creds} : {}) + {
             "username": username,
             "password": password,
             "token": token,
@@ -2020,7 +2499,39 @@ hash<auto> h = rest.getDefaultHeaders();
         @since %RestClient 1.3
     */
     hash<auto> getDefaultHeaders() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "default headers");
         return headers;
+    }
+
+    #! Returns the owner of the client for the classes that override a getter that gives a secret (qore#7864)
+    /** An override of such a getter (getToken(), getDefaultHeaders(), getUrl(), getOAuth2Options()) checks the caller
+        itself with SandboxManager::checkSecretAccess() and this owner: a call of the base class's getter from the
+        override would see the override, which is library code, as its caller
+
+        @return the program id of the owner of the client, see SandboxManager::checkSecretAccess()
+
+        @since %RestClient 2.8
+    */
+    private:hierarchy *int getSecretOwner() {
+        return owner_pgm_id;
+    }
+
+    #! Hands the secrets of the client to another owner, for the client that a connection creates for a restricted borrower
+    /** Called by @ref RestClient::AbstractRestConnection "AbstractRestConnection" for the client that it creates for
+        code that is restricted: the client is the connection creator's, so the borrower never owns the connection's
+        tokens, headers and options.  Refused for code that does not own the client and is restricted or a tenant, as
+        the getters are
+
+        @param owner the program id of the new owner, or @ref nothing for none (only code that is not restricted, and
+        library code, then use the secrets)
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+
+        @since %RestClient 2.8
+    */
+    setSecretOwner(*int owner) {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "owner");
+        owner_pgm_id = owner;
     }
 
     #! Returns the options the object was created with
@@ -2033,9 +2544,13 @@ hash<auto> h = rest.getDefaultHeaders();
         @since %RestClient 2.7
     */
     hash<auto> getConstructorOptions() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "options");
         # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
         # values of other types to the returned hash, such as a token or flags, to create another client
         hash<auto!> rv = saved_opts;
+        if (sealed_creds) {
+            rv.oauth2_sealed_credentials = sealed_creds;
+        }
         return rv;
     }
 
@@ -2506,12 +3021,7 @@ hash<auto> ans = rest.del("/orders/1");
     hash<RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
         hash<auto> info;
         hash<auto> rv = doValidatedRequest(method, path, body, \info, NOTHING, hdr);
-        return <RestResponseInfo>{
-            "status_code": rv.status_code,
-            "headers": info."response-headers" ?? rv.hdr ?? (rv - ("body", "status_code")),
-            "body": rv.body,
-            "content_type": rv."content-type",
-        };
+        return makeRestResponse(rv);
     }
 
     #! Sends a request with an explicit target; see AbstractRestClient::restDoRequestTarget()
@@ -2587,11 +3097,63 @@ hash<auto> ans = rest.del("/orders/1");
         return new RestRequestPollOperation(self, method, path, body, hdr, True, info, negotiate_context);
     }
 
+    #! Returns the URL of the client; a URL with credentials is refused to restricted code that does not own the client
+    /** The builtin method of the base class gives the credentials of the URL to any caller (qore#7864); this override
+        checks the caller as the getters of the client do
+
+        @param code the URL format code, see @ref Qore::HTTPClient::getURL()
+
+        @throw PERMISSION-DENIED the URL has credentials and the calling code is restricted or a tenant, and does not own
+        the client
+    */
+    *string getURL(int code = URL_NORMAL) {
+        *string rv = HTTPClient::getURL(code);
+        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
+        }
+        return rv;
+    }
+
+    #! Returns the URL of the proxy; a URL with credentials is refused to restricted code that does not own the client
+    /** @param code the URL format code, see @ref Qore::HTTPClient::getProxyURL()
+
+        @throw PERMISSION-DENIED the proxy URL has credentials and the calling code is restricted or a tenant, and does
+        not own the client
+    */
+    *string getProxyURL(int code = URL_NORMAL) {
+        *string rv = HTTPClient::getProxyURL(code);
+        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "proxy URL");
+        }
+        return rv;
+    }
+
+    #! Returns the user name of the client; refused to restricted code that does not own the client
+    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+    */
+    *string getUsername() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "user name");
+        return HTTPClient::getUsername();
+    }
+
+    #! Returns the password of the client; refused to restricted code that does not own the client
+    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+    */
+    *string getPassword() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "password");
+        return HTTPClient::getPassword();
+    }
+
     #! Returns the target URL for this client (lowercase name for @ref AbstractRestClient parity)
     /** @return the target URL (delegates to @ref Qore::HTTPClient::getURL())
     */
     string getUrl() {
-        return getURL();
+        # a URL with credentials is a secret of the client; the URL without them is not (see getSafeUrl())
+        string rv = getURL();
+        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
+        }
+        return rv;
     }
 
     #! Returns the target URL with any password masked for safe display/logging
@@ -2616,6 +3178,10 @@ hash<auto> ans = rest.del("/orders/1");
     AbstractRestClient copyWithUrl(string new_url) {
         # values of any type are added below, so the hash is not narrowed to the type of the saved options
         hash<auto!> opts = saved_opts + {"url": new_url};
+        # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
+        if (sealed_creds) {
+            opts.oauth2_sealed_credentials = sealed_creds;
+        }
         # the copy keeps the headers declared sensitive, also those declared after this client was created
         if (sensitive_headers) {
             opts.sensitive_headers = keys sensitive_headers;
@@ -2631,7 +3197,52 @@ hash<auto> ans = rest.del("/orders/1");
                 opts.oauth2_refresh_token = refresh_token;
             }
         }
-        return copySelf(opts);
+        if (connection_tls_credentials || connection_tls_origin || connection_tls_paths) {
+            if (connection_tls_paths && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                throw "ILLEGAL-FILESYSTEM-ACCESS",
+                    "copying a REST client with TLS credential paths requires filesystem access";
+            }
+            hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(new_url);
+            *hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
+            bool original = connection_tls_origin && target.protocol == connection_tls_origin.protocol
+                && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(connection_tls_origin);
+            if (!original) {
+                # Swap the primary origin with the matching secondary origin for the sibling.
+                # Repeated copies retain exactly the set that the owner supplied.
+                int i = 0;
+                bool allowed = False;
+                foreach string url in (credentials.additional_origins ?? ()) {
+                    hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(url);
+                    if (target.protocol == origin.protocol
+                            && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
+                        credentials.additional_origins[i] = HttpRedirectFollower::getOriginUrl(connection_tls_origin);
+                        allowed = True;
+                        break;
+                    }
+                    ++i;
+                }
+                if (!allowed) {
+                    throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "TLS credentials are bound to the configured origins";
+                }
+            }
+            if (credentials) {
+                return keepOwner(cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials)));
+            }
+            # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
+            opts -= connection_tls_paths;
+        }
+        return keepOwner(copySelf(opts));
+    }
+
+    #! Gives a copy of this client the owner of this client (qore#7864)
+    /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
+        client otherwise
+    */
+    private AbstractRestClient keepOwner(AbstractRestClient copy) {
+        if (copy instanceof RestClient) {
+            cast<RestClient>(copy).owner_pgm_id = owner_pgm_id;
+        }
+        return copy;
     }
 
     #! Constructs a sibling instance of this client's own class from resolved options
@@ -2671,11 +3282,12 @@ hash<auto> ans = rest.del("/orders/1");
     /** @since RestClient 2.4
     */
     private hash<RestResponseInfo> makeRestResponse(hash<auto> rv) {
+        hash<auto> fields = rv.headers ?? rv.hdr ?? (rv - ("body", "status_code", "trailers"));
         return <RestResponseInfo>{
             "status_code": rv.status_code,
-            "headers": rv.hdr ?? (rv - ("body", "status_code")),
+            "headers": fields,
             "body": rv.body,
-            "content_type": RestClient::getSingleHeaderValue(rv."content-type"),
+            "content_type": RestClient::getSingleHeaderValue(fields."content-type"),
         };
     }
 
@@ -2825,6 +3437,7 @@ hash<auto> ans = rest.del("/orders/1");
     /** @since %RestClient 2.0
     */
     *string getToken() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "token");
         return token;
     }
 
@@ -3072,6 +3685,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since RestClient 2.2
     */
     hash<auto> getNewToken() {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
         if (!oauth2_grant_type && !custom_token_auth) {
             throw "AUTH-CONFIG-ERROR", "Not all of 'oauth2_grant_type', 'oauth2_token_url', 'oauth2_client_id' are "
                 "set; also custom token refresh options are not set; cannot request a new token";
@@ -3282,12 +3896,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @return \a resp with additional or processed information
     */
     hash<auto> processRestResponse(hash<auto> resp, string method, string path, *reference<hash<auto>> info) {
+        hash<auto> fields = resp.headers ?? resp;
+        *string ct = RestClient::getSingleHeaderValue(fields."content-type");
         hash<RestResponseClientInfo> sh;
         try {
-            sh = validator.parseResponse(method, path, resp.status_code, resp.body, resp);
+            sh = validator.parseResponse(method, path, resp.status_code, resp.body, fields);
         } catch (hash<ExceptionInfo> ex) {
             if (allow_any_response && (ex.err == "DESERIALIZATION-ERROR") && resp.body.val()) {
-                if (!is_mime_text(resp."content-type")) {
+                if (!is_mime_text(ct)) {
                     resp.body = binary(resp.body);
                 }
                 info."response-body" = resp.body;
@@ -3300,7 +3916,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             resp.body = sh.body;
             info += {
                 "response-serialization": sh.info."code"
-                    ?? NullRestSchemaValidator::DataDeserializationSupport{resp."content-type"}."code"
+                    ?? NullRestSchemaValidator::DataDeserializationSupport{ct ? mime_get_base_type(ct) : NOTHING}."code"
                     ?? "unknown",
                 "response-body": resp.body,
             };
@@ -3345,8 +3961,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return request_body;
     }
 
-    #! Returns the logger interface for logging
+    #! Returns the logger of the object, or @ref nothing "NOTHING" to code that does not own the object
+    /** The logger is returned to trusted code and to sandboxed code whose sandbox created the object; code that is
+        sandboxed or acts for sandboxed code, under tenant isolation, whose sandbox did not create the object gets
+        @ref nothing "NOTHING" (see @ref Qore::SandboxManager::isObjectOwnedByCaller()
+        "SandboxManager::isObjectOwnedByCaller()"), so that it cannot log into the logger of another owner or read
+        its configuration.  The logging of the object itself is not affected.
+
+        @note the public logging methods of the client (inherited from @ref Logger::LoggerWrapper "LoggerWrapper") log
+        into its logger for any caller: the owner that lends the client to other code offers that API with it, and a
+        message that the other code logs reveals nothing of the logger to it
+    */
     *LoggerInterface getLogger() {
+        # the logger only to the owner of the object (issue 7034)
+        return SandboxManager::isObjectOwnedByCaller(self) ? logger : NOTHING;
+    }
+
+    #! Returns the logger for the logging of the object itself, unchecked (see LoggerWrapper::getInternalLogger())
+    private *LoggerInterface getInternalLogger() {
         return logger;
     }
 
@@ -3420,7 +4052,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Sets up authentication info
-    /** @since %RestClient 2.0
+    /** @param opts the options of the client
+        @param no_exceptions ignored; invalid OAuth2 options raise \c OAUTH2-ERROR also when the client does not
+        connect
+
+        @throw OAUTH2-ERROR invalid OAuth2 options; see @ref checkOAuth2GrantOptions()
+
+        @since
+        - %RestClient 2.0
+        - %RestClient 2.7 invalid OAuth2 options raise \c OAUTH2-ERROR also with \a no_exceptions
     */
     private setupAuth(hash<auto> opts, *bool no_exceptions) {
         # set any token
@@ -3443,16 +4083,40 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             setupUserPassword(opts);
         }
 
-        # check any OAuth2 options
-        try {
-            checkOAuth2Options(opts);
-        } catch (hash<ExceptionInfo> ex) {
-            if (no_exceptions) {
-                error("Error setting up OAuth2 options: %s: %s", ex.err, ex.desc);
+        # sealed OAuth2 credentials replace the client secret and token URL (qoretechnologies/qore#7248)
+        if (exists opts.oauth2_sealed_credentials) {
+            setSealedOAuth2Credentials(opts.oauth2_sealed_credentials);
+        }
+
+        # check any OAuth2 options; invalid options are an error also when the client does not connect (qore#6906)
+        checkOAuth2Options(opts);
+    }
+
+    #! Sets the sealed OAuth2 credentials of the client once
+    /** @throw OAUTH2-SEALED-ERROR the value is not a SealedOAuth2Credentials object, or the client has other sealed
+        credentials already: they cannot be replaced
+    */
+    private:internal synchronized setSealedOAuth2Credentials(auto creds) {
+        if (!(creds instanceof SealedOAuth2Credentials)) {
+            throw "OAUTH2-SEALED-ERROR", sprintf("option \"oauth2_sealed_credentials\" must be a "
+                "SealedOAuth2Credentials object; got type %y", creds.fullType());
+        }
+        if (sealed_creds) {
+            if (sealed_creds == creds) {
                 return;
             }
-            rethrow;
+            throw "OAUTH2-SEALED-ERROR", "the sealed OAuth2 credentials of a client cannot be replaced";
         }
+        sealed_creds = creds;
+    }
+
+    #! Returns the sealed OAuth2 credentials of the client, if any
+    /** The object gives out no secret; see @ref SealedOAuth2Credentials
+
+        @since %RestClient 2.7
+    */
+    *SealedOAuth2Credentials getSealedOAuth2Credentials() {
+        return sealed_creds;
     }
 
     #! Setup username and password consistently
@@ -3664,55 +4328,136 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Validates and sets any OAuth2 options
-    /** A token that is given can be used without the options needed to acquire a new one with the grant type; the
+    /** The options are validated with @ref checkOAuth2GrantOptions(); invalid options raise \c OAUTH2-ERROR also when
+        the client is created with \a do_not_connect, and the grant type is set only if they are valid.
+
+        A token that is given can be used without the options needed to acquire a new one with the grant type; the
         grant type is then not set, and the token is not refreshed.
 
-        @since %RestClient 2.0
+        @throw OAUTH2-ERROR the grant type is unknown, or an option it requires is missing or empty and no token is
+        given, or an option it requires is not a string
+
+        @since
+        - %RestClient 2.0
+        - %RestClient 2.7 raises \c OAUTH2-ERROR for invalid options also with \a do_not_connect, an empty value of
+          an option counts as missing, and the grant type is not set when the options are invalid
     */
-    private checkOAuth2Options(hash<auto> opts, *bool no_exceptions) {
+    private checkOAuth2Options(hash<auto> opts) {
         *string grant_type = opts.oauth2_grant_type;
-        if (!exists grant_type || grant_type == "none") {
+        if (!grant_type.val() || grant_type == "none") {
             return;
         }
+        # the username and password of the "password" grant can also come from the URL
+        hash<auto> effective = opts + {
+            "username": opts.username ?? username ?? getUsername(),
+            "password": opts.password ?? password ?? getPassword(),
+        };
+        # sealed credentials replace the client secret and the token URL (qoretechnologies/qore#7248)
+        *hash<string, bool> satisfied;
+        if (sealed_creds) {
+            satisfied = {"oauth2_client_secret": True, "oauth2_token_url": True};
+            if (!effective.oauth2_client_id.val()) {
+                effective.oauth2_client_id = sealed_creds.getClientId();
+                opts.oauth2_client_id = sealed_creds.getClientId();
+            }
+        }
+        # a token that is given is used without the options to acquire a new one
+        if (!checkOAuth2GrantOptions(grant_type, effective, opts.token.val() || token.val(), satisfied)) {
+            debug("OAuth2 grant type %y requires options that are not set; the token given is used and cannot be "
+                "refreshed", grant_type);
+            return;
+        }
+        oauth2_grant_type = grant_type;
+        map self{$1} = opts{$1}, OAuth2GrantOptions{grant_type}, !satisfied{$1} || exists opts{$1};
+    }
+
+    #! Validates the options of an OAuth2 grant type
+    /** This is the validation shared by @ref RestClient::RestClient "RestClient" and
+        @ref restclientiointro "RestClientIo" when a client is created (also with \c do_not_connect) and when its
+        OAuth2 options are set.
+
+        The options that a grant type requires are given in @ref OAuth2GrantOptions; the \c password grant type also
+        requires \c username and \c password.  An option is missing if it is not set or its value is empty.  A token
+        is not required: a client with the \c authorization_code or \c implicit grant type exists before it is
+        authorized, and the other grant types acquire their token when the client logs in.
+
+        @param grant_type the grant type; if not set or \c "none", OAuth2 is not used, and @ref True is returned
+        @param opts the options of the client; for the \c password grant type including its \c username and
+        \c password
+        @param token_given @ref True if the client is given a token; a missing option then raises no error: the token is
+        used, and the grant type cannot be used to acquire a new one
+        @param satisfied required options that the caller's own options replace, such as \c oauth2_client_secret when
+        the client authenticates to the token endpoint with a client assertion
+        @param check_types if @ref True (the default), the required options must be strings
+
+        @return @ref False if a token is given and an option that the grant type requires is missing, so the grant type
+        cannot be used to acquire a new token; @ref True otherwise
+
+        @throw OAUTH2-ERROR the grant type is unknown; an option it requires is missing and no token is given (the
+        exception argument is a hash with the \c grant_type and the \c option missing); an option it requires is not a
+        string
+
+        @see getMissingOAuth2GrantOptions()
+
+        @since %RestClient 2.7
+    */
+    static bool checkOAuth2GrantOptions(*string grant_type, hash<auto> opts, *bool token_given,
+            *hash<string, bool> satisfied, bool check_types = True) {
+        if (!grant_type.val() || grant_type == "none") {
+            return True;
+        }
+        if (*list<string> missing = RestClient::getMissingOAuth2GrantOptions(grant_type, opts, satisfied)) {
+            if (token_given) {
+                return False;
+            }
+            string opt = missing[0];
+            if (opt == "username" || opt == "password") {
+                throw "OAUTH2-ERROR", sprintf("the 'password' OAuth2 grant type requires a username and password; no "
+                    "%s is set", opt), {"grant_type": grant_type, "option": opt};
+            }
+            throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y, but this option is not set or "
+                "is empty; options provided: %y", grant_type, opt, keys opts),
+                {"grant_type": grant_type, "option": opt};
+        }
+        if (check_types) {
+            foreach string req_opt in (OAuth2GrantOptions{grant_type}) {
+                if (satisfied{req_opt} || opts{req_opt}.typeCode() == NT_STRING) {
+                    continue;
+                }
+                # only the type of the value, which can be a credential
+                throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y to be set with a string; "
+                    "type provided: %y", grant_type, req_opt, opts{req_opt}.fullType());
+            }
+        }
+        return True;
+    }
+
+    #! Returns the options that an OAuth2 grant type requires and that are missing or empty
+    /** @param grant_type the grant type; must be a key of @ref OAuth2GrantOptions
+        @param opts the options to check; for the \c password grant type including \c username and \c password
+        @param satisfied required options that the caller's own options replace; they are not reported as missing
+
+        @return the options that the grant type requires (see @ref OAuth2GrantOptions; with \c username and
+        \c password for the \c password grant type) that are not set or have an empty value, in the order of
+        @ref OAuth2GrantOptions
+
+        @throw OAUTH2-ERROR the grant type is unknown
+
+        @see checkOAuth2GrantOptions()
+
+        @since %RestClient 2.7
+    */
+    static *list<string> getMissingOAuth2GrantOptions(string grant_type, hash<auto> opts,
+            *hash<string, bool> satisfied) {
         *list<string> req_opts = OAuth2GrantOptions{grant_type};
         if (!req_opts) {
             throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y is unknown; known grant types: %y", grant_type,
                 keys OAuth2GrantOptions);
         }
-        # a token that is given is used without the options to acquire a new one
-        if (opts.token.val() || token.val()) {
-            foreach string req_opt in (req_opts) {
-                if (!opts{req_opt}.val()) {
-                    debug("OAuth2 grant type %y requires option %y, which is not set; the token given is used and "
-                        "cannot be refreshed", grant_type, req_opt);
-                    return;
-                }
-            }
-        }
-        oauth2_grant_type = grant_type;
-        foreach string req_opt in (req_opts) {
-            if (!opts.hasKey(req_opt)) {
-                throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y, but this option is not "
-                    "set; options provided: %y", grant_type, req_opt, keys opts);
-            }
-            if (opts{req_opt}.typeCode() != NT_STRING) {
-                # only the type of the value, which can be a credential
-                throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y to be set with a string; "
-                    "type provided: %y", grant_type, req_opt, opts{req_opt}.fullType());
-            }
-            self{req_opt} = opts{req_opt};
-        }
         if (grant_type == "password") {
-            # requires username and password
-            if (!exists username) {
-                throw "OAUTH2-ERROR", "the 'password' OAuth2 grant type requires a username and password; no "
-                    "username is set for the current connection";
-            }
-            if (!exists password) {
-                throw "OAUTH2-ERROR", "the 'password' OAuth2 grant type requires a username and password; no "
-                    "password is set for the current connection";
-            }
+            req_opts += ("username", "password");
         }
+        return map $1, req_opts, !satisfied{$1} && !opts{$1}.val();
     }
 
     #! Authenticates with OAuth2 or a custom token method if configured
@@ -3729,6 +4474,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private AbstractPollOperation startOAuth2AuthPoll(hash<auto> login) {
+        # a request with sealed credentials is made by them, with a client of their own (qoretechnologies/qore#7248)
+        if (sealed_creds) {
+            return sealed_creds.startPollRequestToken(login, getProxyURL());
+        }
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
@@ -3753,7 +4502,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
         # check if the path is a URL
-        if (path =~ /^http/) {
+        if (path =~ /^https?:\/\//i) {
             setURL(path);
             path = "";
         }
@@ -3774,6 +4523,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2Auth(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        # a request with sealed credentials is made by them, with a client of their own (qoretechnologies/qore#7248)
+        if (sealed_creds) {
+            return gotOAuth2LoginInfo(sealed_creds.requestToken(login, getProxyURL()), refresh);
+        }
         # do not send a basic auth header in the request
         clearUserPassword();
         # restore the username and password on exit
@@ -3813,7 +4566,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         string orig_url = getURL();
         # use oauth2_alt_token_url if it's set
         string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
-        bool set_url = oauth2_token_url =~ /^http/;
+        bool set_url = oauth2_token_url =~ /^https?:\/\//i;
         # set the full URL if the token URL is possibly on another server
         if (set_url) {
             setURL(oauth2_token_url);
@@ -4039,12 +4792,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private hash<auto> sendWithResponseLimit(*data body, string m, string path, hash<auto> hdr,
             reference<hash<auto>> info, int max_response_bytes) {
         RestClientResponseOutputStream response_stream(max_response_bytes);
+        hash<auto> response;
         code<nothing(hash<auto>)> receive_callback = sub (hash<auto> callback_info) {
-            if (!callback_info.hdr) {
+            if (callback_info.hdr.status_code.typeCode() != NT_INT) {
                 return;
             }
-            hash<auto> response_hdr = callback_info.hdr;
-            int status_code = response_hdr.status_code;
+            response = callback_info.hdr;
+            hash<auto> response_hdr = response.headers;
+            int status_code = response.status_code;
             bool followed_redirect = !getRedirectPassthru() && status_code >= 300 && status_code < 400
                 && status_code != 304;
             bool possible_auth_retry = !getErrorPassthru() && (status_code == 401 || status_code == 407);
@@ -4056,8 +4811,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 getResponseHeaderValue(response_hdr, "content-encoding"),
                 getResponseHeaderValue(response_hdr, "content-length"), getEncodingPassthru(),
                 response_body_allowed && !followed_redirect && !possible_auth_retry,
-                getResponseHeaderValue(response_hdr, "_qore_orig_content_type")
-                    ?? getResponseHeaderValue(response_hdr, "content-type"));
+                getResponseHeaderValue(response_hdr, "content-type"));
             if (character_encoding) {
                 # Match HTTPClient's compatibility handling for servers that misuse Content-Encoding for a charset.
                 setEncoding(character_encoding);
@@ -4087,7 +4841,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             rethrow;
         }
 
-        hash<auto> response = {} + info."response-headers";
         *data response_body = response_stream.getBody(getAssumedEncoding());
         if (exists response_body) {
             response.body = response_body;
@@ -4152,10 +4905,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 # and has no character encoding
                 debug("RestClient sent: %y received: %y (%y: %s bytes%s)", info."request-uri", info."response-uri",
                     (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
-                    h.body.size(), h.body.size() && h."content-type" ? (" " + h."content-type") : "");
-                if (!h."content-type".val() && assume_content_type.val()) {
+                    h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
+                if (!h.headers."content-type".val() && assume_content_type.val()) {
                     debug("missing content-type from response; assuming %y", assume_content_type);
-                    h."content-type" = assume_content_type;
+                    h.headers."content-type" = assume_content_type;
+                    if (getHttpFieldsAtTopLevel()) {
+                        h."content-type" = assume_content_type;
+                    }
                 }
                 info."response-body-raw" = h.body;
                 if (negotiate_retry && h.status_code == 401
@@ -4433,13 +5189,12 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
 
     #! tries to decode an error response
     static private:internal tryDecodeErrorResponse(reference<hash<auto>> h, *reference<hash<auto>> info) {
-        string ct = (h."content-type".typeCode() == NT_LIST
-            ? h."content-type"[0]
-            : h."content-type");
+        hash<auto> fields = h.headers ?? h;
+        string ct = mime_get_base_type(RestClient::getSingleHeaderValue(fields."content-type") ?? "");
         *hash<auto> dh = NullRestSchemaValidator::DataDeserializationSupport{ct};
         if (!dh) {
             throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize response body; content-type is: %y; types "
-                "supported: %y; response body: %y", h."content-type",
+                "supported: %y; response body: %y", fields."content-type",
                 NullRestSchemaValidator::DataDeserializationSupport.keys(), h.body);
         }
 
@@ -4452,6 +5207,16 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
     }
 } # class RestClient
 
+#! Parsed TLS credentials supplied by the owner of a REST connection
+public hashdecl RestConnectionTlsCredentials {
+    #! Client certificate parsed from the configured certificate file
+    *SSLCertificate cert;
+    #! Private key parsed from the configured key file
+    *SSLPrivateKey key;
+    #! Additional HTTP(S) origins selected by the connection owner at construction
+    *list<string> additional_origins;
+}
+
 #! Base class for REST HTTP connections: options, authentication (including OAuth2), features, pings and polling
 /** This class provides everything that @ref RestClient::RestConnection "RestConnection" does, except that its
     @ref get() and getImpl() methods are declared to return an object of any class: a connection whose client is not a
@@ -4459,6 +5224,15 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
     behavior.  Its @ref get() method still creates a @ref RestClient::RestClient "RestClient" by default.
 
     The options are those of @ref RestClient::RestConnection "RestConnection" (see @ref ConnectionScheme).
+    Both get() and getAsync() bind certificates and private keys read from the connection's original files to
+    the origin of its main URL and the origins of absolute HTTP(S) URLs supplied at construction in
+    \c oauth2_token_url, \c oauth2_alt_token_url and \c ping_path. Scheme, host and effective port identify
+    an origin. Relative paths use the main origin. Later option changes cannot authorize another origin.
+    The snapshot uses the connection's effective OAuth option names and ping URL after option expansion.
+    Configuration exports and serialization omit the file contents even for trusted callers.
+    Restoring an exported client requires supplying its credentials again for mutual TLS. Credentials supplied
+    directly as option data, including \c ssl_key_data, retain their ordinary export behavior.
+    Reading credential paths supplied by the caller requires filesystem access.
 
     @note The poll operations use getPollImpl(), which uses getImpl() and so the default
     @ref RestClient::RestClient "RestClient", and the ping uses getAsync() (a \c RestClientIo client), so they keep
@@ -5123,6 +5897,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             "swagger",
             "validator",
         );
+
+        #! The generic credentials of a REST connection, used with a \c required_options alternative naming none
+        /** @see usesNonOAuth2Credential()
+
+            @since %RestClient 2.7
+        */
+        const list<string> GenericCredentialOptions = ("password", "token");
     }
 
     private {
@@ -5153,7 +5934,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : HttpBasedConnection(name, description, url, attributes, AbstractRestConnection::processOptions(name, options)) {
+        bindConfiguredTlsFiles(options);
         setupRest();
+        captureTlsEndpointOrigins();
     }
 
     #! creates the RestConnection connection object
@@ -5175,7 +5958,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : HttpBasedConnection(config, attr) {
+        bindConfiguredTlsFiles(config.opts);
         setupRest();
+        captureTlsEndpointOrigins();
     }
 
     #! Accepts a LoggerInterface object for logging (or clears it)
@@ -5186,8 +5971,24 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
     }
 
-    #! Returns the logger interface for logging
+    #! Returns the logger of the connection, or @ref nothing "NOTHING" to code that does not own the connection
+    /** The logger is returned to trusted code and to sandboxed code whose sandbox created the connection; code that
+        is sandboxed or acts for sandboxed code, under tenant isolation, whose sandbox did not create the connection
+        gets @ref nothing "NOTHING" (see @ref Qore::SandboxManager::isObjectOwnedByCaller()
+        "SandboxManager::isObjectOwnedByCaller()"), so that it cannot log into the logger of another owner or read
+        its configuration.  The logging of the connection itself is not affected.
+
+        @note the public logging methods of the connection (inherited from @ref Logger::LoggerWrapper "LoggerWrapper")
+        log into its logger for any caller: the owner that lends the connection to other code offers that API with
+        it, and a message that the other code logs reveals nothing of the logger to it
+    */
     *LoggerInterface getLogger() {
+        # the logger only to the owner of the object (issue 7034)
+        return SandboxManager::isObjectOwnedByCaller(self) ? logger : NOTHING;
+    }
+
+    #! Returns the logger for the logging of the connection itself, unchecked (see LoggerWrapper::getInternalLogger())
+    private *LoggerInterface getInternalLogger() {
         return logger;
     }
 
@@ -5198,8 +5999,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since RestClient 2.2
     */
     bool needsAuth() {
-        return needs_auth || ((opts.oauth2_grant_type == "authorization_code"
-                || opts.oauth2_grant_type == "implicit")
+        return needs_auth || (hasInteractiveOAuth2Grant()
             && (!opts.token.val() || (opts.oauth2_token_expiry && now_us() > opts.oauth2_token_expiry))
             && (!opts.oauth2_refresh_token.val() || !opts.oauth2_auto_refresh));
     }
@@ -5269,8 +6069,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since RestClient 2.2
     */
     authFailure() {
-        if (!needs_auth && (opts.oauth2_grant_type == "authorization_code"
-                || opts.oauth2_grant_type == "implicit")) {
+        if (!needs_auth && hasInteractiveOAuth2Grant()) {
             needs_auth = True;
         }
     }
@@ -5280,8 +6079,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since RestClient 2.2
     */
     authSuccess() {
-        if (needs_auth && (opts.oauth2_grant_type == "authorization_code"
-                || opts.oauth2_grant_type == "implicit")) {
+        if (needs_auth && hasInteractiveOAuth2Grant()) {
             remove needs_auth;
         }
     }
@@ -5299,6 +6097,18 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since %RestClient 1.9.1
     */
     object getPollImpl() {
+        # the synchronous client is not given to code restricted from NETWORK (qore#7262; see
+        # HttpBasedConnection::checkLentClientTarget())
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            checkLentClientTarget();
+        }
+        return getPingClient();
+    }
+
+    #! Returns an unconnected client for the connection's own ping operations (qore#7262)
+    /** Not given to the caller: the ping operations check its target with checkLentNetworkTarget() before they connect
+    */
+    private:internal RestClient getPingClient() {
         # ensure that no validator is used, as loading the schema cannot be done in a nonblocking way in the polling
         # thread
         hash<auto> new_opts;
@@ -5307,7 +6117,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         } else {
             new_opts.validator = new NullRestSchemaValidator(logger);
         }
-        return setupRestClientConfig(cast<RestClient>(getImpl(False, new_opts)));
+        # for restricted code that was lent the connection, the client is created with its creator's file and location
+        # options (qore#7327)
+        return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
+            .getImpl(False, new_opts)));
     }
 
     #! gets options
@@ -5410,6 +6223,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /** @return a \c FileLocationHandler::AbstractFileLocationHandler object driving this connection's asynchronous
         client returned by \c getAsync()
 
+        A connection created by trusted code can use its own local TLS credential files when the caller is
+        restricted from \c FILESYSTEM. The active sandbox's filesystem policy still applies. Each new client
+        reads the configured files again. A changed endpoint or path uses the caller's normal access policy.
+        Locations with substitutions or options (including \c max_file_len) use FileLocationHandler's normal
+        permission checks and option processing.
+
         @note The \c FileLocationHandler module is loaded dynamically; it is a leaf utility that sits below this
         module, so declaring a dependency on it here would invert the dependency graph
 
@@ -5425,16 +6244,46 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /**
         @return a socket poll operation object that will allow the connection goal to be reached with polling
 
+        @throw OAUTH2-ERROR the connection's configuration cannot work (incomplete OAuth2 options, or an OAuth2 grant
+        type with an authorization step that is not yet authorized; see @ref checkConfiguration()); a monitor handles
+        it as a failed ping, which marks the connection down
+        @throw PERMISSION-DENIED without \c ping_method, the calling code is restricted from the \c NETWORK domain and
+        the connection is not a lent connection whose target the client's is (see
+        @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
+
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # issue #7236: as for a synchronous ping, a connection whose configuration cannot work fails the ping with the
+        # configuration's error (a monitor handles it as a ping that could not be started, which marks it down)
+        checkConfiguration(getConnectionOptions());
+
+        # issue #7236: the same decision as the synchronous ping (pingImpl()): without ping_method, or without a ping
+        # path, the ping connects only, with the synchronous client
         *string ping_path;
-        if (!real_opts.ping_method || !exists (ping_path = getPingPath())) {
+        if (!opts.ping_method || !exists (ping_path = getPingPath())) {
+            # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect only
+            # to the target of a connection that was lent to it (qore#7262), checked before connecting
+            object client = getPingClient();
+            if (client.hasCallableMethod("startPollConnect") && client.hasCallableMethod("getURL")) {
+                # the target only (scheme, host and port): the credentials and the path, which the calling code can
+                # set, are not given to the check (issue #7236)
+                if (client instanceof Qore::HTTPClient) {
+                    checkLentNetworkTarget(cast<Qore::HTTPClient>(client).getURL(UC_TARGET),
+                        cast<Qore::HTTPClient>(client).getProxyURL(UC_TARGET));
+                } else {
+                    checkLentNetworkTarget(client.getURL(), client.hasCallableMethod("getProxyURL")
+                        ? client.getProxyURL() : NOTHING);
+                }
+                return client.startPollConnect();
+            }
             return HttpBasedConnection::startPollConnect(logger);
         }
         auto ping_body = getPingBody();
 
-        hash<auto> ping_opts = real_opts + {
+        # the options of the ping's client: for restricted code that was lent the connection, its creator's file and
+        # location options (qore#7327)
+        hash<auto> ping_opts = cast<AbstractRestConnection>(getLentTargetSource()).real_opts + {
             "ping_path": ping_path,
             "ping_body": ping_body,
         };
@@ -5657,8 +6506,16 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Returns options for creating a new connection
+    /** A connection authenticated by a credential that is not OAuth2 (see @ref usesNonOAuth2Credential()) returns
+        no \c oauth2_* options, so that the client it creates does not run the OAuth2 flow of a defaulted grant type
+        and is not given the OAuth2 options that the grant requires.
+    */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return real_opts + {
+        hash<auto> rv = real_opts;
+        if (usesNonOAuth2Credential()) {
+            rv -= (select keys rv, $1 =~ /^oauth2_/);
+        }
+        return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
             # and becomes stale for auto_url connections when the URL is updated later
             "url": real_url,
@@ -5691,6 +6548,66 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         # the client of a REST connection is a RestClient; a subclass can return another client (see the class
         # documentation)
         return client instanceof RestClient ? setupRestClientConfig(cast<RestClient>(client)) : client;
+    }
+
+    private:internal {
+        # A reader captures its location at construction and never accepts a filename to open.
+        transient *code<*data(string, string, bool)> cert_reader;
+        transient *code<*data(string, string, bool)> key_reader;
+        # Captured with the readers, before any caller can change the connection options.
+        *list<string> tls_endpoint_origins;
+    }
+
+    private:internal static *code<*data(string, string, bool)> bindTlsFile(*string location, string endpoint) {
+        if (!location.val() || SandboxManager::isLentToRestricted(DOM_FILESYSTEM) || SandboxManager::isRestricted()) {
+            return;
+        }
+        string path = location;
+        if (path.startsWith("file://")) {
+            splice path, 0, 7;
+        } else if (path =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
+            return;
+        }
+        # Options and substitutions belong to the location handler. Only plain local filenames can be bound.
+        if (!path.val() || path =~ /[${}]/) {
+            return;
+        }
+        if (!absolute_path(path)) {
+            path = getcwd() + DirSep + path;
+        }
+        return *data sub (string requested, string url, bool der) {
+            if (requested == location && url == endpoint) {
+                return der ? ReadOnlyFile::readBinaryFile(path) : ReadOnlyFile::readTextFile(path);
+            }
+        };
+    }
+
+    private:internal bindConfiguredTlsFiles(*hash<auto> configured) {
+        # Option validation may expand an environment variable. Only a literal selected at construction can bind.
+        if (configured.ssl_cert_path == opts.ssl_cert_path) {
+            cert_reader = bindTlsFile(opts.ssl_cert_path, real_url);
+        }
+        if (configured.ssl_key_path == opts.ssl_key_path) {
+            key_reader = bindTlsFile(opts.ssl_key_path, real_url);
+        }
+    }
+
+    private:internal captureTlsEndpointOrigins() {
+        # Snapshot the effective endpoints once, after validated options and real_opts are available
+        # to service-specific accessors. Later option or environment changes cannot add an origin.
+        if (cert_reader || key_reader) {
+            *string token_url = opts{getOAuth2OptionName("oauth2_token_url")};
+            *string alt_url = opts{getOAuth2OptionName("oauth2_alt_token_url")};
+            foreach *string endpoint in (token_url, alt_url, token_url || alt_url ? getTokenUrl(True) : NOTHING,
+                    getPingPath()) {
+                if (endpoint && endpoint =~ /^https?:\/\//i) {
+                    string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(endpoint));
+                    if (origin !~ /[${}]/) {
+                        push tls_endpoint_origins, origin;
+                    }
+                }
+            }
+        }
     }
 
     #! Common REST client initialization
@@ -5744,6 +6661,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /** The grant type is taken from the \c oauth2_grant_type option; connection classes that configure OAuth2
         through options of their own must override this method, or they will report that they do not use OAuth2.
 
+        A connection authenticated by a credential that is not OAuth2 (see @ref usesNonOAuth2Credential()) does not
+        use the grant type of its options, which is usually a default value, and returns @ref nothing.
+
         This is what @ref setFeatures() derives the OAuth2 features from and what @ref getExtendedInfo() publishes,
         so an override keeps the two in agreement.  It does not select the grant used to acquire a token; that is
         driven by the client's own \c oauth2_grant_type option.
@@ -5754,56 +6674,217 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since %RestClient 2.7
     */
     private *string getOAuth2GrantType() {
-        if (opts.oauth2_grant_type && opts.oauth2_grant_type != "none") {
+        if (opts.oauth2_grant_type && opts.oauth2_grant_type != "none" && !usesNonOAuth2Credential()) {
             return opts.oauth2_grant_type;
         }
     }
 
+    #! Returns @ref True if the connection is authenticated by a credential that is not OAuth2
+    /** A connection whose \c required_options offer OAuth2 with another credential as the fallback, such as
+        \c "oauth2_client_id,oauth2_client_secret|apikey", usually has a default \c oauth2_grant_type, which a
+        connection configured with only the fallback credential keeps.  If this method returns @ref True, that
+        grant type is not used: the connection is not checked for the options that the grant requires
+        (@ref checkCanConnect()), does not need authorization (@ref needsAuth()), claims no OAuth2 features
+        (@ref getOAuth2GrantType()), and the clients it creates are given no \c oauth2_* options
+        (@ref getConnectionOptions()).
+
+        The default implementation derives the answer from the alternatives of the \c required_options of the
+        connection scheme (an alternative is a set of options separated by \c "|"; \c url is ignored as in the
+        required option check):
+        - an alternative naming an \c oauth2_* option is an OAuth2 alternative; if there is none, or there is no
+          other alternative, this method returns @ref False
+        - another alternative authenticates the connection only if each of its options has a value; its
+          credentials are its options that are \c sensitive in the connection scheme.  An alternative that names
+          no credential, such as \c site in \c "oauth2_client_id,oauth2_client_secret|site", is used with the
+          generic credentials of a REST connection: its credentials are \c password (HTTP basic authentication)
+          and \c token, those of them that have a value; with neither, it does not authenticate the connection
+        - such an alternative is a key, and this method returns @ref True, if one of its credentials is not an
+          option that an OAuth2 connection holds as well: an option of an OAuth2 alternative, an option required by
+          the grant type (with \c username and \c password for the \c password grant), or \c token, which the
+          OAuth2 flow sets to the access token it acquires
+        - an alternative whose credentials are all such options, as \c token in
+          \c "oauth2_client_id,oauth2_client_secret|token", cannot be told from an authorized OAuth2 connection by
+          its options alone; it is a key only if the connection's own options satisfy no OAuth2 alternative and
+          it has neither an \c oauth2_refresh_token nor an \c oauth2_token_expiry, which the OAuth2 flow sets
+          with the token.  An authorized OAuth2 connection therefore keeps its OAuth2 options and its token can be
+          refreshed, also when its client ID and secret are not among its own options
+
+        A key given with the options of an OAuth2 alternative is used, and the OAuth2 options are not.
+
+        Connection classes whose fallback credential is not an alternative of their \c required_options can
+        override this method.
+
+        @since %RestClient 2.7
+    */
+    private bool usesNonOAuth2Credential() {
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        if (!scheme.required_options) {
+            return False;
+        }
+        list<auto> oauth2_alts = ();
+        list<auto> other_alts = ();
+        foreach string alt in (scheme.required_options.split("|")) {
+            # "url" is not an option; the required option check ignores it too
+            *list<auto> names = map $1, alt.split(","), $1 && $1 != "url";
+            if (!names) {
+                continue;
+            }
+            if ((select names, $1 =~ /^oauth2_/)) {
+                push oauth2_alts, names;
+            } else {
+                push other_alts, names;
+            }
+        }
+        if (!oauth2_alts || !other_alts) {
+            return False;
+        }
+
+        # the credentials that an OAuth2 connection can hold as well
+        hash<string, bool> oauth2_names = {"token": True};
+        foreach list<auto> alt in (oauth2_alts) {
+            map oauth2_names{$1} = True, alt;
+        }
+        if (opts.oauth2_grant_type && opts.oauth2_grant_type != "none") {
+            map oauth2_names{$1} = True, RestClient::OAuth2GrantOptions{opts.oauth2_grant_type};
+            if (opts.oauth2_grant_type == "password") {
+                oauth2_names += {"username": True, "password": True};
+            }
+        }
+
+        bool oauth2_given;
+        foreach list<auto> alt in (oauth2_alts) {
+            if (hasOptionValues(alt)) {
+                oauth2_given = True;
+                break;
+            }
+        }
+
+        foreach list<auto> alt in (other_alts) {
+            if (!hasOptionValues(alt)) {
+                continue;
+            }
+            *list<auto> credentials = map $1, alt, scheme.options{$1}.sensitive;
+            if (!credentials) {
+                # an alternative that names no credential, such as a site, is used with the generic credentials
+                # of a REST connection: HTTP basic authentication or a token
+                credentials = map $1, GenericCredentialOptions, hasOptionValues(($1,));
+                if (!credentials) {
+                    continue;
+                }
+            }
+            # a credential that an OAuth2 connection does not hold
+            if ((map $1, credentials, !oauth2_names{$1})) {
+                return True;
+            }
+            # only credentials that an authorized OAuth2 connection holds as well
+            if (!oauth2_given && !opts.oauth2_refresh_token.val() && !opts.oauth2_token_expiry) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if each of the given options has a value
+    private bool hasOptionValues(list<auto> names) {
+        foreach string name in (names) {
+            if (!(real_opts{name} ?? opts{name}).val()) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if the connection uses an OAuth2 grant type with an authorization step
+    /** @since %RestClient 2.7
+    */
+    private bool hasInteractiveOAuth2Grant() {
+        return (opts.oauth2_grant_type == "authorization_code" || opts.oauth2_grant_type == "implicit")
+            && !usesNonOAuth2Credential();
+    }
+
     #! Checks if the connection can theoretically communicate, if not, sets the connection as down
-    /** Connections are assumed to be up when created; this method call is made during constructor initialization and
-        should set the \c up flag to @ref False and set the \c status key appropriately in case the connection has an
-        incomplete or invalid configuration
+    /** Connections are not up until they are checked (see @ref ConnectionProvider::AbstractConnection::up
+        "AbstractConnection::up"); this method call is made during constructor initialization and sets the \c status
+        key to the error (keeping the \c up flag @ref False) in case the connection has an incomplete or invalid
+        configuration, so that such a connection can be told apart from one that was never checked
 
         @since RestClient 2.2.0
     */
     private checkCanConnect() {
         try {
-            if (opts.oauth2_grant_type && opts.oauth2_grant_type != "none") {
-                *list<string> req_opts = RestClient::OAuth2GrantOptions{opts.oauth2_grant_type};
-                if (!req_opts) {
-                    throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y is unknown; known grant types: %y",
-                        opts.oauth2_grant_type, keys RestClient::OAuth2GrantOptions);
-                }
-
-                if (*list<string> missing = keys ((map {$1: True}, req_opts) - keys opts)) {
-                    throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires the following options to be "
-                        "set: %y; the following are not set on this connection: %y",
-                        opts.oauth2_grant_type, req_opts, missing);
-                }
-
-                switch (opts.oauth2_grant_type) {
-                    case "authorization_code":
-                    case "implicit": {
-                        if (!opts.token && (!opts.oauth2_refresh_token || !opts.oauth2_auto_refresh)) {
-                            throw "OAUTH2-ERROR", sprintf("connection %y uses OAuth2 grant type %y but is not yet "
-                                "authorized to communicate with the server", name, opts.oauth2_grant_type);
-                        }
-                        break;
-                    }
-
-                    case "password": {
-                        if (!opts.username && !urlh.username) {
-                            throw "OAUTH2-ERROR", "the 'password' OAuth2 grant type requires a username and "
-                                "password; no username is set for the current connection";
-                        }
-                        break;
-                    }
-                }
-            }
+            checkConfiguration();
         } catch (hash<ExceptionInfo> ex) {
             info("connection %y cannot connect: %s: %s", name, ex.err, ex.desc);
             up = False;
             status = ex.desc;
+        }
+    }
+
+    #! Checks if the connection's configuration can work; throws the error if not
+    /** Called by @ref checkCanConnect() when the connection is created, and by every ping, also by the polling ping
+        (@ref startPollConnect()), before it checks the server, so that a ping of a connection whose configuration
+        cannot work fails with the configuration's error, and one that was authorized since it was created pings
+        normally (issue #7236)
+
+        @param client_opts the options of the connection's clients (@ref getConnectionOptions()), given by the pings:
+        sealed OAuth2 credentials in them (\c oauth2_sealed_credentials, see
+        @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials") replace the client secret and the token
+        URL, and give the client ID if the connection has none, as for the clients
+
+        @throw OAUTH2-ERROR the OAuth2 options are incomplete, or the connection uses an OAuth2 grant type with an
+        authorization step and is not yet authorized
+
+        @since %RestClient 2.7
+    */
+    private checkConfiguration(*hash<auto> client_opts) {
+        # a connection authenticated by another credential does not use the grant type, which is usually a
+        # default value (qore#6901)
+        if (opts.oauth2_grant_type && opts.oauth2_grant_type != "none" && !usesNonOAuth2Credential()) {
+            # the options are checked as the clients check them: an empty value is missing, and an empty
+            # redirect URL takes the default (qore#6906)
+            hash<auto> check_opts = opts + {
+                "oauth2_redirect_url": opts.oauth2_redirect_url ?: RestClient::DefaultOAuth2RedirectUrl,
+            };
+            # sealed credentials that the clients get replace the client secret and the token URL (qore#7248)
+            *hash<string, bool> satisfied;
+            if (client_opts.oauth2_sealed_credentials instanceof SealedOAuth2Credentials) {
+                satisfied = {"oauth2_client_secret": True, "oauth2_token_url": True};
+                if (!check_opts.oauth2_client_id.val()) {
+                    check_opts.oauth2_client_id = cast<SealedOAuth2Credentials>(
+                        client_opts.oauth2_sealed_credentials).getClientId();
+                }
+            }
+            *list<string> missing = RestClient::getMissingOAuth2GrantOptions(opts.oauth2_grant_type, check_opts,
+                satisfied);
+            # the username and password of the "password" grant are checked below
+            if (missing = (map $1, missing, $1 != "username" && $1 != "password")) {
+                throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires the following options to be "
+                    "set: %y; the following are not set or are empty on this connection: %y",
+                    opts.oauth2_grant_type, RestClient::OAuth2GrantOptions{opts.oauth2_grant_type}, missing);
+            }
+
+            switch (opts.oauth2_grant_type) {
+                case "authorization_code":
+                case "implicit": {
+                    if (!opts.token && (!opts.oauth2_refresh_token || !opts.oauth2_auto_refresh)) {
+                        throw "OAUTH2-ERROR", sprintf("connection %y uses OAuth2 grant type %y but is not yet "
+                            "authorized to communicate with the server", name, opts.oauth2_grant_type);
+                    }
+                    break;
+                }
+
+                case "password": {
+                    if (!opts.username.val() && !urlh.username.val()) {
+                        throw "OAUTH2-ERROR", "the 'password' OAuth2 grant type requires a username and "
+                            "password; no username is set for the current connection";
+                    }
+                    if (!opts.password.val() && !urlh.password.val()) {
+                        throw "OAUTH2-ERROR", "the 'password' OAuth2 grant type requires a username and "
+                            "password; no password is set for the current connection";
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -5831,7 +6912,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @since %RestClient 2.2
     */
     private string getUrlOptionIntern(string uri, *bool allow_relative) {
-        if (!allow_relative && uri !~ /^http/) {
+        if (!allow_relative && uri !~ /^https?:\/\//i) {
             string url = real_url;
             if (url !~ /\/$/) {
                 url += "/";
@@ -5926,6 +7007,30 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         features{RCF_OAUTH2_AUTH} = True;
     }
 
+    private:internal hash<RestConnectionTlsCredentials> readBoundCredentials(hash<auto> opts, *hash<auto> rtopts) {
+        hash<RestConnectionTlsCredentials> credentials();
+        if (cert_reader && opts.ssl_cert_path.val() && !exists opts.ssl_cert_data && !exists rtopts.ssl_cert_path) {
+            *data cert = cert_reader(opts.ssl_cert_path, opts.url, opts.ssl_cert_der ?? False);
+            if (exists cert) {
+                credentials.cert = new SSLCertificate(cert);
+            }
+        }
+        if (key_reader && opts.ssl_key_path.val() && !exists opts.ssl_key_data && !exists rtopts.ssl_key_path) {
+            *data key = key_reader(opts.ssl_key_path, opts.url, opts.ssl_key_der ?? False);
+            if (exists key) {
+                credentials.key = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
+        }
+        if ((exists rtopts.ssl_cert_path || exists rtopts.ssl_key_path
+                    || (exists opts.ssl_cert_path && !exists opts.ssl_cert_data && !credentials.cert)
+                    || (exists opts.ssl_key_path && !exists opts.ssl_key_data && !credentials.key))
+                && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", "caller cannot select TLS credential files";
+        }
+        credentials.additional_origins = tls_endpoint_origins;
+        return credentials;
+    }
+
     #! returns a @ref RestClient::RestClient "RestClient" object
     /** @param connect if @ref True "True", then the connection is returned already connected
         @param rtopts supports the following runtime option in getImpl():
@@ -5936,7 +7041,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @return a @ref RestClient::RestClient "RestClient" object
     */
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new RestClient(getConnectionOptions(rtopts), !connect);
+        hash<auto> opts = getConnectionOptions(rtopts);
+        hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
+        RestClient rc = credentials.cert || credentials.key
+            ? new RestClient(opts, !connect, credentials)
+            : new RestClient(opts, !connect);
+        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's that
+        # it was created for (qore#7864)
+        if (isRestrictedBorrower()) {
+            rc.setSecretOwner(getCreatorProgramId());
+        }
+        return rc;
     }
 
     #! Returns an async-I/O-capable REST client supporting HTTP/1.x, HTTP/2, and HTTP/3
@@ -5960,6 +7075,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         load_module("RestClientIo");
         # RestClientIo supports the same options, including the URL encoding options
         hash<auto> opts = getConnectionOptions(rtopts);
+        hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
+        if (credentials.cert || credentials.key) {
+            return create_object("RestClientIo::RestClientIo", opts, NOTHING, credentials);
+        }
         return create_object("RestClientIo::RestClientIo", opts);
     }
 
@@ -5967,9 +7086,23 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /** Overrides the base class to propagate the alt token signer to the async client,
         similar to how @ref get() calls @ref setupRestClientConfig() for the sync client.
 
-        @since %RestClient 2.5
+        If \a connect is @ref False, the client is created with the \c skip_login option, so that, as a
+        @ref RestClient::RestClient "RestClient" created by @ref get() with \a connect @ref False, it does not log in
+        when it is created but before its first request; a client of a connection that awaits OAuth2 authorization
+        (\c authorization_code or \c implicit grant type without a token) can therefore be created.  Invalid OAuth2
+        options raise \c OAUTH2-ERROR in both cases. The default is applied to a copy of the runtime options,
+        which may have a specific value type such as \c hash<string,string>.
+
+        @since
+        - %RestClient 2.5
+        - %RestClient 2.7 a client acquired with \a connect @ref False does not log in when it is created
     */
     object getAsync(bool connect = True, *hash<auto> rtopts) {
+        if (!connect && !exists rtopts.skip_login) {
+            # as get(False) creates a RestClient that does not connect (qore#6906)
+            rtopts = {} + rtopts;
+            rtopts.skip_login = True;
+        }
         object o = AbstractConnection::getAsync(connect, rtopts);
         if (alt_token_signer) {
             call_object_method(o, "setAltTokenSigner", alt_token_signer, alt_token_signer_header);
@@ -5988,10 +7121,55 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return rest;
     }
 
+    #! Checks the connection for a ping without a ping request: connects to the server and disconnects
+    /** Connects the client of @ref getPollImpl() (and makes the TLS handshake for an HTTPS URL), as the polling ping
+        does with @ref Qore::HTTPClient::startPollConnect() "HTTPClient::startPollConnect()", without logging in or
+        sending a request; the client's connect timeout applies.  Code restricted from the \c NETWORK domain may
+        connect only to the target of a connection that unrestricted code created and lent to it (see
+        @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK domain, and the connection is not a
+        lent connection whose target this is
+
+        @since %RestClient 2.7
+    */
+    private pingConnect() {
+        RestClient conn_client = getPingClient();
+        on_exit conn_client.disconnect();
+        # the client is created outside get() and getAsync(): code restricted from NETWORK may connect only to the
+        # target of a connection that was lent to it, as with their clients (qore#7262), checked before connecting
+        # the target only (scheme, host and port): the credentials and the path, which the calling code can set, are not
+        # given to the check (issue #7236)
+        checkLentNetworkTarget(conn_client.getURL(UC_TARGET), conn_client.getProxyURL(UC_TARGET));
+        conn_client.connect();
+    }
+
     #! performs the internal ping
-    /** Uses the ping options to make a request to the server
+    /** First checks the connection's configuration (@ref checkConfiguration()): a connection whose configuration
+        cannot work (incomplete OAuth2 options, or an OAuth2 grant with an authorization step that is not yet
+        authorized) fails the ping with that error.  Then it uses the ping options to make a request to the server;
+        if \c ping_method is not set, the ping connects to the server (and makes the TLS handshake for an HTTPS URL)
+        without logging in or sending a request, as the polling ping (@ref startPollConnect()) does; if
+        \c ping_method is set but the connection gives no ping path, the ping connects to the server in the same way
+        after its client is created.
+
+        Without \c ping_method, a ping therefore verifies that the server can be reached and the configuration
+        checks, but not the credentials or the authorization against the server: a wrong client secret, for example,
+        is detected only by a ping with \c ping_method or by the first request
+
+        @since %RestClient 2.7 a ping without \c ping_method connects to the server; it made no check and succeeded
     */
     private pingImpl() {
+        # issue #7236: a connection whose configuration cannot work fails the ping with the configuration's error
+        checkConfiguration(getConnectionOptions());
+
+        # issue #7236: without a ping request, the ping only connects to the server, before any client that would log
+        # in is created
+        if (!opts.ping_method) {
+            pingConnect();
+            return;
+        }
+
         # Try async client first (RestClientIo), fall back to sync (RestClient).
         # Both implement restDoRequest() via AbstractRestClient.
         #
@@ -6010,8 +7188,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             }
             client = cast<AbstractRestClient>(get());
         }
-        *string ping_path;
-        if (!opts.ping_method || !exists (ping_path = getPingPath())) {
+        *string ping_path = getPingPath();
+        if (!exists ping_path) {
+            pingConnect();
             return;
         }
 
@@ -6048,12 +7227,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         # connection manager
         AbstractRestClient parent = client;
         hash<RestRequestTarget> target = <RestRequestTarget>{"path": ping_path};
-        if (ping_path =~ /^https?:\/\//) {
-            hash<UrlInfo> ui = parse_url(ping_path);
-            string origin = sprintf("%s://%s", ui.protocol, ui.host);
-            if (ui.port) {
-                origin += ":" + ui.port;
-            }
+        if (ping_path =~ /^https?:\/\//i) {
+            string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(ping_path));
             client = parent.copyWithUrl(origin);
             target = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute,
                 "path": get_http_request_target(ping_path)};
@@ -6195,6 +7370,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
       validation; only used if \a validator not provided (see the @ref openapi3intro "OpenApi3" module)
     - \c "password": The password for authentication; only used if no username or password is set in the URL and if
       the \c username option is also used
+    - \c "ping_path": request target for a ping using \c "ping_method". If the connection uses a certificate or
+      key from a file, a caller subject to \c PO_NO_FILESYSTEM cannot ping a different origin, even when that URL
+      was configured on the connection. In this case \c ping() returns a failed result with
+      \c ILLEGAL-FILESYSTEM-ACCESS in \c ex.err.
     - \c "proxy": proxy URL to use
     - \c "redirect_passthru": if @ref True "True" then redirect responses wil0l be passed to the caller instead of
       processed
@@ -6362,13 +7541,13 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         self.real_opts = real_opts;
         method = real_opts.ping_method ?? "GET";
         path = real_opts.ping_path ?? "/";
-        ping_url = path =~ /^https?:\/\// ? path : conn.real_url;
+        ping_url = path =~ /^https?:\/\//i ? path : conn.real_url;
         body = method != "GET" ? real_opts.ping_body : NOTHING;
         headers += real_opts.ping_headers;
 
         rc.postponeUpdateOptions(rc.getLogger());
 
-        if (path =~ /^https?:\/\//) {
+        if (path =~ /^https?:\/\//i) {
             ping_target = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute,
                 "path": get_http_request_target(path)};
         } else if (path[0] == "/" && !conn.pingInheritsConnectionPath()) {
@@ -6826,12 +8005,32 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                     continue;
                 }
 
-                # build response hash compatible with processRestResponse()
-                hash<auto> h = {
+                # The poll API's processed headers include status-line metadata. Take the fields from the raw
+                # map so a field called Body or Status_Code stays distinct from the body and status.
+                hash<auto> fields = {};
+                foreach hash<auto> field in (resp.info."response-headers-raw".pairIterator()) {
+                    string name = field.key.lwr();
+                    if (fields.hasKey(name)) {
+                        softlist<auto> values = fields{name};
+                        softlist<auto> additional = field.value;
+                        fields{name} = values + additional;
+                    } else {
+                        fields{name} = field.value;
+                    }
+                }
+                hash<auto> h = resp.info."response-headers"{"status_message", "http_version"} + {
                     "status_code": resp."code",
                     "body": rbody,
-                    "content-type": resp.info."body-content-type",
-                } + resp.info."response-headers";
+                    "headers": fields,
+                };
+                if (rc.getHttpFieldsAtTopLevel()) {
+                    foreach hash<auto> field in (fields.pairIterator()) {
+                        if (!HttpServer::HttpReservedFieldNames{field.key} && field.key != "protocol"
+                                && field.key !~ /^_qore_/) {
+                            h{field.key} = field.value;
+                        }
+                    }
+                }
 
                 info."response-code" = resp."code";
                 info."response-body-raw" = rbody;

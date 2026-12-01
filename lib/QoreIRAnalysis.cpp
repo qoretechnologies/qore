@@ -30,6 +30,7 @@
 #include <qore/intern/typed_hash_decl_private.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -38,7 +39,61 @@
 #include <optional>
 #include <unordered_set>
 
+// returns the value of a size threshold from the environment, or the default if it is not set or not a positive
+// number; read once for each setting (qore#7086)
+static size_t qore_ir_outline_threshold(const char* name, size_t fallback) {
+    QoreEnvironmentValue value_holder(name);
+    const char* value = value_holder.c_str();
+    if (!value || !*value) {
+        return fallback;
+    }
+    long long parsed = atoll(value);
+    return parsed > 0 ? static_cast<size_t>(parsed) : fallback;
+}
+
+#ifdef DEBUG
+// debug builds only: QORE_DEBUG_IR_ANALYSIS_CANCEL="<operation>:<n>" makes the n-th check (counted from 1 in the
+// process, every check, not only every 100th) of the analysis operation named <operation> report a cancellation, as
+// a cancellation requested there would, and writes a line to stderr when it does, so that a test can stop an
+// analysis at each of its checks in turn (the passes must leave the function valid when they stop)
+static bool qore_ir_debug_forced_cancel(const char* operation) {
+    struct Target {
+        std::string operation;
+        size_t n = 0;
+    };
+    static std::atomic<size_t> seen{0};
+    static const Target target = []() {
+        Target t;
+        QoreEnvironmentValue value_holder("QORE_DEBUG_IR_ANALYSIS_CANCEL");
+        const char* value = value_holder.c_str();
+        const char* sep = value ? strrchr(value, ':') : nullptr;
+        if (sep && sep != value) {
+            long long n = atoll(sep + 1);
+            if (n > 0) {
+                t.operation.assign(value, sep - value);
+                t.n = static_cast<size_t>(n);
+            }
+        }
+        return t;
+    }();
+    if (!target.n || target.operation != operation) {
+        return false;
+    }
+    if (seen.fetch_add(1) + 1 != target.n) {
+        return false;
+    }
+    fprintf(stderr, "QORE_DEBUG_IR_ANALYSIS_CANCEL: %s: cancelled at check %zu\n", operation, target.n);
+    return true;
+}
+#endif
+
 static bool qore_ir_analysis_cancelled(size_t& count, const char* operation) {
+#ifdef DEBUG
+    if (qore_ir_debug_forced_cancel(operation)) {
+        ++count;
+        return true;
+    }
+#endif
     return ++count % 100 == 0 && qore_check_cancel(nullptr, operation);
 }
 
@@ -703,9 +758,12 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             // the release of a temporary once it has been used is not a use of it (see ReleaseOwnedTemp), nor is the
-            // check of the target of a call before its arguments, which reads the target that the call then holds
-            // as its receiver (CheckCallTarget, issue #5784)
-            if (inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::CheckCallTarget) {
+            // release of the source of a captured call argument, whose second operand only compares the argument with
+            // the source (ReleaseCallArgSource, qore#7426), nor is the check of the target of a call before its
+            // arguments, which reads the target that the call then holds as its receiver (CheckCallTarget, issue
+            // #5784)
+            if (inst->opcode == QoreIROpcode::ReleaseOwnedTemp || inst->opcode == QoreIROpcode::ReleaseCallArgSource
+                    || inst->opcode == QoreIROpcode::CheckCallTarget) {
                 continue;
             }
             // the sequence of a list of selectors is held by its first step (QoreIROpcode::ListSelectorStep with
@@ -777,6 +835,11 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
                 for (const QoreIRValue& operand : inst->operands) {
                     set_class(operand, QORE_IR_RELEASE_RECEIVER);
                 }
+            } else if (op == QoreIROpcode::CopyCallArg && !inst->operands.empty()) {
+                // the original of a call's value that an argument took a copy of, which the statement holds until it
+                // ends (qore_list_eval_entry(), qore#7426); when the argument took no copy, ReleaseCallArgSource
+                // releases it at once
+                set_class(inst->operands[0], QORE_IR_RELEASE_RECEIVER);
             } else if (op == QoreIROpcode::ListSelectorStep && inst->result.isValid()) {
                 // the sequence of a list of selectors (operands[0] of the Begin step), which
                 // QoreSquareBracketsOperatorNode holds as a receiver
@@ -820,7 +883,7 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         for (const auto& inst : block->instructions) {
             if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
                     || inst->opcode == QoreIROpcode::PushImplicitElement)
-                    && inst->restore_on_exception_exit) {
+                    && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 any = true;
                 break;
             }
@@ -863,11 +926,14 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             });
             if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
                     || inst->opcode == QoreIROpcode::PushImplicitElement)
-                    && inst->restore_on_exception_exit) {
+                    && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 state.push_back(inst);
                 continue;
             }
-            if ((inst->opcode == QoreIROpcode::PopImplicitArg || inst->opcode == QoreIROpcode::PopImplicitElement)
+            // a PopImplicitElement with a second operand sets the next element of a foreach statement: its push
+            // stays open (qore#7379)
+            if ((inst->opcode == QoreIROpcode::PopImplicitArg
+                        || (inst->opcode == QoreIROpcode::PopImplicitElement && inst->operands.size() == 1))
                     && !inst->operands.empty()) {
                 uint32_t id = inst->operands[0].id;
                 for (size_t i = state.size(); i > 0; --i) {
@@ -880,7 +946,8 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             }
             if (inst->exception_target) {
                 enqueue(inst->exception_target);
-            } else if (!state.empty()) {
+            }
+            if (!state.empty()) {
                 open.emplace(inst, state);
             }
         }
@@ -1290,8 +1357,9 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::InvokeSimError:
         case QoreIROpcode::OnBlockExit:
         case QoreIROpcode::ScopeExit:
-        // the release of a value that a handler handed over can run a destructor (#6137)
+        // the release of a value that a handler handed over can run a destructor (#6137, qore#7625)
         case QoreIROpcode::ReleaseHandedOverReturn:
+        case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
             return true;
 
@@ -1591,11 +1659,12 @@ static bool qore_ir_is_non_overridable_method_call(const QoreIRInstruction& inst
     if (qc->isFinal()) {
         return true;
     }
-    if (q_env_is_set("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 static bool qore_ir_is_read_only_list_use(const QoreIRInstruction& inst,
@@ -1949,7 +2018,7 @@ bool qore_ir_compute_function_effect_summaries(
             }
         }
         const bool propagate_phi_param_effects =
-            !q_env_is_set("QORE_DISABLE_AOT_PHI_PARAM_EFFECTS");
+            !QORE_ENV_IS_SET("QORE_DISABLE_AOT_PHI_PARAM_EFFECTS");
         if (propagate_phi_param_effects) {
             std::unordered_map<uint32_t,
                 std::vector<const QoreIRPhiInstruction*>> phi_users;
@@ -2337,6 +2406,10 @@ void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVi
     };
 
     switch (inst.opcode) {
+        case QoreIROpcode::Throw:
+        case QoreIROpcode::Rethrow:
+            visit(static_cast<const QoreIRThrowInstruction&>(inst).dismiss_target);
+            break;
         case QoreIROpcode::Br:
             visit(static_cast<const QoreIRBranchInstruction&>(inst).target);
             break;
@@ -2802,6 +2875,33 @@ static bool qore_ir_can_fold_debug_step(const QoreIRDebugStatementInstruction& d
     }
 }
 
+void qore_ir_compact_source_statement_ends(QoreIRFunction& func) {
+    if (!func.source_dpgm_addr || func.emit_debug_statements) {
+        return;
+    }
+    for (auto& block : func.blocks) {
+        auto& insts = block->instructions;
+        std::vector<QoreIRFunction::StatementEnd> pending;
+        size_t out = 0;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            auto* end = qore_ir_inst_cast<QoreIRDebugStatementInstruction*>(insts[i].get());
+            if (end && (end->nest_flags & QORE_IR_DEBUG_NEST_END)) {
+                pending.push_back({end->dismiss_id, end->nest_depth});
+                continue;
+            }
+            if (!pending.empty()) {
+                func.source_statement_ends[insts[i].get()].swap(pending);
+            }
+            if (out != i) {
+                insts[out] = std::move(insts[i]);
+            }
+            ++out;
+        }
+        assert(pending.empty());  // the terminator follows any statement ends in the block
+        insts.resize(out);
+    }
+}
+
 size_t qore_ir_fold_debug_statements(QoreIRFunction& func) {
     // the debug IR of AOT code is serialized with its DebugStatement instructions
     if (!func.source_dpgm_addr || func.emit_debug_statements) {
@@ -2840,6 +2940,85 @@ size_t qore_ir_fold_debug_statements(QoreIRFunction& func) {
         insts.resize(out);
     }
     return count;
+}
+
+bool qore_ir_find_invoke_store_moves(const QoreIRFunction& func, std::unordered_set<uint32_t>& moves,
+        size_t* check_count) {
+    moves.clear();
+    // A store in an invoke's continuation can take its result just like a store following an ordinary call.
+    // Every entry into that block must execute the call, even on a loop back edge or a debugger flow request.
+    struct Candidate {
+        const QoreIRBasicBlock* block;
+        unsigned uses = 0;
+    };
+    std::unordered_map<uint32_t, Candidate> candidates;
+    std::unordered_map<const QoreIRBasicBlock*, unsigned> incoming;
+    for (const auto& block : func.blocks) {
+        if (check_count && qore_ir_analysis_cancelled(*check_count, "IR invoke store analysis")) {
+            return false;
+        }
+        if (block->instructions.empty()) {
+            continue;
+        }
+        const auto& call = *block->instructions.back();
+        if (!call.result.isValid() || (call.opcode != QoreIROpcode::Invoke
+                && call.opcode != QoreIROpcode::InvokeMethodDirect
+                && call.opcode != QoreIROpcode::InvokeDotEvalMethodDirect)) {
+            continue;
+        }
+        qore_ir_visit_successors(call, [&](QoreIRBasicBlock* target) {
+            if (target != block.get() && target != func.blocks.front().get()) {
+                candidates.emplace(call.result.id, Candidate{target});
+                incoming.emplace(target, 0);
+            }
+        });
+    }
+    if (candidates.empty()) {
+        return true;
+    }
+    auto edge = [&](const QoreIRBasicBlock* target) {
+        auto it = incoming.find(target);
+        if (it != incoming.end()) {
+            ++it->second;
+        }
+    };
+    for (const auto& block : func.blocks) {
+        if (!block->instructions.empty()) {
+            qore_ir_visit_successors(*block->instructions.back(), edge);
+        }
+        if (!qore_ir_visit_exception_targets(*block, edge, check_count, "IR invoke store analysis")) {
+            return false;
+        }
+        qore_ir_visit_debug_flow_targets(*block, [&](size_t, QoreIRBasicBlock* target) { edge(target); });
+        for (const auto& inst : block->instructions) {
+            if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                auto it = candidates.find(operand.id);
+                if (it == candidates.end()) {
+                    return;
+                }
+                ++it->second.uses;
+                if (it->second.block != block.get() || inst->operands.size() != 1
+                        || (inst->opcode != QoreIROpcode::LValuePathAssign
+                            && inst->opcode != QoreIROpcode::LValuePathCompound)) {
+                    return;
+                }
+                const auto& store = static_cast<const QoreIRLValuePathInstruction&>(*inst);
+                if (store.path.size() == 1 && store.path.front().kind == LVPathStepKind::LocalVar
+                        && (store.opcode == QoreIROpcode::LValuePathAssign ? store.mode == AssignmentMode::Normal
+                            : store.compound_op == LVCompoundOp::AddAssign)) {
+                    moves.insert(operand.id);
+                }
+            }, check_count, "IR invoke store analysis")) {
+                return false;
+            }
+        }
+    }
+    for (const auto& [id, candidate] : candidates) {
+        if (candidate.uses != 1 || incoming.at(candidate.block) != 1) {
+            moves.erase(id);
+        }
+    }
+    return true;
 }
 
 bool qore_ir_find_reused_call_args(const QoreIRFunction& func, std::vector<uint8_t>& reused, size_t* check_count) {
@@ -3339,7 +3518,7 @@ static bool qore_ir_is_read_only_query(const QoreIRFunction& func, const QoreIRI
                 func, inst.operands[0]);
     }
     if (inst.opcode == QoreIROpcode::HashKeyAccessInt) {
-        return !q_env_is_set("QORE_DISABLE_IR_HASH_PROJECTION_LICM")
+        return !QORE_ENV_IS_SET("QORE_DISABLE_IR_HASH_PROJECTION_LICM")
             && inst.operands.size() == 1
             && (qore_ir_is_assigned_boxed_hash(func, inst.operands[0])
                 || (qore_ir_is_boxed_hash(func, inst.operands[0])
@@ -3391,7 +3570,7 @@ static bool qore_ir_is_hoistable_read_only_query(
 
 static bool qore_ir_preserves_read_only_pseudo_facts(
         const QoreIRFunction& func, const QoreIRInstruction& inst) {
-    return !q_env_is_set(
+    return !QORE_ENV_IS_SET(
             "QORE_DISABLE_IR_READ_ONLY_PSEUDO_FACT_PRESERVATION")
         && inst.opcode == QoreIROpcode::DotEvalMethodDirect
         && qore_ir_is_read_only_query(func, inst, false);
@@ -3463,9 +3642,12 @@ void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
             if (uses.empty() && !qore_ir_collect_scalar_uses(func, uses, check_count)) {
                 return;
             }
-            if (uses[load.result.id].size() == 1) {
+            // the store's value is never used: a store that stores nothing (qore#7421) gives none
+            if (uses[load.result.id].size() == 1
+                    && (!store->result.isValid() || uses[store->result.id].empty())) {
                 load.auto_local_string_append = true;
                 op.auto_local_string_append = true;
+                const_cast<QoreIRInstruction*>(store)->paired_auto_add_store = true;
             }
         }
     }
@@ -3614,9 +3796,30 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreate:
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
-        case QoreIROpcode::IteratorCreateSource:
-            qore_ir_rewrite_value(static_cast<QoreIRIteratorCreateInstruction&>(inst).iterable, replacements);
+        case QoreIROpcode::IteratorCreateSource: {
+            auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+            qore_ir_rewrite_value(create.iterable, replacements);
+            // the values that the frame's exit releases before the iterator follow their replacements
+            // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
+            // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
+            // the temporaries of a fold's expression, released before them, likewise (qore#7976)
+            for (std::vector<QoreIRValue>* list : {&create.exit_release_values, &create.exit_release_temps}) {
+                std::vector<QoreIRValue>& values = *list;
+                size_t kept = 0;
+                for (size_t i = 0; i < values.size(); ++i) {
+                    QoreIRValue rv = values[i];
+                    qore_ir_rewrite_value(rv, replacements);
+                    // an invalid value separates the temp scopes of the temporaries (qore#7976)
+                    if (rv.isValid() && std::any_of(values.begin(), values.begin() + kept,
+                            [&rv](const QoreIRValue& k) { return k.id == rv.id; })) {
+                        continue;
+                    }
+                    values[kept++] = rv;
+                }
+                values.erase(values.begin() + kept, values.end());
+            }
             break;
+        }
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors: {
             auto& next = static_cast<QoreIRIteratorNextInstruction&>(inst);
@@ -3627,17 +3830,20 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
             for (QoreIRValue& rv : next.release_values) {
                 qore_ir_rewrite_value(rv, replacements);
             }
+            // compacted in place, so that the rewrite allocates nothing (a pass that must complete its rewrite once it
+            // has started, such as qore_ir_elide_fresh_aggregate_arg_copies(), relies on it)
             {
-                std::vector<QoreIRValue> kept;
-                kept.reserve(next.release_values.size());
-                for (const QoreIRValue& rv : next.release_values) {
-                    if (rv.id == next.result.id || std::any_of(kept.begin(), kept.end(),
+                std::vector<QoreIRValue>& values = next.release_values;
+                size_t kept = 0;
+                for (size_t i = 0; i < values.size(); ++i) {
+                    const QoreIRValue rv = values[i];
+                    if (rv.id == next.result.id || std::any_of(values.begin(), values.begin() + kept,
                             [&rv](const QoreIRValue& k) { return k.id == rv.id; })) {
                         continue;
                     }
-                    kept.push_back(rv);
+                    values[kept++] = rv;
                 }
-                next.release_values.swap(kept);
+                values.erase(values.begin() + kept, values.end());
             }
             break;
         }
@@ -3710,17 +3916,31 @@ struct QoreIRFixedAggregateScalarizationStats {
     size_t hashes = 0;
 };
 
+//! Replaces the members of local lists and hashes with a fixed layout with scalars
+/** @param forwarded_loads receives the results of the local loads with a native representation that the replacement
+    forwards to the reads of the members (see qore_ir_refine_local_value_facts())
+*/
 static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggregates(
-        QoreIRFunction& func, const QoreIRControlFlowGraph& cfg, size_t& check_count) {
+        QoreIRFunction& func, const QoreIRControlFlowGraph& cfg, size_t& check_count,
+        std::unordered_set<uint32_t>& forwarded_loads) {
     QoreIRFixedAggregateScalarizationStats stats;
     const bool enable_lists =
-        !q_env_is_set("QORE_DISABLE_IR_FIXED_LIST_SCALAR_REPLACEMENT");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FIXED_LIST_SCALAR_REPLACEMENT");
     const bool enable_hashes =
-        !q_env_is_set("QORE_DISABLE_IR_FIXED_HASH_SCALAR_REPLACEMENT");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FIXED_HASH_SCALAR_REPLACEMENT");
     const bool enable_mutations =
-        !q_env_is_set("QORE_DISABLE_IR_FIXED_AGGREGATE_MUTATION_SCALAR_REPLACEMENT");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FIXED_AGGREGATE_MUTATION_SCALAR_REPLACEMENT");
     const bool enable_return_materialization =
-        !q_env_is_set("QORE_DISABLE_IR_FIXED_AGGREGATE_RETURN_MATERIALIZATION");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FIXED_AGGREGATE_RETURN_MATERIALIZATION");
+    // the reads of an integer pair whose index is 0 or 1 but not a constant (ex: pair[x & 1])
+    const bool enable_bounded_pair_reads =
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_PAIR_SCALAR_REPLACEMENT");
+    // the reads of a hash with a key that a phi selects from literal keys (ex: h{c ? "a" : "b"})
+    const bool enable_finite_hash_keys =
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FINITE_HASH_KEY_SCALAR_REPLACEMENT");
+    // the removal of such a phi, of its literals and of the local that holds it when nothing else uses them
+    const bool enable_finite_hash_selector_elision =
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_FINITE_HASH_KEY_SELECTOR_ELISION");
     if (!enable_lists && !enable_hashes) {
         return stats;
     }
@@ -3743,6 +3963,12 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     // locals written by an instruction other than a StoreLocal, an InstantiateLocal or an UninstantiateLocal, such as
     // an IncrementLocalInt: their value is not the one stored
     std::unordered_set<const LocalVar*> otherwise_written_locals;
+    // locals that a fused instruction reads or writes directly, not with a LoadLocal: their stores are kept, as such an
+    // access is not in local_accesses (qore#7634)
+    std::unordered_set<const LocalVar*> fused_accessed_locals;
+    // true if an instruction has a handler: the graph has no exception edges, so it does not have every path to a
+    // join, and a finite hash key, whose proof is the joins of a phi, is not projected
+    bool has_exception_edges = false;
     for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
         for (size_t offset = 0; offset < func.blocks[block_id]->instructions.size(); ++offset) {
             if (qore_ir_analysis_cancelled(check_count,
@@ -3751,6 +3977,22 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             }
             QoreIRInstruction* inst = func.blocks[block_id]->instructions[offset].get();
             positions.emplace(inst, InstructionPosition{inst, block_id, offset});
+            if (inst->exception_target
+                    || ((inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow)
+                        && static_cast<const QoreIRThrowInstruction*>(inst)->exception_target)) {
+                has_exception_edges = true;
+            }
+            if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
+                const auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
+                fused_accessed_locals.insert(fused->target);
+                fused_accessed_locals.insert(fused->source);
+            } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
+                fused_accessed_locals.insert(static_cast<const QoreIRIncrementLocalIntInstruction*>(inst)->local);
+            } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
+                const auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst);
+                fused_accessed_locals.insert(fused->lhs);
+                fused_accessed_locals.insert(fused->rhs);
+            }
             if (inst->opcode != QoreIROpcode::StoreLocal && inst->opcode != QoreIROpcode::InstantiateLocal
                     && inst->opcode != QoreIROpcode::UninstantiateLocal) {
                 if (const LocalVar* written = qore_ir_get_written_local(inst)) {
@@ -3930,6 +4172,12 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         std::vector<std::pair<QoreIRValue, size_t>> incoming;
     };
     std::vector<ScalarizedAggregatePhi> scalarized_aggregate_phis;
+    //! the phis that select the keys of the hash reads that are projected to phis of the members (see
+    //! resolve_finite_hash_key below)
+    std::unordered_set<const QoreIRPhiInstruction*> finite_hash_selectors;
+    //! set when the analysis is cancelled in a helper that returns no status of its own; the caller returns
+    //! without changing the function
+    bool finite_hash_cancelled = false;
     enum class ScalarizedAggregateMaterializationKind {
         List,
         Hash,
@@ -3958,6 +4206,34 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     };
     std::unordered_map<const QoreIRInstruction*, ScalarizedLiteralIntQuery>
         scalarized_literal_int_queries;
+    //! the read of an integer pair with an index that is 0 or 1, which the rewrite replaces by an arithmetic selection
+    //! of one of the two members: first ^ ((first ^ second) & -index)
+    struct ScalarizedBoundedPairRead {
+        QoreIRValue first;
+        QoreIRValue second;
+        QoreIRValue index;
+    };
+    std::unordered_map<const QoreIRInstruction*, ScalarizedBoundedPairRead>
+        scalarized_bounded_pair_reads;
+    //! returns true if \a selector is a native integer that is 0 or 1: a known range, or the result of an AND with 1
+    auto is_bit_selector = [&](QoreIRValue selector) {
+        const QoreIRValueFacts* facts = func.getValueFacts(selector);
+        if (!facts || facts->representation != QoreIRValueRepresentation::NativeInt
+                || facts->assigned_state != QoreIRAssignedState::Assigned || !facts->never_nothing) {
+            return false;
+        }
+        if (facts->int_range_known && facts->int_range_min >= 0 && facts->int_range_max <= 1) {
+            return true;
+        }
+        auto definition = definitions.find(selector.id);
+        if (definition == definitions.end() || definition->second.inst->opcode != QoreIROpcode::AndInt
+                || definition->second.inst->operands.size() != 2) {
+            return false;
+        }
+        int64_t mask = 0;
+        return (resolve_int_selector(definition->second.inst->operands[0], mask) && mask == 1)
+            || (resolve_int_selector(definition->second.inst->operands[1], mask) && mask == 1);
+    };
     std::unordered_set<const LocalVar*> scalarized_container_locals;
     size_t scalarized = 0;
 
@@ -4005,9 +4281,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             continue;
         }
         const bool cross_block = hash_candidate
-            ? !q_env_is_set(
+            ? !QORE_ENV_IS_SET(
                 "QORE_DISABLE_IR_CROSS_BLOCK_FIXED_HASH_SCALAR_REPLACEMENT")
-            : !q_env_is_set(
+            : !QORE_ENV_IS_SET(
                 "QORE_DISABLE_IR_CROSS_BLOCK_FIXED_LIST_SCALAR_REPLACEMENT");
         QoreIRValueRepresentation expected_representation =
             QoreIRValueRepresentation::Boxed;
@@ -4016,11 +4292,11 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             && !hashdecl_type
             && !deferred_hashdecl_type
             && element_type == autoTypeInfo
-            && !q_env_is_set(
+            && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_IR_FIELD_SENSITIVE_HASH_SCALAR_REPLACEMENT");
         const bool field_sensitive_aggregate_projection =
             field_sensitive_hash
-            && !q_env_is_set(
+            && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_IR_FIELD_SENSITIVE_HASH_AGGREGATE_PROJECTION");
         if (!hashdecl_type && !deferred_hashdecl_type) {
             if (element_type == bigIntTypeInfo) {
@@ -4320,9 +4596,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 continue;
             }
         } else if (hashdecl_type) {
-            if (q_env_is_set("QORE_DISABLE_IR_HASHDECL_KEY_PROOF")
-                    || q_env_is_set("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
-                    || q_env_is_set("QORE_DISABLE_IR_HASHDECL_LAYOUT_PROOF")) {
+            if (QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_KEY_PROOF")
+                    || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
+                    || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_LAYOUT_PROOF")) {
                 continue;
             }
             auto make_uses = uses.find(make->result.id);
@@ -4375,6 +4651,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             candidate_aggregate_materializations;
         std::unordered_map<const QoreIRInstruction*,
             ScalarizedLiteralIntQuery> candidate_literal_int_queries;
+        std::unordered_map<const QoreIRInstruction*, ScalarizedBoundedPairRead>
+            candidate_bounded_pair_reads;
         std::unordered_map<std::string, QoreIRValue> hash_values;
         if (hash_candidate) {
             for (size_t i = 0; i < hash_keys.size(); ++i) {
@@ -4385,6 +4663,159 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 hash_values[hash_keys[i]] = aggregate_values[i];
             }
         }
+        // the phis that select the keys of the reads that are projected to phis of the members' values
+        std::unordered_set<const QoreIRPhiInstruction*> candidate_finite_hash_selectors;
+        // the phi of the members' values made for each selector phi, which every read with the same key reuses
+        std::unordered_map<const QoreIRPhiInstruction*, QoreIRValue> candidate_finite_hash_member_phis;
+        // a read with a key that a phi selects from literal keys of the hash on each of its edges (ex: h{key} after
+        // string key = c ? "a" : "b"): the value is a phi of the members' values on the same edges, which the hash's
+        // store dominates; the members are native scalars, owned by their slots in the interpreter, so the phi can
+        // use them after the statement that built the hash.  The proof is the joins of the graph, which has no
+        // exception edges, so a function with handlers is excluded
+        const bool finite_hash_candidate = enable_finite_hash_keys && cross_block && !has_exception_edges
+            && hash_candidate && !hashdecl_type && !deferred_hashdecl_type && !retain_aggregate_owner;
+        auto resolve_finite_hash_key = [&](const QoreIRInstruction* read,
+                const InstructionPosition& read_pos) -> QoreIRValue {
+            if (!finite_hash_candidate || read->operands.size() != 2
+                    || static_cast<const QoreIRExprInstruction*>(read)->has_ref_args) {
+                return QoreIRValue();
+            }
+            // follows the key through string locals with a single store that dominates their loads to the phi
+            QoreIRValue selector = read->operands[1];
+            InstructionPosition consumer = read_pos;
+            const InstructionPosition* phi_pos = nullptr;
+            for (size_t depth = 0; depth <= 8 && !phi_pos; ++depth) {
+                auto definition = definitions.find(selector.id);
+                if (definition == definitions.end() || definition->second.inst->exception_target
+                        || !dominates(definition->second, consumer, true)) {
+                    return QoreIRValue();
+                }
+                const QoreIRInstruction* inst = definition->second.inst;
+                if (inst->opcode == QoreIROpcode::Phi) {
+                    phi_pos = &definition->second;
+                    break;
+                }
+                if (inst->opcode != QoreIROpcode::LoadLocal) {
+                    return QoreIRValue();
+                }
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                auto assignment = constant_local_assignments.find(load->local);
+                if (assignment == constant_local_assignments.end() || load->is_closure || load->is_ref
+                        || load->local->getTypeInfo() != stringTypeInfo) {
+                    return QoreIRValue();
+                }
+                const auto* store = static_cast<const QoreIRLocalInstruction*>(assignment->second.store);
+                if (store->mode != AssignmentMode::Normal || store->is_closure || store->is_ref
+                        || store->exception_target) {
+                    return QoreIRValue();
+                }
+                auto store_position = positions.find(store);
+                if (store_position == positions.end()) {
+                    return QoreIRValue();
+                }
+                consumer = store_position->second;
+                selector = assignment->second.value;
+            }
+            // the hash's store dominates the phi, which dominates the read: on every path to the read, the last
+            // join of the phi follows the last store of the hash
+            if (!phi_pos || !dominates(*store_pos, *phi_pos, true) || !dominates(*phi_pos, read_pos, true)) {
+                return QoreIRValue();
+            }
+            const auto* selector_phi = static_cast<const QoreIRPhiInstruction*>(phi_pos->inst);
+            // another read with the same key already has the phi of the members' values: the phi does not depend on
+            // the read, whose own conditions are checked above
+            auto member_phi = candidate_finite_hash_member_phis.find(selector_phi);
+            if (member_phi != candidate_finite_hash_member_phis.end()) {
+                return member_phi->second;
+            }
+            const auto& predecessors = cfg.predecessors[phi_pos->block];
+            if (selector_phi->value_kind != QoreIRPhiValueKind::QoreValue
+                    || predecessors.size() < 2 || predecessors.size() > 4
+                    || selector_phi->incoming.size() != predecessors.size()
+                    || selector_phi->operands.size() != predecessors.size()) {
+                return QoreIRValue();
+            }
+            ScalarizedAggregatePhi phi;
+            phi.block = phi_pos->block;
+            bool range_known = true;
+            std::unordered_set<size_t> seen;
+            for (size_t i = 0; i < selector_phi->incoming.size(); ++i) {
+                if (qore_ir_analysis_cancelled(check_count, "IR finite hash key analysis")) {
+                    finite_hash_cancelled = true;
+                    return QoreIRValue();
+                }
+                const QoreIRPhiIncoming& incoming = selector_phi->incoming[i];
+                auto block = cfg.block_ids.find(incoming.block);
+                auto literal = definitions.find(incoming.value.id);
+                // each edge is a distinct forward edge from a predecessor with a literal key
+                if (block == cfg.block_ids.end() || !seen.insert(block->second).second
+                        || std::find(predecessors.begin(), predecessors.end(), block->second) == predecessors.end()
+                        || cfg.dominates(phi_pos->block, block->second)
+                        || incoming.value.id != selector_phi->operands[i].id
+                        || literal == definitions.end()
+                        || literal->second.inst->opcode != QoreIROpcode::ConstString
+                        || literal->second.inst->exception_target
+                        || func.blocks[block->second]->instructions.empty()) {
+                    return QoreIRValue();
+                }
+                auto terminator_position = positions.find(func.blocks[block->second]->instructions.back().get());
+                if (terminator_position == positions.end()) {
+                    return QoreIRValue();
+                }
+                const InstructionPosition& terminator = terminator_position->second;
+                const auto* constant = static_cast<const QoreIRConstInstruction*>(literal->second.inst);
+                auto selected = constant->constant.kind == QoreIRConstant::Kind::String
+                    ? hash_values.find(constant->constant.string_value) : hash_values.end();
+                if (!dominates(literal->second, terminator, true) || selected == hash_values.end()) {
+                    return QoreIRValue();
+                }
+                auto value = definitions.find(selected->second.id);
+                const QoreIRValueFacts* facts = func.getValueFacts(selected->second);
+                if (value == definitions.end() || !dominates(value->second, terminator, true) || !facts
+                        || facts->assigned_state != QoreIRAssignedState::Assigned || !facts->never_nothing
+                        || (facts->representation != QoreIRValueRepresentation::NativeInt
+                            && facts->representation != QoreIRValueRepresentation::NativeFloat
+                            && facts->representation != QoreIRValueRepresentation::NativeBool)) {
+                    return QoreIRValue();
+                }
+                if (phi.incoming.empty()) {
+                    phi.facts = *facts;
+                    phi.value_kind = facts->representation == QoreIRValueRepresentation::NativeInt
+                        ? QoreIRPhiValueKind::NativeInt
+                        : facts->representation == QoreIRValueRepresentation::NativeFloat
+                            ? QoreIRPhiValueKind::NativeFloat
+                            : QoreIRPhiValueKind::NativeBool;
+                    range_known = facts->int_range_known;
+                } else if (facts->representation != phi.facts.representation
+                        || facts->type_info != phi.facts.type_info) {
+                    return QoreIRValue();
+                } else if (range_known && facts->int_range_known) {
+                    phi.facts.int_range_min = std::min(phi.facts.int_range_min, facts->int_range_min);
+                    phi.facts.int_range_max = std::max(phi.facts.int_range_max, facts->int_range_max);
+                } else {
+                    range_known = false;
+                }
+                phi.incoming.push_back({selected->second, block->second});
+            }
+            phi.facts.assigned_state = QoreIRAssignedState::Assigned;
+            phi.facts.never_nothing = true;
+            // the facts that the members do not share are not the phi's: those of a native value made by the IR
+            // builder
+            phi.facts.list_density = QoreIRListDensity::Unknown;
+            phi.facts.ownership = phi.facts.representation == QoreIRValueRepresentation::NativeBool
+                ? QoreIRValueOwnership::ReferenceFree : QoreIRValueOwnership::Unknown;
+            phi.facts.int_range_known = range_known;
+            if (!range_known) {
+                phi.facts.int_range_min = phi.facts.int_range_max = 0;
+            }
+            phi.result = func.createValue();
+            func.max_value_id = std::max(func.max_value_id, phi.result.id);
+            QoreIRValue result = phi.result;
+            candidate_aggregate_phis.push_back(std::move(phi));
+            candidate_finite_hash_selectors.insert(selector_phi);
+            candidate_finite_hash_member_phis.emplace(selector_phi, result);
+            return result;
+        };
         auto local_paths = local_path_operations.find(local);
         bool has_mutation = local_paths != local_path_operations.end()
             && !local_paths->second.empty();
@@ -4969,7 +5400,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     }
                 } else if (valid_operation && hash_candidate
                         && inst->opcode == QoreIROpcode::HashKeyStore) {
+                    // a store whose value is used (qore#7589) has a result, which the replaced
+                    // aggregate cannot define: the aggregate is not replaced
                     valid_operation = inst->operands.size() == 2
+                        && !inst->result.isValid()
                         && qore_ir_get_written_local(inst) == local;
                     if (valid_operation) {
                         const auto* store = static_cast<
@@ -4988,7 +5422,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     }
                 } else if (valid_operation && hash_candidate
                         && inst->opcode == QoreIROpcode::HashKeyStoreDynamic) {
+                    // a store whose value is used (qore#7589) has a result, which the replaced
+                    // aggregate cannot define: the aggregate is not replaced
                     valid_operation = inst->operands.size() == 3
+                        && !inst->result.isValid()
                         && qore_ir_get_written_local(inst) == local;
                     std::string key;
                     valid_operation = valid_operation
@@ -5026,7 +5463,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     }
                 } else if (valid_operation && !hash_candidate
                         && inst->opcode == QoreIROpcode::ListIndexStore) {
+                    // a store whose value is used (qore#7589) has a result, which the replaced
+                    // aggregate cannot define: the aggregate is not replaced
                     valid_operation = inst->operands.size() == 3
+                        && !inst->result.isValid()
                         && qore_ir_get_written_local(inst) == local;
                     int64_t index = 0;
                     valid_operation = valid_operation
@@ -5438,6 +5878,15 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                                 == QoreIROpcode::HashDerefDynamic) {
                             if (!resolve_string_selector(
                                     use.inst->operands[1], key)) {
+                                replacement = resolve_finite_hash_key(use.inst, read_position->second);
+                                if (finite_hash_cancelled) {
+                                    return {};
+                                }
+                                if (replacement.isValid()) {
+                                    candidate_replacements.emplace(use.inst->result.id, replacement);
+                                    reads.push_back(use.inst);
+                                    continue;
+                                }
                                 invalid = true;
                                 break;
                             }
@@ -5482,6 +5931,18 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                         int64_t index = 0;
                         if (!resolve_int_selector(
                                 use.inst->operands[1], index)) {
+                            // an integer pair read with an index that is 0 or 1: the members are native integers,
+                            // owned by their slots in the interpreter, so the selection can use them after the
+                            // statement that built the list
+                            if (enable_bounded_pair_reads && element_type == bigIntTypeInfo
+                                    && aggregate_values.size() == 2
+                                    && is_bit_selector(use.inst->operands[1])) {
+                                candidate_bounded_pair_reads.emplace(use.inst,
+                                    ScalarizedBoundedPairRead{aggregate_values[0], aggregate_values[1],
+                                        use.inst->operands[1]});
+                                // rewritten in place, not removed
+                                continue;
+                            }
                             invalid = true;
                             break;
                         }
@@ -5722,7 +6183,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         if (invalid || (candidate_replacements.empty()
                 && candidate_path_operations.empty()
                 && candidate_literal_int_queries.empty()
-                && candidate_owned_aggregate_reads.empty())) {
+                && candidate_owned_aggregate_reads.empty()
+                && candidate_bounded_pair_reads.empty())) {
             continue;
         }
         if (!retain_aggregate_owner) {
@@ -5779,6 +6241,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         scalarized_literal_int_queries.insert(
             candidate_literal_int_queries.begin(),
             candidate_literal_int_queries.end());
+        scalarized_bounded_pair_reads.insert(candidate_bounded_pair_reads.begin(),
+            candidate_bounded_pair_reads.end());
+        finite_hash_selectors.insert(candidate_finite_hash_selectors.begin(),
+            candidate_finite_hash_selectors.end());
         if (has_mutation && !retain_aggregate_owner) {
             scalarized_container_locals.insert(local);
         }
@@ -5793,13 +6259,106 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     if (!scalarized) {
         return stats;
     }
+    // the values that the replacement forwards from the statement that built the aggregate to the statements that use
+    // the members, which the rewrite below gives uses that the use map does not have (qore#7356); and the local loads
+    // among them with a native representation: such a value is owned by its slot in the interpreter
+    // (QoreIRFunction::interpreter_slot_owned_values), not by the temp scope of its statement, which releases it at
+    // the statement's end; recorded before the commit below erases instructions
+    std::unordered_set<uint32_t> forwarded_values;
+    auto record_forwarded_load = [&](QoreIRValue value) {
+        if (!value.isValid()) {
+            return;
+        }
+        forwarded_values.insert(value.id);
+        auto definition = definitions.find(value.id);
+        if (definition == definitions.end() || definition->second.inst->opcode != QoreIROpcode::LoadLocal) {
+            return;
+        }
+        const QoreIRValueFacts* facts = func.getValueFacts(value);
+        if (facts && (facts->representation == QoreIRValueRepresentation::NativeInt
+                || facts->representation == QoreIRValueRepresentation::NativeFloat)) {
+            forwarded_loads.insert(value.id);
+        }
+    };
+    for (const auto& [from, to] : replacements) {
+        (void)from;
+        record_forwarded_load(to);
+    }
+    for (const auto& [inst, operation] : scalarized_path_operations) {
+        (void)inst;
+        record_forwarded_load(operation.left);
+        record_forwarded_load(operation.right);
+    }
+    for (const ScalarizedAggregatePhi& phi : scalarized_aggregate_phis) {
+        for (const auto& [value, predecessor] : phi.incoming) {
+            (void)predecessor;
+            record_forwarded_load(value);
+        }
+    }
+    for (const ScalarizedAggregateMaterialization& materialization : scalarized_aggregate_materializations) {
+        for (QoreIRValue value : materialization.values) {
+            record_forwarded_load(value);
+        }
+    }
+    for (const auto& [inst, read] : scalarized_bounded_pair_reads) {
+        (void)inst;
+        record_forwarded_load(read.first);
+        record_forwarded_load(read.second);
+    }
+    // returns true if \a phi is a key selector of the projected hash reads whose uses are all removed, or are
+    // \a store, and whose literal keys have no other use, so that the phi and its literals can be removed too
+    auto finite_hash_selector_removable = [&](const QoreIRInstruction* phi, const QoreIRInstruction* store) {
+        // a phi that the rewrite forwards to other uses, which the use map does not have, is not removable
+        if (!enable_finite_hash_selector_elision || phi->opcode != QoreIROpcode::Phi
+                || !finite_hash_selectors.count(static_cast<const QoreIRPhiInstruction*>(phi))
+                || forwarded_values.count(phi->result.id)) {
+            return false;
+        }
+        auto phi_uses = uses.find(phi->result.id);
+        if (phi_uses != uses.end()) {
+            for (const QoreIRScalarUse& use : phi_uses->second) {
+                if (qore_ir_analysis_cancelled(check_count, "IR finite hash selector use analysis")) {
+                    finite_hash_cancelled = true;
+                    return false;
+                }
+                if (!use.inst || (use.inst != store && !eliminated.count(use.inst))) {
+                    return false;
+                }
+            }
+        }
+        for (QoreIRValue operand : phi->operands) {
+            if (qore_ir_analysis_cancelled(check_count, "IR finite hash selector literal analysis")) {
+                finite_hash_cancelled = true;
+                return false;
+            }
+            auto literal = definitions.find(operand.id);
+            auto literal_uses = uses.find(operand.id);
+            if (literal == definitions.end() || literal->second.inst->opcode != QoreIROpcode::ConstString
+                    || literal->second.inst->exception_target || literal_uses == uses.end()
+                    || literal_uses->second.size() != 1 || literal_uses->second.front().inst != phi) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // removes a removable key selector (see above) and its literals
+    auto remove_finite_hash_selector = [&](const QoreIRInstruction* phi) {
+        eliminated.insert(phi);
+        for (QoreIRValue operand : phi->operands) {
+            auto literal = definitions.find(operand.id);
+            // checked by finite_hash_selector_removable()
+            assert(literal != definitions.end());
+            eliminated.insert(literal->second.inst);
+        }
+    };
     for (const auto& [local, accesses] : local_accesses) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR fixed-aggregate dead constant-local analysis")) {
             return {};
         }
         auto assignment = constant_local_assignments.find(local);
-        if (assignment == constant_local_assignments.end()) {
+        // a local that a fused instruction reads (the bound of a loop in a BranchIfLtLocalInt) needs its value
+        if (assignment == constant_local_assignments.end() || fused_accessed_locals.count(local)) {
             continue;
         }
         const QoreIRInstruction* store = assignment->second.store;
@@ -5814,6 +6373,13 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             }
             if (access.inst->opcode != QoreIROpcode::LoadLocal) {
                 continue;
+            }
+            // a load whose value replaces a member's reads is used by their consumers after the rewrite: after a try
+            // statement, where the load of a local initialized with a constant is not forwarded from its store, the
+            // member's value was the load's, and the load was removed with the selectors (qore#7356)
+            if (forwarded_values.count(access.inst->result.id)) {
+                removable = false;
+                break;
             }
             auto load_uses = uses.find(access.inst->result.id);
             if (load_uses == uses.end()) {
@@ -5852,7 +6418,14 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 && local->getTypeInfo() == stringTypeInfo)
             || (constant->opcode == QoreIROpcode::ConstInt
                 && local->getTypeInfo() == bigIntTypeInfo);
-        if (!exact_constant) {
+        // a string local that holds the key selector of projected hash reads, which no read uses any more: it is
+        // removed with the selector, which has no other use
+        bool finite_hash_selector = !exact_constant && local->getTypeInfo() == stringTypeInfo
+            && finite_hash_selector_removable(constant, store);
+        if (finite_hash_cancelled) {
+            return {};
+        }
+        if (!exact_constant && !finite_hash_selector) {
             continue;
         }
         for (const InstructionPosition& access : accesses) {
@@ -5861,6 +6434,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 return {};
             }
             eliminated.insert(access.inst);
+        }
+        if (finite_hash_selector) {
+            remove_finite_hash_selector(constant);
+            continue;
         }
         auto constant_uses = uses.find(constant->result.id);
         bool constant_dead = constant_uses != uses.end();
@@ -5878,6 +6455,26 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         }
         if (constant_dead) {
             eliminated.insert(constant);
+        }
+    }
+    // the key selectors that the projected reads used directly (ex: h{c ? "a" : "b"}), in the order of the blocks,
+    // so that the result does not depend on the order of the set
+    if (enable_finite_hash_selector_elision && !finite_hash_selectors.empty()) {
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_analysis_cancelled(check_count, "IR finite hash selector removal")) {
+                    return {};
+                }
+                if (inst->opcode != QoreIROpcode::Phi) {
+                    break;
+                }
+                if (!eliminated.count(inst.get()) && finite_hash_selector_removable(inst.get(), nullptr)) {
+                    remove_finite_hash_selector(inst.get());
+                }
+                if (finite_hash_cancelled) {
+                    return {};
+                }
+            }
         }
     }
     for (auto& [result_id, replacement] : replacements) {
@@ -6009,6 +6606,48 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             if (eliminated.count(it->get())) {
                 it = instructions.erase(it);
             } else {
+                auto pair_read = scalarized_bounded_pair_reads.find(it->get());
+                if (pair_read != scalarized_bounded_pair_reads.end()) {
+                    const QoreIRInstruction* old = it->get();
+                    // first ^ ((first ^ second) & -index) is first for an index of 0 and second for 1, without a
+                    // branch; -index is 0 or -1, so no operation can overflow, whatever the members' values
+                    QoreIRValueFacts facts;
+                    facts.type_info = bigIntTypeInfo;
+                    facts.representation = QoreIRValueRepresentation::NativeInt;
+                    facts.assigned_state = QoreIRAssignedState::Assigned;
+                    facts.never_nothing = true;
+                    // replaces the read with one instruction per call; the last takes the read's result
+                    auto emit = [&](QoreIROpcode opcode, QoreIRValue left, QoreIRValue right, bool last) {
+                        auto inst = std::make_unique<QoreIRInstruction>(opcode);
+                        inst->loc = old->loc;
+                        inst->stmt_loc = old->stmt_loc;
+                        inst->cached_start_line = old->cached_start_line;
+                        inst->temp_scope_id = old->temp_scope_id;
+                        inst->result = last ? old->result : func.createValue();
+                        func.max_value_id = std::max(func.max_value_id, inst->result.id);
+                        inst->operands.push_back(left);
+                        if (right.isValid()) {
+                            inst->operands.push_back(right);
+                        }
+                        (void)qore_ir_rewrite_value_operands(*inst, replacements, check_count, false);
+                        QoreIRValue result = inst->result;
+                        func.setValueFacts(result, facts);
+                        if (last) {
+                            *it = std::move(inst);
+                        } else {
+                            it = instructions.insert(it, std::move(inst));
+                            ++it;
+                        }
+                        return result;
+                    };
+                    const ScalarizedBoundedPairRead read = pair_read->second;
+                    QoreIRValue mask = emit(QoreIROpcode::UnaryMinusInt, read.index, QoreIRValue(), false);
+                    QoreIRValue diff = emit(QoreIROpcode::XorInt, read.first, read.second, false);
+                    QoreIRValue selected = emit(QoreIROpcode::AndInt, diff, mask, false);
+                    emit(QoreIROpcode::XorInt, read.first, selected, true);
+                    ++it;
+                    continue;
+                }
                 auto owned_read =
                     scalarized_owned_aggregate_reads.find(it->get());
                 if (owned_read
@@ -6165,14 +6804,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     compile-time evaluation raises, the exception belongs to the hypothetical run and not to the
     program being compiled, so it is discarded and the original call is kept.
 
-    A third condition is independent of the callee's flags entirely: the IR literal that carries a
-    folded value has to mean the same thing on the host that reads it.  A string does not - a
-    ConstString is materialized with QCS_DEFAULT, which is derived from the environment of whatever
-    host runs the code (QoreStringNode(const std::string&) in the interpreter and
-    qore_rt_make_string_len() in generated code both default to it).  Folding a string is therefore
-    correct for the interpreter and the JIT, where the folding host is the running host, and wrong
-    for an image no matter how host-portable the callee is.  QCF_HOST_PORTABLE describes the body,
-    and cannot rescue a representation that is itself host-derived.
+    String folding remains limited to the same host. Only UTF-8 results can be represented by ConstString.
 */
 
 //! Returns the literal value defined by an IR constant instruction; the caller owns any reference.
@@ -6196,12 +6828,11 @@ static bool qore_ir_pure_fold_get_literal(const QoreIRInstruction* def, bool sam
             arg = QoreValue(cinst->constant.bool_value);
             return true;
         case QoreIROpcode::ConstString:
-            // the literal materializes with QCS_DEFAULT, so the bytes only mean the same thing to
-            // the compiling and the running host when they are the same host
+            // Keep the existing same-host restriction for folds involving string arguments.
             if (!same_host) {
                 return false;
             }
-            arg = QoreValue(new QoreStringNode(cinst->constant.string_value));
+            arg = QoreValue(new QoreStringNode(cinst->constant.string_value, QCS_UTF8));
             return true;
         // a date literal carries a timezone and there is no IR constant for a number, so neither is
         // folded here
@@ -6361,9 +6992,8 @@ static bool qore_ir_pure_fold_evaluate(const QoreIRCallDirectInstruction* call,
             // note: the value can be held in inline short string storage, which has no
             // QoreStringNode, so the data helper must be used to read the bytes
             QoreStringDataHelper str(*result);
-            // the fold is only reached on the same host, but a callee that returns a string in an
-            // encoding other than QCS_DEFAULT would still lose it in the literal
-            if (!str || str.getEncoding() != QCS_DEFAULT) {
+            // ConstString cannot carry the encoding of a non-UTF-8 result.
+            if (!str || str.getEncoding() != QCS_UTF8) {
                 return false;
             }
             // copy by length: a ConstString is emitted with an explicit byte count and may hold
@@ -6521,7 +7151,7 @@ static size_t qore_ir_fold_pure_builtin_calls_round(QoreIRFunction& func, size_t
 //! @param fold_context selects the flag contract to require and the evaluation program
 static size_t qore_ir_fold_pure_builtin_calls(QoreIRFunction& func, size_t& check_count,
         const QoreIRFoldContext& fold_context) {
-    if (q_env_is_set("QORE_DISABLE_IR_PURE_CALL_FOLD")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_PURE_CALL_FOLD")) {
         return 0;
     }
     // repeat so that a call whose arguments become literals through an earlier fold is also folded
@@ -6540,7 +7170,7 @@ static size_t qore_ir_fold_pure_builtin_calls(QoreIRFunction& func, size_t& chec
 
 static size_t qore_ir_fold_scalar_list_queries(QoreIRFunction& func,
         size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_SCALAR_LIST_QUERY_FOLDING")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_SCALAR_LIST_QUERY_FOLDING")) {
         return 0;
     }
 
@@ -6847,7 +7477,7 @@ static bool qore_ir_is_hoistable_total_call(const QoreIRInstruction& inst) {
 */
 static size_t qore_ir_eliminate_redundant_phis(QoreIRFunction& func,
         const QoreIRControlFlowGraph& cfg, size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_REDUNDANT_PHI_ELISION")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_REDUNDANT_PHI_ELISION")) {
         return 0;
     }
     std::unordered_map<uint32_t, size_t> definition_blocks;
@@ -7041,8 +7671,9 @@ static bool qore_ir_may_mutate_unknown_local(QoreIROpcode opcode) {
         case QoreIROpcode::InvokeSimError:
         case QoreIROpcode::OnBlockExit:
         case QoreIROpcode::ScopeExit:
-        // the release of a value that a handler handed over can run a destructor (#6137)
+        // the release of a value that a handler handed over can run a destructor (#6137, qore#7625)
         case QoreIROpcode::ReleaseHandedOverReturn:
+        case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
         case QoreIROpcode::StoreLValue:
         case QoreIROpcode::PreIncLValue:
@@ -7169,14 +7800,14 @@ static bool qore_ir_pure_call_cse_candidate(const QoreIRInstruction* inst,
 }
 
 static size_t qore_ir_eliminate_common_pure_calls(QoreIRFunction& func, size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_PURE_CALL_CSE")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_PURE_CALL_CSE")) {
         return 0;
     }
     QoreIRScalarUses uses;
     if (!qore_ir_collect_scalar_uses(func, uses, check_count)) {
         return 0;
     }
-    const bool number_loads = !q_env_is_set("QORE_DISABLE_IR_PURE_CALL_CSE_LOAD_NUMBERING");
+    const bool number_loads = !QORE_ENV_IS_SET("QORE_DISABLE_IR_PURE_CALL_CSE_LOAD_NUMBERING");
     std::unordered_map<uint32_t, QoreIRValue> replacements;
     std::unordered_set<const QoreIRInstruction*> eliminated;
     for (const auto& block : func.blocks) {
@@ -7443,7 +8074,7 @@ static size_t qore_ir_fold_constant_branches(QoreIRFunction& func) {
 /** Exceptional and debugger-control-flow targets are part of reachability even
     though the ordinary CFG intentionally models normal terminator edges only. */
 static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
-    if (func.blocks.empty() || q_env_is_set("QORE_DISABLE_IR_UNREACHABLE_BLOCKS")) {
+    if (func.blocks.empty() || QORE_ENV_IS_SET("QORE_DISABLE_IR_UNREACHABLE_BLOCKS")) {
         return 0;
     }
 
@@ -7600,6 +8231,14 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate) {
+                    // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
+                    // of a fold's expression, released before them (qore#7976)
+                    auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+                    for (std::vector<QoreIRValue>* values : {&create.exit_release_values, &create.exit_release_temps}) {
+                        values->erase(std::remove_if(values->begin(), values->end(), is_removed_value),
+                            values->end());
+                    }
                 }
                 ++it;
             }
@@ -7733,27 +8372,25 @@ static QoreIRScalarCSEStats qore_ir_eliminate_common_scalar_expressions(
         func.blocks.size(), std::numeric_limits<size_t>::max());
     std::unordered_set<const LocalVar*> written_locals;
     const bool cross_block =
-        !q_env_is_set("QORE_DISABLE_IR_CROSS_BLOCK_CSE");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_CROSS_BLOCK_CSE");
     bool dominance_cse = cross_block
-        && !q_env_is_set("QORE_DISABLE_IR_DOMINANCE_CSE");
+        && !QORE_ENV_IS_SET("QORE_DISABLE_IR_DOMINANCE_CSE");
     if (dominance_cse) {
-        QoreEnvironmentValue outline_holder("QORE_AOT_OUTLINE_FN");
-        const char* outline = outline_holder.c_str();
-        bool outline_enabled =
-            !outline || !*outline || strcmp(outline, "0");
-        auto outline_threshold = [](const char* name, size_t fallback) {
-            QoreEnvironmentValue value_holder(name);
-            const char* value = value_holder.c_str();
-            if (!value || !*value) {
-                return fallback;
-            }
-            long long parsed = atoll(value);
-            return parsed > 0 ? static_cast<size_t>(parsed) : fallback;
-        };
-        size_t min_blocks =
-            outline_threshold("QORE_AOT_OUTLINE_FN_MIN_BLOCKS", 500);
-        size_t min_instructions =
-            outline_threshold("QORE_AOT_OUTLINE_FN_MIN_INSTS", 3000);
+        // read once: this runs for each function that the optimizer processes (qore#7086)
+        static constinit QoreLazyValue<bool> outline_enabled_setting([]() -> bool {
+            QoreEnvironmentValue outline_holder("QORE_AOT_OUTLINE_FN");
+            const char* outline = outline_holder.c_str();
+            return !outline || !*outline || strcmp(outline, "0");
+        });
+        bool outline_enabled = outline_enabled_setting.get();
+        static constinit QoreLazyValue<size_t> min_blocks_setting([]() -> size_t {
+            return qore_ir_outline_threshold("QORE_AOT_OUTLINE_FN_MIN_BLOCKS", 500);
+        });
+        static constinit QoreLazyValue<size_t> min_instructions_setting([]() -> size_t {
+            return qore_ir_outline_threshold("QORE_AOT_OUTLINE_FN_MIN_INSTS", 3000);
+        });
+        size_t min_blocks = min_blocks_setting.get();
+        size_t min_instructions = min_instructions_setting.get();
         // the paths of a debugger's flow requests at step events do not count (#6201)
         size_t block_count = 0;
         for (const auto& block : func.blocks) {
@@ -8103,7 +8740,7 @@ static bool qore_ir_is_hoistable_load(const QoreIRFunction& func, const QoreIRIn
     boolean load is total during function execution and has no reference-counted payload whose lifetime could
     change when moved to the loop preheader. */
 static bool qore_ir_is_hoistable_external_bool_constant_load(const QoreIRInstruction& inst) {
-    if (q_env_is_set("QORE_DISABLE_IR_EXTERNAL_BOOL_CONST_LICM")
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_EXTERNAL_BOOL_CONST_LICM")
             || inst.opcode != QoreIROpcode::LoadConstant) {
         return false;
     }
@@ -8130,7 +8767,7 @@ static bool qore_ir_is_hoistable_query_load(
 
 static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& inst,
         uint32_t value_id) {
-    if (!q_env_is_set("QORE_DISABLE_IR_BORROWED_STRING_PSEUDO_READS")
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_STRING_PSEUDO_READS")
             && (qore_ir_is_read_only_string_use(
                     inst, QoreIRValue(value_id))
                 || qore_ir_is_borrow_safe_string_pseudo_use(
@@ -8151,6 +8788,10 @@ static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& i
             return inst.operands.size() == 1 && inst.operands[0].id == value_id;
         case QoreIROpcode::ListAppend:
             return inst.operands.size() == 2 && inst.operands[1].id == value_id;
+        case QoreIROpcode::SetImplicitArgv:
+            // with two operands, the values of a fold's implicit argument list, which takes references of its own,
+            // like ListAppend (qore#5809)
+            return inst.operands.size() == 2 && (inst.operands[0].id == value_id || inst.operands[1].id == value_id);
         case QoreIROpcode::ListSetValue:
             return inst.operands.size() == 3 && inst.operands[2].id == value_id;
         case QoreIROpcode::HashSetKeyValue:
@@ -8213,7 +8854,8 @@ static bool qore_ir_collect_borrowed_loop_safety(const QoreIRNaturalLoop& loop,
 
 static size_t qore_ir_mark_borrowed_list_reads(const QoreIRControlFlowGraph& cfg,
         const std::vector<QoreIRNaturalLoop>& loops,
-        const QoreIRScalarUses& uses, size_t& check_count) {
+        const QoreIRScalarUses& uses, std::unordered_set<const QoreIRInstruction*>& dead_releases,
+        size_t& check_count) {
     std::unordered_map<uint32_t, size_t> definition_blocks;
     for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
         if (qore_ir_analysis_cancelled(check_count, "IR borrowed list definition analysis")) {
@@ -8279,6 +8921,13 @@ static size_t qore_ir_mark_borrowed_list_reads(const QoreIRControlFlowGraph& cfg
                     continue;
                 }
                 inst.opcode = QoreIROpcode::ListGetValueNoRef;
+                for (const auto& use : use_it->second) {
+                    // Only single-operand releases are borrow-safe consumers. The interpreter retires the
+                    // borrow at its last actual use, which its analysis counts after these releases are erased.
+                    if (use.inst->opcode == QoreIROpcode::ReleaseOwnedTemp) {
+                        dead_releases.insert(use.inst);
+                    }
+                }
                 ++changed;
             }
         }
@@ -8728,7 +9377,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
         bool invalidated = false;
         auto is_read_only_string_candidate =
             [&](const QoreIRInstruction* inst) {
-                if (q_env_is_set(
+                if (QORE_ENV_IS_SET(
                         "QORE_DISABLE_IR_BORROWED_STRING_PSEUDO_READS")
                         || QoreTypeInfo::parseReturns(
                         element_type, NT_STRING) != QTI_IDENT) {
@@ -8914,7 +9563,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 }
                 QoreIROpcode candidate_opcode = specialized_opcode;
                 if (representation == QoreIRValueRepresentation::Boxed
-                        && !q_env_is_set("QORE_DISABLE_IR_BOUNDED_BOXED_DIRECT_READS")) {
+                        && !QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_BOXED_DIRECT_READS")) {
                     auto use_it = uses.find(inst.result.id);
                     bool borrowed_uses = use_it != uses.end() && !use_it->second.empty();
                     if (borrowed_uses) {
@@ -8954,7 +9603,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             }
         }
         if (loop_specializations && list_size_inst && list_size_load_inst
-                && !q_env_is_set("QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST")) {
+                && !QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_LIST_SIZE_HOIST")) {
             auto move_to_preheader = [&](QoreIRInstruction* target) {
                 std::unique_ptr<QoreIRInstruction> moved;
                 for (size_t block_id : loop.blocks) {
@@ -9253,7 +9902,7 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
         size_t& check_count,
         const QoreIRParamNoEscapeQuery* param_noescape = nullptr,
         bool enable_in_place = true) {
-    bool enable_borrowed_load = !q_env_is_set("QORE_DISABLE_IR_BORROWED_LIST_PUSH_LOAD");
+    bool enable_borrowed_load = !QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_LIST_PUSH_LOAD");
     std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
     std::unordered_map<uint32_t, const AbstractQoreFunctionVariant*> closure_values;
     std::unordered_set<LocalVar*> candidate_locals;
@@ -9285,8 +9934,11 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
                 auto* local_inst = static_cast<QoreIRLocalInstruction*>(inst.get());
                 if (local_inst->local && !local_inst->is_ref && !local_inst->is_closure) {
                     local_cow_candidates.insert(local_inst->local);
+                    // a local that a handler references can be given any value by the handler when it runs out of
+                    // line, on an exception path that the dataflow does not see (#5951)
                     if (func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local_inst->local))) {
+                            reinterpret_cast<const void*>(local_inst->local))
+                            && !func.handler_ir_locals.count(reinterpret_cast<const void*>(local_inst->local))) {
                         candidate_locals.insert(local_inst->local);
                     }
                     if (inst->opcode == QoreIROpcode::StoreLocal
@@ -9576,9 +10228,11 @@ static size_t qore_ir_mark_in_place_string_appends(QoreIRFunction& func,
     // test/debug knob: leave paired loads owned so the interpreter exercises
     // its runtime-uniqueness CoW fallback instead of the borrowed fast path
     bool enable_borrowed_load =
-        !q_env_is_set("QORE_DISABLE_IR_BORROWED_STRING_LOAD");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_STRING_LOAD");
     std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
     std::unordered_set<LocalVar*> candidate_locals;
+    // the loads of each candidate local, for has_live_other_load()
+    std::unordered_map<LocalVar*, std::vector<const QoreIRInstruction*>> candidate_loads;
     using InstructionPosition = std::pair<size_t, size_t>;
     std::unordered_map<const QoreIRInstruction*, InstructionPosition> positions;
     for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
@@ -9603,12 +10257,54 @@ static size_t qore_ir_mark_in_place_string_appends(QoreIRFunction& func,
                 if (local_inst->local && !local_inst->is_ref && !local_inst->is_closure
                         && local_inst->local->getTypeInfo() == stringTypeInfo
                         && func.ir_only_locals.count(
-                            reinterpret_cast<const void*>(local_inst->local))) {
+                            reinterpret_cast<const void*>(local_inst->local))
+                        // a handler that runs out of line can give a local that it references any value (#5951)
+                        && !func.handler_ir_locals.count(reinterpret_cast<const void*>(local_inst->local))) {
                     candidate_locals.insert(local_inst->local);
+                    if (inst->opcode == QoreIROpcode::LoadLocal && inst->result.isValid()) {
+                        candidate_loads[local_inst->local].push_back(inst.get());
+                    }
                 }
             }
         }
     }
+
+    // true if a value that another load of the local gave is used at or after the append: native code borrows the
+    // local's string for such a load, so an append in place would change the value under it (as in (s, s += "c");
+    // qore#7627).  A load in another block that is used outside its block is counted, as its order is not known here
+    auto has_live_other_load = [&](const QoreIRInstruction& append, const QoreIRInstruction* own_load,
+            LocalVar* local) {
+        auto loads = candidate_loads.find(local);
+        if (loads == candidate_loads.end()) {
+            return false;
+        }
+        const InstructionPosition append_pos = positions.at(&append);
+        for (const QoreIRInstruction* load : loads->second) {
+            if (load == own_load) {
+                continue;
+            }
+            const InstructionPosition load_pos = positions.at(load);
+            auto use_it = uses.find(load->result.id);
+            if (use_it == uses.end()) {
+                continue;
+            }
+            const bool before_in_block = load_pos.first == append_pos.first && load_pos.second < append_pos.second;
+            for (const auto& use : use_it->second) {
+                auto use_pos = positions.find(use.inst);
+                if (use_pos == positions.end()) {
+                    return true;
+                }
+                if (before_in_block) {
+                    if (use_pos->second.first != append_pos.first || use_pos->second.second > append_pos.second) {
+                        return true;
+                    }
+                } else if (load_pos.first != append_pos.first && use_pos->second.first != load_pos.first) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
 
     // true if an instruction of the block in [begin, end) other than the append accesses the local
     auto accesses_local = [&](const QoreIRBasicBlock* block, size_t begin, size_t end,
@@ -9663,13 +10359,15 @@ static size_t qore_ir_mark_in_place_string_appends(QoreIRFunction& func,
                 return false;
             }
             return !accesses_local(block, load_pos->second.second + 1, block->instructions.size(), append, local)
-                && !accesses_local(cfg.blocks[store_block_id], 0, store_pos->second.second, append, local);
+                && !accesses_local(cfg.blocks[store_block_id], 0, store_pos->second.second, append, local)
+                && !has_live_other_load(append, load_def->second, local);
         }
         if (append_pos->second.first != store_pos->second.first
                 || append_pos->second.second >= store_pos->second.second) {
             return false;
         }
-        return !accesses_local(block, load_pos->second.second + 1, store_pos->second.second, append, local);
+        return !accesses_local(block, load_pos->second.second + 1, store_pos->second.second, append, local)
+            && !has_live_other_load(append, load_def->second, local);
     };
     // true for a local copy-on-write string append: the binary op, or the invoke made for it in a try block
     auto is_string_append = [](const QoreIRInstruction& inst) {
@@ -9912,12 +10610,12 @@ struct QoreIRNativeLocalPromotionStats {
 
 static QoreIRNativeLocalPromotionStats qore_ir_promote_native_local_loads(QoreIRFunction& func,
         const QoreIRControlFlowGraph& cfg, size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_NATIVE_LOCAL_SSA") || func.blocks.empty()
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_LOCAL_SSA") || func.blocks.empty()
             || func.ir_only_locals.empty() || func.has_opaque_ast_local_access) {
         return {};
     }
     const bool eliminate_stores_enabled =
-        !q_env_is_set("QORE_DISABLE_IR_NATIVE_LOCAL_STORE_ELIMINATION");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_LOCAL_STORE_ELIMINATION");
 
     // Exception handlers are not represented by normal CFG predecessors. Keep
     // promotion on normal control flow so every PHI edge is exact: no handler
@@ -10587,9 +11285,23 @@ static bool qore_ir_value_is_proven_assigned(
         && facts->never_nothing);
 }
 
+//! Refines the facts of the loads of local ints, floats and bools with a dataflow of the locals proven assigned
+/** @param forwarded_loads the results of the loads that the fixed-aggregate scalar replacement forwarded with a native
+    representation (see qore_ir_scalar_replace_fixed_aggregates()), which keep it.  The replacement forwards only a
+    value whose facts are native and never NOTHING; the lowering gives a local load such facts only where the read
+    itself is assigned: the parse records the assignment state of each read (qore#5937), and a read that may be
+    unassigned, or of a local that delete or remove can clear (qore#5710), has its type or NOTHING
+    (QoreIRLowering::getAnalysis()), so it is never NOTHING only where it has a value, and its value stays boxed
+    otherwise.  This dataflow is less precise (a handler entry starts with nothing known, and a call that can take
+    references clears what is known), and a forwarded value
+    that it took as possibly unassigned would get boxed facts, so the interpreter would keep it as a temp of the
+    statement that loaded it and release it there, before the reads of the members in later statements ran: they read
+    NOTHING (qore#7356)
+*/
 static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
-        const QoreIRControlFlowGraph& cfg, size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_LOCAL_VALUE_FACTS")
+        const QoreIRControlFlowGraph& cfg, size_t& check_count,
+        const std::unordered_set<uint32_t>* forwarded_loads = nullptr) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_LOCAL_VALUE_FACTS")
             || func.blocks.empty() || func.has_opaque_ast_local_access) {
         return 0;
     }
@@ -10663,7 +11375,13 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                 return true;
             }
             std::unordered_set<uint32_t> visiting;
-            if (qore_ir_value_is_proven_assigned(func,
+            // a local whose type accepts NOTHING stores NULL as NOTHING (*int i = NULL;), so a value that can be NULL
+            // does not make it assigned (qore#7372)
+            const QoreIRValueFacts* value_facts = func.getValueFacts(store->operands[0]);
+            bool may_store_nothing = QoreTypeInfo::parseAcceptsReturns(store->local->getTypeInfo(), NT_NOTHING)
+                && (!value_facts || !QoreTypeInfo::hasType(value_facts->type_info)
+                    || QoreTypeInfo::parseReturns(value_facts->type_info, NT_NULL) != QTI_NOT_EQUAL);
+            if (!may_store_nothing && qore_ir_value_is_proven_assigned(func,
                     store->operands[0], definitions, &known, visiting,
                     check_count)) {
                 known.insert(store->local);
@@ -10711,7 +11429,7 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
             || inst->opcode == QoreIROpcode::CallMethodDirect
             || inst->opcode == QoreIROpcode::InvokeMethodDirect
             || inst->opcode == QoreIROpcode::CallClosureDirect
-            || (!q_env_is_set(
+            || (!QORE_ENV_IS_SET(
                     "QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION")
                 && (inst->opcode == QoreIROpcode::DotEvalMethodDirect
                     || inst->opcode
@@ -10842,7 +11560,12 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                         facts = *current;
                     }
                     QoreIRValueFacts refined_facts = facts;
-                    bool assigned = known.count(load->local);
+                    bool forwarded = forwarded_loads && forwarded_loads->count(inst->result.id);
+                    // the replacement recorded the load only with these facts, which nothing has changed since
+                    assert(!forwarded || (facts.never_nothing
+                        && (facts.representation == QoreIRValueRepresentation::NativeInt
+                            || facts.representation == QoreIRValueRepresentation::NativeFloat)));
+                    bool assigned = known.count(load->local) || forwarded;
                     // a load where the local may not have been assigned has its type or NOTHING (qore#5937): its
                     // declared type alone would let the optimizers take the value as one of the type
                     refined_facts.type_info = assigned
@@ -11048,7 +11771,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             || inst->opcode == QoreIROpcode::CallMethodDirect
             || inst->opcode == QoreIROpcode::InvokeMethodDirect
             || inst->opcode == QoreIROpcode::CallClosureDirect
-            || (!q_env_is_set(
+            || (!QORE_ENV_IS_SET(
                     "QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION")
                 && (inst->opcode == QoreIROpcode::DotEvalMethodDirect
                     || inst->opcode
@@ -11203,7 +11926,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
 bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
         const QoreIRInstruction* definition, const QoreTypeInfo* target_type) {
     if (!definition
-            || q_env_is_set("QORE_DISABLE_IR_COMPLEX_HASH_PRECHECK")) {
+            || QORE_ENV_IS_SET("QORE_DISABLE_IR_COMPLEX_HASH_PRECHECK")) {
         return false;
     }
     target_type = func.specializeType(target_type);
@@ -11287,7 +12010,7 @@ bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
 bool qore_ir_hashdecl_literal_keys_prechecked(
         const QoreIRInstruction* initializer, const TypedHashDecl* target) {
     if (!initializer || !target
-            || q_env_is_set("QORE_DISABLE_IR_HASHDECL_KEY_PROOF")
+            || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_KEY_PROOF")
             || initializer->opcode != QoreIROpcode::MakeHashConstKeys) {
         return false;
     }
@@ -11313,7 +12036,7 @@ bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
         const QoreIRInstruction* initializer, const TypedHashDecl* target,
         bool operands_native_and_assigned) {
     if (!initializer || !target
-            || q_env_is_set("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
+            || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
             || initializer->opcode != QoreIROpcode::MakeHashConstKeys) {
         return false;
     }
@@ -11356,7 +12079,7 @@ bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
         if (!QoreTypeInfo::hasType(member_type)
                 || !QoreTypeInfo::hasType(value_type)
                 || !QoreTypeInfo::acceptsInputUnchecked(member_type, value_type)) {
-            if (q_env_is_set("QORE_AOT_DEBUG")) {
+            if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                 fprintf(stderr,
                     "AOT: hashdecl literal value mismatch for '%s': "
                     "member='%s' value='%s'\n",
@@ -11373,7 +12096,7 @@ bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
 bool qore_ir_hashdecl_literal_layout_prechecked(
         const QoreIRInstruction* initializer, const TypedHashDecl* target) {
     if (!initializer || !target
-            || q_env_is_set("QORE_DISABLE_IR_HASHDECL_LAYOUT_PROOF")
+            || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_LAYOUT_PROOF")
             || initializer->opcode != QoreIROpcode::MakeHashConstKeys) {
         return false;
     }
@@ -11393,7 +12116,7 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
         QoreIRFunction& func, const QoreIRControlFlowGraph& cfg,
         size_t& check_count) {
     QoreIRDenseListStats stats;
-    if (q_env_is_set("QORE_DISABLE_IR_LIST_DENSITY")
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_LIST_DENSITY")
             || func.blocks.empty() || func.has_opaque_ast_local_access) {
         return stats;
     }
@@ -11488,7 +12211,7 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
             || inst->opcode == QoreIROpcode::CallMethodDirect
             || inst->opcode == QoreIROpcode::InvokeMethodDirect
             || inst->opcode == QoreIROpcode::CallClosureDirect
-            || (!q_env_is_set(
+            || (!QORE_ENV_IS_SET(
                     "QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION")
                 && (inst->opcode == QoreIROpcode::DotEvalMethodDirect
                     || inst->opcode
@@ -11970,7 +12693,7 @@ static bool qore_ir_is_removable_constant_definition(const QoreIRInstruction& in
     @return the number of instructions replaced
 */
 static size_t qore_ir_load_read_only_constant_containers(QoreIRFunction& func, size_t& check_count) {
-    if (q_env_is_set("QORE_DISABLE_IR_CONSTANT_CONTAINER_LOAD")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_CONSTANT_CONTAINER_LOAD")) {
         return 0;
     }
     bool have_candidate = false;
@@ -12561,6 +13284,8 @@ private:
                 case QoreIROpcode::ReleaseOwnedTemp:
                 case QoreIROpcode::ReleasePlainLocalRead:
                 case QoreIROpcode::CheckException:
+                // a read through a reference element stores nothing: its value is the referenced value (qore#6662)
+                case QoreIROpcode::ReadReferenceThrough:
                     rv = false;
                     break;
                 default:
@@ -12767,7 +13492,7 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
 static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStats* stats,
         bool enable_licm, const QoreIRFoldContext& fold_context) {
     QoreIROptimizationStats local_stats;
-    if (q_env_is_set("QORE_DISABLE_IR_OPT")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_OPT")) {
         if (stats) {
             *stats = local_stats;
         }
@@ -12788,10 +13513,12 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         return;
     }
     QoreIRFixedAggregateScalarizationStats aggregate_stats;
+    // the local loads that the scalar replacement forwards with a native representation, which keep it
+    std::unordered_set<uint32_t> forwarded_loads;
     constexpr size_t max_aggregate_scalarization_rounds = 8;
     for (size_t round = 0; round < max_aggregate_scalarization_rounds; ++round) {
         QoreIRFixedAggregateScalarizationStats round_stats =
-            qore_ir_scalar_replace_fixed_aggregates(func, cfg, check_count);
+            qore_ir_scalar_replace_fixed_aggregates(func, cfg, check_count, forwarded_loads);
         aggregate_stats.lists += round_stats.lists;
         aggregate_stats.hashes += round_stats.hashes;
         if (!round_stats.lists && !round_stats.hashes) {
@@ -12803,7 +13530,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     // the constant containers rebuilt for the scalar replacement that it left in place
     local_stats.constant_containers_loaded = qore_ir_load_read_only_constant_containers(func, check_count);
     local_stats.local_value_facts_refined =
-        qore_ir_refine_local_value_facts(func, cfg, check_count);
+        qore_ir_refine_local_value_facts(func, cfg, check_count, &forwarded_loads);
     QoreIRDenseListStats dense_list_stats =
         qore_ir_refine_dense_list_facts(func, cfg, check_count);
     local_stats.dense_list_facts_refined = dense_list_stats.loads;
@@ -12829,9 +13556,9 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     }
     std::vector<QoreIRNaturalLoop> loops = qore_ir_find_natural_loops(cfg);
     bool enable_in_place_list_push =
-        !q_env_is_set("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH");
     bool enable_in_place_string_append =
-        !q_env_is_set("QORE_DISABLE_IR_IN_PLACE_STRING_APPEND");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_IN_PLACE_STRING_APPEND");
     bool has_list_push = false;
     bool has_string_append = false;
     for (const QoreIRBasicBlock* block : cfg.blocks) {
@@ -12877,13 +13604,14 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
         return;
     }
-    if (!q_env_is_set("QORE_DISABLE_IR_BOUNDED_TYPED_LIST_READS")) {
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BOUNDED_TYPED_LIST_READS")) {
         local_stats.bounded_typed_list_reads = qore_ir_specialize_bounded_typed_list_reads(
             func, cfg, loops, uses, local_stats.bounded_boxed_direct_reads, check_count);
     }
-    if (!q_env_is_set("QORE_DISABLE_IR_BORROWED_LIST_READS")) {
+    std::unordered_set<const QoreIRInstruction*> dead_element_releases;
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_BORROWED_LIST_READS")) {
         local_stats.borrowed_list_reads = qore_ir_mark_borrowed_list_reads(
-            cfg, loops, uses, check_count);
+            cfg, loops, uses, dead_element_releases, check_count);
     }
     if (has_list_push) {
         local_stats.in_place_list_pushes = qore_ir_mark_local_list_pushes(
@@ -12894,12 +13622,12 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             qore_ir_mark_in_place_string_appends(
                 func, cfg, uses, check_count);
     }
-    if (!enable_licm || q_env_is_set("QORE_DISABLE_IR_LICM")) {
+    if (!enable_licm || QORE_ENV_IS_SET("QORE_DISABLE_IR_LICM")) {
         loops.clear();
     }
     local_stats.loops_analyzed = loops.size();
     const bool enable_query_licm =
-        !q_env_is_set("QORE_DISABLE_IR_QUERY_LICM");
+        !QORE_ENV_IS_SET("QORE_DISABLE_IR_QUERY_LICM");
 
     for (const QoreIRNaturalLoop& loop : loops) {
         if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
@@ -12942,7 +13670,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                         && !qore_ir_is_hoistable_read_only_query(
                             func, *inst)) {
                     loop_may_invalidate_query_loads = true;
-                    if (q_env_is_set("QORE_DISABLE_IR_ONLY_LICM_ACROSS_CALLS")) {
+                    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_ONLY_LICM_ACROSS_CALLS")) {
                         loop_may_invalidate_loads = true;
                     }
                 }
@@ -13073,7 +13801,24 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
         }
     }
 
-    if (!q_env_is_set("QORE_DISABLE_IR_CSE")) {
+    // The analyses above share a table of uses pointing into the blocks. Remove dead releases only
+    // after its last reader, and before rebuilding the exception-aware CFG for scalar CSE.
+    if (!dead_element_releases.empty()) {
+        for (const auto& block : func.blocks) {
+            auto& instructions = block->instructions;
+            for (size_t i = 1; i < instructions.size(); ++i) {
+                if (instructions[i]->release_check == QoreIRReleaseCheck::IndexedElement
+                        && dead_element_releases.count(instructions[i - 1].get())) {
+                    dead_element_releases.insert(instructions[i].get());
+                }
+            }
+            std::erase_if(instructions, [&](const auto& inst) {
+                return dead_element_releases.count(inst.get());
+            });
+        }
+    }
+
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_CSE")) {
         // Scalar definitions from a normal path are not available when control reaches a catch
         // handler through an exceptional edge.  Other optimization passes intentionally use the
         // normal-flow CFG, so build an exception-aware graph specifically for cross-block CSE.
@@ -13115,7 +13860,7 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             qore_ir_eliminate_common_pure_calls(func, check_count);
     }
 
-    if (!q_env_is_set("QORE_DISABLE_IR_CONST_FOLD")) {
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_CONST_FOLD")) {
         local_stats.constant_branches_folded = qore_ir_fold_constant_branches(func);
     }
     local_stats.unreachable_blocks_pruned = qore_ir_prune_unreachable_blocks(func);
@@ -13151,7 +13896,7 @@ size_t qore_ir_optimize_fresh_list_calls(QoreIRFunction& func,
         return 0;
     }
     return qore_ir_mark_local_list_pushes(func, cfg, uses, check_count,
-        &param_noescape, !q_env_is_set("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH"));
+        &param_noescape, !QORE_ENV_IS_SET("QORE_DISABLE_IR_IN_PLACE_LIST_PUSH"));
 }
 
 size_t qore_ir_fold_fresh_list_size_calls(QoreIRFunction& func,
@@ -13515,6 +14260,175 @@ size_t qore_ir_fold_fresh_hash_key_calls(QoreIRFunction& func,
     return folds.size();
 }
 
+// Runs a rollback when its scope ends, unless dismissed first: a change that an exception (an allocation that fails)
+// interrupts is undone as the stack unwinds; the rollback must not throw
+namespace {
+template <typename F>
+class QoreIRRollback {
+public:
+    explicit QoreIRRollback(F rollback) : rollback(std::move(rollback)) {
+    }
+
+    ~QoreIRRollback() {
+        if (active) {
+            rollback();
+        }
+    }
+
+    QoreIRRollback(const QoreIRRollback&) = delete;
+    QoreIRRollback& operator=(const QoreIRRollback&) = delete;
+
+    //! the change is complete: it is not undone
+    void dismiss() {
+        active = false;
+    }
+
+private:
+    F rollback;
+    bool active = true;
+};
+}  // namespace
+
+// Removes the capture of a call argument (CopyCallArg and its ReleaseCallArgSource, qore#7426) whose source is the
+// value of an exact call to a producer of a fresh fixed aggregate (a callee that get_projection accepts for
+// DiscardResult: its body returns a list or hash literal of its parameters and constants).  Such a value is a new
+// container that only the caller holds, so no weak reference designates it, the argument never takes a copy of it,
+// and the capture only moves the value from the call's slot to the argument's; without it, the argument is the call's
+// value, as before #7426, so that the projections below see the producer call as the operand of its consumer (a
+// call or a projection whose argument is the aggregate).  Returns false if cancelled.
+static bool qore_ir_elide_fresh_aggregate_arg_copies(QoreIRFunction& func,
+        const QoreIRAggregateProjectionQuery& get_projection, size_t& check_count) {
+    static const char* const operation = "IR fresh aggregate argument copy elision";
+    std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    std::unordered_map<uint32_t, unsigned> uses;
+    // the ReleaseCallArgSource of each source value
+    std::unordered_map<uint32_t, QoreIRInstruction*> source_releases;
+    std::vector<QoreIRInstruction*> copies;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, operation)) {
+                return false;
+            }
+            if (inst->result.isValid()) {
+                definitions.emplace(inst->result.id, inst.get());
+            }
+            if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                if (operand.isValid()) {
+                    ++uses[operand.id];
+                }
+            }, &check_count, operation)) {
+                return false;
+            }
+            if (inst->opcode == QoreIROpcode::CopyCallArg && inst->operands.size() == 1 && inst->result.isValid()) {
+                copies.push_back(inst.get());
+            } else if (inst->opcode == QoreIROpcode::ReleaseCallArgSource && !inst->operands.empty()) {
+                // a source released more than once is not taken
+                auto [it, inserted] = source_releases.emplace(inst->operands[0].id, inst.get());
+                if (!inserted) {
+                    it->second = nullptr;
+                }
+            }
+        }
+    }
+    if (copies.empty()) {
+        return true;
+    }
+    std::unordered_set<const QoreIRInstruction*> removed;
+    std::unordered_map<uint32_t, QoreIRValue> replacements;
+    // A producer's operands are rewritten below as soon as the copies they replace are taken, so the copies taken are
+    // removed even when cancellation stops the search: the IR is never left with a call that reads a source that the
+    // ReleaseCallArgSource of a capture that is kept releases.  An exception before the removal (an allocation that
+    // fails) gives the rewritten producers their operands back, so that nothing is changed.
+    bool cancelled = false;
+    std::vector<std::pair<QoreIRInstruction*, std::vector<QoreIRValue>>> rewritten_calls;
+    // in reverse, so that a call rewritten more than once would get its original operands back (each producer is
+    // rewritten once, as its copy is visited once)
+    QoreIRRollback restore_calls([&rewritten_calls]() noexcept {
+        for (size_t i = rewritten_calls.size(); i > 0; --i) {
+            rewritten_calls[i - 1].first->operands.swap(rewritten_calls[i - 1].second);
+        }
+    });
+    for (QoreIRInstruction* copy : copies) {
+        if (qore_ir_analysis_cancelled(check_count, "IR fresh aggregate argument copy selection")) {
+            cancelled = true;
+            break;
+        }
+        QoreIRValue source = copy->operands[0];
+        auto definition = definitions.find(source.id);
+        auto release = source_releases.find(source.id);
+        auto source_uses = uses.find(source.id);
+        // the source is used by the copy and its release only, and the release compares it with this argument
+        if (definition == definitions.end() || release == source_releases.end() || !release->second
+                || source_uses == uses.end() || source_uses->second != 2
+                || release->second->operands.size() != 2
+                || release->second->operands[1].id != copy->result.id) {
+            continue;
+        }
+        QoreIRInstruction* call = definition->second;
+        // a method that a subclass can override can return another value than the variant resolved here
+        if (call->opcode != QoreIROpcode::CallDirect && call->opcode != QoreIROpcode::CallStaticDirect
+                && !((call->opcode == QoreIROpcode::CallMethodDirect
+                        || call->opcode == QoreIROpcode::DotEvalMethodDirect)
+                    && qore_ir_is_non_overridable_method_call(*call))) {
+            continue;
+        }
+        // the producer's own arguments whose captures were removed before (the copies are visited in block and
+        // instruction order, and an argument is evaluated before its call) are the values of their calls, which the
+        // query checks the facts of: wrapRows(wrapRow(makeRow(...), ...), ...)
+        if (!replacements.empty() && std::any_of(call->operands.begin(), call->operands.end(),
+                [&replacements](QoreIRValue operand) { return replacements.count(operand.id) != 0; })) {
+            // the operands of a call are its only values (qore_ir_rewrite_value_operands())
+            assert(std::none_of(rewritten_calls.begin(), rewritten_calls.end(),
+                [call](const auto& rewritten) { return rewritten.first == call; }));
+            rewritten_calls.emplace_back(call, call->operands);
+            for (QoreIRValue& operand : call->operands) {
+                auto replacement = replacements.find(operand.id);
+                if (replacement != replacements.end()) {
+                    operand = replacement->second;
+                }
+            }
+        }
+        bool has_ref_args = true;
+        const AbstractQoreFunctionVariant* callee = qore_ir_get_resolved_effect_callee(call, has_ref_args);
+        int16_t operand = -1;
+        int64_t size = 0;
+        int64_t int_constant = 0;
+        double float_constant = 0.0;
+        auto projection = QoreIRCallDirectInstruction::AOTAggregateProjectionKind::None;
+        std::vector<QoreIRCallDirectInstruction::AOTAggregateProjectionDescriptor> guarded_descriptors;
+        std::vector<std::string> guarded_keys;
+        if (!callee || has_ref_args
+                || !get_projection(callee, call, QoreIRAggregateProjectionQueryKind::DiscardResult, 0,
+                    std::string(), operand, size, int_constant, float_constant, projection, guarded_descriptors,
+                    guarded_keys)) {
+            continue;
+        }
+        removed.insert(copy);
+        removed.insert(release->second);
+        replacements.emplace(copy->result.id, source);
+    }
+    // a call is rewritten only with the value of a copy that is taken, so no call is rewritten if none is
+    assert(!removed.empty() || rewritten_calls.empty());
+    // the removal below allocates nothing, so it cannot be interrupted: it erases instructions, and
+    // qore_ir_rewrite_value_operands() rewrites the values of every kind of instruction in place (an iterator's
+    // release_values are compacted in place); its cancellation checks are ignored here
+    restore_calls.dismiss();
+    if (removed.empty()) {
+        return !cancelled;
+    }
+    for (const auto& block : func.blocks) {
+        auto& instructions = block->instructions;
+        instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
+            [&](const std::unique_ptr<QoreIRInstruction>& inst) {
+                return removed.count(inst.get()) != 0;
+            }), instructions.end());
+        for (const auto& inst : instructions) {
+            (void)qore_ir_rewrite_value_operands(*inst, replacements, check_count, false);
+        }
+    }
+    return !cancelled;
+}
+
 size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         const QoreIRAggregateProjectionQuery& get_projection,
         const QoreIRAggregateConsumerQuery& get_consumer,
@@ -13523,11 +14437,14 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         *borrowed_projections = 0;
     }
     const bool enable_borrowed_projections =
-        !q_env_is_set("QORE_DISABLE_AOT_BORROWED_AGGREGATE_PROJECTION");
+        !QORE_ENV_IS_SET("QORE_DISABLE_AOT_BORROWED_AGGREGATE_PROJECTION");
     if (!get_projection) {
         return 0;
     }
     size_t check_count = 0;
+    if (!qore_ir_elide_fresh_aggregate_arg_copies(func, get_projection, check_count)) {
+        return 0;
+    }
     struct LocalOperation {
         size_t block_id = 0;
         size_t offset = 0;
@@ -13672,10 +14589,13 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         }), value_uses.end());
     }
     // the values that instructions define now, of which the rewrite can leave some undefined
-    auto collect_defined_values = [&func, &check_count](std::unordered_set<uint32_t>& defined) -> bool {
+    // the scan after the rewrite completes it, so it is not abandoned on cancellation (honor_cancellation = false)
+    auto collect_defined_values = [&func, &check_count](std::unordered_set<uint32_t>& defined,
+            bool honor_cancellation) -> bool {
         for (const auto& block : func.blocks) {
             for (const auto& inst : block->instructions) {
-                if (qore_ir_analysis_cancelled(check_count, "IR aggregate-return defined value analysis")) {
+                if (qore_ir_analysis_cancelled(check_count, "IR aggregate-return defined value analysis")
+                        && honor_cancellation) {
                     return false;
                 }
                 if (inst && inst->result.isValid()) {
@@ -13686,11 +14606,11 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         return true;
     };
     std::unordered_set<uint32_t> defined_before_rewrite;
-    if (!collect_defined_values(defined_before_rewrite)) {
+    if (!collect_defined_values(defined_before_rewrite, true)) {
         return 0;
     }
     bool enable_native_scalar_projection =
-        !q_env_is_set("QORE_DISABLE_AOT_NATIVE_SCALAR_PROJECTION");
+        !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_SCALAR_PROJECTION");
 
     struct Projection {
         QoreIRInstruction* call = nullptr;
@@ -15686,10 +16606,39 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         }
         return true;
     };
+    // The preparation of the rewrite below sets the facts of values that the function already has (a consumer's
+    // result that a projection replaces) before the instructions are rewritten; a preparation that is abandoned (by
+    // cancellation, an unexpected projection, or an exception such as a failed allocation) restores them, so that the
+    // function is left as it was, and the rewrite itself, once started, is completed even if cancellation is
+    // requested.
+    std::vector<std::pair<QoreIRValue, QoreIRValueFacts>> rewrite_facts_undo;
+    auto set_rewrite_facts = [&](QoreIRValue value, const QoreIRValueFacts& facts) {
+        const QoreIRValueFacts* previous = func.getValueFacts(value);
+        rewrite_facts_undo.emplace_back(value, previous ? *previous : QoreIRValueFacts());
+        func.setValueFacts(value, facts);
+    };
+    // allocates nothing: a value whose facts were set has its slot in the table, and one whose setting failed (in the
+    // allocation of the table) has none and keeps no facts
+    auto restore_rewrite_facts = [&]() noexcept {
+        for (size_t i = rewrite_facts_undo.size(); i > 0; --i) {
+            if (func.getValueFacts(rewrite_facts_undo[i - 1].first)) {
+                func.setValueFacts(rewrite_facts_undo[i - 1].first, rewrite_facts_undo[i - 1].second);
+            }
+        }
+        rewrite_facts_undo.clear();
+        if (borrowed_projections) {
+            *borrowed_projections = 0;
+        }
+    };
+    QoreIRRollback restore_facts_on_unwind(restore_rewrite_facts);
+    auto abandon_rewrite = [&]() -> size_t {
+        restore_rewrite_facts();
+        return 0;
+    };
     for (VirtualizedCall& candidate : virtualized) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR aggregate virtualization rewrite preparation")) {
-            return 0;
+            return abandon_rewrite();
         }
         eliminated.insert(candidate.eliminated.begin(),
             candidate.eliminated.end());
@@ -15705,7 +16654,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                 if (!projection.call
                         || projection.call->opcode
                             != QoreIROpcode::CallDirect) {
-                    return 0;
+                    return abandon_rewrite();
                 }
                 const auto* source_call =
                     static_cast<const QoreIRCallDirectInstruction*>(
@@ -15734,7 +16683,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     if (++operand_count % 100 == 0
                             && qore_ir_analysis_cancelled(check_count,
                                 "IR guarded aggregate operand preservation")) {
-                        return 0;
+                        return abandon_rewrite();
                     }
                     rewrite_sources.insert(operand.id);
                 }
@@ -15765,7 +16714,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                 facts.assigned_state = QoreIRAssignedState::Unassigned;
                 facts.representation = QoreIRValueRepresentation::Boxed;
                 facts.never_nothing = false;
-                func.setValueFacts(replacement->result, facts);
+                set_rewrite_facts(replacement->result, facts);
                 materialized.replacement = std::move(replacement);
                 materialized_replacements.emplace(
                     projection.consumer, std::move(materialized));
@@ -15882,7 +16831,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     facts.representation =
                         QoreIRValueRepresentation::NativeInt;
                 }
-                func.setValueFacts(source_constant->result, facts);
+                set_rewrite_facts(source_constant->result, facts);
                 source = source_constant->result;
                 if (boxed) {
                     materialized.source = std::move(source_constant);
@@ -15917,7 +16866,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     facts.assigned_state = QoreIRAssignedState::Assigned;
                     facts.never_nothing = true;
                 }
-                func.setValueFacts(projection.consumer->result, facts);
+                set_rewrite_facts(projection.consumer->result, facts);
             }
             materialized_replacements.emplace(
                 projection.consumer, std::move(materialized));
@@ -15936,7 +16885,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
     for (VirtualizedPhi& candidate : virtualized_phis) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR aggregate phi rewrite preparation")) {
-            return 0;
+            return abandon_rewrite();
         }
         eliminated.insert(candidate.eliminated.begin(),
             candidate.eliminated.end());
@@ -15949,7 +16898,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
             facts.assigned_state = QoreIRAssignedState::Assigned;
             facts.representation = QoreIRValueRepresentation::NativeInt;
             facts.never_nothing = true;
-            func.setValueFacts(candidate.scalar_phi->result, facts);
+            set_rewrite_facts(candidate.scalar_phi->result, facts);
         } else if (candidate.scalar_phi->value_kind
                 == QoreIRPhiValueKind::NativeFloat) {
             QoreIRValueFacts facts;
@@ -15957,7 +16906,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
             facts.assigned_state = QoreIRAssignedState::Assigned;
             facts.representation = QoreIRValueRepresentation::NativeFloat;
             facts.never_nothing = true;
-            func.setValueFacts(candidate.scalar_phi->result, facts);
+            set_rewrite_facts(candidate.scalar_phi->result, facts);
         }
         for (Projection& projection : candidate.projected_calls) {
             projected_phi_calls.emplace(projection.call, &projection);
@@ -15974,7 +16923,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
                     || !facts
                     || !guarded_phi_index_calls.insert(
                         projection.call).second) {
-                return 0;
+                return abandon_rewrite();
             }
             guarded_phi_index_requests.push_back({
                 &projection,
@@ -15992,7 +16941,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
             guarded_phi_index_requests) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR guarded phi index clone preparation")) {
-            return 0;
+            return abandon_rewrite();
         }
         auto clone = std::make_unique<QoreIRLocalInstruction>(
             QoreIROpcode::LoadLocal, request.source->local,
@@ -16005,7 +16954,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
         clone->is_ref = request.source->is_ref;
         clone->slot_id = request.source->slot_id;
         clone->result = func.createValue();
-        func.setValueFacts(clone->result, request.facts);
+        set_rewrite_facts(clone->result, request.facts);
         request.projection->guarded_index = clone->result;
         guarded_phi_index_clones.emplace(
             request.projection->call, std::move(clone));
@@ -16033,7 +16982,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
     while (!discard_worklist.empty()) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR dead aggregate-return call analysis")) {
-            return 0;
+            return abandon_rewrite();
         }
         QoreIRCallDirectInstruction* call = discard_worklist.back();
         discard_worklist.pop_back();
@@ -16255,7 +17204,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
     for (Projection& projection : projections) {
         if (qore_ir_analysis_cancelled(check_count,
                 "IR guarded aggregate projection rewrite preparation")) {
-            return 0;
+            return abandon_rewrite();
         }
         if (projection.guarded_index.isValid()) {
             guarded_calls.emplace(projection.call, &projection);
@@ -16264,6 +17213,8 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
     }
     std::unordered_map<QoreIRInstruction*,
         std::unique_ptr<QoreIRInstruction>> moved_guarded_calls;
+    // the preparation is complete: the facts set are those of the rewrite
+    restore_facts_on_unwind.dismiss();
     for (const auto& block : func.blocks) {
         auto& instructions = block->instructions;
         for (auto inst = instructions.begin(); inst != instructions.end();) {
@@ -16362,9 +17313,7 @@ size_t qore_ir_fuse_aggregate_return_projections(QoreIRFunction& func,
     // the release of the aggregate of a call that is projected (see the uses above): the rewrite left its value
     // undefined
     std::unordered_set<uint32_t> defined_after_rewrite;
-    if (!collect_defined_values(defined_after_rewrite)) {
-        return 0;
-    }
+    (void)collect_defined_values(defined_after_rewrite, false);
     for (auto& block : func.blocks) {
         auto& instructions = block->instructions;
         instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
@@ -16407,6 +17356,30 @@ static bool qore_ir_analysis_conversion_accepts_type(bool int_conversion, const 
 }
 
 
+//! Returns true if a specialized opcode cannot raise an exception: an opcode that the registry says cannot raise, or a
+//! comparison of native ints or floats other than the spaceship comparison of floats, which raises for a NaN
+//! (QoreIRInterpreter::evalComparison(); their native code has no exception check)
+static bool qore_ir_specialized_opcode_cannot_raise(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GeFloat:
+            return true;
+        default:
+            return !getOpcodeMayThrowException(static_cast<int>(op));
+    }
+}
+
 size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         size_t* exception_edges_elided) {
     size_t specialized = 0;
@@ -16415,8 +17388,8 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         *exception_edges_elided = 0;
     }
     bool optional_scalar_specialization =
-        !q_env_is_set("QORE_DISABLE_AOT_OPTIONAL_SCALAR_SPECIALIZATION");
-    bool late_exception_edge_elision = !q_env_is_set(
+        !QORE_ENV_IS_SET("QORE_DISABLE_AOT_OPTIONAL_SCALAR_SPECIALIZATION");
+    bool late_exception_edge_elision = !QORE_ENV_IS_SET(
         "QORE_DISABLE_AOT_LATE_EXCEPTION_EDGE_ELISION");
     auto proven = [&](QoreIRValue value,
             QoreIRValueRepresentation representation,
@@ -16692,6 +17665,49 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         }
     };
 
+    // removes the incoming values of a block from the phis of a block that it no longer branches to, as the exception
+    // edge that an elision removed was its only edge there
+    auto repair_removed_edge_phis = [&](const QoreIRBasicBlock* from, QoreIRBasicBlock* removed_target) {
+        for (const auto& target_inst : removed_target->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi repair");
+            if (target_inst->opcode != QoreIROpcode::Phi) {
+                continue;
+            }
+            auto& phi = static_cast<QoreIRPhiInstruction&>(*target_inst);
+            phi.incoming.erase(std::remove_if(phi.incoming.begin(), phi.incoming.end(),
+                [&](const QoreIRPhiIncoming& incoming) {
+                    (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi removal");
+                    return incoming.block == from;
+                }), phi.incoming.end());
+            phi.operands.clear();
+            phi.operands.reserve(phi.incoming.size());
+            for (const QoreIRPhiIncoming& incoming : phi.incoming) {
+                (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi operand repair");
+                phi.operands.push_back(incoming.value);
+            }
+        }
+    };
+    // true if a block still has an edge to a block: an exception target of one of its instructions, or a successor of
+    // its terminator
+    auto block_reaches = [&](const QoreIRBasicBlock* from, const QoreIRBasicBlock* target) {
+        bool found = false;
+        for (const auto& i : from->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge edge check");
+            const auto* throw_inst = i ? qore_ir_inst_cast<const QoreIRThrowInstruction*>(i.get()) : nullptr;
+            if (i && (i->exception_target == target || (throw_inst && throw_inst->exception_target == target))) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && !from->instructions.empty() && from->instructions.back()) {
+            qore_ir_visit_successors(*from->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ == target) {
+                    found = true;
+                }
+            });
+        }
+        return found;
+    };
     for (const auto& block : func.blocks) {
         std::unordered_map<const LocalVar*, QoreIRValueFacts> local_facts;
         for (size_t inst_index = 0;
@@ -16763,47 +17779,31 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                     if (exception_edges_elided) {
                         ++*exception_edges_elided;
                     }
+                    // the block can keep another edge to the handler: an operation before the invoke that keeps its
+                    // exception target (a comparison or a member read in a try block, qore#7904)
                     if (removed_target
-                            && removed_target != normal_target) {
-                        for (const auto& target_inst :
-                                removed_target->instructions) {
-                            (void)qore_ir_analysis_cancelled(check_count,
-                                "IR late exception-edge phi repair");
-                            if (target_inst->opcode
-                                    != QoreIROpcode::Phi) {
-                                continue;
-                            }
-                            auto& phi =
-                                static_cast<QoreIRPhiInstruction&>(
-                                    *target_inst);
-                            phi.incoming.erase(std::remove_if(
-                                phi.incoming.begin(),
-                                phi.incoming.end(),
-                                [&](const QoreIRPhiIncoming& incoming) {
-                                    (void)qore_ir_analysis_cancelled(
-                                        check_count,
-                                        "IR late exception-edge"
-                                        " phi removal");
-                                    return incoming.block == block.get();
-                                }), phi.incoming.end());
-                            phi.operands.clear();
-                            phi.operands.reserve(
-                                phi.incoming.size());
-                            for (const QoreIRPhiIncoming& incoming :
-                                    phi.incoming) {
-                                (void)qore_ir_analysis_cancelled(
-                                    check_count,
-                                    "IR late exception-edge"
-                                    " phi operand repair");
-                                phi.operands.push_back(
-                                    incoming.value);
-                            }
-                        }
+                            && removed_target != normal_target
+                            && !block_reaches(block.get(), removed_target)) {
+                        repair_removed_edge_phis(block.get(), removed_target);
                     }
                     continue;
                 }
             }
+            QoreIROpcode before_opcode = inst->opcode;
             specialize_instruction(inst);
+            // an operation that a try block gave the handler as its exception target (a comparison, qore#7904) and
+            // that the specialization made one that cannot raise loses the edge, as an invoke does above
+            if (inst->exception_target && inst->opcode != before_opcode && late_exception_edge_elision
+                    && qore_ir_specialized_opcode_cannot_raise(inst->opcode)) {
+                QoreIRBasicBlock* removed_target = inst->exception_target;
+                inst->exception_target = nullptr;
+                if (exception_edges_elided) {
+                    ++*exception_edges_elided;
+                }
+                if (!block_reaches(block.get(), removed_target)) {
+                    repair_removed_edge_phis(block.get(), removed_target);
+                }
+            }
 
             if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* store =
@@ -16818,6 +17818,23 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                             == QoreIRValueRepresentation::NativeFloat
                         || facts->representation
                             == QoreIRValueRepresentation::NativeBool);
+                // the local holds the stored value only if its type keeps it unchanged: the local has no type, or its
+                // value type is the plain type of the stored value's representation; any other declared type can
+                // convert it on assignment (an int stored in a union<float | number, ...>, a number or softnumber, a
+                // *float, *number or *softfloat, or a softstring local, a float stored in a number local), and the
+                // local then holds the converted value, so its reads do not take the facts of the stored value
+                // (qore#7372)
+                if (native && store->local) {
+                    const QoreTypeInfo* local_type = store->local->getTypeInfo();
+                    const QoreTypeInfo* local_value_type = QoreTypeInfo::hasType(local_type)
+                        ? qore_get_value_type(local_type) : nullptr;
+                    native = !local_value_type
+                        || (facts->representation == QoreIRValueRepresentation::NativeInt
+                            ? QoreTypeInfo::isPlainType(local_value_type, NT_INT)
+                            : facts->representation == QoreIRValueRepresentation::NativeFloat
+                                ? QoreTypeInfo::isPlainType(local_value_type, NT_FLOAT)
+                                : QoreTypeInfo::isPlainType(local_value_type, NT_BOOLEAN));
+                }
                 if (store->local && !store->local->closureUse()
                         && !QoreTypeInfo::isReference(
                             store->local->getTypeInfo())
@@ -17574,7 +18591,7 @@ size_t qore_ir_specialize_proven_collection_operations(
 size_t qore_ir_fuse_collection_producer_consumers(QoreIRFunction& func,
         const QoreIRCollectionProducerQuery& is_supported) {
     if (!is_supported
-            || q_env_is_set("QORE_DISABLE_AOT_COLLECTION_PREDICATE_FUSION")) {
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_COLLECTION_PREDICATE_FUSION")) {
         return 0;
     }
     size_t check_count = 0;
@@ -18012,6 +19029,29 @@ size_t qore_ir_fold_boxed_return_param_calls(QoreIRFunction& func,
             replacement = replacements.erase(replacement);
             continue;
         }
+        // the parameter binds a list or hash that a weak reference designates as a copy of its own (qore#7342): a
+        // call is replaced with an argument that can be one only when the argument is the value of a variable or a
+        // member, which keeps holding it, so that a store of the result takes a copy as well, or a new list or hash,
+        // which no weak reference designates; a temporary that nothing else holds (the value of a call) keeps the
+        // call, as a store of the temporary would move it
+        if (!native_value && !fresh_boxed) {
+            bool holder_load = definition != definitions.end()
+                && (definition->second->opcode == QoreIROpcode::LoadLocal
+                    || definition->second->opcode == QoreIROpcode::LoadArg
+                    || definition->second->opcode == QoreIROpcode::LoadClosure
+                    || definition->second->opcode == QoreIROpcode::LoadGlobal
+                    || definition->second->opcode == QoreIROpcode::LoadThreadLocal
+                    || definition->second->opcode == QoreIROpcode::LoadStaticVar
+                    || definition->second->opcode == QoreIROpcode::LoadConstant
+                    || definition->second->opcode == QoreIROpcode::LoadSelfMember);
+            bool may_be_container = !facts || !QoreTypeInfo::hasType(facts->type_info)
+                || QoreTypeInfo::parseReturns(facts->type_info, NT_HASH) != QTI_NOT_EQUAL
+                || QoreTypeInfo::parseReturns(facts->type_info, NT_LIST) != QTI_NOT_EQUAL;
+            if (!holder_load && may_be_container) {
+                replacement = replacements.erase(replacement);
+                continue;
+            }
+        }
         ++replacement;
     }
     if (replacements.empty()) {
@@ -18327,8 +19367,10 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
         }
         const auto* method =
             static_cast<const QoreIRDotEvalMethodDirectInstruction*>(consumer);
+        // a call of index(), rindex() or substr() is not fused as the pseudo-method, whose runtime functions raise in
+        // the pseudo-method's frame (qore#7711)
         if (!method->pseudo || method->has_ref_args || !method->qc
-                || strcmp(method->qc->getName(), "<string>")) {
+                || strcmp(method->qc->getName(), "<string>") || qore_ir_is_string_function_form(*method)) {
             return false;
         }
         QoreIRIntrinsic intrinsic = method->intrinsic;
@@ -19533,7 +20575,7 @@ size_t qore_ir_fuse_string_transform_consumers(QoreIRFunction& func) {
             if (consumer_block_id == block_id) {
                 return side_effect_free_interval(producer, consumer);
             }
-            if (q_env_is_set(
+            if (QORE_ENV_IS_SET(
                     "QORE_DISABLE_AOT_STRING_TRANSFORM_CFG_FUSION")
                     || consumer_block_id >= func.blocks.size()) {
                 return false;
@@ -20476,4 +21518,116 @@ const std::vector<uint32_t>* qore_ir_exception_catch_returns(const QoreIRFunctio
         }
     }
     return nullptr;
+}
+
+// the release analysis of reflective frames (QoreIRFunction::reflective_frame, qore#7646)
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_lvalue_type_may_hold_object(const QoreTypeInfo* ti) {
+    if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+        return qore_ir_type_may_hold_object(target);
+    }
+    return qore_ir_type_may_hold_object(ti);
+}
+
+//! Returns true if the variable of an lvalue expression can hold a value that may hold an object
+/** A local of the function counts with its declared type, or the type that it refers to for a reference; any other
+    variable, and an expression without a variable, as possibly holding an object.
+*/
+static bool qore_ir_var_ref_may_hold_object(const VarRefNode* var) {
+    if (!var) {
+        return true;
+    }
+    switch (var->getType()) {
+        case VT_LOCAL:
+        case VT_LOCAL_TS:
+        case VT_CLOSURE:
+            return !var->ref.id || qore_ir_lvalue_type_may_hold_object(var->ref.id->getTypeInfo());
+        case VT_GLOBAL:
+            return !var->ref.var || qore_ir_lvalue_type_may_hold_object(var->ref.var->getTypeInfo());
+        default:
+            return true;
+    }
+}
+
+// documented in QoreIRAnalysis.h
+bool qore_ir_instruction_may_release_object(const QoreIRInstruction* inst) {
+    if (!inst) {
+        return true;
+    }
+    switch (inst->opcode) {
+        case QoreIROpcode::StoreLocal:
+        case QoreIROpcode::StoreClosure:
+        case QoreIROpcode::UninstantiateLocal: {
+            const auto* store = static_cast<const QoreIRLocalInstruction*>(inst);
+            return !store->local || store->is_ref || qore_ir_lvalue_type_may_hold_object(store->local->getTypeInfo());
+        }
+        case QoreIROpcode::StoreGlobal:
+        case QoreIROpcode::StoreThreadLocal: {
+            const auto* store = static_cast<const QoreIRVarInstruction*>(inst);
+            return !store->var || qore_ir_lvalue_type_may_hold_object(store->var->getTypeInfo());
+        }
+        case QoreIROpcode::LValuePathAssign:
+        case QoreIROpcode::LValuePathCompound:
+        case QoreIROpcode::LValuePathUnary:
+        case QoreIROpcode::LValuePathBinaryMut:
+        case QoreIROpcode::LValuePathTernary: {
+            const auto* path = static_cast<const QoreIRLValuePathInstruction*>(inst);
+            if (path->path.empty()) {
+                return true;
+            }
+            const LVPathStep& root = path->path.front();
+            const QoreTypeInfo* type = root.type_info;
+            if (root.kind == LVPathStepKind::LocalVar && root.ref_ptr) {
+                type = reinterpret_cast<const LocalVar*>(root.ref_ptr)->getTypeInfo();
+            }
+            return !type || qore_ir_lvalue_type_may_hold_object(type);
+        }
+        case QoreIROpcode::HashKeyStore: {
+            const auto* store = static_cast<const QoreIRHashKeyStoreInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::HashKeyStoreDynamic: {
+            const auto* store = static_cast<const QoreIRHashKeyStoreDynamicInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::ListIndexStore: {
+            const auto* store = static_cast<const QoreIRListIndexStoreInstruction*>(inst);
+            return store->container_lv ? qore_ir_lvalue_type_may_hold_object(store->container_lv->getTypeInfo())
+                : qore_ir_var_ref_may_hold_object(store->container);
+        }
+        case QoreIROpcode::StoreLValue:
+        case QoreIROpcode::PreIncLValue:
+        case QoreIROpcode::PreDecLValue:
+        case QoreIROpcode::PostIncLValue:
+        case QoreIROpcode::PostDecLValue:
+        case QoreIROpcode::AddAssignLValue:
+        case QoreIROpcode::SubAssignLValue:
+        case QoreIROpcode::MulAssignLValue:
+        case QoreIROpcode::DivAssignLValue:
+        case QoreIROpcode::ModAssignLValue:
+        case QoreIROpcode::AndAssignLValue:
+        case QoreIROpcode::OrAssignLValue:
+        case QoreIROpcode::XorAssignLValue:
+        case QoreIROpcode::ShlAssignLValue:
+        case QoreIROpcode::ShrAssignLValue:
+        case QoreIROpcode::ShiftLValue:
+        case QoreIROpcode::PopAny:
+        case QoreIROpcode::SpliceLValue:
+            return qore_ir_var_ref_may_hold_object(extractLValueBaseVarRef(
+                static_cast<const QoreIRLValueInstruction*>(inst)->lvalue));
+        // the expression forms of the removing and assigning operators carry no lvalue that the analysis can type
+        case QoreIROpcode::ExtractAny:
+        case QoreIROpcode::ExtractList:
+        case QoreIROpcode::RemoveAny:
+        case QoreIROpcode::RemoveList:
+        case QoreIROpcode::RemoveHash:
+        case QoreIROpcode::RemoveObject:
+        case QoreIROpcode::ListAssignAny:
+            return true;
+        default:
+            return false;
+    }
 }

@@ -34,10 +34,13 @@ public class JinaDataProvider inherits JinaDataProviderCommon {
         };
     }
 
-    private {
+    private:internal {
+        #! the process-wide registry of child data providers; private:internal, so that only this class
+        #! changes it (qore#6744)
         static hash<string, Reflection::Class> childMap = DefaultChildMap;
-        static Mutex child_lock();
+    }
 
+    private {
         const DefaultChildMap = {
             "read-url": Class::forName("JinaDataProvider::JinaReaderDataProvider"),
             "search-web": Class::forName("JinaDataProvider::JinaSearchDataProvider"),
@@ -51,6 +54,10 @@ public class JinaDataProvider inherits JinaDataProviderCommon {
             "rerank":
                 Class::forName("JinaDataProvider::JinaRerankDataProvider"),
         };
+    }
+
+    private:internal {
+        static Mutex child_lock();
     }
 
     #! Creates the root provider from an authenticated transport
@@ -75,8 +82,15 @@ public class JinaDataProvider inherits JinaDataProviderCommon {
     /** @param pathname the new child name
         @param cls the provider class
         @throw JINA-CHILD-ERROR the name is already registered
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
-    static registerChild(string pathname, Reflection::Class cls) {
+    static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", cls);
         AutoLock al(child_lock);
         if (childMap{pathname} || JinaSchema::getActionSet().getOperation(pathname)) {
             throw "JINA-CHILD-ERROR", sprintf("child %y already registered", pathname);

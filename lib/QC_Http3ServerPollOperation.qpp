@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_Http3ServerPollOperation.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -42,6 +43,7 @@
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #include <exception>
 
@@ -75,16 +77,90 @@ static int materializeHttp3ServerDataBodyNode(const QoreValue& body, ValueHolder
 // Http3ServerPollOperationPriv implementation
 // ============================================================
 
+// removes a key from a hash member of the operation; the value is returned, so that it is released by the caller after
+// stream_member_lock (which the caller holds) is unlocked, as its release can run Qore code (qore#7802)
+static QoreValue h3_take_member_key(QoreObject* self, const char* member, const char* key, ExceptionSink* xsink) {
+    ValueHolder existing(self->getReferencedMemberNoMethod(member, xsink), xsink);
+    if (*xsink || existing->getType() != NT_HASH) {
+        return QoreValue();
+    }
+    const QoreHashNode* current = existing->get<const QoreHashNode>();
+    if (!current->existsKey(key)) {
+        return QoreValue();
+    }
+    // copy() ensures unique ownership (refcount == 1) before mutation
+    ReferenceHolder<QoreHashNode> h(current->copy(), xsink);
+    ValueHolder rv(h->takeKeyValue(key), xsink);
+    self->setMemberValue(member, QC_HTTP3SERVERPOLLOPERATION, h.release(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+// releases the registrations of a stream that nothing uses any more, after the notification that took their release
+// (Http3ServerPollOperationPriv::takeStreamRelease(), qore#7802); called after stream_member_lock is unlocked.  Errors
+// are discarded: the entries of a stream whose release fails stay until the operation is released, as before.
+static void h3_release_stream_registrations(QoreObject* self, Http3ServerPollOperationPriv* priv,
+        const std::string& skey, bool queue_released, bool tunnel_released) noexcept {
+    try {
+        // each removal has an exception sink of its own, so that a failure of one does not keep the other entry
+        ExceptionSink queue_xsink;
+        ExceptionSink listener_xsink;
+        {
+            ValueHolder queue_obj(&queue_xsink);
+            ValueHolder listener(&listener_xsink);
+            {
+                AutoLocker ml(priv->stream_member_lock);
+                if (queue_released) {
+                    queue_obj = h3_take_member_key(self, "stream_queue_objs", skey.c_str(), &queue_xsink);
+                }
+                if (tunnel_released) {
+                    listener = h3_take_member_key(self, "stream_listeners", skey.c_str(), &listener_xsink);
+                }
+            }
+            ASYNC_IO_TRACE("Http3ServerPollOperation::onStreamData RELEASE skey='%s' queue=%d listener=%d\n",
+                skey.c_str(), (int)queue_released, (int)tunnel_released);
+            // the values are released here, after the lock
+        }
+        queue_xsink.clear();
+        listener_xsink.clear();
+    } catch (std::bad_alloc&) {
+    }
+    priv->endStreamRelease();
+}
+
 Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only)
     : SocketPollOperationBase(self), sock_obj(sock), headers_only(headers_only),
       drain_timeout(drain_timeout) {
     // sock is already ref'd by the caller; ownership transferred
+    // the maps of stream keys hash with the keyed hash of the process (qore#7750)
+    QORE_KEYED_HASH_SITE("http3-server-1", stream_queues);
+    QORE_KEYED_HASH_SITE("http3-server-2", tunnel_stream_keys);
+    QORE_KEYED_HASH_SITE("http3-server-3", pending_stream_data);
+    QORE_KEYED_HASH_SITE("http3-server-4", response_send_watches);
+    QORE_KEYED_HASH_SITE("http3-server-5", close_notify_streams);
+    QORE_KEYED_HASH_SITE("http3-server-6", peer_closed_streams);
+    QORE_KEYED_HASH_SITE("http3-server-7", released_queue_keys);
+    QORE_KEYED_HASH_SITE("http3-server-8", released_tunnel_keys);
 }
 
 void Http3ServerPollOperationPriv::setMaxRequestBodySize(int64_t size) {
+    max_request_body_size = size;
     if (read_op) {
         read_op->setMaxRequestBodySize(size);
+    }
+}
+
+void Http3ServerPollOperationPriv::setInputStreamSendBoundDefault(int64_t min_rate, int64_t window_ms,
+        int64_t stall_ms) {
+    send_bound_set = true;
+    send_bound_min_rate = min_rate;
+    send_bound_window_ms = window_ms;
+    send_bound_stall_ms = stall_ms;
+    if (read_op) {
+        read_op->setInputStreamSendBoundDefault(min_rate, window_ms, stall_ms);
     }
 }
 
@@ -154,6 +230,9 @@ void Http3ServerPollOperationPriv::closeStreamQueues() {
     // it (the H2 commit af761a3d9 closes the analogous race for H2).
     stream_queues_closed = true;
     tunnel_stream_keys.clear();
+    // the operation's member hashes are released with it
+    released_queue_keys.clear();
+    released_tunnel_keys.clear();
     for (auto& [skey, queue] : stream_queues) {
         (void)skey;
         if (queue) {
@@ -163,7 +242,7 @@ void Http3ServerPollOperationPriv::closeStreamQueues() {
             // released by the standard internal_members deref path.  Pushed
             // without waiting, even if the Queue is bounded and full (issue #5859).
             ExceptionSink push_xsink;
-            queue->tryPush(&push_xsink, QoreValue(), true);
+            qore_queue_ops(queue).tryPush(&push_xsink, QoreValue(), true);
             push_xsink.clear();
         }
     }
@@ -336,7 +415,7 @@ QoreHashNode* Http3ServerPollOperationPriv::handleReading(ExceptionSink* xsink) 
     if (output->getType() == NT_HASH) {
         empty_read_count = 0;
         request_pending = true;
-        cached_request = output.release().get<QoreHashNode>();
+        cached_request = output.releaseAs<QoreHashNode>();
         h3_state.store(H3State::REQUEST_READY, std::memory_order_release);
         if (poll_info) {
             poll_info->deref(xsink);
@@ -422,7 +501,7 @@ QoreHashNode* Http3ServerPollOperationPriv::handleDraining(ExceptionSink* xsink)
     // Check if any final requests arrived before GOAWAY was processed
     ValueHolder output(read_op->getOutput(), xsink);
     if (output->getType() == NT_HASH) {
-        cached_request = output.release().get<QoreHashNode>();
+        cached_request = output.releaseAs<QoreHashNode>();
         request_pending = true;
         h3_state.store(H3State::REQUEST_READY, std::memory_order_release);
         if (poll_info) {
@@ -559,12 +638,14 @@ void Http3ServerPollOperationPriv::startSendResponse(int status_code,
         return;
     }
     int64_t session_id = cached_request->getKeyValue("session_id").getAsBigInt();
-    int64_t stream_id = cached_request->getKeyValue("stream_id").getAsBigInt();
+    // stream 0 is the first request stream of a connection (RFC 9000 section 2.1): only a missing ID is an error
+    QoreValue stream_id_val = cached_request->getKeyValue("stream_id");
+    int64_t stream_id = stream_id_val.getAsBigInt();
     if (!session_id) {
         xsink->raiseException("HTTP3-ERROR", "no session_id available for response");
         return;
     }
-    if (!stream_id) {
+    if (stream_id_val.isNothing()) {
         xsink->raiseException("HTTP3-ERROR", "no stream_id available for response");
         return;
     }
@@ -607,12 +688,14 @@ void Http3ServerPollOperationPriv::startSendStreamingResponse(int status_code,
         return;
     }
     int64_t session_id = cached_request->getKeyValue("session_id").getAsBigInt();
-    int64_t stream_id = cached_request->getKeyValue("stream_id").getAsBigInt();
+    // stream 0 is the first request stream of a connection (RFC 9000 section 2.1): only a missing ID is an error
+    QoreValue stream_id_val = cached_request->getKeyValue("stream_id");
+    int64_t stream_id = stream_id_val.getAsBigInt();
     if (!session_id) {
         xsink->raiseException("HTTP3-ERROR", "no session_id available for response");
         return;
     }
-    if (!stream_id) {
+    if (stream_id_val.isNothing()) {
         xsink->raiseException("HTTP3-ERROR", "no stream_id available for response");
         return;
     }
@@ -753,6 +836,14 @@ void Http3ServerPollOperationPriv::startReadRequest(ExceptionSink* xsink) {
     if (headers_only) {
         reinterpret_cast<SocketQuicServerPollOperation*>(*new_op)->setHeadersOnly(true);
     }
+    // the connections that the new operation accepts have the request body limit too
+    if (max_request_body_size > 0) {
+        new_op->setMaxRequestBodySize(max_request_body_size);
+    }
+    // the sessions that the new operation accepts take the listener's default bounds (qore#7653)
+    if (send_bound_set) {
+        new_op->setInputStreamSendBoundDefault(send_bound_min_rate, send_bound_window_ms, send_bound_stall_ms);
+    }
 
     // Set self on the inner op so it can build SocketPollInfo hashes
     new_op->setSelf(*self);
@@ -773,6 +864,9 @@ void Http3ServerPollOperationPriv::checkStreamQueues() {
                 if (i->second) {
                     i->second->pushAndTakeRef(QoreValue());
                     data_ready_streams.push_back(skey);
+                    // the notification releases the Queue object, which the I/O thread does not use any more
+                    // (qore#7802)
+                    released_queue_keys.insert(skey);
                 }
                 stream_queues.erase(i);
             }
@@ -809,7 +903,24 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents() {
     std::vector<std::pair<int64_t, int64_t>> resets;
     std::vector<int64_t> closed;
     std::vector<QuicResponseSendResult> send_results;
-    read_op->takeSessionLifecycleEvents(resets, closed, send_results);
+    std::vector<std::pair<int64_t, int64_t>> released;
+    read_op->takeSessionLifecycleEvents(resets, closed, send_results, released);
+
+    // the CONNECT tunnels whose records their sessions released: their streams have closed and their dispatches have
+    // returned, so nothing uses them any more; their registrations are released on a worker by the notification
+    // queued here, as the QoreObject references are held by the QPP layer (onStreamData(), qore#7802).  They were
+    // kept until the session closed, and the Queue objects for the life of the listener.
+    for (auto& p : released) {
+        std::string skey = std::to_string(p.first) + ":" + std::to_string(p.second);
+        auto i = stream_queues.find(skey);
+        if (i != stream_queues.end()) {
+            stream_queues.erase(i);
+            released_queue_keys.insert(skey);
+        }
+        tunnel_stream_keys.erase(skey);
+        released_tunnel_keys.insert(skey);
+        data_ready_streams.push_back(skey);
+    }
 
     // Report the transmission results of watched responses; they are taken before the close of their session, so
     // they are reported before closeSessionStreams() fails the session's remaining watches below
@@ -888,7 +999,7 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents() {
                 "pushing persistent close session=%lld\n", (long long)sid);
             // pushed without waiting, even if the Queue is bounded and full (issue #5859)
             ExceptionSink push_xsink;
-            q->tryPush(&push_xsink, close_entry.release(), true);
+            qore_queue_ops(q).tryPush(&push_xsink, close_entry.release(), true);
             push_xsink.clear();
         }
     }
@@ -944,7 +1055,7 @@ void Http3ServerPollOperationPriv::closeSessionStreams(int64_t session_id) {
             // stays clear: other live sessions must still be able to register.
             // Pushed without waiting, even if the Queue is bounded and full (issue #5859).
             ExceptionSink push_xsink;
-            it->second->tryPush(&push_xsink, QoreValue(), true);
+            qore_queue_ops(it->second).tryPush(&push_xsink, QoreValue(), true);
             push_xsink.clear();
         }
         // Dispatch onStreamData() for this stream so the listener's notifyIo()
@@ -956,6 +1067,11 @@ void Http3ServerPollOperationPriv::closeSessionStreams(int64_t session_id) {
         ASYNC_IO_TRACE("Http3ServerPollOperationPriv::closeSessionStreams "
             "closing stream skey='%s'\n", it->first.c_str());
         data_ready_streams.push_back(it->first);
+        // the notification releases the Queue object, which the I/O thread does not use any more, and the listener
+        // of the stream, as the closed session gives no more events (qore#7802); a listener that registers after
+        // this is released when it registers (registerStreamListener())
+        released_queue_keys.insert(it->first);
+        released_tunnel_keys.insert(it->first);
         close_notify_streams.erase(it->first);
         it = stream_queues.erase(it);
     }
@@ -1047,7 +1163,7 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
     }
     self->setMemberValue("response_send_callbacks", QC_HTTP3SERVERPOLLOPERATION, new QoreHashNode(codeTypeInfo),
         xsink);
-    return *xsink ? nullptr : existing.release().get<QoreHashNode>();
+    return *xsink ? nullptr : existing.releaseAs<QoreHashNode>();
 }
 
 /** @endcond */
@@ -1083,7 +1199,11 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
 
     @since %Qore 3.0
 */
-qclass Http3ServerPollOperation [arg=Http3ServerPollOperationPriv* priv; ns=Qore; vparent=SocketPollOperationBase<*hash<auto>>; private_members=object sock,string goal,auto data_save];
+qclass Http3ServerPollOperation [
+    arg=Http3ServerPollOperationPriv* priv;
+    ns=Qore;
+    vparent=SocketPollOperationBase<*hash<auto>>
+];
 
 //! Creates the HTTP/3 server poll operation
 /** @param socket the UDP socket bound and ready for QUIC connections
@@ -1092,6 +1212,9 @@ qclass Http3ServerPollOperation [arg=Http3ServerPollOperationPriv* priv; ns=Qore
     @param headers_only if @ref True, dispatches requests as soon as headers are
     received (before the full body arrives)
     @param max_request_body_size maximum request body size in bytes; 0 = unlimited
+
+    @throw HASH-SECRET-KEY-ERROR no random source works to create the secret key of the keyed hashes of the process
+    (see @ref keyed_internal_tables)
 */
 Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
         timeout drain_timeout = 5s, bool headers_only = False,
@@ -1103,16 +1226,20 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
 
     QoreSocketObject* sock_ptr = *socket;
 
+    // the containers of the private data use the keyed hash of the process; its key is created here, where a failure
+    // can be reported, before anything is set up (qore#7750)
+    if (qore_intern_hash_process_key_check(xsink)) {
+        return;
+    }
+
     // Set up the Qore object members
     QoreValue sock_arg = args->retrieveEntry(0);
     QoreObject* sock_obj = sock_arg.getType() == NT_OBJECT
         ? const_cast<QoreObject*>(sock_arg.get<const QoreObject>()) : nullptr;
     if (sock_obj) {
-        self->setMemberValue("sock", QC_HTTP3SERVERPOLLOPERATION,
-            sock_obj->refSelf(), xsink);
+        qore_poll_op_set_member(self, "sock", sock_obj->refSelf(), xsink);
     }
-    self->setMemberValue("goal", QC_HTTP3SERVERPOLLOPERATION,
-        new QoreStringNode("http3_connection"), xsink);
+    qore_poll_op_set_member(self, "goal", new QoreStringNode("http3_connection"), xsink);
 
     // Create private data — ref sock for ownership
     sock_ptr->ref();
@@ -1150,7 +1277,7 @@ Http3ServerPollOperation::copy() {
 /** @return the goal string "http3_connection"
 */
 string Http3ServerPollOperation::getGoal() [flags=RET_VALUE_ONLY] {
-    return self->getReferencedMemberNoMethod("goal", xsink);
+    return qore_poll_op_get_referenced_member(self, "goal", xsink);
 }
 
 //! Returns the current state
@@ -1188,7 +1315,7 @@ bool Http3ServerPollOperation::goalReached() [flags=RET_VALUE_ONLY] {
 /** @return the socket object
 */
 Socket Http3ServerPollOperation::getSocket() [flags=RET_VALUE_ONLY] {
-    return self->getReferencedMemberNoMethod("sock", xsink);
+    return qore_poll_op_get_referenced_member(self, "sock", xsink);
 }
 
 //! Returns True if the connection should be kept alive
@@ -1250,6 +1377,41 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     body_obj->ref();
     priv->startSendStreamingResponse((int)status_code, headers, body_ptr, body_obj,
         chunk_size ? chunk_size : 16384, xsink);
+}
+
+//! Sets the bounds of the response bodies of the connections that this operation accepts
+/** A response body holds its stream and its data until the client has acknowledged it; with these bounds, the bodies
+    that wait for a client that acknowledges less than \a min_rate bytes per second on all its streams together, or
+    that acknowledges nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
+    They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation has
+    accepted and accepts later, until the bounds of a connection are set with
+    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".
+
+    @note Call it before the operation is submitted to an I/O controller, like the options of the constructor: the
+    I/O thread that runs the operation does not synchronize with it
+
+    @param min_rate the minimum rate in bytes per second; 0 disables the check
+    @param window the window of the minimum rate
+    @param stall_timeout the time without progress after which a body is ended; a value that is not positive keeps
+    the default of 30 minutes
+
+    @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
+
+    @since %Qore 3.0
+*/
+nothing Http3ServerPollOperation::setStreamSendBound(int min_rate, timeout window, timeout stall_timeout = 30m)
+        [flags=NAMED_ARGS; dom=NETWORK] {
+    if (min_rate < 0) {
+        xsink->raiseException("SEND-RATE-ERROR", "the minimum rate " QLLD " is negative", min_rate);
+        return QoreValue();
+    }
+    if (min_rate > 0 && window <= 0) {
+        xsink->raiseException("SEND-RATE-ERROR", "the window of the minimum rate must be positive; got " QLLD " ms",
+            (int64)window);
+        return QoreValue();
+    }
+    priv->setInputStreamSendBoundDefault(min_rate, window, stall_timeout);
+    return QoreValue();
 }
 
 //! Starts reading the next HTTP/3 request
@@ -1405,18 +1567,33 @@ nothing Http3ServerPollOperation::onComplete(hash<SocketPollResultInfo> result) 
     }
 }
 
+//! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it
+/** @param session_id the QUIC session ID
+    @param stream_id the HTTP/3 stream ID
+    @param size the limit in bytes (0 uses the 16 MiB default)
+*/
+nothing Http3ServerPollOperation::setStreamWebSocketMessageLimit(int session_id, int stream_id, int size)
+        [flags=NAMED_ARGS] {
+    priv->setStreamWebSocketMessageLimit(session_id, stream_id, size > 0 ? size : 0);
+}
+
 //! Registers a Queue for stream data delivery
 /** @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
     @param queue the Queue that h3RecvDataCallback pushes data to
     @param tunnel @ref True if the stream is a CONNECT tunnel that carries raw data (not a WebSocket connection): a
     server that drains its connections before it stops ends it by pushing @ref nothing to the queue
+
+    If the stream's QUIC session has closed (or the operation is closed), the Queue is not registered: the end of the
+    stream (@ref nothing) is pushed to it, and nothing is kept for the stream (qore#7836)
 */
 nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream_id,
         Queue[Queue] queue, bool tunnel = False) [flags=NAMED_ARGS] {
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
 
-    // Store the QoreObject ref in internal_members to prevent GC
+    // Store the QoreObject ref in internal_members to prevent GC; stored before the Queue is registered, so that a
+    // release of the stream's registrations that the close of its session records after the registration finds it
+    // (qore#7802)
     QoreValue queue_arg = args->retrieveEntry(2);
     {
         AutoLocker ml(priv->stream_member_lock);
@@ -1437,11 +1614,25 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
         }
         self->setMemberValue("stream_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
             queue_objs, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
     }
 
-    // Register the C++ Queue pointer in the priv class
-    // Queue inherits from QoreQueue — empty() is available via the QoreQueue base
-    priv->registerStreamQueue(skey, *queue, tunnel);
+    // Register the C++ Queue pointer in the priv class; a Queue of a stream whose session has closed is not registered
+    // (its end is pushed to it), and its object is then not kept either (qore#7836)
+    if (!priv->registerStreamQueue((int64_t)session_id, skey, *queue, tunnel)) {
+        ExceptionSink release_xsink;
+        {
+            ValueHolder removed(&release_xsink);
+            {
+                AutoLocker ml(priv->stream_member_lock);
+                removed = h3_take_member_key(self, "stream_queue_objs", skey.c_str(), &release_xsink);
+            }
+            // released after the lock
+        }
+        release_xsink.clear();
+    }
 }
 
 //! Registers a stream data listener
@@ -1482,7 +1673,8 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
     // Mirror the registration in the priv so the I/O thread can queue a close
     // wakeup for this stream when its QUIC session dies (the QoreObject member
     // hash above is not reachable from closeSessionStreams()).
-    priv->registerStreamCloseNotify(session_id, skey);
+    // true if the session had closed when the listener registered (qore#7802)
+    bool closed_at_registration = priv->registerStreamCloseNotify(session_id, skey);
 
     // Replay a notification this listener was not yet registered to receive: either data
     // arrived / is queued (consumePendingOrQueueReady()), or the peer already reset the
@@ -1496,6 +1688,22 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
         ASYNC_IO_TRACE("Http3ServerPollOperation::registerStreamListener REPLAY skey='%s' listener=%p\n",
             skey.c_str(), (void*)listener_obj);
         ValueHolder rv(listener_obj->evalMethod("notifyIo", nullptr, xsink), xsink);
+    }
+
+    // the listener of a stream whose session has closed and whose registrations were released before it registered got
+    // its last notification above, the replay of the close: the session gives no more events, so it is released now
+    // (qore#7802); while the close or the release is still to come, its notification releases the listener
+    if (listener_obj && closed_at_registration && priv->isClosedSessionStreamReleased(session_id, skey)) {
+        priv->deregisterStreamCloseNotify(skey);
+        ExceptionSink release_xsink;
+        {
+            ValueHolder removed(&release_xsink);
+            {
+                AutoLocker ml(priv->stream_member_lock);
+                removed = h3_take_member_key(self, "stream_listeners", skey.c_str(), &release_xsink);
+            }
+        }
+        release_xsink.clear();
     }
 }
 
@@ -1549,10 +1757,17 @@ nothing Http3ServerPollOperation::deregisterStreamListener(int session_id, int s
     case the callback is not called
 
     @throw QUIC-ERROR the QUIC session is gone; the callback is not called
+    @throw PERMISSION-DENIED the callback was authored by code that may not control threads, as it runs on another
+    thread (see @ref sandbox_thread_callables)
 
     @since %Qore 3.0
 */
 bool Http3ServerPollOperation::watchResponseSend(int session_id, int stream_id, code callback) {
+    // the callback runs on a controller worker (qore#7056)
+    if (qore_check_thread_callable(callback, QDOM_THREAD_CONTROL, "Http3ServerPollOperation::watchResponseSend()",
+            xsink)) {
+        return false;
+    }
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
     if (!setResponseSendCallback(self, priv, skey, callback, xsink)) {
         return false;
@@ -1619,8 +1834,37 @@ nothing Http3ServerPollOperation::onStreamData(string stream_key) [flags=NAMED_A
     [[maybe_unused]] bool had_listeners = false;
     [[maybe_unused]] size_t listener_count = 0;
     bool listener_found = false;
+    // the release of the stream's registrations, if any is recorded, is taken before its notification and applied
+    // after it: every notification that starts after a release has been recorded starts after the stream's last data
+    // (the end of its tunnel) was pushed, so that the notification that takes the release reads it (qore#7802)
+    bool queue_released = false;
+    bool tunnel_released = false;
+    std::string skey(stream_key->c_str());
+    // applies a release taken below when the method returns, also when it ends with an exception, as the release
+    // function cannot throw (qore#7802)
+    class StreamReleaseApply {
+    public:
+        StreamReleaseApply(QoreObject* self, Http3ServerPollOperationPriv* priv, const std::string& skey,
+                const bool& queue_released, const bool& tunnel_released) : self(self), priv(priv), skey(skey),
+                queue_released(queue_released), tunnel_released(tunnel_released) {
+        }
+
+        ~StreamReleaseApply() {
+            if (queue_released || tunnel_released) {
+                h3_release_stream_registrations(self, priv, skey, queue_released, tunnel_released);
+            }
+        }
+
+    private:
+        QoreObject* self;
+        Http3ServerPollOperationPriv* priv;
+        const std::string& skey;
+        const bool& queue_released;
+        const bool& tunnel_released;
+    } release_apply(self, priv, skey, queue_released, tunnel_released);
     {
         AutoLocker ml(priv->stream_member_lock);
+        priv->takeStreamRelease(skey, queue_released, tunnel_released);
         ValueHolder listeners(self->getReferencedMemberNoMethod("stream_listeners", xsink), xsink);
         if (!*xsink && !listeners->isNullOrNothing() && listeners->getType() == NT_HASH) {
             QoreHashNode* lhash = listeners->get<QoreHashNode>();
@@ -1629,25 +1873,26 @@ nothing Http3ServerPollOperation::onStreamData(string stream_key) [flags=NAMED_A
             listener = lhash->getKeyValue(stream_key->c_str()).refSelf();
             listener_found = !listener->isNullOrNothing() && listener->getType() == NT_OBJECT;
         }
-        if (!listener_found) {
-            // Keep the listener lookup and pending publication atomic with
-            // registration, which takes stream_member_lock before consuming
-            // pending_stream_data.
-            priv->markStreamDataPending(stream_key->c_str());
+        // Keep the listener lookup and pending publication atomic with registration, which takes
+        // stream_member_lock before consuming pending_stream_data; a tunnel whose registrations are released has no
+        // listener to come, and a stream whose Queue alone is released (its session closed, a drain ended it) may
+        // still have one, which then gets the notification (qore#7802)
+        if (!listener_found && !tunnel_released) {
+            priv->markStreamDataPending(skey, queue_released);
         }
     }
 
-    if (*xsink || !listener_found) {
+    if (!*xsink && listener_found) {
+        QoreObject* lobj = listener->get<QoreObject>();
+        ASYNC_IO_TRACE("Http3ServerPollOperation::onStreamData NOTIFY skey='%s' listener=%p listeners_keys=%zu\n",
+            stream_key->c_str(), (void*)lobj, listener_count);
+        ValueHolder rv(lobj->evalMethod("notifyIo", nullptr, xsink), xsink);
+    } else {
         ASYNC_IO_TRACE("Http3ServerPollOperation::onStreamData NO_LISTENERS skey='%s' xsink=%d null=%d\n",
             stream_key->c_str(), (int)(*xsink ? 1 : 0),
             (int)(!had_listeners ? 1 : 0));
-        return QoreValue();
     }
 
-    QoreObject* lobj = listener->get<QoreObject>();
-    ASYNC_IO_TRACE("Http3ServerPollOperation::onStreamData NOTIFY skey='%s' listener=%p listeners_keys=%zu\n",
-        stream_key->c_str(), (void*)lobj, listener_count);
-    ValueHolder rv(lobj->evalMethod("notifyIo", nullptr, xsink), xsink);
 }
 
 //! Returns and clears the list of stream keys with data available
@@ -1659,6 +1904,64 @@ list<string> Http3ServerPollOperation::getAndClearDataReadyStreams() [flags=RET_
     for (auto& skey : ready) {
         rv->push(new QoreStringNode(skey), xsink);
     }
+    return rv.release();
+}
+
+//! Returns the numbers of the registrations of the operation's streams
+/** For diagnostics and tests: the registrations of a stream are released when the stream's tunnel is released (its
+    stream has closed and its dispatch has returned) or its QUIC session closes, and its Queue object also when a
+    drain ends its tunnel, so their numbers are bounded by the streams in use, not by the streams that the listener
+    has served (qore#7802).  The numbers are taken at once: a registration that is still there and whose release is
+    recorded or in progress is counted in \c released_queues, \c released_listeners or \c releasing.
+
+    @return a hash with the keys:
+    - \c queue_objs: the Queue objects of the extended CONNECT streams (registerStreamQueue())
+    - \c listeners: the stream listeners (registerStreamListener())
+    - \c queues: the streams whose Queues the I/O thread checks for data
+    - \c pending: the stream notifications kept for a listener that has not registered yet
+    - \c close_notify: the streams whose listeners are notified of the close of their sessions
+    - \c peer_closed: the streams that the peer reset or whose sessions closed, kept for their listeners
+    - \c released_queues: the streams whose Queue objects a notification that has not run yet releases
+    - \c released_listeners: the streams whose listeners a notification that has not run yet releases
+    - \c releasing: the streams whose registrations a notification that is running releases
+
+    @since %Qore 3.0
+*/
+hash<auto> Http3ServerPollOperation::getStreamRegistrationInfo() [flags=RET_VALUE_ONLY] {
+    size_t queue_objs = 0;
+    size_t listeners = 0;
+    size_t queues, pending, close_notify, peer_closed, released_queues, released_listeners, releasing;
+    {
+        // the member hashes and the counts of the priv are read together (lock order: stream_member_lock, then
+        // op_lock, as onStreamData()), so that a release is counted either as recorded or as done
+        AutoLocker ml(priv->stream_member_lock);
+        ValueHolder q(self->getReferencedMemberNoMethod("stream_queue_objs", xsink), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (q->getType() == NT_HASH) {
+            queue_objs = q->get<const QoreHashNode>()->size();
+        }
+        ValueHolder l(self->getReferencedMemberNoMethod("stream_listeners", xsink), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (l->getType() == NT_HASH) {
+            listeners = l->get<const QoreHashNode>()->size();
+        }
+        priv->getStreamRegistrationCounts(queues, pending, close_notify, peer_closed, released_queues,
+            released_listeners, releasing);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("queue_objs", (int64)queue_objs, xsink);
+    rv->setKeyValue("listeners", (int64)listeners, xsink);
+    rv->setKeyValue("queues", (int64)queues, xsink);
+    rv->setKeyValue("pending", (int64)pending, xsink);
+    rv->setKeyValue("close_notify", (int64)close_notify, xsink);
+    rv->setKeyValue("peer_closed", (int64)peer_closed, xsink);
+    rv->setKeyValue("released_queues", (int64)released_queues, xsink);
+    rv->setKeyValue("released_listeners", (int64)released_listeners, xsink);
+    rv->setKeyValue("releasing", (int64)releasing, xsink);
     return rv.release();
 }
 

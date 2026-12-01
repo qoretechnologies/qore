@@ -59,9 +59,47 @@
     @since %Qore 3.0: 2.3, which adds QoreModuleInfo::cmd_caller_aware, QoreModuleCommandRestrictions and
     QoreModuleCommandContext (a module command handler judges the code that issues a command), and has no
     ModuleManager::registerAOTStaticModule(): a statically linked AOT module registers with the register function that
-    qcc emits for it, with its metadata record; modules built with the 2.2 headers are refused
+    qcc emits for it, with its metadata record; modules built with the 2.2 headers are refused; additive in 2.3
+    (no layout change for modules built with the earlier 2.3 headers): AbstractQoreProgramExternalDataEx (#6786)
+    with its feature macro _QORE_HAS_PROGRAM_EXTERNAL_DATA_EX (#6786), and
+    qore_check_process_wide_registration() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION (#6743),
+    QoreNumberNode::getDecimalString() (#6837), qore_get_caller_program_id() and qore_get_caller_program() with
+    their feature macro QORE_HAVE_CALLER_PROGRAM (#6852), qore_get_builtin_call_site_program() with its feature macro
+    _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM (#7028), qore_program_get_creator_sandbox() with its feature macro
+    _QORE_HAS_PROGRAM_CREATOR_SANDBOX (#7028), the feature macro _QORE_HAS_LENT_STATE_SERIALIZATION of the rule
+    that withholds the non-public state of lent objects from code restricted from a lent domain (#7983),
+    QoreHttpClientObject::setHttpFieldsAtTopLevel() and getHttpFieldsAtTopLevel() (#6761), QoreSandboxManager::setIsolationDomain(), getIsolationDomain() and
+    qore_caller_isolation_domain() with their feature macro QORE_HAVE_ISOLATION_DOMAINS (#6536; the state of the
+    isolation domain is in the private implementation, so the layout of QoreSandboxManager is unchanged), and
+    QoreObject::setInternalMemberValue() and QoreObject::getReferencedInternalMemberValue() (#6839),
+    qore_dbi_method_list::registerOption() with option flags, QDBI_OPT_SENSITIVE and their feature macro
+    QORE_HAVE_DBI_SENSITIVE_OPTIONS (#7070), DBI_CAP_SENSITIVE_DBNAME and its feature macro
+    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QoreValue::resolveIndirectRef() (#7231),
+    QoreHttpClientObject::getProxyURL(int) (#7236), qore_set_module_cleanup_handover_grace(),
+    qore_get_module_cleanup_handover_grace() and qore_cleanup_left_library() with their feature macro
+    _QORE_HAS_MODULE_CLEANUP_HANDOVER_GRACE (#7239), the ssl_trust_store member of
+    HttpClientConnectionManagerBase::Options (#7248; a member added to a structure of the unreleased 2.3 API), the
+    enforcement level of sandboxes (QoreSandboxEnforcementLevel, QoreSandboxManager::setEnforcementLevel(),
+    getEnforcementLevel(), isEnforcementLevelFixed() and qore_caller_tenant_isolated()) with its feature macro
+    QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL (#6842), qore_caller_owns_object(), qore_check_caller_owns_object() and
+    qore_check_caller_deletes_object() with their feature macro QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK (#7102, #6842),
+    and qore_transfer_object_to_caller() with its feature macro QORE_HAVE_SANDBOX_OBJECT_TRANSFER (#6842),
+    qore_check_process_wide_registration_of() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF and
+    qore_register_sandbox_class_descriptor() with its feature macro QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR, and
+    qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() with their feature macro
+    QORE_HAVE_PRIVATE_DATA_VALUE_CHECK (#7745);
+    changed in 2.3 (never in a released module API): qore_type_get_code_param_types() and
+    qore_type_get_type_arguments() have forms that copy the types to a type_vec_t that the caller gives and return a
+    bool (#6419), with their feature macros _QORE_HAS_CODE_PARAM_TYPES_BY_REF and _QORE_HAS_TYPE_ARGUMENTS_BY_REF;
+    the earlier one-argument forms, which return a pointer to a vector that lives as long as the type (for a
+    parameterized hashdecl type: as long as the concrete hashdecl), are deprecated and still exported, so modules
+    built with the earlier 2.3 headers load and run (#6936); SocketPollOperationBase::getReferencedSocketObject() is
+    exported instead of inline, and the classes of qore/SocketPollOperation.h (SocketPollSocketOperationBase and its
+    subclasses) have the base class SocketPollOperationMembers, which keeps the socket and goal of their objects (#6839)
+    @since %Qore 3.0: 2.4, which keeps opaque registrations across value transfers and releases them when
+    a module's inline holder code takes a raw node (#6049)
 */
-#define QORE_MODULE_API_MINOR 3
+#define QORE_MODULE_API_MINOR 4
 
 #define QORE_MODULE_COMPAT_API_MAJOR QORE_MODULE_API_MAJOR  //!< the major number of the earliest recommended Qore module API
 #define QORE_MODULE_COMPAT_API_MINOR QORE_MODULE_API_MINOR  //!< the minor number of the earliest recommended Qore module API
@@ -211,7 +249,7 @@ struct QoreModuleInfo {
         @warning the module API version is validated only after the description function has filled in the struct; a
         library that implements module API 2.2 or earlier creates a struct without this field, so a module that such a
         library may load (by an explicit path, or by a file name without the API suffix) sets it only if
-        is_module_api_supported(2, 3) is true; the library then refuses the module for its API version without the
+        is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR) is true; the library then refuses the module for its API version without the
         write
 
         @see QoreModuleCommandContext
@@ -540,8 +578,8 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
 
-        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires a Program that
-        may control the process and has no sandbox manager
+        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires code that may
+        control the process and is neither sandboxed nor acting for sandboxed code
 
         @since %Qore 3.0
     */

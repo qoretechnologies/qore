@@ -31,9 +31,11 @@
 #include <qore/Qore.h>
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreParseListNode.h"
@@ -44,19 +46,43 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_type_safe_ref_helper_priv.h"
 
+#include "qore/intern/qore_siphash.h"
+#include "qore/intern/qore_keyed_hash.h"
+#include "qore/intern/QoreForkHandlers.h"
+
 #include <cassert>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <stdexcept>
 #include <strings.h>
 
+#include <openssl/err.h>
+#include <openssl/rand.h>
+
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
+
 static const char* qore_hash_type_name = "hash";
+
+#ifdef DEBUG
+std::atomic<int64> qore_dbg_live_hashes{0};
+#endif
 
 // hashes should always be empty by the time they are deleted
 // because object destructors need to be run...
 qore_hash_private::~qore_hash_private() {
     assert(member_list.empty());
+#ifdef DEBUG
+    qore_dbg_live_hashes.fetch_sub(1, std::memory_order_relaxed);
+#endif
     sb.release();
     if (hashdecl) {
         typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hashdecl))->deref();
@@ -93,20 +119,623 @@ const TypedHashDecl* qore_hash_private::getInheritingHashDecl(const TypedHashDec
     return nullptr;
 }
 
+void qore_hash_private::clear(ExceptionSink* xsink) {
+    // if no value's release can run code, the members are deleted as when the hash is freed
+    bool runs_code = false;
+    for (const HashMember* m : member_list) {
+        if (!freeRunsNoCode(m->val)) {
+            runs_code = true;
+            break;
+        }
+    }
+    if (!runs_code) {
+        freeMembersOutOfLine(xsink);
+        return;
+    }
+
+    // the first phase: the values that the hash has now are freed in order: each is taken, and its member deleted,
+    // before it is freed, so that no member or iterator is held while code runs; their
+    // destructors can read the values not freed yet and save values, which are added at the end.  The number of
+    // values freed here is that of the members when it starts, so that it ends
+    for (size_t n = size(); n && !member_list.empty(); --n) {
+        takeFreeMemberForClear(xsink);
+    }
+
+    // the second phase: the values saved in the first are freed in the same way, while nothing can be saved, so
+    // that no value is left
+    {
+        struct RefuseSavesHelper {
+            qore_hash_private& h;
+            bool old;
+
+            RefuseSavesHelper(qore_hash_private& h) : h(h), old(h.refuse_saves) {
+                h.refuse_saves = true;
+            }
+
+            ~RefuseSavesHelper() {
+                h.refuse_saves = old;
+            }
+        } rsh(*this);
+        while (!member_list.empty()) {
+            takeFreeMemberForClear(xsink);
+        }
+    }
+
+    // no member is left; this resets the accounting of the hash
+    freeMembersOutOfLine(xsink);
+}
+
+
+void qore_hash_private::freeMembersOutOfLine(ExceptionSink* xsink) {
+    freeMembers(xsink);
+}
+
+#ifdef DEBUG
+std::atomic<qore_dbg_hash_release_step_hook_t> qore_dbg_hash_release_step_hook{nullptr};
+
+void qore_hash_private::dbgReleaseStep() {
+    assert(releasing);
+    if (qore_dbg_hash_release_step_hook_t hook = qore_dbg_hash_release_step_hook.load()) {
+        hook(this);
+    }
+}
+#endif
+
+bool qore_hash_private::freeRunsNoCode(const QoreValue& v) {
+    if (!v.hasNode()) {
+        return true;
+    }
+    // an opaque reference can hold the last reference to an object
+    if (v.isOpaque()) {
+        return false;
+    }
+    switch (v.getType()) {
+        case NT_STRING:
+        case NT_DATE:
+        case NT_BINARY:
+        case NT_NUMBER:
+        case NT_NULL:
+            return true;
+    }
+    return false;
+}
+
+void qore_hash_private::takeFreeMemberForClear(ExceptionSink* xsink) {
+    assert(!member_list.empty());
+    HashMember* m = member_list.front();
+    QoreValue v = m->val;
+    // the member is removed from the key map before it is deleted
+    hm.erase(m);
+    member_list.unlink(m);
+    sbRemove(m);
+    delete m;
+    // the scan count is not decreased: it is reset when the release ends (freeMembers()), and a count that is too
+    // high only makes the collector look at the hash
+    // code can run now: the member is gone from the key map and the member list, and no iterator is held
+    v.discard(xsink);
+}
+
+int qore_hash_private::checkClearingSave(ExceptionSink* xsink) const {
+    if (refuse_saves) {
+        xsink->raiseException("DESTRUCTOR-ERROR", "illegal save of thread-local data while the values saved during "
+            "the release of thread-local data are freed");
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef DEBUG
+//! the debug hook of a failed allocation (dbg_fail_allocation(); qore#7466), in each way to create a member
+#define QORE_DBG_HASH_MEMBER_FAILS() if (qore_dbg_hash_member_fails()) throw std::bad_alloc()
+#else
+#define QORE_DBG_HASH_MEMBER_FAILS()
+#endif
+
+// the bodies of createMemberKnownAbsent(const qore_hash_lookup_key&) and addMemberKnownAbsent(), always inlined into
+// the find-or-create functions but findCreateMember(const char*): GCC inlines a function not declared inline by a limit
+// (max-inline-insns-auto) that this body exceeds, so that the member's creation was a call of its own in each of them
+// (qore#7763)
+QORE_HASH_ALWAYS_INLINE HashMember* qore_hash_private::addMemberKnownAbsentInline(HashMember* m) {
+    assert(m->val.isNothing());
+    assert(!findMember(qore_hash_lookup_key(m->key.c_str(), m->key.size())));
+#ifdef DEBUG
+    // a member stores the unseeded hash of its key (qore#7557), also when it is created with a hash computed before
+    // the run (JIT and AOT keys); only the test function dbg_hash_insert_with_hash_of() stores another
+    assert(m->hash == qore_hash_member_map::hashOf(m->key.data(), m->key.size())
+        || qore_dbg_hash_foreign_member_hash());
+#endif
+    // only the key map can fail to take the member (when its buckets grow); the member is deleted then
+    std::unique_ptr<HashMember> holder(m);
+    hm.insert(m);
+    holder.release();
+    member_list.push_back(m);
+    sbAdd(m);
+    return m;
+}
+
+QORE_HASH_ALWAYS_INLINE HashMember* qore_hash_private::createMemberKnownAbsentInline(
+        const qore_hash_lookup_key& key) {
+    QORE_DBG_HASH_MEMBER_FAILS();
+    return addMemberKnownAbsentInline(new HashMember(key));
+}
+
+// the creation is not inlined here: this is the find-or-create of the AST interpreter's lvalues (getLValue()) and of
+// object members, and a fourth inline copy of it made GCC give up inlining elsewhere in the single compilation unit
+// (the key's std::string constructor here, std::vector::reserve() in the AST's remove; bench-lvalue rh/dh ast +12)
+HashMember* qore_hash_private::findCreateMember(const char* key) {
+    qore_hash_lookup_key k(key);
+    HashMember* om = findMember(k);
+    return om ? om : createMemberKnownAbsent(k);
+}
+
+HashMember* qore_hash_private::findCreateMember(const char* key, bool& created) {
+    qore_hash_lookup_key k(key);
+    HashMember* om = findMemberForCreate(k);
+    if (om) {
+        created = false;
+        return om;
+    }
+
+    created = true;
+    return createMemberKnownAbsentInline(k);
+}
+
+HashMember* qore_hash_private::findCreateMemberFor(const char* key, QoreValue value, ExceptionSink* xsink,
+        bool& created) {
+    qore_hash_lookup_key k(key);
+    HashMember* om = findMemberForCreate(k);
+    if (om) {
+        created = false;
+        return om;
+    }
+    created = true;
+    try {
+        return createMemberKnownAbsentInline(k);
+    } catch (...) {
+        discardUnstoredValue(value, xsink);
+        throw;
+    }
+}
+
+HashMember* qore_hash_private::createMemberKnownAbsentFor(const char* key, QoreValue value, ExceptionSink* xsink) {
+    try {
+        return createMemberKnownAbsent(key);
+    } catch (...) {
+        discardUnstoredValue(value, xsink);
+        throw;
+    }
+}
+
+HashMember* qore_hash_private::findCreateMemberPrehashed(const char* key, size_t hash) {
+    qore_hash_lookup_key k(key, strlen(key), hash);
+    HashMember* om = findMemberForCreate(k);
+    return om ? om : createMemberKnownAbsentInline(k);
+}
+
+HashMember* qore_hash_private::createMemberKnownAbsent(const char* key) {
+    QORE_DBG_HASH_MEMBER_FAILS();
+    return addMemberKnownAbsent(new HashMember(qore_hash_lookup_key(key)));
+}
+
+HashMember* qore_hash_private::createMemberKnownAbsent(const qore_hash_lookup_key& key) {
+    return createMemberKnownAbsentInline(key);
+}
+
+HashMember* qore_hash_private::addMemberKnownAbsent(HashMember* m) {
+    return addMemberKnownAbsentInline(m);
+}
+
+// the insert limit, which also tells a hardened map, takes the half of the old 64-bit mask, so that a hash is as large
+// as before qore#7557: a larger private part of a hash takes another allocation size, which changes the cost of the
+// allocations of hashes
+static_assert(sizeof(void*) != 8 || sizeof(qore_hash_member_map) == 24, "the key map of a hash must stay 24 bytes");
+
+void qore_hash_member_map::reserve(size_t n) {
+    // a map has at most MaxBuckets buckets and members; tested first, so that bucketsFor() is never given more
+    if (n > MaxBuckets) {
+        throw std::bad_alloc();
+    }
+    if (n > bucket_count()) {
+        size_t b = bucketsFor(n);
+        if (!buckets) {
+            // the first buckets of a map, which has no members and is not hardened: nothing to move
+            if (b > MaxBuckets) {
+                throw std::bad_alloc();
+            }
+            buckets = new HashMember*[b]();
+            setMaskLimit(static_cast<uint32_t>(b - 1), static_cast<uint32_t>(b));
+            return;
+        }
+        // rehash() refuses more than MaxBuckets
+        rehash(b);
+        return;
+    }
+    // a map that is not hardened and has no members has an insert limit of 0 (erase()); the members that follow may
+    // be linked by insertCopy(), which does not set it, so it is set here
+    if (buckets && !limit && !isHardened()) {
+        assert(!count);
+        limit = getMask() + 1;
+    }
+}
+
+namespace {
+//! the secret key of the keyed hash of hardened key maps (qore#7557); created once, by the first hardening
+uint64_t qore_hash_process_key[2] = {0, 0};
+//! the keys of the keyed folded-multiply hash (qore_keyed_fold64()), derived from the process key when it is created
+uint64_t qore_hash_fold_key[4] = {0, 0, 0, 0};
+//! true once the key was created (qore_hash_ensure_process_key())
+std::atomic<bool> qore_hash_process_key_ready{false};
+//! serializes the creation of the key
+std::mutex qore_hash_process_key_lock;
+//! acquires the lock of the key before fork() and releases it after it (qore#7750), so that a child created while
+//! another thread stores the key does not wait for the lock forever; registered once, at library initialization.
+//! Its holder only stores the key, and it can be taken under any lock of the library (a hash insert can create the
+//! key), so it ranks after them
+QoreForkStdMutex qore_hash_process_key_fork_handler(qore_hash_process_key_lock, QFLR_HASH_PROCESS_KEY,
+    "hash_process_key");
+
+//! fills \a buf with \a len random bytes from the operating system, or from OpenSSL's generator if that fails or
+//! (Linux) the kernel's pool is not ready yet
+/** @throw std::runtime_error if no source of random bytes works; the key is then not created, and a later
+    hardening tries again
+*/
+void qore_hash_random_bytes(unsigned char* buf, size_t len) {
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) \
+        || defined(__DragonFly__)
+    arc4random_buf(buf, len);
+    return;
+#else
+#if defined(__linux__)
+    size_t done = 0;
+    while (done < len) {
+        // not blocking: before the kernel's pool is ready (early in a boot), OpenSSL's generator gives the bytes
+        ssize_t rc = getrandom(buf + done, len - done, GRND_NONBLOCK);
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        done += static_cast<size_t>(rc);
+    }
+    if (done == len) {
+        return;
+    }
+#endif
+    if (RAND_bytes(buf, static_cast<int>(len)) != 1) {
+        ERR_clear_error();
+        throw std::runtime_error("no random bytes for the key of the keyed hash of hash members");
+    }
+#endif
+}
+
+#ifdef DEBUG
+//! debug builds: reads the key from QORE_DBG_HASH_KEY (32 hexadecimal digits: the 16 bytes of the key), so that
+//! the layout of hardened key maps can be reproduced; returns false if the variable is not set
+bool qore_hash_dbg_key(unsigned char* key) {
+    const char* env = getenv("QORE_DBG_HASH_KEY");
+    if (!env) {
+        return false;
+    }
+    if (strlen(env) != 32) {
+        fprintf(stderr, "QORE_DBG_HASH_KEY must have 32 hexadecimal digits\n");
+        abort();
+    }
+    for (size_t i = 0; i < 16; ++i) {
+        unsigned v = 0;
+        for (size_t j = 0; j < 2; ++j) {
+            char c = env[i * 2 + j];
+            unsigned d;
+            if (c >= '0' && c <= '9') {
+                d = c - '0';
+            } else if (c >= 'a' && c <= 'f') {
+                d = c - 'a' + 10;
+            } else if (c >= 'A' && c <= 'F') {
+                d = c - 'A' + 10;
+            } else {
+                fprintf(stderr, "QORE_DBG_HASH_KEY must have 32 hexadecimal digits\n");
+                abort();
+            }
+            v = (v << 4) | d;
+        }
+        key[i] = static_cast<unsigned char>(v);
+    }
+    return true;
+}
+#endif
+
+//! makes a candidate for the secret key in \a k, without a lock (qore#7750: the random source is not read with the
+//! lock of the key held)
+void qore_hash_make_process_key(uint64_t* k) {
+    unsigned char key[16];
+#ifdef DEBUG
+    if (!qore_hash_dbg_key(key))
+#endif
+    {
+        qore_hash_random_bytes(key, sizeof key);
+    }
+    k[0] = k[1] = 0;
+    for (size_t i = 0; i < 16; ++i) {
+        k[i / 8] |= static_cast<uint64_t>(key[i]) << (8 * (i % 8));
+    }
+}
+
+//! creates the secret key if it does not exist yet; thread-safe
+/** a failed creation throws and leaves no key, and a later call tries again (std::call_once is not used, as an
+    exception from it has hung later calls with some C++ runtimes).  The candidate key is made before the lock is
+    taken, so that the lock, which the fork handlers acquire, is only held to store the key; threads that make
+    candidates at the same time store the first one
+*/
+void qore_hash_ensure_process_key() {
+    if (qore_hash_process_key_ready.load(std::memory_order_acquire)) {
+        return;
+    }
+    uint64_t k[2];
+    try {
+        qore_hash_make_process_key(k);
+    } catch (...) {
+        // another thread may have stored a key while this one failed to make one
+        if (qore_hash_process_key_ready.load(std::memory_order_acquire)) {
+            return;
+        }
+        throw;
+    }
+    std::lock_guard<std::mutex> guard(qore_hash_process_key_lock);
+    if (!qore_hash_process_key_ready.load(std::memory_order_relaxed)) {
+        qore_hash_process_key[0] = k[0];
+        qore_hash_process_key[1] = k[1];
+        // the keys of the folded-multiply hash: derived with SipHash, so that they tell nothing of the process key
+        // (qore#7750)
+        qore_hash_fold_key[0] = qore_siphash13_u64(k[0], k[1], 0x6b2d646c6f662d30ull);
+        qore_hash_fold_key[1] = qore_siphash13_u64(k[0], k[1], 0x6b2d646c6f662d31ull);
+        // the factors of qore_keyed_fold64() that depend only on the keys, computed once
+        qore_hash_fold_key[2] = qore_hash_fold_key[1] ^ QORE_KEYED_FOLD_C1;
+        qore_hash_fold_key[3] = (qore_hash_fold_key[0] ^ QORE_KEYED_FOLD_C2) | 1;
+        qore_hash_process_key_ready.store(true, std::memory_order_release);
+    }
+}
+
+#ifdef DEBUG
+//! the debug registry of the sites of keyed containers (QORE_KEYED_HASH_SITE()): site -> the hash of the probe
+std::map<std::string, uint64_t>* qore_dbg_keyed_hash_sites = nullptr;
+//! the lock of qore_dbg_keyed_hash_sites
+std::mutex qore_dbg_keyed_hash_sites_lock;
+QoreForkStdMutex qore_dbg_keyed_hash_sites_fork_handler(qore_dbg_keyed_hash_sites_lock, QFLR_KEYED_HASH_SITES,
+    "dbg_keyed_hash_sites");
+#endif
+}
+
+const uint64_t* qore_intern_hash_process_key() {
+    qore_hash_ensure_process_key();
+    return qore_hash_process_key;
+}
+
+const uint64_t* qore_intern_hash_fold_key() {
+    qore_hash_ensure_process_key();
+    return qore_hash_fold_key;
+}
+
+int qore_intern_hash_process_key_check(ExceptionSink* xsink) {
+    try {
+        qore_hash_ensure_process_key();
+    } catch (const std::exception& e) {
+        xsink->raiseException("HASH-SECRET-KEY-ERROR", "cannot create the secret key of the keyed hashes: %s",
+            e.what());
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef DEBUG
+void qore_intern_dbg_keyed_hash_site(const char* site, uint64_t probe) noexcept {
+    std::lock_guard<std::mutex> guard(qore_dbg_keyed_hash_sites_lock);
+    // called from constructors: an allocation failure only leaves the site unrecorded
+    try {
+        if (!qore_dbg_keyed_hash_sites) {
+            qore_dbg_keyed_hash_sites = new std::map<std::string, uint64_t>;
+        }
+        auto i = qore_dbg_keyed_hash_sites->insert({site, probe});
+        // every container of a site hashes with the same key
+        assert(i.first->second == probe);
+        (void)i;
+    } catch (const std::bad_alloc&) {
+    }
+}
+
+std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites() {
+    std::lock_guard<std::mutex> guard(qore_dbg_keyed_hash_sites_lock);
+    return qore_dbg_keyed_hash_sites ? *qore_dbg_keyed_hash_sites : std::map<std::string, uint64_t>();
+}
+#endif
+
+size_t qore_hash_keyed_bytes(const char* str, size_t len) {
+    assert(qore_hash_process_key_ready.load(std::memory_order_relaxed));
+    // the key was created before the first map was hardened (harden()), and a thread reads a hardened map only
+    // after it was made visible to it, which orders the creation of the key before this read
+    return static_cast<size_t>(qore_siphash13(qore_hash_process_key[0], qore_hash_process_key[1], str, len));
+}
+
+HashMember* qore_hash_member_map::findSlow(const char* str, size_t len) const {
+    assert(!fastFind());
+    return count ? findKeyed(str, len) : nullptr;
+}
+
+HashMember* qore_hash_member_map::findSlow(const char* str) const {
+    assert(!fastFind());
+    return count ? findKeyed(str, strlen(str)) : nullptr;
+}
+
+HashMember* qore_hash_member_map::findKeyed(const char* str, size_t len) const {
+    assert(isHardened() && count);
+    // the bucket is given by the keyed hash; the members keep their member hashes, so the keys are compared
+    for (HashMember* m = buckets[qore_hash_keyed_bytes(str, len) & getMask()]; m; m = m->bucket_next) {
+        if (qore_key_equal(m->key.data(), m->key.size(), str, len)) {
+            return m;
+        }
+    }
+    return nullptr;
+}
+
+size_t qore_hash_member_map::keyedBucket(const HashMember* m) const {
+    assert(isHardened());
+    return qore_hash_keyed_bytes(m->key.data(), m->key.size()) & getMask();
+}
+
+void qore_hash_member_map::eraseHardened(HashMember* m) {
+    assert(count && isHardened());
+    HashMember** p = &buckets[keyedBucket(m)];
+    while (*p != m) {
+        assert(*p);
+        p = &(*p)->bucket_next;
+    }
+    *p = m->bucket_next;
+    --count;
+}
+
+void qore_hash_member_map::insertSlow(HashMember* m) {
+    // a hardened map grows here (its limit is 0, so insert() does not grow it)
+    if (count >= bucket_count()) {
+        grow();
+    }
+    if (!isHardened()) {
+        HashMember* first = buckets[m->hash & getMask()];
+        if (!first || !chainFull(first) || !tryHarden()) {
+            // the map is not hardened: the member keeps its member hash
+            m->bucket_next = first;
+            buckets[m->hash & getMask()] = m;
+            ++count;
+            return;
+        }
+    }
+    // a hardened map: the member keeps the member hash of its key (a debug function can have given it another
+    // hash), and its bucket is given by the keyed hash
+    m->hash = qore_hash_lookup_key::hashBytes(m->key.data(), m->key.size());
+    HashMember*& b = buckets[keyedBucket(m)];
+    m->bucket_next = b;
+    b = m;
+    ++count;
+}
+
+bool qore_hash_member_map::tryHarden() {
+    try {
+        harden();
+        return true;
+    } catch (const std::exception&) {
+        // nothing was changed: the map stays as it was, and the next insert that would make a chain too long tries
+        // again
+        return false;
+    }
+}
+
+void qore_hash_member_map::harden() {
+    assert(!isHardened() && buckets);
+    // the key is created once, by the first hardening of the process
+    qore_hash_ensure_process_key();
+#ifdef DEBUG
+    // test hook: the allocation of the new bucket array fails
+    if (qore_dbg_hash_harden_alloc_must_fail()) {
+        throw std::bad_alloc();
+    }
+#endif
+    size_t n = bucket_count();
+    HashMember** nb = new HashMember*[n]();
+    // nothing can fail from here on; the members keep the member hashes of their keys (a debug function can have
+    // given them other hashes), and their buckets are given by the keyed hashes
+    uint32_t bmask = getMask();
+    for (size_t b = 0; b < n; ++b) {
+        for (HashMember* m = buckets[b]; m;) {
+            HashMember* next = m->bucket_next;
+            m->hash = qore_hash_lookup_key::hashBytes(m->key.data(), m->key.size());
+            HashMember*& nbucket = nb[qore_hash_keyed_bytes(m->key.data(), m->key.size()) & bmask];
+            m->bucket_next = nbucket;
+            nbucket = m;
+            m = next;
+        }
+    }
+    delete[] buckets;
+    buckets = nb;
+    // every insert into a hardened map takes the slow path, and its searches are made by findSlow()
+    mask |= HardenedBit;
+    limit = 0;
+}
+
+size_t qore_hash_member_map::maxChain() const {
+    size_t rv = 0;
+    for (size_t b = 0, e = bucket_count(); b < e; ++b) {
+        size_t n = 0;
+        for (const HashMember* m = buckets[b]; m; m = m->bucket_next) {
+            ++n;
+        }
+        if (n > rv) {
+            rv = n;
+        }
+    }
+    return rv;
+}
+
+void qore_hash_member_map::grow() {
+    if (!buckets) {
+        // the first buckets of a map, which has no members and is not hardened: nothing to move, and the number is
+        // below MaxBuckets
+        buckets = new HashMember*[MinBuckets]();
+        setMaskLimit(MinBuckets - 1, MinBuckets);
+        return;
+    }
+    rehash(bucket_count() << 1);
+}
+
+void qore_hash_member_map::rehash(size_t n) {
+    assert(n && !(n & (n - 1)));
+    assert(n >= count);
+    // the mask and the limit are 32 bits wide
+    if (n > MaxBuckets) {
+        throw std::bad_alloc();
+    }
+    HashMember** nb = new HashMember*[n]();
+    uint32_t nmask = static_cast<uint32_t>(n - 1);
+    // a hardened map keeps its hardened bit and its limit of 0
+    bool set_limit = !isHardened();
+    if (buckets) {
+        if (set_limit) {
+            for (size_t b = 0, e = bucket_count(); b < e; ++b) {
+                for (HashMember* m = buckets[b]; m;) {
+                    HashMember* next = m->bucket_next;
+                    HashMember*& nbucket = nb[m->hash & nmask];
+                    m->bucket_next = nbucket;
+                    nbucket = m;
+                    m = next;
+                }
+            }
+        } else {
+            // the bucket of a member of a hardened map is given by the keyed hash of its key
+            for (size_t b = 0, e = bucket_count(); b < e; ++b) {
+                for (HashMember* m = buckets[b]; m;) {
+                    HashMember* next = m->bucket_next;
+                    HashMember*& nbucket = nb[qore_hash_keyed_bytes(m->key.data(), m->key.size()) & nmask];
+                    m->bucket_next = nbucket;
+                    nbucket = m;
+                    m = next;
+                }
+            }
+        }
+        delete[] buckets;
+    }
+    buckets = nb;
+    // a map that is not hardened takes inserts on the fast path until it has as many members as buckets (n is at
+    // most MaxBuckets, so the limit is not 0); a hardened map keeps its limit of 0
+    setMaskLimit(set_limit ? nmask : (nmask | HardenedBit), set_limit ? static_cast<uint32_t>(n) : 0);
+}
+
 QoreValue qore_hash_private::takeKeyValueIntern(const char* key, qore_object_private* obj) {
     assert(key);
 
-    hm_hm_t::iterator i = hm.find(key);
-
-    if (i == hm.end()) {
+    HashMember* om = findMember(key);
+    if (!om) {
         return QoreValue();
     }
 
-    qhlist_t::iterator li = i->second;
-    hm.erase(i);
-
-    QoreValue rv = (*li)->val;
-    internDeleteKey(li);
+    QoreValue rv = om->val;
+    internDeleteKey(om);
 
     if (needs_scan(rv)) {
         if (obj) {
@@ -121,9 +750,31 @@ QoreValue qore_hash_private::takeKeyValueIntern(const char* key, qore_object_pri
     return rv;
 }
 
+QoreValue qore_hash_private::takeKeyValueIfExists(const char* key, qore_object_private* o, bool& exists) {
+    assert(key);
+    assert(o);
+    assert(is_obj);
+
+    HashMember* om = findMember(key);
+    if (!om) {
+        exists = false;
+        return QoreValue();
+    }
+    exists = true;
+
+    QoreValue rv = om->val;
+    internDeleteKey(om);
+
+    if (needs_scan(rv)) {
+        o->incScanCount(-1);
+    }
+    return rv;
+}
+
 QoreListNode* qore_hash_private::getKeys() const {
+    assertNotReleasing();
     QoreListNode* list = new QoreListNode(stringTypeInfo);
-    qore_list_private::get(*list)->reserve(member_list.size());
+    qore_list_private::get(*list)->reserve(size());
 
     for (auto& i : member_list) {
         list->push(new QoreStringNode(i->key), nullptr);
@@ -132,9 +783,10 @@ QoreListNode* qore_hash_private::getKeys() const {
 }
 
 QoreListNode* qore_hash_private::getValues() const {
+    assertNotReleasing();
     ReferenceHolder<QoreListNode> list(new QoreListNode(getValueTypeInfo()), nullptr);
     qore_list_private* l = qore_list_private::get(**list);
-    l->reserve(member_list.size());
+    l->reserve(size());
 
     for (auto& i : member_list) {
         // the hash's values have the type of the list's elements already, so they are not converted again: a
@@ -173,12 +825,20 @@ QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, Except
 }
 
 void qore_hash_private::merge(const qore_hash_private& h, ExceptionSink* xsink) {
+    // a hash freed under a weak reference cannot be changed (qore#7199)
+    if (checkValid(xsink)) {
+        return;
+    }
     for (auto& i : h.member_list) {
         setKeyValue(i->key, i->val.refSelf(), xsink);
     }
 }
 
 void qore_hash_private::mergeNative(const qore_hash_private& h, ExceptionSink* xsink) {
+    // a hash freed under a weak reference cannot be changed (qore#7199)
+    if (checkValid(xsink)) {
+        return;
+    }
     for (auto& i : h.member_list) {
         hash_assignment_priv ha(*this, i->key.c_str());
         ha.assignNative(i->val.refSelf(), xsink);
@@ -186,6 +846,10 @@ void qore_hash_private::mergeNative(const qore_hash_private& h, ExceptionSink* x
 }
 
 void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, ExceptionSink* xsink) {
+    // a hash freed under a weak reference cannot be changed (qore#7199)
+    if (checkValid(xsink)) {
+        return;
+    }
     for (auto& i : h.member_list) {
         setKeyValue(i->key, i->val.refSelf(), sdh, xsink);
     }
@@ -193,6 +857,10 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
 
 void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
+    // a hash freed under a weak reference cannot be changed (qore#7199)
+    if (checkValid(xsink)) {
+        return;
+    }
     size_t count = 0;
     for (auto& i : h.member_list) {
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
@@ -222,9 +890,8 @@ int qore_hash_private::getLValue(const char* key, LValueHelper& lvh, bool for_re
         memTypeInfo = QoreTypeInfo::getUniqueReturnComplexHash(complexTypeInfo);
     }
 
-    hm_hm_t::const_iterator i = hm.find(key);
-    HashMember* m;
-    if (i == hm.end()) {
+    HashMember* m = findMember(key);
+    if (!m) {
         if (for_remove) {
             return -1;
         }
@@ -234,8 +901,6 @@ int qore_hash_private::getLValue(const char* key, LValueHelper& lvh, bool for_re
         if (!hashdecl) {
             lvh.trackVivifiedKey(this, key);
         }
-    } else {
-        m = (*(i->second));
     }
 
     //printd(5, "qore_hash_private::getLValue() this: %p hd: %p ct: %p key: '%s' type: '%s'\n", this, hashdecl,
@@ -417,7 +1082,7 @@ QoreHashNode* qore_hash_private::newComplexHash(const QoreTypeInfo* typeInfo, co
         init = a.takeReferencedNode<QoreHashNode>();
     }
 
-    return newComplexHashFromHash(typeInfo, init, xsink, true);
+    return makeNewValid(newComplexHashFromHash(typeInfo, init, xsink, true));
 }
 
 QoreHashNode* qore_hash_private::newComplexHash(const QoreTypeInfo* typeInfo, const QoreParseListNode* args,
@@ -440,7 +1105,7 @@ QoreHashNode* qore_hash_private::newComplexHash(const QoreTypeInfo* typeInfo, co
         init = a.takeReferencedNode<QoreHashNode>();
     }
 
-    return newComplexHashFromHash(typeInfo, init, xsink, true, policy);
+    return makeNewValid(newComplexHashFromHash(typeInfo, init, xsink, true, policy));
 }
 
 QoreHashNode* qore_hash_private::newComplexHashFromHash(const QoreTypeInfo* typeInfo, QoreHashNode* init_hash,
@@ -466,10 +1131,19 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
     // mark new hash with new type
     assert(init->is_unique());
 
-    // a hash that already has the type has values of its value type
-    if (coerce_values && !init->priv->hashdecl && init->priv->complexTypeInfo
-            && QoreTypeInfo::equal(init->priv->complexTypeInfo, typeInfo)) {
-        coerce_values = false;
+    if (coerce_values || !init->priv->valid) {
+        if (!init->priv->hashdecl && init->priv->complexTypeInfo
+                && QoreTypeInfo::equal(init->priv->complexTypeInfo, typeInfo)) {
+            // a hash that already has the type has values of its value type
+            coerce_values = false;
+        } else if (!init->priv->valid && (init->priv->hashdecl || !init->priv->complexTypeInfo
+                || !QoreTypeInfo::equal(get_or_nothing_type_check(init->priv->complexTypeInfo),
+                    get_or_nothing_type_check(typeInfo)))) {
+            // the hash converted to another type is a new hash, which can be changed also when the hash it was
+            // converted from was freed under a weak reference (qore#7199; see copyFreedState()); a hash that keeps its
+            // type, also as the or-nothing type of an or-nothing cast (qore#6174), is the same hash
+            init->priv->valid = true;
+        }
     }
     init->priv->complexTypeInfo = typeInfo;
     // Clear any hashdecl binding - complex hash types use complexTypeInfo, not hashdecl
@@ -544,11 +1218,11 @@ QoreValue qore_hash_private::getKeyValueExistence(const char* key, bool& exists,
 }
 
 QoreValue qore_hash_private::getKeyValueExistenceIntern(const char* key, bool& exists) const {
-    hm_hm_t::const_iterator i = hm.find(key);
+    const HashMember* m = findMember(key);
 
-    if (i != hm.end()) {
+    if (m) {
         exists = true;
-        return (*i->second)->val;
+        return m->val;
     }
 
     exists = false;
@@ -556,8 +1230,8 @@ QoreValue qore_hash_private::getKeyValueExistenceIntern(const char* key, bool& e
 }
 
 QoreValue qore_hash_private::getKeyValueIntern(const char* key) const {
-    hm_hm_t::const_iterator i = hm.find(key);
-    return i != hm.end() ? (*i->second)->val : QoreValue();
+    const HashMember* m = findMember(key);
+    return m ? m->val : QoreValue();
 }
 
 QoreValue qore_hash_private::getKeyValuePrehashed(const char* key, size_t hash, ExceptionSink* xsink) const {
@@ -576,15 +1250,10 @@ QoreValue qore_hash_private::getKeyValueExistencePrehashed(const char* key, size
 
 QoreValue qore_hash_private::getKeyValueExistencePrehashedIntern(const char* key, size_t hash,
         bool& exists) const {
-#ifdef HAVE_QORE_HASH_MAP
-    hm_hm_t::const_iterator i = hm.find(qore_prehashed_str{key, hash});
-#else
-    (void)hash;
-    hm_hm_t::const_iterator i = hm.find(key);
-#endif
-    if (i != hm.end()) {
+    const HashMember* m = findMemberPrehashed(key, hash);
+    if (m) {
         exists = true;
-        return (*i->second)->val;
+        return m->val;
     }
     exists = false;
     return QoreValue();
@@ -829,7 +1498,7 @@ bool QoreHashNode::getKeyAsBool(const char* key, bool &found) const {
 }
 
 void QoreHashNode::deleteKey(const QoreString* key, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     QoreHashKeyHelper tmp(*key, xsink);
     if (*xsink) {
         return;
@@ -838,13 +1507,22 @@ void QoreHashNode::deleteKey(const QoreString* key, ExceptionSink* xsink) {
     priv->deleteKey(tmp.c_str(), xsink);
 }
 
+QoreValue qore_hash_private::takeRemovedKey(const char* key, ExceptionSink* xsink) {
+    bool exists;
+    QoreValue rv = takeKeyValueIntern(key, exists);
+    if (!exists) {
+        checkRemovalValid(xsink);
+    }
+    return rv;
+}
+
 QoreValue QoreHashNode::takeKeyValue(const char* key) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     return priv->takeKeyValueIntern(key);
 }
 
 void QoreHashNode::removeKey(const QoreString* key, ExceptionSink* xsink) {
-   assert(reference_count() == 1);
+   assert(reference_count() == 1 || priv->weakChangeAllowed());
    QoreHashKeyHelper tmp(*key, xsink);
    if (*xsink)
       return;
@@ -853,7 +1531,7 @@ void QoreHashNode::removeKey(const QoreString* key, ExceptionSink* xsink) {
 }
 
 int QoreHashNode::setKeyValue(const char* key, QoreValue value, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     // see QoreListNode::setEntry(): a hash whose last reference was released cannot be changed
     if (!priv->valid) {
         if (xsink) {
@@ -862,31 +1540,75 @@ int QoreHashNode::setKeyValue(const char* key, QoreValue value, ExceptionSink* x
         value.discard(xsink);
         return -1;
     }
-    hash_assignment_priv ha(*priv, key);
+    // the value is released if its member cannot be created (qore#7763)
+    bool created;
+    HashMember* om = priv->findCreateMemberFor(key, value, xsink, created);
+    hash_assignment_priv ha(*priv, om, created);
     // report the outcome of THIS assignment; deriving it from the sink state would report a spurious failure
     // whenever the caller's sink already held an unrelated exception
     return ha.assignNative(value, xsink);
 }
 
-int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink) {
-    assert(hash.reference_count() == 1);
+//! assigns a key, giving the value stored to \a res if not nullptr; inline in both setKeyValueCanonical() variants
+static QORE_INTERN_ALWAYS_INLINE int qore_hash_set_key_value_canonical(QoreHashNode& hash, const char* key,
+        QoreValue value, ExceptionSink* xsink, QoreValue* res) {
+    qore_hash_private* hp = qore_hash_private::get(hash);
+    assert(hash.reference_count() == 1 || hp->weakChangeAllowed());
     // see QoreListNode::setEntry(): a hash whose last reference was released cannot be changed
-    if (!hash.priv->valid) {
+    if (!hp->valid) {
         if (xsink) {
-            hash.priv->checkValid(xsink);
+            hp->checkValid(xsink);
         }
         value.discard(xsink);
         return -1;
     }
-    hash_assignment_priv ha(*hash.priv, key);
+    // the value is released if its member cannot be created (qore#7763)
+    bool created;
+    HashMember* om = hp->findCreateMemberFor(key, value, xsink, created);
+    hash_assignment_priv ha(*hp, om, created);
     // report the outcome of THIS assignment; deriving it from the sink state would report a spurious failure
     // whenever the caller's sink already held an unrelated exception
-    return ha.assign(value, xsink);
+    int rc = ha.assign(value, xsink);
+    if (!rc && res) {
+        *res = (*ha).refSelf();
+    }
+    return rc;
+}
+
+int qore_hash_private::setKeyValueCanonicalBorrowed(QoreHashNode& hash, const char* key, const QoreValue& value,
+        ExceptionSink* xsink, QoreValue* res) {
+    qore_hash_private* hp = qore_hash_private::get(hash);
+    assert(hash.reference_count() == 1 || hp->weakChangeAllowed());
+    // see QoreListNode::setEntry(): a hash whose last reference was released cannot be changed
+    if (!hp->valid) {
+        if (xsink) {
+            hp->checkValid(xsink);
+        }
+        return -1;
+    }
+    // the member is created before the reference is taken: a std::bad_alloc from its creation leaves the value to
+    // the caller, and assign() takes the reference into a holder first, which releases it on any later failure
+    // (qore#7466)
+    hash_assignment_priv ha(*hp, key);
+    int rc = ha.assign(value.refSelf(), xsink);
+    if (!rc && res) {
+        *res = (*ha).refSelf();
+    }
+    return rc;
+}
+
+int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink) {
+    return qore_hash_set_key_value_canonical(hash, key, value, xsink, nullptr);
+}
+
+int qore_hash_private::setKeyValueCanonical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink,
+        QoreValue& res) {
+    return qore_hash_set_key_value_canonical(hash, key, value, xsink, &res);
 }
 
 int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    assert(hash.reference_count() == 1);
+    assert(hash.reference_count() == 1 || hash.priv->weakChangeAllowed());
     // see QoreListNode::setEntry(): a hash whose last reference was released cannot be changed
     if (!hash.priv->valid) {
         if (xsink) {
@@ -896,10 +1618,73 @@ int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, Q
         return -1;
     }
     SafeDerefHelper sdh(xsink);
-    hash_assignment_priv ha(*hash.priv, key);
+    // the value is released if its member cannot be created (qore#7763)
+    bool created;
+    HashMember* om = hash.priv->findCreateMemberFor(key, value, xsink, created);
+    hash_assignment_priv ha(*hash.priv, om, created);
     // report the outcome of THIS assignment; deriving it from the sink state would report a spurious failure
     // whenever the caller's sink already held an unrelated exception
     return ha.assign(value, sdh, xsink, policy);
+}
+
+int qore_hash_private::setKeyValueAsStored(QoreHashNode& hash, const char* key, QoreValue value,
+        ExceptionSink* xsink) {
+    // a deleted object is no value for the member's type, which would refuse it (qore#7760, qore#7779): it is kept
+    // as the object that the runtime API was given; any object is stored without the member's type check, as its
+    // state can change between a check of it and the assignment, which checks it again (another thread can delete
+    // it); any other value is assigned as usual
+    if (value.getType() == NT_OBJECT) {
+        bool created;
+        HashMember* om = hash.priv->findCreateMemberFor(key, value, xsink, created);
+        hash_assignment_priv ha(*hash.priv, om, created);
+        // a value that the member had is released as an assignment releases it
+        ValueHolder old(ha.swap(value), xsink);
+        return 0;
+    }
+    return hash.setKeyValue(key, value, xsink);
+}
+
+void qore_hash_private::discardUnstoredValue(QoreValue value, ExceptionSink* xsink) {
+    if (xsink) {
+        value.discard(xsink);
+        return;
+    }
+    ExceptionSink xs;
+    value.discard(&xs);
+}
+
+QoreHashNode* qore_hash_private::copyStripped() const {
+    assertNotReleasing();
+    QoreHashNode* h = new QoreHashNode;
+    qore_hash_private& hp = *h->priv;
+    try {
+        bool copy_layout = hp.reserveForCopy(*this);
+        // copy all members to new object
+        for (const HashMember* i : member_list) {
+            HashMember* om = hp.createMemberKnownAbsent(*i, copy_layout);
+            hp.setNewMemberValue(om, copy_strip_complex_types(i->val));
+        }
+    } catch (...) {
+        releaseFailedCopy(h);
+        throw;
+    }
+    copyFreedState(hp);
+    return h;
+}
+
+void qore_hash_private::copyInternOrRelease(QoreHashNode* h) const {
+    try {
+        copyIntern(*h->priv);
+    } catch (...) {
+        releaseFailedCopy(h);
+        throw;
+    }
+}
+
+void qore_hash_private::releaseFailedCopy(QoreHashNode* h) {
+    // the members hold references of their own to the values of the hash copied
+    ExceptionSink xsink;
+    h->deref(&xsink);
 }
 
 int QoreHashNode::setKeyValue(const QoreString& key, QoreValue value, ExceptionSink* xsink) {
@@ -914,7 +1699,7 @@ int QoreHashNode::setKeyValue(const QoreString& key, QoreValue value, ExceptionS
 }
 
 QoreValue& QoreHashNode::getKeyValueReference(const char* key) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     return priv->getValueRef(key);
 }
 
@@ -991,45 +1776,69 @@ bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) cons
         return 1;
     }
 
-    ConstHashIterator hi(this);
-    while (hi.next()) {
-        hm_hm_t::const_iterator j = h->priv->hm.find(hi.getKey());
-        if (j == h->priv->hm.end())
-            return 1;
-
+    // an exception raised before makes the first member unequal, also when the inline comparison compares it
+    if (xsink && !priv->empty() && *xsink) {
+        return 1;
+    }
+    // the members are compared in the order of this hash, as a lookup of each of its keys in the other hash does
+    // (qore#7266)
+    return !priv->membersEqual(*h->priv, [xsink](const QoreValue& lv, const QoreValue& rv) -> bool {
+        // two ints or two floats compare as QoreValue::isEqualHard() compares them (a NaN is not equal to itself)
+        if (lv.isInt()) {
+            if (rv.isInt()) {
+                return lv.getInt() == rv.getInt();
+            }
+        } else if (lv.isFloat() && rv.isFloat()) {
+            return lv.getDouble() == rv.getDouble();
+        }
         // the sink is optional in this API: without one, an exception means that the hashes are not equal
         if (xsink) {
-            if (!hi.get().isEqualHard((*j->second)->val, xsink) || *xsink) {
-                return 1;
-            }
-        } else if (!hi.get().isEqualHard((*j->second)->val)) {
-            return 1;
+            return lv.isEqualHard(rv, xsink) && !*xsink;
         }
-    }
-    return 0;
+        return lv.isEqualHard(rv);
+    });
 }
 
 bool QoreHashNode::derefImpl(ExceptionSink* xsink) {
     // a hash that was already freed was referenced again through a weak reference; see QoreListNode::derefImpl()
-    if (!priv->valid) {
+    if (priv->freed) {
         priv->derefImpl(xsink);
-        return false;
+        // the last reference of a freed hash: its weak holders released theirs (qore#7163; see QoreContainerWeakRefs)
+        assert(!priv->weakRefs.reference_count());
+        return true;
     }
+    // taken before the members are freed, directly or by free_nested_containers(): a destructor of a member can take
+    // a reference to the hash through a weak holder (qore#7163; see QoreContainerWeakRefs)
+    if (priv->weakRefs.hasHolders()) [[unlikely]] {
+        priv->weak_hold = true;
+        ref();
+#ifdef DEBUG
+        // the free of a hash that has weak holders starts; see dbg_hold_container_free()
+        if (qore_dbg_container_free_hook_t hook = qore_dbg_container_free_hook.load()) {
+            hook("hash");
+        }
+#endif
+    }
+#ifdef DEBUG
+    // no code can access the members until the release ends in finishFreeMembers(), on both paths: freeMembers() or
+    // freeNextMember() from free_nested_containers(), which can run in the constructor of the helper (qore#7569)
+    priv->releasing = true;
+#endif
     qore_container_free_helper cfh(this, xsink);
     if (cfh.freeEntries()) {
-        priv->derefImpl(xsink);
-        weakDeref();
+        priv->freeMembers(xsink);
+        qore_hash_private::finishFreeMembers(*this);
     }
     return false;
 }
 
 void QoreHashNode::deleteKey(const char* key, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     priv->deleteKey(key, xsink);
 }
 
 void QoreHashNode::removeKey(const char* key, ExceptionSink* xsink) {
-    assert(reference_count() == 1);
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
     return priv->removeKey(key, xsink);
 }
 
@@ -1116,7 +1925,7 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
     }
 
     if (!size()) {
-        qore_string_private::get(str)->concat(&EmptyHashString);
+        qore_string_private::get(str)->concatAsciiName(EmptyHashString);
         return 0;
     }
     str.concat("hash: (");
@@ -1194,13 +2003,29 @@ const QoreTypeInfo* QoreHashNode::getTypeInfo() const {
 }
 
 void QoreHashNode::weakRef() {
-    priv->weakRef();
+    if (priv->weakRefs.refFromZero()) [[unlikely]] {
+        // a freed hash whose weak holders released their reference, given a weak holder again by code that holds a
+        // reference to it: the holders take a reference again (qore#7163; see QoreContainerWeakRefs)
+        assert(priv->freed && priv->weak_hold);
+        ref();
+    }
+}
+
+namespace {
+// releases the reference that the weak holders of a freed hash took (qore#7163; see QoreContainerWeakRefs)
+QORE_INTERN_NOINLINE void release_hash_weak_hold(QoreHashNode* h) {
+    ExceptionSink xsink;
+    h->deref(&xsink);
+}
 }
 
 bool QoreHashNode::weakDeref() {
     bool b = priv->weakDeref();
     if (b) {
-        delete this;
+        // the last weak reference, which a freed hash's weak holders release after the hash released its own: the
+        // node is deleted by the release of its last reference (qore#7163; see QoreContainerWeakRefs)
+        assert(priv->weak_hold);
+        release_hash_weak_hold(this);
     }
     return b;
 }
@@ -1220,22 +2045,32 @@ QoreHashNode* HashIterator::getHash() const {
 }
 
 QoreValue HashIterator::getReferenced() const {
-    return !priv->valid() ? QoreValue() : (*(priv->i))->val.refSelf();
+    return !priv->valid() ? QoreValue() : priv->i->val.refSelf();
 }
 
 QoreString* HashIterator::getKeyString() const {
-    return !priv->valid() ? nullptr : new QoreString((*(priv->i))->key);
+    return !priv->valid() ? nullptr : new QoreString(priv->i->key);
 }
 
 QoreStringNode* HashIterator::getKeyStringNode() const {
-    return !priv->valid() ? nullptr : new QoreStringNode((*(priv->i))->key);
+    return !priv->valid() ? nullptr : new QoreStringNode(priv->i->key);
 }
 
 bool HashIterator::next() {
+#ifdef DEBUG
+    if (h) {
+        h->priv->assertNotReleasing();
+    }
+#endif
     return h ? priv->next(h->priv->member_list) : false;
 }
 
 bool HashIterator::prev() {
+#ifdef DEBUG
+    if (h) {
+        h->priv->assertNotReleasing();
+    }
+#endif
     return h ? priv->prev(h->priv->member_list) : false;
 }
 
@@ -1244,7 +2079,7 @@ const char* HashIterator::getKey() const {
         return nullptr;
     }
 
-    return (*(priv->i))->key.c_str();
+    return priv->i->key.c_str();
 }
 
 QoreValue HashIterator::get() const {
@@ -1252,7 +2087,7 @@ QoreValue HashIterator::get() const {
         return QoreValue();
     }
 
-    return (*(priv->i))->val;
+    return priv->i->val;
 }
 
 const QoreTypeInfo* HashIterator::getTypeInfo() const {
@@ -1260,7 +2095,7 @@ const QoreTypeInfo* HashIterator::getTypeInfo() const {
         return nullptr;
     }
 
-    return (*(priv->i))->val.getTypeInfo();
+    return priv->i->val.getTypeInfo();
 }
 
 void HashIterator::deleteKey(ExceptionSink* xsink) {
@@ -1270,19 +2105,17 @@ void HashIterator::deleteKey(ExceptionSink* xsink) {
 
     assert(h->is_unique());
 
-    if (needs_scan((*(priv->i))->val)) {
+    HashMember* m = priv->i;
+    QoreValue v = m->val;
+    if (needs_scan(v)) {
         h->priv->incScanCount(-1);
     }
 
-    (*(priv->i))->val.discard(xsink);
-
-    qhlist_t::iterator ni = priv->i;
     priv->prev(h->priv->member_list);
 
-    hm_hm_t::iterator i = h->priv->hm.find((*ni)->key.c_str());
-    assert(i != h->priv->hm.end());
-    h->priv->hm.erase(i);
-    h->priv->internDeleteKey(ni);
+    // the member is deleted before the value is released, as releasing it can run code that changes the hash
+    h->priv->internDeleteKey(m);
+    v.discard(xsink);
 }
 
 int HashIterator::assign(QoreValue val, ExceptionSink* xsink) {
@@ -1293,7 +2126,7 @@ int HashIterator::assign(QoreValue val, ExceptionSink* xsink) {
 
     assert(h->is_unique());
 
-    hash_assignment_priv ha(*h->priv, *(priv->i));
+    hash_assignment_priv ha(*h->priv, priv->i);
     // report the outcome of THIS assignment; see QoreHashNode::setKeyValue()
     return ha.assign(val, xsink);
 }
@@ -1304,19 +2137,16 @@ QoreValue HashIterator::removeKeyValue() {
 
     assert(h->is_unique());
 
-    QoreValue rv = (*(priv->i))->val;
+    QoreValue rv = priv->i->val;
 
     if (needs_scan(rv)) {
         h->priv->incScanCount(-1);
     }
 
-    qhlist_t::iterator ni = priv->i;
+    HashMember* m = priv->i;
     priv->prev(h->priv->member_list);
 
-    hm_hm_t::iterator i = h->priv->hm.find((*ni)->key.c_str());
-    assert(i != h->priv->hm.end());
-    h->priv->hm.erase(i);
-    h->priv->internDeleteKey(ni);
+    h->priv->internDeleteKey(m);
 
     return rv;
 }
@@ -1325,16 +2155,14 @@ bool HashIterator::last() const {
     if (!priv->valid())
         return false;
 
-    qhlist_t::const_iterator ni = priv->i;
-    ++ni;
-    return ni == h->priv->member_list.end() ? true : false;
+    return !priv->i->next;
 }
 
 bool HashIterator::first() const {
     if (!priv->valid())
         return false;
 
-    return priv->i == h->priv->member_list.begin();
+    return priv->i == h->priv->member_list.front();
 }
 
 bool HashIterator::empty() const {
@@ -1389,59 +2217,67 @@ const QoreHashNode* ConstHashIterator::getHash() const {
 }
 
 QoreValue ConstHashIterator::getReferenced() const {
-    return !priv->valid() ? QoreValue() : (*(priv->i))->val.refSelf();
+    return !priv->valid() ? QoreValue() : priv->i->val.refSelf();
 }
 
 QoreString* ConstHashIterator::getKeyString() const {
-   return !priv->valid() ? nullptr : new QoreString((*(priv->i))->key);
+   return !priv->valid() ? nullptr : new QoreString(priv->i->key);
 }
 
 QoreStringNode* ConstHashIterator::getKeyStringNode() const {
-    return !priv->valid() ? nullptr : new QoreStringNode((*(priv->i))->key);
+    return !priv->valid() ? nullptr : new QoreStringNode(priv->i->key);
 }
 
 bool ConstHashIterator::next() {
-   return h ? priv->next(h->priv->member_list) : false;
+#ifdef DEBUG
+    if (h) {
+        h->priv->assertNotReleasing();
+    }
+#endif
+    return h ? priv->next(h->priv->member_list) : false;
 }
 
 bool ConstHashIterator::prev() {
-   return h ? priv->prev(h->priv->member_list) : false;
+#ifdef DEBUG
+    if (h) {
+        h->priv->assertNotReleasing();
+    }
+#endif
+    return h ? priv->prev(h->priv->member_list) : false;
 }
 
 const char* ConstHashIterator::getKey() const {
    if (!priv->valid())
       return 0;
-   return (*(priv->i))->key.c_str();
+   return priv->i->key.c_str();
 }
 
 const QoreValue ConstHashIterator::get() const {
     if (!priv->valid())
         return QoreValue();
 
-    return (*(priv->i))->val;
+    return priv->i->val;
 }
 
 const QoreTypeInfo* ConstHashIterator::getTypeInfo() const {
     if (!priv->valid())
         return nullptr;
 
-    return (*(priv->i))->val.getTypeInfo();
+    return priv->i->val.getTypeInfo();
 }
 
 bool ConstHashIterator::last() const {
    if (!priv->valid())
       return false;
 
-   qhlist_t::const_iterator ni = priv->i;
-   ++ni;
-   return ni == h->priv->member_list.end() ? true : false;
+   return !priv->i->next;
 }
 
 bool ConstHashIterator::first() const {
    if (!priv->valid())
       return false;
 
-   return priv->i == h->priv->member_list.begin();
+   return priv->i == h->priv->member_list.front();
 }
 
 bool ConstHashIterator::empty() const {
@@ -1526,11 +2362,12 @@ const char* hash_assignment_priv::getKey() const {
 
 QoreValue hash_assignment_priv::swapImpl(QoreValue v) {
     assert(om);
+    // a weakly shared container is stored as a copy of its own (qore#7342)
+    bool after = qore_store_needs_scan(v);
     QoreValue old = om->val;
     om->val = v;
 
     bool before = needs_scan(old);
-    bool after = needs_scan(v);
     if (before) {
         if (!after) {
             if (o)
@@ -1696,7 +2533,7 @@ HashAssignmentHelper::HashAssignmentHelper(ExceptionSink* xsink, QoreHashNode& h
 }
 
 HashAssignmentHelper::HashAssignmentHelper(HashIterator &hi)
-        : priv(new hash_assignment_priv(*hi.h->priv, *(hi.priv->i))) {
+        : priv(new hash_assignment_priv(*hi.h->priv, hi.priv->i)) {
 }
 
 HashAssignmentHelper::~HashAssignmentHelper() {

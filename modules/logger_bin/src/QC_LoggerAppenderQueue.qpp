@@ -42,7 +42,7 @@
 
     @since %Qore 3.0 added memory-based backpressure support
 */
-qclass LoggerAppenderQueue [ns=Qore::Logger; arg=QoreLoggerAppenderQueue* q; internal_members=Queue q];
+qclass LoggerAppenderQueue [ns=Qore::Logger; arg=QoreLoggerAppenderQueue* q; internal_members=Queue q; values_visitor=qore_logger_appender_queue_check_values];
 
 //! Creates the object with the default memory limit (10 MiB)
 /** This constructor enforces memory-based backpressure by default to prevent unbounded
@@ -60,6 +60,15 @@ LoggerAppenderQueue::constructor() {
     self->setPrivate(CID_LOGGERAPPENDERQUEUE,
         new QoreLoggerAppenderQueue(self, *q, *queue, LOGGER_QUEUE_DEFAULT_MAX_BYTES));
     self->setValue("q", q.release(), xsink);
+}
+
+//! Destroys the object
+/** An appender that uses the queue processes its events synchronously from now on; the events still in the queue are
+    discarded (qore#7881)
+*/
+LoggerAppenderQueue::destructor() {
+    q->destructor(xsink);
+    q->deref(xsink);
 }
 
 //! Creates the object with a memory limit for backpressure

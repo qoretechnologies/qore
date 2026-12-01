@@ -42,6 +42,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 static std::string qore_aot_deferred_object_type_class_path(const QoreTypeInfo* typeInfo) {
     if (!qore_type_info_is_aot_deferred(typeInfo)
@@ -250,7 +251,7 @@ QoreValue VarRefNode::evalValue(RuntimeConfig& rc, bool& needs_deref, ExceptionS
 QoreValue VarRefNode::followReference(QoreValue v, RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) {
     ReferenceNode* r = reinterpret_cast<ReferenceNode*>(v.getInternalNode());
     bool nd = true;
-    QoreValue nv = r->eval(rc, nd, xsink);
+    QoreValue nv = qore_abstract_node_ops(r).eval(rc, nd, xsink);
     if (needs_deref) {
         discard(v.getInternalNode(), xsink);
     }
@@ -636,6 +637,12 @@ int VarRefNewObjectNode::parseInitConstructorCall(const QoreProgramLocation* loc
         if (!err) {
             err = -1;
         }
+    } else if (variant && CONMV_const(variant)->isPrivate()
+            && qore_class_private::parseCheckSandboxPrivateAccess(loc, qore_class_private::get(*qc),
+                parse_get_class_priv(), "constructor", "constructor") && !err) {
+        // a class that sandboxed code declared cannot create an object with a private constructor of a class that
+        // trusted code declared (qore#6843)
+        err = -1;
     }
 
     printd(5, "VarRefFunctionCallBase::parseInitConstructorCall() this: %p class: %s (%p) constructor: %p " \
@@ -956,11 +963,30 @@ QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(Runtim
     LValueHelper lv(QoreValue(const_cast<VarRefNewObjectNode*>(this)), rc, xsink);
     if (!lv)
         return QoreValue();
+    // a store whose check records reference elements is made again out of line after they have been bound with no
+    // lvalue lock held (qore#7391)
+    lv.enableBindRetry();
     AbstractQoreNode* rv;
+    int arc;
     if constexpr (Lexical) {
-        lv.assign(rv = value.release(), "<lvalue>", getSemanticPolicy());
+        arc = lv.assign(rv = value.release(), "<lvalue>", getSemanticPolicy());
     } else {
-        lv.assign(rv = value.release());
+        arc = lv.assign(rv = value.release());
+    }
+    if (arc && lv.isBindPending()) [[unlikely]] {
+        // the value assigned is that of the last round, which its check converted
+        auto op = [&](LValueHelper& h, QoreValue v) -> int {
+            rv = v.getInternalNode();
+            if constexpr (Lexical) {
+                return h.assign(v, "<lvalue>", getSemanticPolicy());
+            } else {
+                return h.assign(v);
+            }
+        };
+        // the variable has no path keys: it is resolved again as for the first round
+        if (qore_ast_store_bind_retry(lv, QoreValue(const_cast<VarRefNewObjectNode*>(this)), rc, nullptr, op)) {
+            return QoreValue();
+        }
     }
     if (*xsink)
         return QoreValue();

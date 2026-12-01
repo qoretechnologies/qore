@@ -63,6 +63,15 @@ module GrokDataProvider {
                 "- **Deferred Completions**: asynchronous request processing\n\n"
                 "Get your API key from the [xAI Console](https://console.x.ai/)",
             "scheme": "grok",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "x.ai",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "metered",
+                "source": "https://docs.x.ai/developers/models",
+                "effective_date": 2026-11-25,
+            },
             "logo": GrokLogo,
             "logo_file_name": "grok-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -75,11 +84,15 @@ module GrokDataProvider {
             "path": "/multi-chat",
             "action": "multi-chat",
             "groups": ("Chat",),
-            "display_name": "Multi Chat",
+            "display_name": "Multi chat",
             "short_desc": "Chat with Grok using multiple messages with multi-reply support",
             "desc": "Chat with Grok by sending multiple messages at once and potentially getting multiple "
                 "replies",
             "action_code": DPAT_API,
+            "mutates_state": True,
+            "read_only_options": (
+                {"path": ("deferred",), "values": (False,)},
+            ),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GrokChatCompletionRequestType.getFields(){"model", "messages"}, {
                     "preselected": True,
@@ -94,11 +107,16 @@ module GrokDataProvider {
             "app": GrokDataProvider::AppName,
             "path": "/simple-chat",
             "action": "simple-chat",
+            "billing": <DataProviderBillingInfo>{"unit": "token"},
             "groups": ("Chat",),
-            "display_name": "Simple Chat",
+            "display_name": "Simple chat",
             "short_desc": "Chat with Grok by sending a single message and receiving a single reply",
             "desc": "Chat with Grok by sending a single message and receiving a single reply",
             "action_code": DPAT_API,
+            "mutates_state": True,
+            "read_only_options": (
+                {"path": ("deferred",), "values": (False,)},
+            ),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GrokSimpleChatCompletionRequestType.getFields(){"model", "role", "content"}, {
                     "preselected": True,
@@ -114,7 +132,7 @@ module GrokDataProvider {
             "path": "/models/{model}/create-response",
             "action": "create-response",
             "groups": ("Responses",),
-            "display_name": "Process Request With a Model",
+            "display_name": "Process request with a model",
             "short_desc": "Process a request with a Grok model via the Responses API",
             "desc": "Process a request with a Grok model via the Responses API with optional tool calling "
                 "and conversation continuation",
@@ -148,7 +166,7 @@ module GrokDataProvider {
             "path": "/models/{model}/create-response/stream",
             "action": "stream-response",
             "groups": ("Responses",),
-            "display_name": "Stream Response",
+            "display_name": "Stream response",
             "short_desc": "Stream a response from a Grok model with Server-Sent Events",
             "desc": "Stream a response from a Grok model with Server-Sent Events for real-time token delivery",
             "action_code": DPAT_EVENT,
@@ -182,7 +200,7 @@ module GrokDataProvider {
             "path": "/responses/create",
             "action": "create-response-direct",
             "groups": ("Responses",),
-            "display_name": "Create Response",
+            "display_name": "Create response",
             "short_desc": "Create a response via the Responses API without model context",
             "desc": "Create a response via the Responses API with full control over model selection and options",
             "action_code": DPAT_API,
@@ -206,11 +224,13 @@ module GrokDataProvider {
             "app": GrokDataProvider::AppName,
             "path": "/responses/{response}/get",
             "action": "get-response",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
             "groups": ("Responses",),
-            "display_name": "Get Response",
+            "display_name": "Get response",
             "short_desc": "Retrieve a previously stored response by ID",
             "desc": "Retrieve a previously stored response by its unique identifier",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "path_vars": {
                 "response": <DataProviderPathVarInfo>{
                     "display_name": "Response",
@@ -232,7 +252,7 @@ module GrokDataProvider {
             "path": "/responses/{response}/delete",
             "action": "delete-response",
             "groups": ("Responses",),
-            "display_name": "Delete Response",
+            "display_name": "Delete response",
             "short_desc": "Delete a stored response by ID",
             "desc": "Delete a previously stored response by its unique identifier",
             "action_code": DPAT_API,
@@ -257,7 +277,7 @@ module GrokDataProvider {
             "path": "/deferred-completion",
             "action": "deferred-completion",
             "groups": ("Chat",),
-            "display_name": "Get Deferred Completion",
+            "display_name": "Get deferred completion",
             "short_desc": "Retrieve a deferred chat completion result by request ID",
             "desc": "Retrieve the result of a deferred chat completion request using the request ID",
             "action_code": DPAT_API,

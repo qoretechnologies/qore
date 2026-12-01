@@ -9,20 +9,22 @@
 %requires FsUtil
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class DeletedObjectOverloadTest
 
-#! A deleted object keeps its class for the selection of a variant, in every call form and execution mode (qore#6159)
+#! A deleted object is no value for the selection of a variant, in every call form and execution mode (qore#7779)
 /** A deleted object matched no class type when the variant was resolved at run time, while a variant selected at
     parse time took it: k(Obj) beside k(int) was called with a typed argument, and an untyped one raised
-    RUNTIME-OVERLOAD-ERROR, and the compiled modes resolved method calls again at run time.  The probes
+    RUNTIME-OVERLOAD-ERROR, and the compiled modes resolved method calls again at run time.  A deleted object is now no
+    value for the selection of a variant, whatever the declared type of the argument (qore#7779): the probes
     (deleted-object-overload/probes.q) call each case (k(Obj) and k(int), the lone n1(Obj), p(*Obj) and p(int),
     a(Obj) and a(auto), g<X>(X) and g(auto) with explicit type arguments, and a variant that uses the object) as
     functions, static methods and normal methods with typed and untyped arguments, through call references,
-    call_function() and call_object_method(), with a live object and with the same object deleted: each call selects
-    the same variant for both, and the variant that uses the deleted object raises OBJECT-ALREADY-DELETED.  They also
-    call g<Obj>(1), which only the variant without type parameters takes, and a method of a child class beside a
-    generic method of its parent class (qore#6152).  They run in each execution mode in a child process, with tiered
+    call_function() and call_object_method(), with a live object and with the same object deleted: a class type does
+    not match the deleted object, *Obj takes it as no value and the untyped variant is selected beside a typed one.
+    They also call g<Obj>(1), which only the variant without type parameters takes, and a method of a child class beside
+    a generic method of its parent class (qore#6152).  They run in each execution mode in a child process, with tiered
     execution at the IR tier and promoted to native code, and as qcc-compiled executables (-O0, -O3).
 */
 class DeletedObjectOverloadTest inherits QUnit::Test {
@@ -42,8 +44,21 @@ class DeletedObjectOverloadTest inherits QUnit::Test {
             # a child class object
             "Obj",
         );
-        #! the calls that use the object
-        const Uses = (10, 11, 22, 23, 34, 35);
+        #! the results of the same calls with the object deleted, which is no value for the selection (qore#7779): a
+        #! class type does not match it, *Obj takes it as no value, and the untyped variant is selected beside a typed
+        #! one; the last call is made with a live object of a child class
+        const Deleted = (
+            # functions, static methods and normal methods: typed and untyped arguments
+            "E", "E", "E", "E", "*Obj", "*Obj", "auto", "auto", "auto", "auto", "E", "E",
+            "E", "E", "E", "E", "*Obj", "*Obj", "auto", "auto", "auto", "auto", "E", "E",
+            "E", "E", "E", "E", "*Obj", "*Obj", "auto", "auto", "auto", "auto", "E", "E",
+            # call references
+            "E", "E", "*Obj", "auto", "auto", "E", "*Obj", "E", "E", "auto", "auto",
+            # call_function() and call_object_method()
+            "E", "E", "*Obj", "auto", "auto", "E", "E", "*Obj", "auto",
+            # a child class object
+            "Obj",
+        );
         #! the other calls
         const Other = "auto auto auto child-auto";
     }
@@ -61,14 +76,14 @@ class DeletedObjectOverloadTest inherits QUnit::Test {
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         list<string> l = ();
         for (int i = 0; i < Live.size(); ++i) {
-            l += sprintf("%d:%s/%s", i, Live[i], (inlist(i, Uses) ? "OBJECT-ALREADY-DELETED" : Live[i]));
+            l += sprintf("%d:%s/%s", i, Live[i], Deleted[i] == "E" ? "RUNTIME-OVERLOAD-ERROR" : Deleted[i]);
         }
         string line = l.join(" ") + " " + Other;
         for (int i = 0; i < 2; ++i) {
             expected += sprintf("%d: %s\n", i, line);
         }
 
-        addTestCase("a deleted object keeps its class for the selection of a variant", \testModes());
+        addTestCase("a deleted object is no value for the selection of a variant", \testModes());
         set_return_value(main());
     }
 
@@ -96,10 +111,17 @@ class DeletedObjectOverloadTest inherits QUnit::Test {
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
-            assertEq(expected, backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s 2>&1", libqore_dir,
-                libqore_dir, exe)), "qcc " + opt);
-            assertEq(expected, backquote(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 LD_LIBRARY_PATH=%s "
-                "DYLD_LIBRARY_PATH=%s %s 2>&1", libqore_dir, libqore_dir, exe)), "qcc " + opt + ", JIT");
+            # the executable runs with the default environment and with the JIT environment of its own: the
+            # environment of the harness only traces native compilation (the trace and the module loader's warnings
+            # are not output of the program)
+            foreach string jit in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 ")) {
+                string lbl = "qcc " + opt + (jit ? ", JIT" : "");
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s", jit, libqore_dir, libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", lbl, res.out));
+                assertEq(expected, res.stdout, lbl);
+                assertEq("", res.stderr, lbl + ": stderr");
+            }
         }
     }
 }

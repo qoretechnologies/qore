@@ -109,6 +109,10 @@ DLLLOCAL void qore_type_info_destroyed(const QoreTypeInfo* ti);
 DLLLOCAL bool qore_type_info_is_live(const QoreTypeInfo* ti);
 #endif
 
+//! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
+//! of one, which a type takes as no value (qore#7760); defined inline in qore/intern/QoreContainerFreed.h
+DLLLOCAL inline bool qore_container_is_freed(const AbstractQoreNode* p, qore_type_t t);
+
 class QoreTypeInfo {
 public:
     const q_return_vec_t return_vec;
@@ -129,13 +133,78 @@ public:
     DLLLOCAL virtual ~QoreTypeInfo() = default;
 #endif
 
+    //! Adds QTI_CTP_UNSAFE_RECEIVER to a known value (after unsafe_receiver is set: the constructors of
+    //! parameterized class types and QoreParameterizedClassTypeInfo::upgradeUserTypeArgs(); an unknown value takes it
+    //! when it is set)
+    /** unsafe_receiver can be set after the type is made (qore#7540) while another thread sets the value
+        (setContainsTypeParameterCache()); each stores first and reads the other's variable after, sequentially
+        consistent, so that one of them adds the flag; the flag is added with a compare and swap, so that it is never
+        lost to a concurrent store of the value
+    */
+    DLLLOCAL void setUnsafeReceiverCache() const {
+        signed char c = contains_type_parameter_cache.load(std::memory_order_seq_cst);
+        while (c != -1 && !(c & QTI_CTP_UNSAFE_RECEIVER)) {
+            if (contains_type_parameter_cache.compare_exchange_weak(c,
+                    static_cast<signed char>(c | QTI_CTP_UNSAFE_RECEIVER), std::memory_order_seq_cst)) {
+                break;
+            }
+        }
+    }
+
+    //! Returns the cached value: -1 if not known yet, otherwise 1 if the type contains a type parameter, 0 if not,
+    //! with QTI_CTP_UNSAFE_RECEIVER for a parameterized class type whose type arguments name user declarations; so a
+    //! value that is not 0 is a type that can contain a type parameter or such a receiver
     DLLLOCAL signed char getContainsTypeParameterCache() const {
         return contains_type_parameter_cache.load(std::memory_order_relaxed);
     }
 
     DLLLOCAL void setContainsTypeParameterCache(bool contains_type_parameter) const {
-        contains_type_parameter_cache.store(contains_type_parameter ? 1 : 0, std::memory_order_relaxed);
+        bool unsafe = unsafe_receiver.load(std::memory_order_seq_cst);
+        contains_type_parameter_cache.store(static_cast<signed char>((contains_type_parameter ? 1 : 0)
+            | (unsafe ? QTI_CTP_UNSAFE_RECEIVER : 0)), std::memory_order_seq_cst);
+        // unsafe_receiver can have been set since it was read, by an upgrade that found the value unknown; see
+        // setUnsafeReceiverCache()
+        if (!unsafe && unsafe_receiver.load(std::memory_order_seq_cst)) {
+            setUnsafeReceiverCache();
+        }
     }
+
+    //! Returns true if the walk that references the declarations of the type is known to find none (issue #6126)
+    /** Set when the declarations of the type are referenced (QoreExternalTypeDeclRefs, QoreTypeDeclRefs) and the walk
+        of the type finds none, under the type lock (the walk follows the element types of containers, the type
+        arguments of parameterized classes, wildcard bounds and the signatures of typed code, but not the target of a
+        reference type nor more than 64 levels); the declarations that a type names are fixed when the type is made
+        (an orphaned pointer is repointed to a tombstone declaration of the same kind only), so the walk of such a type
+        never finds one, and the references of the type are made without the lock and without a walk; a type is marked
+        also when its walk stopped at the depth limit, as a later walk stops at the same types and finds none, as
+        before.  A debug build checks every mark that it relies on with a walk of the type
+    */
+    DLLLOCAL bool namesNoDeclarations() const {
+        return names_no_decl_cache.load(std::memory_order_relaxed) == 1;
+    }
+
+    DLLLOCAL void setNamesNoDeclarations() const {
+        names_no_decl_cache.store(1, std::memory_order_relaxed);
+    }
+
+    //! Returns the index of the or-nothing type of a builtin type registered by init_qore_types(), else 0
+    /** Read by get_or_nothing_type() instead of a map lookup: the substitution of an or-nothing type parameter (*T)
+        makes the or-nothing type of its argument (issue #6126); an index of a table in lib/QoreTypeInfo.cpp, so that
+        the type is not made larger by it
+    */
+    DLLLOCAL unsigned getBuiltinOrNothingIndex() const {
+        return builtin_or_nothing_index;
+    }
+
+    //! Sets the index of the or-nothing type of a builtin type; only called by init_qore_types(), before other
+    //! threads run
+    DLLLOCAL void setBuiltinOrNothingIndex(uint16_t index) const {
+        builtin_or_nothing_index = index;
+    }
+
+    //! a parameterized class type whose type arguments name user declarations: a call with it as its receiver holds
+    //! types read through it (contains_type_parameter_cache, with unsafe_receiver; issue #6419)
+    static constexpr signed char QTI_CTP_UNSAFE_RECEIVER = 4;
 
     // Accessors for accept_vec encapsulation
     DLLLOCAL bool isAcceptVecEmpty() const {
@@ -170,24 +239,54 @@ public:
     //! returns true if \a ti is a union with an enum type that accepts the enum value \a n (qore#6277, qore#6407)
     DLLLOCAL static bool unionHasEnumTypeFor(const QoreTypeInfo* ti, const QoreValue& n);
 
+    //! the fast path of the parameters of every call (see acceptInputParam()); left to the compiler to inline, as an
+    //! inlining forced at every caller costs the calls of scalar parameters more
+    /** An object is always checked, as before; a list or hash is accepted only if it was not freed under a weak
+        reference, which a type takes as no value (qore#7760): the spec that matches tells whether to check it
+        (QoreAcceptSpec::fast_accept), so that a scalar value and an object cost what they did, and the check is one
+        inline load of the container's state (qore_container_is_freed())
+    */
     DLLLOCAL bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
         if (n.isEnum()) {
             return false;
         }
 
         qore_type_t t = n.getType();
+        // an object is always checked
         if (t == NT_OBJECT) {
             return false;
         }
 
         for (const QoreAcceptSpec& as : accept_vec) {
-            // a typed callable checks the signature of the callable with the map of its specs (qore#6660)
-            if (!as.map && as.spec.isRuntimeBaseType(t)) {
-                return true;
+            // a plain type without a map (a typed callable checks the signature of the callable with the map of its
+            // specs, qore#6660)
+            if (as.fast_t == t) {
+                return as.fast_accept || !qore_container_is_freed(n.getPtr(), t);
             }
         }
         return false;
     }
+
+    //! Returns false if a value of base type \a t cannot be a value that a type takes as no value (see isDeadValue())
+    /** true for every type from NT_LIST on, so that a scalar value costs one comparison: only an object, a list and a
+        hash can be such a value
+    */
+    DLLLOCAL static constexpr bool mayBeDeadType(qore_type_t t) {
+        static_assert(NT_HASH == NT_LIST + 1 && NT_OBJECT == NT_LIST + 2);
+        return t >= NT_LIST;
+    }
+
+    //! Returns true if \a n is a value that a type takes as no value (qore#7760)
+    /** A deleted object, held by a strong or a weak reference, and a list or hash freed under a weak reference (the
+        empty stand-in read through it, or a copy of one: see qore_list_private::getFreedStandIn()) are no value for a
+        type: a type that accepts no value takes them as no value, and converts them as it converts no value (an
+        optional soft list type gives an empty list, as the soft list type does); any other type, a class type too,
+        raises a type error.
+    */
+    DLLLOCAL static bool isDeadValue(const QoreValue& n);
+
+    //! Returns true if \a n, whose base type is \a t, is a value that a type takes as no value (see isDeadValue())
+    DLLLOCAL static bool isDeadValue(const QoreValue& n, qore_type_t t);
 
     //! Returns true if this is a typed callable type (code<...> or *code<...>; see QoreComplexCodeTypeInfo)
     /** A flag that the constructor of QoreComplexCodeTypeInfo sets, so that the type comparisons can ask it on every
@@ -195,6 +294,21 @@ public:
     */
     DLLLOCAL bool isComplexCode() const {
         return complex_code;
+    }
+
+    //! Returns true if this is a type parameter (QoreTypeParameterTypeInfo, ex: \c T or \c *T)
+    /** A flag that the constructors of QoreTypeParameterTypeInfo set, so that the substitution of type parameters,
+        which classifies every type that it visits, does not need a dynamic_cast (issue #6126)
+    */
+    DLLLOCAL bool isTypeParameter() const {
+        return type_parameter;
+    }
+
+    //! Returns true if this is a union type (QoreUnionTypeInfo)
+    /** A flag that the constructor of QoreUnionTypeInfo sets, for the same reason as isTypeParameter() (issue #6126)
+    */
+    DLLLOCAL bool isUnion() const {
+        return union_type;
     }
 
     //! Returns false if this is a typed callable type and \a n is a closure or call reference that it does not accept
@@ -214,6 +328,15 @@ public:
 
     DLLLOCAL const q_accept_vec_t& getAcceptSpecs() const {
         return accept_vec;
+    }
+
+    //! Returns true if \a ti is a parameterized class type whose type arguments name user declarations: a call with
+    //! it as its receiver holds types read through it (issue #6419); one load, as it is tested for every call with a
+    //! receiver
+    DLLLOCAL static bool isUnsafeReceiver(const QoreTypeInfo* ti) {
+        // relaxed: set when the type is made, or later, under the type lock, when a declaration that a type argument
+        // names becomes mortal (QoreParameterizedClassTypeInfo::upgradeUserTypeArgs(); qore#7540)
+        return ti && ti->unsafe_receiver.load(std::memory_order_relaxed);
     }
 
     DLLLOCAL static const QoreTypeInfo* getHardReference(const QoreTypeInfo* ti);
@@ -358,6 +481,37 @@ public:
     //! computes and caches the value returned by listElementTakesNothing()
     DLLLOCAL static bool listElementTakesNothingIntern(const QoreTypeInfo* lti);
 
+    //! returns true if checking a value against the type can bind a reference element (qore#7391)
+    /** True if the type is or contains, through list, softlist, hash and hashdecl member types and unions, a
+        reference type (reference<T>, *reference<T>), whose check binds a reference to an lvalue of a wider type; a
+        store whose target has such a type does not check its value with the target's lock held without a
+        QoreReferenceBindProbe.  Cached in the type: the normal path is one relaxed load and test of the cached byte
+        (see mayBindReferenceCached()), and a type with no type restriction ("auto", "any") caches 0 like any other
+        type that binds nothing.  A type that can bind, or whose byte is not known yet, is resolved out of line.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool mayBindReference(const QoreTypeInfo* ti) {
+        if (!mayBindReferenceCached(ti)) [[likely]] {
+            return false;
+        }
+        return mayBindReferenceIntern(ti);
+    }
+
+    //! returns false if the type is known to bind no reference: one load and test of the cached byte (qore#7391)
+    /** Returns true if the type can bind a reference or if that is not known yet (the byte is -1 until the first
+        call of mayBindReference() for the type), so that the normal path costs a single test: a caller that finds true
+        calls mayBindReference() on its cold path for the answer
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool mayBindReferenceCached(const QoreTypeInfo* ti) {
+        return ti && ti->may_bind_reference_cache.load(std::memory_order_relaxed);
+    }
+
+    //! returns the value of mayBindReference() for a type whose cached byte is not 0: the byte if it is known (1),
+    //! otherwise it is computed and cached; out of line and cold
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static bool mayBindReferenceIntern(const QoreTypeInfo* ti);
+
+    //! returns true if \a ti can bind a reference; \a seen holds the types and hashdecls being walked
+    DLLLOCAL static bool mayBindReferenceWalk(const QoreTypeInfo* ti, std::vector<const void*>& seen);
+
     //! returns the list type whose element type is the or-nothing type of the element type of the complex list type
     //! \a lti (list<*int> for list<int>), or \a lti if its element type takes NOTHING; cached in the list type
     //! (qore#6435)
@@ -368,6 +522,21 @@ public:
 
     //! computes and caches the type returned by getOrNothingListType()
     DLLLOCAL static const QoreTypeInfo* getOrNothingListTypeIntern(const QoreTypeInfo* lti);
+
+    //! Returns the reference type of this type (reference<T> for T) if it is cached, otherwise nullptr
+    /** Read without a lock by qore_get_complex_reference_type(): the cached type is always the one that the cache of
+        reference types holds for this type, so that the type of a reference has the same identity whichever way it
+        is looked up (qore#7269)
+    */
+    DLLLOCAL const QoreTypeInfo* getComplexReferenceTypeCache() const {
+        return complex_reference_cache.load(std::memory_order_acquire);
+    }
+
+    //! Sets or clears the type returned by getComplexReferenceTypeCache(); the caller holds the lock of the cache of
+    //! reference types and changes its entry for this type at the same time
+    DLLLOCAL void setComplexReferenceTypeCache(const QoreTypeInfo* ti) const {
+        complex_reference_cache.store(ti, std::memory_order_release);
+    }
 
     // static version of method, checking for null pointer
     DLLLOCAL static qore_type_result_e runtimeAcceptsValue(const QoreTypeInfo* ti, const QoreValue n) {
@@ -808,6 +977,12 @@ public:
             str.sprintf("no value");
     }
 
+    //! Describes both types in a diagnostic, qualifying class names when their short forms collide.
+    DLLLOCAL static void describeTypeComparison(QoreString& str, const QoreTypeInfo* left, const char* separator,
+        const QoreTypeInfo* right);
+    DLLLOCAL static bool diagnosticNamesCollide(const QoreTypeInfo* left, const QoreTypeInfo* right);
+    DLLLOCAL static std::string diagnosticTypePath(const QoreTypeInfo* ti);
+
     // static version of method, checking for null pointer; inlined explicitly: the fast path of the parameters of
     // every call, whose inlining depended on the size of the libqore unit (qore#6494; tools/hot-inlining.txt)
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE static void acceptInputParam(const QoreTypeInfo* ti, int param_num,
@@ -904,6 +1079,36 @@ public:
         if (hasType(ti)) {
             ti->acceptInputIntern(xsink, "lvalue", false, -1, text, n, policy, nullptr,
                 lvalueValueTypeSource(lvhelper));
+        } else if (ti != autoTypeInfo) {
+            stripTypeInfo(n, xsink, lvhelper);
+        }
+    }
+
+    //! As acceptAssignment(), for the lvalue of a weak (:=) or opaque (@=) assignment (qore#7619)
+    /** The conversion itself refuses to wrap a value that is not a list in a new list (a softlist type, also as the
+        member of a union), to convert no value (NOTHING or NULL) to a new empty list, or to materialize an iterator to
+        a new list (a list type), before the iterator is iterated: it raises RUNTIME-TYPE-ERROR, as the weak or opaque
+        reference would designate the new list, a temporary, instead of the value assigned.  A value that needs no
+        conversion is accepted as by acceptAssignment(), at the same cost: always inlined, as acceptAssignment() is.
+
+        @param weak true for a weak assignment (:=), false for an opaque assignment (@=)
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE void acceptAssignmentWeak(const QoreTypeInfo* ti, const char* text, QoreValue& n,
+            ExceptionSink* xsink, bool weak, LValueHelper* lvhelper = nullptr) {
+        assert(text && text[0] == '<');
+        if (hasType(ti)) {
+            ti->acceptInputInternWeak(xsink, text, n, weak, lvalueValueTypeSource(lvhelper));
+        } else if (ti != autoTypeInfo) {
+            stripTypeInfo(n, xsink, lvhelper);
+        }
+    }
+
+    //! As above, with the immutable compatibility policy of the operation
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE void acceptAssignmentWeak(const QoreTypeInfo* ti, const char* text, QoreValue& n,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy, bool weak, LValueHelper* lvhelper = nullptr) {
+        assert(text && text[0] == '<');
+        if (hasType(ti)) {
+            ti->acceptInputInternWeak(xsink, text, n, weak, policy, lvalueValueTypeSource(lvhelper));
         } else if (ti != autoTypeInfo) {
             stripTypeInfo(n, xsink, lvhelper);
         }
@@ -1040,11 +1245,19 @@ public:
         return acceptsInputUncheckedDifferent(target, source);
     }
 
+    //! Returns true if \a target is code or *code and \a source a typed callable type whose values it accepts
+    //! (qore#6660)
+    /** Before the signature of a typed callable was part of its type, code and code<...> were the same type
+    */
+    DLLLOCAL static __attribute__((noinline)) bool codeAcceptsTypedCallablesUnchecked(const QoreTypeInfo* target,
+            const QoreTypeInfo* source);
+
     //! Compares two different types for acceptsInputUnchecked() (issue #5782)
     DLLLOCAL static __attribute__((noinline)) bool acceptsInputUncheckedDifferent(const QoreTypeInfo* target,
             const QoreTypeInfo* source) {
         if (!isInputIdentical(target, source)) {
-            return false;
+            // code accepts the values of a typed callable type unchecked (qore#6660)
+            return codeAcceptsTypedCallablesUnchecked(target, source);
         }
         if (!target) {
             return true;
@@ -1114,6 +1327,15 @@ public:
             return false;
         }
         return hasType(second);
+    }
+
+    //! Returns true if the value can be stored as it is in a slot of type \a ti without the slot's type check: its type
+    //! is a subset of \a ti, and it is not a value that a type takes as no value (see isDeadValue())
+    /** a deleted object, or a list or hash freed under a weak reference, has the type of its class or container, but
+        is no value for the slot's type, which checks it (qore#7760)
+    */
+    DLLLOCAL static bool storesValueUnchecked(const QoreTypeInfo* ti, const QoreValue& n) {
+        return superSetOf(ti, n.getTypeInfo()) && !(n.isPointer() && isDeadValue(n));
     }
 
     // returns true if first's output is a superset of second's output with a strict interpretation that the order of return declarations must also be the same
@@ -1338,6 +1560,24 @@ public:
             const char* param_name, QoreValue& n, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr,
             q_lvalue_vts_e vts = QLVTS_None) const;
 
+    //! accepts a value that the type takes as no value (see isDeadValue()): as no value, which is then accepted as
+    //! any other value, or with a type error if the type does not accept no value
+    template <typename FilterPolicy>
+    DLLLOCAL __attribute__((noinline, cold)) void acceptDeadValue(ExceptionSink* xsink, const char* arg_type,
+            bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper,
+            FilterPolicy policy) const;
+
+    //! As acceptInputIntern() for the lvalue of a weak (:=) or opaque (@=) assignment (qore#7619)
+    /** The conversion of a value that is not a list that gives a list (a softlist type wraps the value in a new list,
+        or converts no value to a new empty list) raises RUNTIME-TYPE-ERROR, as the reference would designate the new
+        list; see acceptAssignmentWeak()
+    */
+    DLLLOCAL void acceptInputInternWeak(ExceptionSink* xsink, const char* text, QoreValue& n, bool weak,
+            q_lvalue_vts_e vts) const;
+
+    DLLLOCAL void acceptInputInternWeak(ExceptionSink* xsink, const char* text, QoreValue& n, bool weak,
+            LexicalSemanticPolicy policy, q_lvalue_vts_e vts) const;
+
     template <typename FilterPolicy>
     DLLLOCAL void acceptInputInternImpl(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,
             const char* param_name, QoreValue& n, LValueHelper* lvhelper, q_lvalue_vts_e vts,
@@ -1376,6 +1616,9 @@ protected:
     QoreString tname;
     QoreString sname;
     unsigned container_nesting = 0;
+    //! true for a parameterized class type whose type arguments name user declarations: a call with it as its
+    //! receiver holds types read through it (issue #6419; see QoreParameterizedClassTypeInfo::isUnsafeReceiver())
+    std::atomic<bool> unsafe_receiver{false};
     //! the instance serial number of the class, hashdecl or enum that made this type as its own type, otherwise 0
     /** Set by the constructors of the types of classes, hashdecls and enums, which are freed with their owners; see
         qore_get_type_identity_serial()
@@ -1395,6 +1638,33 @@ protected:
         qore_type_info_created(this);
 #endif
     }
+
+    //! Appends the name of the type to a string, in the encoding of the string
+    /** The name of a type is made in the default encoding of the process when the type is made: UTF-8 for the types
+        made when the library is initialized, which is not the encoding of a message made in a process with another
+        default encoding (ex: \c --charset=ISO-8859-1) (qore#6814)
+    */
+    DLLLOCAL void concatName(QoreString& str) const {
+        qore_string_private* p = qore_string_private::get(str);
+        const qore_string_private* np = qore_string_private::get(tname);
+        if (np->encoding == p->encoding || !np->encoding) {
+            p->concat(np);
+            return;
+        }
+        concatNameConverted(str);
+    }
+
+    //! Appends the name of the given type to a string, in the encoding of the string; see concatName()
+    DLLLOCAL static void concatName(const QoreTypeInfo* ti, QoreString& str) {
+        if (ti && !ti->tname.empty()) {
+            ti->concatName(str);
+        } else {
+            str.concat(NO_TYPE_INFO);
+        }
+    }
+
+    //! Appends the name of the type to a string with another encoding, converting it; see concatName()
+    DLLLOCAL void concatNameConverted(QoreString& str) const;
 
     DLLLOCAL void setSimpleName() {
         ssize_t i = tname.find('<');
@@ -1556,7 +1826,9 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("type '%s'", tname.c_str());
+        str.concat("type '");
+        concatName(str);
+        str.concat('\'');
     }
 
     DLLLOCAL virtual const char* getPathImpl() const {
@@ -1583,7 +1855,7 @@ protected:
             bool& may_not_match, bool& may_need_filter, bool& t_no_match, bool& ok, qore_type_result_e& max_result,
             bool known_initial_assignment);
 
-    DLLLOCAL static void getNodeType(QoreString& str, const QoreValue& n);
+    DLLLOCAL void describeTypeMismatch(QoreString& str, const QoreValue& n) const;
 
     DLLLOCAL static void ptext(QoreString& str, const char* arg_type, int param_num, const char* param_name);
 
@@ -1606,17 +1878,31 @@ protected:
     bool aot_deferred_placeholder = false;
     //! true for a typed callable type (QoreComplexCodeTypeInfo) only; see isComplexCode()
     bool complex_code = false;
+    //! true for a type parameter (QoreTypeParameterTypeInfo) only; see isTypeParameter()
+    bool type_parameter = false;
+    //! true for a union type (QoreUnionTypeInfo) only; see isUnion()
+    bool union_type = false;
 
 private:
     const q_accept_vec_t accept_vec;
+    //! -1 if not known yet, otherwise 1 or 0, with QTI_CTP_UNSAFE_RECEIVER; see getContainsTypeParameterCache()
     mutable std::atomic<signed char> contains_type_parameter_cache {-1};
     //! whether the type takes NOTHING at run time: -1 = not known yet; see runtimeTakesNothing()
     mutable std::atomic<signed char> takes_nothing_cache {-1};
     //! for a complex list type: whether its element type takes NOTHING: -1 = not known yet; see
     //! listElementTakesNothing()
     mutable std::atomic<signed char> list_elem_takes_nothing_cache {-1};
+    //! 1 if the walk of the declarations of the type is known to find none, otherwise 0 (not known yet or finds
+    //! one); see namesNoDeclarations()
+    mutable std::atomic<signed char> names_no_decl_cache {0};
+    //! whether checking a value against the type can bind a reference: -1 = not known yet; see mayBindReference()
+    mutable std::atomic<signed char> may_bind_reference_cache {-1};
+    //! for a builtin type: the index of its or-nothing type + 1, otherwise 0; see getBuiltinOrNothingIndex()
+    mutable uint16_t builtin_or_nothing_index = 0;
     //! for a complex list type: its list<*T> type; see getOrNothingListType()
     mutable std::atomic<const QoreTypeInfo*> or_nothing_list_cache {nullptr};
+    //! the reference type of this type, if cached; see getComplexReferenceTypeCache()
+    mutable std::atomic<const QoreTypeInfo*> complex_reference_cache {nullptr};
 };
 
 class QoreAnyTypeInfo : public QoreTypeInfo {
@@ -1687,7 +1973,7 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -1728,6 +2014,49 @@ protected:
     }
 };
 
+//! A vector of types that can be orphaned (issue #6419; see QoreOrphanablePtr)
+typedef std::vector<QoreOrphanablePtr<const QoreTypeInfo>> orphanable_type_vec_t;
+//! A read-only view of an orphanable_type_vec_t
+typedef QoreOrphanablePtrVecView<const QoreTypeInfo> orphanable_type_vec_view_t;
+
+//! The type_vec_t of a derived type that the deprecated reflection functions return a pointer to (issue #6936)
+/** qore_type_get_type_arguments(const QoreTypeInfo*) and qore_type_get_code_param_types(const QoreTypeInfo*) return a
+    pointer to a vector that lives as long as the type, as they did before the types of a derived type could be
+    orphaned (issue #6419); a derived type lives until library cleanup.  The derived type keeps its types in an
+    orphanable_type_vec_t, which is no type_vec_t, so the vector is a copy, made on the first call and kept with the
+    type.  When the types are orphaned, the orphaner stores their tombstones to the copy as well (refresh()) before
+    the retirement epoch is taken, so that the copy never names the type of a freed declaration; a caller that reads
+    an element while it is repointed reads either pointer, as the library's own reads of the orphanable vector do (the
+    library's store is atomic; the caller's read is a plain load of an aligned pointer, which old callers make).
+    Both are made under the complex type lock, so a copy made while the types are orphaned has their tombstones.
+*/
+class QoreLegacyTypeVec {
+public:
+    DLLLOCAL QoreLegacyTypeVec() = default;
+
+    DLLLOCAL QoreLegacyTypeVec(const QoreLegacyTypeVec&) = delete;
+    DLLLOCAL QoreLegacyTypeVec& operator=(const QoreLegacyTypeVec&) = delete;
+
+    DLLLOCAL ~QoreLegacyTypeVec() {
+        delete vec.load(std::memory_order_relaxed);
+    }
+
+    //! Returns the copy of \a src, which is made on the first call
+    DLLLOCAL const type_vec_t* get(const orphanable_type_vec_t& src) const {
+        const type_vec_t* rv = vec.load(std::memory_order_acquire);
+        return rv ? rv : make(src);
+    }
+
+    //! Stores the current elements of \a src to the copy, if made; called after the elements are orphaned
+    DLLLOCAL void refresh(const orphanable_type_vec_t& src) const;
+
+private:
+    //! the copy; never resized once published
+    mutable std::atomic<type_vec_t*> vec{nullptr};
+
+    DLLLOCAL const type_vec_t* make(const orphanable_type_vec_t& src) const;
+};
+
 class QoreParameterizedClassTypeInfo : public QoreTypeInfo {
 public:
     DLLLOCAL QoreParameterizedClassTypeInfo(const QoreClass* qc,
@@ -1735,11 +2064,29 @@ public:
             const QoreParameterizedClassTypeInfo* value_type = nullptr);
 
     DLLLOCAL const QoreClass* getBaseClass() const {
+        return base_class.get();
+    }
+
+    //! Returns the generic class for orphaning (issue #6419)
+    DLLLOCAL const QoreOrphanablePtr<const QoreClass>& getOrphanableBaseClass() const {
         return base_class;
     }
 
-    DLLLOCAL const std::vector<const QoreTypeInfo*>& getTypeArgs() const {
-        return type_args;
+    //! Returns the type arguments; each is read with an acquire load, as it can be orphaned (issue #6419)
+    DLLLOCAL orphanable_type_vec_view_t getTypeArgs() const {
+        return orphanable_type_vec_view_t(type_args);
+    }
+
+    //! Returns the type arguments in a vector that lives as long as the type (see QoreLegacyTypeVec)
+    /** For the deprecated qore_type_get_type_arguments(const QoreTypeInfo*) (issue #6936)
+    */
+    DLLLOCAL const type_vec_t* getLegacyTypeArgs() const {
+        return legacy_type_args.get(type_args);
+    }
+
+    //! Stores the orphaned type arguments to the vector of getLegacyTypeArgs(), if it was made (issue #6936)
+    DLLLOCAL void refreshLegacyTypeArgs() const {
+        legacy_type_args.refresh(type_args);
     }
 
     DLLLOCAL size_t getArgCount() const {
@@ -1750,14 +2097,33 @@ public:
         return or_nothing;
     }
 
+    //! Returns true if a type argument names a user declaration (or may: a type parameter): a call with the type as
+    //! its receiver reads that declaration's types through the type (issue #6419)
+    DLLLOCAL bool hasUserTypeArgs() const {
+        return user_type_args.load(std::memory_order_relaxed);
+    }
+
+    //! Sets the flags of a type that a type argument names a user declaration of, if one does now (qore#7540)
+    /** A declaration that a binary module added to a Program at run time becomes mortal when it is attached to the
+        Program, after the types that the module made from it; the caller holds the type lock
+    */
+    DLLLOCAL void upgradeUserTypeArgs();
+
 protected:
-    const QoreClass* base_class;
-    std::vector<const QoreTypeInfo*> type_args;
+    //! true if a type argument names a user declaration; set when the type is made, or later, under the type lock
+    //! (upgradeUserTypeArgs())
+    std::atomic<bool> user_type_args{false};
+    //! the generic class; orphaned when it is retired (issue #6419)
+    QoreOrphanablePtr<const QoreClass> base_class;
+    //! the type arguments; orphaned when a declaration that one is the type of is retired (issue #6419)
+    orphanable_type_vec_t type_args;
+    //! the copy of the type arguments for the deprecated reflection function (issue #6936)
+    QoreLegacyTypeVec legacy_type_args;
     bool or_nothing;
     std::string pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     DLLLOCAL virtual bool canConvertToScalarImpl() const {
@@ -1839,7 +2205,7 @@ protected:
     std::string pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     DLLLOCAL virtual bool canConvertToScalarImpl() const {
@@ -1860,16 +2226,22 @@ public:
     }
 
     DLLLOCAL const QoreTypeInfo* getBound() const {
+        return bound.get();
+    }
+
+    //! Returns the bound for orphaning (issue #6419)
+    DLLLOCAL const QoreOrphanablePtr<const QoreTypeInfo>& getOrphanableBound() const {
         return bound;
     }
 
 protected:
     QoreWildcardKind kind;
-    const QoreTypeInfo* bound = nullptr;
+    //! the bound; orphaned when the declaration that it is the type of is retired (issue #6419)
+    QoreOrphanablePtr<const QoreTypeInfo> bound;
     std::string pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     DLLLOCAL virtual bool canConvertToScalarImpl() const {
@@ -1909,7 +2281,7 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -1988,7 +2360,7 @@ protected:
     std::string pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2055,7 +2427,7 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2096,7 +2468,9 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("hash<string, %s> or no value (NOTHING)", QoreTypeInfo::getName(getFirstAcceptSpec().spec.getComplexHash()));
+        str.concat("hash<string, ");
+        concatName(getFirstAcceptSpec().spec.getComplexHash(), str);
+        str.concat("> or no value (NOTHING)");
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2156,7 +2530,7 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2286,11 +2660,26 @@ protected:
     }
 };
 
+//! The element type of a soft list type that its conversions read; orphaned with the type's specs (issue #6419)
+typedef std::shared_ptr<QoreOrphanablePtr<const QoreTypeInfo>> qore_orphanable_type_cell_t;
+
 class QoreComplexSoftListTypeInfo : public QoreComplexListTypeInfo {
 public:
-    DLLLOCAL QoreComplexSoftListTypeInfo(const QoreTypeInfo* vti);
+    DLLLOCAL QoreComplexSoftListTypeInfo(const QoreTypeInfo* vti)
+            : QoreComplexSoftListTypeInfo(std::make_shared<QoreOrphanablePtr<const QoreTypeInfo>>(vti)) {
+    }
+
+    //! Returns the element type that the conversions of the type read, for orphaning (issue #6419)
+    DLLLOCAL const QoreOrphanablePtr<const QoreTypeInfo>* getOrphanableElementCell() const {
+        return vti_cell.get();
+    }
 
 protected:
+    //! the element type read by the conversions in the accept specs
+    qore_orphanable_type_cell_t vti_cell;
+
+    DLLLOCAL QoreComplexSoftListTypeInfo(qore_orphanable_type_cell_t cell);
+
     DLLLOCAL QoreComplexSoftListTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
             const QoreString& tname)
             : QoreComplexListTypeInfo(std::move(a_vec), std::move(r_vec), tname) {
@@ -2299,9 +2688,21 @@ protected:
 
 class QoreComplexSoftListOrNothingTypeInfo : public QoreComplexListOrNothingTypeInfo {
 public:
-    DLLLOCAL QoreComplexSoftListOrNothingTypeInfo(const QoreTypeInfo* vti);
+    DLLLOCAL QoreComplexSoftListOrNothingTypeInfo(const QoreTypeInfo* vti)
+            : QoreComplexSoftListOrNothingTypeInfo(std::make_shared<QoreOrphanablePtr<const QoreTypeInfo>>(vti)) {
+    }
+
+    //! Returns the element type that the conversions of the type read, for orphaning (issue #6419)
+    DLLLOCAL const QoreOrphanablePtr<const QoreTypeInfo>* getOrphanableElementCell() const {
+        return vti_cell.get();
+    }
 
 protected:
+    //! the element type read by the conversions in the accept specs
+    qore_orphanable_type_cell_t vti_cell;
+
+    DLLLOCAL QoreComplexSoftListOrNothingTypeInfo(qore_orphanable_type_cell_t cell);
+
     DLLLOCAL QoreComplexSoftListOrNothingTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
             const QoreString& tname)
             : QoreComplexListOrNothingTypeInfo(std::move(a_vec), std::move(r_vec), tname) {
@@ -2322,7 +2723,7 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2348,7 +2749,7 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2375,7 +2776,7 @@ protected:
     QoreString pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2410,7 +2811,7 @@ protected:
     QoreString pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2452,6 +2853,14 @@ public:
         return ref_type = getHardReferenceImpl();
     }
 
+    //! Returns the hard reference type if it has been made, for orphaning (issue #6419)
+    /** Read in the lock after the type's specs were orphaned: one made afterwards is made from the orphaned specs
+    */
+    DLLLOCAL const QoreTypeInfo* getCreatedHardReference() const {
+        AutoLocker al(ref_lock);
+        return ref_type;
+    }
+
 protected:
     QoreString pname;
     mutable QoreThreadLock ref_lock;
@@ -2462,7 +2871,7 @@ protected:
     }
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -2496,7 +2905,9 @@ public:
 
 protected:
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        str.sprintf("reference<%s> or no value (NOTHING)", QoreTypeInfo::getName(getFirstAcceptSpec().spec.getComplexReference()));
+        str.concat("reference<");
+        concatName(getFirstAcceptSpec().spec.getComplexReference(), str);
+        str.concat("> or no value (NOTHING)");
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -3339,8 +3750,11 @@ public:
 
 protected:
     // returns true if this type could contain an object or a closure
+    /** a reference leads to the closure-bound variable that it refers to, which can hold a reference back (qore#7329):
+        a variable of this type is not a leaf of the graph that the cycle collector walks
+    */
     DLLLOCAL virtual bool needsScanImpl() const {
-        return false;
+        return true;
     }
 };
 
@@ -3351,8 +3765,9 @@ public:
 
 protected:
     // returns true if this type could contain an object or a closure
+    // (a reference leads to the closure-bound variable that it refers to, see QoreReferenceTypeInfo)
     DLLLOCAL virtual bool needsScanImpl() const {
-        return false;
+        return true;
     }
 };
 
@@ -4634,10 +5049,13 @@ public:
     //! Constructor for explicit union types
     /** @param members the member types as declared (without duplicates)
     */
+    /** @param path the name with the paths of the member types (getPathImpl(), qore#7331)
+    */
     DLLLOCAL QoreUnionTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
-            const QoreString& name, type_vec_t members, bool or_nothing = false)
+            const QoreString& name, const QoreString& path, type_vec_t members, bool or_nothing = false)
             : QoreTypeInfo(std::move(a_vec), std::move(r_vec), name), orNothing(or_nothing),
-            members(std::move(members)) {
+            members(qore_orphanable_vec(members)), pname(path) {
+        union_type = true;
     }
 
     //! records the member types that a value of the type is accepted as, given the value types of the members
@@ -4659,19 +5077,39 @@ public:
         for a class, \c string for a string enum), so the members are kept as declared (qore#5858)
     */
     DLLLOCAL type_vec_t getMemberTypes() const {
+        return orphanable_type_vec_view_t(members).toVector();
+    }
+
+    //! Returns the member types for orphaning (issue #6419)
+    DLLLOCAL const orphanable_type_vec_t& getOrphanableMemberTypes() const {
         return members;
+    }
+
+    //! Returns the exact member types for orphaning (issue #6419)
+    DLLLOCAL const orphanable_type_vec_t& getOrphanableExactMembers() const {
+        return exact_members;
     }
 
 protected:
     bool orNothing;  //!< true if this union type accepts NOTHING
-    //! the member types as declared, without duplicates
-    const type_vec_t members;
-    //! the value types of the members (without NOTHING), which a value of one of them is accepted as (qore#6407)
-    type_vec_t exact_members;
-
+    //! the member types as declared, without duplicates; orphaned when a declaration that one is the type of is
+    //! retired (issue #6419)
+    const orphanable_type_vec_t members;
+    //! the value types of the members (without NOTHING), which a value of one of them is accepted as (qore#6407);
+    //! compared by address only, and orphaned as the members are, so that the address of a freed declaration's type
+    //! that a new type reuses is not taken for a member (issue #6419)
+    orphanable_type_vec_t exact_members;
+    //! the name with the paths of the member types: the name has the names of the members, which are the same for
+    //! classes of the same name in different namespaces (qore#7331)
+    QoreString pname;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
+    }
+
+    DLLLOCAL const char* getPathImpl() const {
+        assert(!pname.empty());
+        return pname.c_str();
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
@@ -4742,6 +5180,38 @@ public:
     //! References the declarations that the type refers to, in addition to those already referenced
     DLLLOCAL void add(const QoreTypeInfo* ti);
 
+    //! References the mortal declarations that the type names, also through the target of a reference type, in
+    //! addition to those already referenced (qore#7540)
+    /** The builtin declarations of a static namespace or of a module, which live as long as the code that names them,
+        are not referenced
+    */
+    DLLLOCAL void addMortal(const QoreTypeInfo* ti);
+
+    //! Appends to \a types the own types of the declarations that \a ti names (as addMortal() finds them) that are
+    //! not mortal (qore#7608)
+    /** The type of a class (QoreClass::getTypeInfo()), of a hashdecl or of an enum (not or-nothing) is appended: a
+        marking event reports these types of the declarations that it marks
+    */
+    DLLLOCAL static void getUnmarkedDeclTypes(const QoreTypeInfo* ti, type_vec_t& types);
+
+    //! Sets \a name to the name of a mortal declaration that \a ti names (as addMortal() finds them) and returns true,
+    //! or returns false if it names none (qore#7680)
+    DLLLOCAL static bool getMortalDeclName(const QoreTypeInfo* ti, std::string& name);
+
+    //! References the given declarations, each of which must be mortal (QoreTypeOwner::isTypeOwnerSystem() is
+    //! false) and given once, when no declaration is referenced yet (qore#7607)
+    DLLLOCAL void addMortalDecls(const std::vector<const QoreClass*>& classes,
+            const std::vector<const TypedHashDecl*>& hashdecls, const std::vector<const QoreEnumDecl*>& enums);
+
+    //! Appends the declarations referenced to the vectors given (qore#7607)
+    DLLLOCAL void getDecls(std::vector<const QoreClass*>& classes, std::vector<const TypedHashDecl*>& hashdecls,
+            std::vector<const QoreEnumDecl*>& enums) const;
+
+    //! Returns true if no declaration is referenced
+    DLLLOCAL bool empty() const {
+        return !priv;
+    }
+
 private:
     qore_type_decl_refs_private* priv = nullptr;
 };
@@ -4766,7 +5236,11 @@ DLLLOCAL bool qore_resolve_explicit_type_param_instantiation(const QoreTypeParam
 // type_vec_t is defined in include/qore/common.h.
 
 //! Returns type-parameter metadata when the type info is symbolic
-DLLLOCAL const QoreTypeParameterTypeInfo* qore_get_type_parameter_type_info(const QoreTypeInfo* ti);
+/** Classified with the type's flag, not a dynamic_cast (issue #6126)
+*/
+DLLLOCAL inline const QoreTypeParameterTypeInfo* qore_get_type_parameter_type_info(const QoreTypeInfo* ti) {
+    return ti && ti->isTypeParameter() ? static_cast<const QoreTypeParameterTypeInfo*>(ti) : nullptr;
+}
 
 //! Returns symbolic hashdecl type-parameter type info
 DLLLOCAL const QoreTypeInfo* qore_get_hashdecl_type_parameter_type(const TypedHashDecl* owner, size_t index,
@@ -4794,6 +5268,16 @@ DLLLOCAL const QoreTypeInfo* qore_get_signature_type_parameter_type(const UserSi
     @param ti2 a second type being destroyed (the or-nothing variant); may be nullptr
 */
 DLLLOCAL void qore_purge_derived_types(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
+
+//! Returns true if a derived type or an entry of a generic type cache is keyed by \a owner, \a ti1 or \a ti2
+/** If not, qore_purge_derived_types() purges nothing for them and allocates no memory (qore#7708).  Allocates no
+    memory itself.
+
+    @param owner a class, hashdecl or signature, as for qore_purge_derived_types(); may be nullptr
+    @param ti1 a type; may be nullptr
+    @param ti2 a second type; may be nullptr
+*/
+DLLLOCAL bool qore_derived_types_keyed(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
 
 
 //! What a generic cache removed, released after every lock is released
@@ -4976,6 +5460,19 @@ static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* qore_substitute_type_params
         : ti;
 }
 
+//! qore_substitute_type_params_if_needed() with a receiver type, always inlined
+/** For the parameters of a fast call of the JIT runtime (instantiateFastCallParams()), where the compiler inlined
+    qore_substitute_type_params_if_needed(): whether it does so otherwise depends on the size of the whole single
+    compilation unit, which the sandboxed write rule of the object member writes changed (qore#6842; see
+    tools/hot-inlining.txt)
+*/
+static QORE_INTERN_ALWAYS_INLINE const QoreTypeInfo* qore_substitute_type_params_if_needed_inline(
+        const QoreTypeInfo* ti, const QoreTypeInfo* receiver_type_info) {
+    return qore_type_contains_type_parameter(ti)
+        ? qore_substitute_type_params(ti, receiver_type_info)
+        : ti;
+}
+
 //! Type info for typed callable types: code<ReturnType(ParamTypes...)>
 /** This class represents a callable type with specified return type and parameter types.
     It supports:
@@ -4997,12 +5494,29 @@ public:
 
     //! Returns the return type of this callable
     DLLLOCAL const QoreTypeInfo* getReturnType() const {
+        return returnType.get();
+    }
+
+    //! Returns the return type for orphaning (issue #6419)
+    DLLLOCAL const QoreOrphanablePtr<const QoreTypeInfo>& getOrphanableReturnType() const {
         return returnType;
     }
 
-    //! Returns the parameter types of this callable
-    DLLLOCAL const type_vec_t& getParamTypes() const {
-        return paramTypes;
+    //! Returns the parameter types of this callable; each is read with an acquire load (issue #6419)
+    DLLLOCAL orphanable_type_vec_view_t getParamTypes() const {
+        return orphanable_type_vec_view_t(paramTypes);
+    }
+
+    //! Returns the parameter types in a vector that lives as long as the type (see QoreLegacyTypeVec)
+    /** For the deprecated qore_type_get_code_param_types(const QoreTypeInfo*) (issue #6936)
+    */
+    DLLLOCAL const type_vec_t* getLegacyParamTypes() const {
+        return legacyParamTypes.get(paramTypes);
+    }
+
+    //! Stores the orphaned parameter types to the vector of getLegacyParamTypes(), if it was made (issue #6936)
+    DLLLOCAL void refreshLegacyParamTypes() const {
+        legacyParamTypes.refresh(paramTypes);
     }
 
     //! Returns true if this callable accepts variable arguments
@@ -5031,14 +5545,18 @@ public:
     DLLLOCAL bool acceptsCallable(const QoreValue& n) const;
 
 protected:
-    const QoreTypeInfo* returnType;  //!< return type (nullptr = nothing)
-    type_vec_t paramTypes;           //!< parameter types
+    //! return type (nullptr = nothing); orphaned when the declaration that it is the type of is retired (#6419)
+    QoreOrphanablePtr<const QoreTypeInfo> returnType;
+    //! parameter types; orphaned when a declaration that one is the type of is retired (issue #6419)
+    orphanable_type_vec_t paramTypes;
+    //! the copy of the parameter types for the deprecated reflection function (issue #6936)
+    QoreLegacyTypeVec legacyParamTypes;
     bool varargs;                    //!< true if accepts variable arguments
     bool orNothing;                  //!< true if accepts NOTHING
     QoreString pname;                //!< path name for type
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
-        qore_string_private::get(str)->concat(&tname);
+        concatName(str);
     }
 
     DLLLOCAL virtual bool canConvertToScalarImpl() const {

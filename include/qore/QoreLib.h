@@ -657,7 +657,15 @@ class AbstractQoreZoneInfo;
 DLLEXPORT const AbstractQoreZoneInfo* findCreateOffsetZone(int seconds_east);
 
 //! returns a time zone for the given region name or UTC offset given as a string ("+01:00")
-/** @param name the name of the region to find or a UTC offset given as a string ("+01:00")
+/** The name is a time zone name from data (ex: a database value or an imported file): it is never loaded as a path;
+    only a canonical region name in the zoneinfo directory, the name of the local zone or a UTC offset is accepted,
+    and any other name raises \c TZINFO-ERROR (<tt>unknown time zone region</tt>); for restricted code (see the
+    sandboxing documentation), a region gets the time zone of the canonical name of its file (the path in the
+    zoneinfo directory with links resolved), for other code the time zone named as given (a spelling of a region
+    that is not the name of the zoneinfo entry that it reaches, such as a case variant on macOS, only up to a limit
+    of such spellings in the process; after it, the time zone of the entry's name)
+
+    @param name the name of the region to find or a UTC offset given as a string ("+01:00")
     @param xsink if the given region is not found or valid or any error occur finding or loading the given region, exception info is stored here and the function returns 0
 
     @return the time zone region found or 0 if the timezone is UTC (also in case of an exception 0 is returned - check xsink after calling)
@@ -1178,6 +1186,9 @@ DLLEXPORT QoreValue qore_get_module_option(std::string mod, std::string opt);
 
     Writing requires the PROCESS functional domain; reading via qore_get_app_registry() has no
     domain restriction, making it safe for use by library modules executed in sandboxed contexts.
+    The Qore functions set_app_registry() and get_app_registry() refuse sandboxed code: the registry holds data and
+    callbacks of the host, so the code of a sandboxed Program does not get its values, while library module code that
+    serves such code does (qore#6749).
 
     @param key the registry key
     @param val the value to store; must be already referenced for the assignment; NOTHING removes the key
@@ -1187,7 +1198,10 @@ DLLEXPORT QoreValue qore_get_module_option(std::string mod, std::string opt);
 DLLEXPORT void qore_set_app_registry(std::string key, QoreValue val);
 
 //! gets a value from the application registry (no domain restriction)
-/** @param key the registry key
+/** For the C++ code of the library and of modules, which is responsible for what it returns to its callers; the Qore
+    function get_app_registry() returns no value to the code of a sandboxed Program (qore#6749)
+
+    @param key the registry key
 
     @return the referenced value; if a value is returned here, it must be dereferenced
 

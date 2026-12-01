@@ -34,12 +34,18 @@
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/QoreClosureNode.h"
+#include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreSandboxPollOps.h"
 
 #include <cassert>
 #include <cctype>
@@ -47,10 +53,18 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#ifdef __linux__
+#include <sys/vfs.h>
+#endif
 #include <map>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <chrono>
+#include <shared_mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -92,12 +106,39 @@ struct QoreSandboxMembers {
     }
 };
 
+#ifdef __linux__
+//! the f_type of a procfs file system (PROC_SUPER_MAGIC of <linux/magic.h>)
+static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
+#endif
+
+//! true if the messages of a file-system policy are for code that is not given the paths of the policy's configuration
+/** The sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
+    external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
+    library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
+    qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
+*/
+static bool qore_fs_policy_msg_restricted() {
+    return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
+}
+
 struct qore_fs_security_private {
     std::shared_ptr<const QoreSandboxMembers> composition;
     //! the uncontrolled-API policy of the QoreSandboxManager (see QoreSandboxManager::setUncontrolledApiPolicy());
     //! state of the whole manager, kept here as the composition is, so that the layout of QoreSandboxManager, which is
     //! part of the C++ API, does not change
     std::atomic<bool> uncontrolled_api_allowed{false};
+    //! the enforcement level of the QoreSandboxManager (see QoreSandboxManager::setEnforcementLevel()); kept here for
+    //! the same reason
+    std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
+    //! true once the enforcement level was raised explicitly: it can no longer be lowered
+    std::atomic<bool> enforcement_level_fixed{false};
+    //! the isolation domain (tenant) of the QoreSandboxManager, or empty; written only before the manager governs
+    //! code (see QoreSandboxManager::setIsolationDomain(); manager state, kept here for the same reason; qore#6536)
+    std::string isolation_domain;
+    //! true once the manager governs code (see QoreSandboxManager::setGoverns()): the domain cannot be set any more
+    std::atomic<bool> governs{false};
+    //! serializes QoreSandboxManager::setIsolationDomain() and the reads of the domain by getIsolationDomain()
+    std::mutex domain_lock;
     std::vector<PathRule> allowed_paths;
     std::vector<std::string> denied_paths;
     std::string sandbox_root;
@@ -112,6 +153,18 @@ struct qore_fs_security_private {
         assert(pos != std::string::npos);
         leaf = path.substr(pos + 1);
         parent = pos ? path.substr(0, pos) : "/";
+    }
+
+    //! Returns true if the directory holding the given path is on a procfs file system, wherever it is mounted
+    static bool is_in_proc(const std::string& path) {
+#ifdef __linux__
+        std::string parent, leaf;
+        splitPath(path, parent, leaf);
+        struct statfs sfs;
+        return !statfs(parent.c_str(), &sfs) && static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC;
+#else
+        return false;
+#endif
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
@@ -135,6 +188,10 @@ struct qore_fs_security_private {
         error means that the path cannot be resolved safely, and guessing at a canonical form
         that the containment checks would then trust could place a path outside the sandbox
         inside it.
+
+        Errors name the path as given, in the form for the code that the messages are built for: without its
+        directories in a scope of messages for code restricted from external information (qore_msg_path(), a module
+        load or the parse of a source for such code, qore#7507)
     */
     std::string canonicalize(const char* path, ExceptionSink* xsink) {
         if (!path || !*path) {
@@ -149,8 +206,9 @@ struct qore_fs_security_private {
         } else {
             std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
             if (!cwd) {
+                int err = errno;
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize relative path "
-                    "'%s': the current directory cannot be resolved: %s", path, strerror(errno));
+                    "'%s': the current directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
             probe = cwd.get();
@@ -176,8 +234,10 @@ struct qore_fs_security_private {
             // save errno before any other system call can overwrite it
             int err = errno;
             if (err != ENOENT && err != ENOTDIR) {
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': "
-                    "'%s': %s", path, probe.c_str(), strerror(err));
+                // the message names the path as given only, never a link target or a directory reached while
+                // resolving it (qore#7498)
+                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
+                    qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
 
@@ -187,19 +247,30 @@ struct qore_fs_security_private {
             struct stat sb;
             if (!lstat(probe.c_str(), &sb) && S_ISLNK(sb.st_mode)) {
                 if (++links > qore_sandbox_max_symlinks) {
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': "
-                        "'%s': %s", path, probe.c_str(), strerror(ELOOP));
+                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
+                        qore_msg_path(path).c_str(), strerror(ELOOP));
                     return "";
                 }
                 char buf[QORE_PATH_MAX + 1];
                 ssize_t len = readlink(probe.c_str(), buf, QORE_PATH_MAX);
                 if (len < 0) {
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': "
-                        "readlink('%s') failed: %s", path, probe.c_str(), strerror(errno));
+                    int link_err = errno;
+                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a link cannot be "
+                        "read: %s", qore_msg_path(path).c_str(), strerror(link_err));
                     return "";
                 }
                 assert(len <= QORE_PATH_MAX);
                 buf[len] = '\0';
+                // a link in procfs that does not resolve is a link to an object without a path (ex: /proc/self/fd/N,
+                // also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed file ("/path
+                // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
+                // resolved as a link, which would name another file (qore#7498)
+                if (is_in_proc(probe)) {
+                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
+                        "descriptor whose file cannot be identified by a path, so the security policy cannot be "
+                        "applied to it", qore_msg_path(path).c_str());
+                    return "";
+                }
                 if (*buf == '/') {
                     probe = buf;
                 } else {
@@ -216,7 +287,7 @@ struct qore_fs_security_private {
             // is consumed; this is defensive only
             if (probe == "/") {
                 xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                    path, strerror(err));
+                    qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
 
@@ -249,8 +320,9 @@ struct qore_fs_security_private {
             std::string up = base + "/..";
             std::unique_ptr<char, decltype(&free)> real(realpath(up.c_str(), nullptr), &free);
             if (!real) {
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': the "
-                    "parent of '%s' cannot be resolved: %s", path, base.c_str(), strerror(errno));
+                int err = errno;
+                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a parent "
+                    "directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
             base = real.get();
@@ -306,6 +378,53 @@ struct qore_fs_security_private {
         if (sandbox_root.empty()) return true;
         return pathStartsWith(canon_path, sandbox_root);
     }
+
+    //! applies the rules of the policy to a canonical path; errors name the path as given (\a path), in the form for
+    //! the code that the messages are built for (qore_msg_path(), see canonicalize())
+    bool checkRules(const std::string& canon, const char* path, int mode, ExceptionSink* xsink) const {
+        // Check denied paths first (they always take precedence)
+        if (isDenied(canon)) {
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                "Access to '%s' denied by security policy (path is in denied list)", qore_msg_path(path).c_str());
+            return false;
+        }
+
+        // Check sandbox root containment
+        if (!isInSandboxRoot(canon)) {
+            if (qore_fs_policy_msg_restricted()) {
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
+            } else {
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied: path is outside sandbox root '%s'", path, sandbox_root.c_str());
+            }
+            return false;
+        }
+
+        // Check allowed paths
+        if (isAllowed(canon, mode)) {
+            return true;
+        }
+
+        // Fall back to default policy
+        if (default_allow) {
+            return true;
+        }
+
+        // Build mode string for error message
+        std::string mode_str;
+        if (mode & QSEC_READ) mode_str += "read,";
+        if (mode & QSEC_WRITE) mode_str += "write,";
+        if (mode & QSEC_EXECUTE) mode_str += "execute,";
+        if (mode & QSEC_DELETE) mode_str += "delete,";
+        if (mode & QSEC_CREATE) mode_str += "create,";
+        if (!mode_str.empty()) mode_str.pop_back();  // Remove trailing comma
+
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+            "Access to '%s' denied: %s access not permitted by security policy",
+            qore_msg_path(path).c_str(), mode_str.c_str());
+        return false;
+    }
 };
 
 //------------------------------------------------------------------------------
@@ -326,9 +445,15 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
 
     // If sandbox root is set, verify path is within it
     if (!priv->sandbox_root.empty() && !priv->isInSandboxRoot(canon)) {
-        xsink->raiseException("SANDBOX-CONFIG-ERROR",
-            "Allowed path '%s' is outside sandbox root '%s'",
-            canon.c_str(), priv->sandbox_root.c_str());
+        // the canonical form of the path can name directories of the host (the current directory of a relative path,
+        // the targets of links), so restricted code gets the path as it gave it
+        if (qore_fs_policy_msg_restricted()) {
+            xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside the sandbox root",
+                qore_msg_path(path).c_str());
+        } else {
+            xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside sandbox root '%s'",
+                canon.c_str(), priv->sandbox_root.c_str());
+        }
         return -1;
     }
 
@@ -405,6 +530,45 @@ bool QoreFilesystemSecurityManager::isRestricting() const {
         || !priv->sandbox_root.empty();
 }
 
+//! returns true if a canonical path is a descriptor alias
+/** /dev/fd/N reaches the file of descriptor N of the process; where /dev/fd is not a symbolic link (macOS, the BSDs),
+    realpath() does not resolve it, and the path remains in /dev/fd, whatever file it reaches
+*/
+static bool is_descriptor_alias(const std::string& canon) {
+    return !canon.compare(0, 8, "/dev/fd/");
+}
+
+//! gets the canonical path of the file that a descriptor alias reaches
+/** @return 0 for OK, -1 if it reaches no file with a path (a pipe, a socket, a removed file, a closed descriptor) or
+    the path cannot be determined
+*/
+static int resolve_descriptor_alias(const char* path, std::string& target) {
+#ifdef _Q_WINDOWS
+    return -1;
+#else
+    // opening a descriptor alias duplicates the descriptor: it opens no file, and it changes neither the file nor
+    // the status flags of the descriptor; it fails with EACCES if the descriptor is not open for that access
+    int fd;
+    for (int flags : {O_RDONLY, O_WRONLY}) {
+        do {
+            fd = open(path, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        if (fd >= 0 || errno != EACCES) {
+            break;
+        }
+    }
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+    return q_get_open_file_path(fd, sbuf, nullptr, target);
+#endif
+}
+
 bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, ExceptionSink* xsink) {
     if (priv->composition) {
         unsigned checked = 0;
@@ -425,44 +589,70 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         return false;
     }
 
-    // Check denied paths first (they always take precedence)
-    if (priv->isDenied(canon)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-            "Access to '%s' denied by security policy (path is in denied list)", path);
-        return false;
+    // a descriptor alias is checked as the file that it reaches
+    if (is_descriptor_alias(canon)) {
+        std::string target;
+        // the name as given is opened: realpath() of a descriptor alias on macOS does not keep the descriptor number
+        // (it gives "/dev/fd/<name of the file>"), and the file is identified by the descriptor that the open gives
+        if (resolve_descriptor_alias(path, target)) {
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor "
+                "whose file cannot be identified by a path, so the security policy cannot be applied to it",
+                qore_msg_path(path).c_str());
+            return false;
+        }
+        // errors name the path as given, not the file reached
+        ExceptionSink xsink2;
+        canon = priv->canonicalize(target.c_str(), &xsink2);
+        if (xsink2 || is_descriptor_alias(canon)) {
+            xsink2.clear();
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+                "cannot be resolved", qore_msg_path(path).c_str());
+            return false;
+        }
     }
 
-    // Check sandbox root containment
-    if (!priv->isInSandboxRoot(canon)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-            "Access to '%s' denied: path is outside sandbox root '%s'",
-            path, priv->sandbox_root.c_str());
-        return false;
+#ifdef O_PATH
+    // the object that the name reaches must be the one at its canonical path: a name through a procfs link (ex:
+    // /proc/self/fd/N) reaches the object of the link, whatever a file at the path that the link shows is (ex: a file
+    // named "/x (deleted)" made for the link of a removed file "/x"); O_PATH opens the object without opening the file
+    // (no side effect), and a name that reaches nothing is not checked here (qore#7498)
+    {
+        int pfd;
+        do {
+            pfd = open(path, O_PATH | O_CLOEXEC);
+        } while (pfd < 0 && errno == EINTR);
+        if (pfd >= 0) {
+            ON_BLOCK_EXIT(close, pfd);
+            struct stat obuf, cbuf;
+            if (fstat(pfd, &obuf) || stat(canon.c_str(), &cbuf) || obuf.st_dev != cbuf.st_dev
+                    || obuf.st_ino != cbuf.st_ino) {
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+                    "cannot be identified by a path, so the security policy cannot be applied to it",
+                    qore_msg_path(path).c_str());
+                return false;
+            }
+        }
     }
+#endif
 
-    // Check allowed paths
-    if (priv->isAllowed(canon, mode)) {
+    return priv->checkRules(canon, path, mode, xsink);
+}
+
+bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon,
+        const char* path, int mode, ExceptionSink* xsink) {
+    if (fs.priv->composition) {
+        unsigned checked = 0;
+        for (auto* manager : fs.priv->composition->managers) {
+            if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
+                return false;
+            }
+            if (!checkCanonicalAccess(manager->filesystem(), canon, path, mode, xsink)) {
+                return false;
+            }
+        }
         return true;
     }
-
-    // Fall back to default policy
-    if (priv->default_allow) {
-        return true;
-    }
-
-    // Build mode string for error message
-    std::string mode_str;
-    if (mode & QSEC_READ) mode_str += "read,";
-    if (mode & QSEC_WRITE) mode_str += "write,";
-    if (mode & QSEC_EXECUTE) mode_str += "execute,";
-    if (mode & QSEC_DELETE) mode_str += "delete,";
-    if (mode & QSEC_CREATE) mode_str += "create,";
-    if (!mode_str.empty()) mode_str.pop_back();  // Remove trailing comma
-
-    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-        "Access to '%s' denied: %s access not permitted by security policy",
-        path, mode_str.c_str());
-    return false;
+    return fs.priv->checkRules(canon, path, mode, xsink);
 }
 
 QoreHashNode* QoreFilesystemSecurityManager::getConfiguration(ExceptionSink* xsink) const {
@@ -574,6 +764,9 @@ struct qore_net_security_private {
     std::vector<CIDRRange> denied_ranges;
     std::vector<PortRange> allowed_ports;
     bool default_allow = false;
+    //! set by blockPrivateNetworks(): an IPv6 address outside the global unicast range 2000::/3 that embeds no IPv4
+    //! address is denied (issue #6858)
+    bool block_non_global_ipv6 = false;
 
     // Parse CIDR notation into CIDRRange
     bool parseCIDR(const char* cidr, CIDRRange& range, ExceptionSink* xsink) {
@@ -693,18 +886,59 @@ struct qore_net_security_private {
         return false;
     }
 
-    // Returns the address that the rules are applied to: an IPv4-mapped IPv6 address carries an IPv4 address, and a
-    // connection to an unspecified address (0.0.0.0 or ::) goes to the local host
+    //! returns the offset of the IPv4 address that an IPv6 address embeds, or -1 if it embeds none
+    /** IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96, not :: and ::1) addresses, the well-known NAT64 prefix
+        (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address that the address reaches or is routed by, and are
+        judged by it (issue #6858); for Teredo (2001::/32), \a xor_bits is set: the client's address is stored inverted
+    */
+    static int embeddedIPv4Offset(const struct in6_addr& a, bool& xor_bits) {
+        const uint8_t* b = a.s6_addr;
+        xor_bits = false;
+        if (IN6_IS_ADDR_V4MAPPED(&a)) {
+            return 12;
+        }
+        // IPv4-compatible: the first 96 bits are zero, and the address is not :: or ::1 (compared by bytes: the macro
+        // IN6_IS_ADDR_V4COMPAT() of some C libraries excludes more addresses)
+        static const uint8_t zero12[12] = {};
+        if (!memcmp(b, zero12, sizeof(zero12)) && !IN6_IS_ADDR_UNSPECIFIED(&a) && !IN6_IS_ADDR_LOOPBACK(&a)) {
+            return 12;
+        }
+        static const uint8_t nat64[12] = {0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0};
+        if (!memcmp(b, nat64, sizeof(nat64))) {
+            return 12;
+        }
+        if (b[0] == 0x20 && b[1] == 0x02) {
+            return 2;
+        }
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) {
+            xor_bits = true;
+            return 12;
+        }
+        return -1;
+    }
+
+    // Returns the address that the rules are applied to: an IPv6 address that embeds an IPv4 address carries it (see
+    // embeddedIPv4Offset()), and a connection to an unspecified address (0.0.0.0 or ::) goes to the local host
     static const struct sockaddr* normalizeAddr(const struct sockaddr* addr, struct sockaddr_storage& storage,
             bool unspecified_as_loopback) {
         if (addr->sa_family == AF_INET6) {
             const struct sockaddr_in6* sin6 = reinterpret_cast<const struct sockaddr_in6*>(addr);
-            if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+            bool xor_bits;
+            int off = embeddedIPv4Offset(sin6->sin6_addr, xor_bits);
+            if (off >= 0) {
+                uint8_t v4[4];
+                memcpy(v4, &sin6->sin6_addr.s6_addr[off], sizeof(v4));
+                if (xor_bits) {
+                    for (uint8_t& c : v4) {
+                        c ^= 0xff;
+                    }
+                }
+                in_port_t port = sin6->sin6_port;
                 storage = {};
                 struct sockaddr_in* sin = reinterpret_cast<struct sockaddr_in*>(&storage);
                 sin->sin_family = AF_INET;
-                sin->sin_port = sin6->sin6_port;
-                memcpy(&sin->sin_addr, &sin6->sin6_addr.s6_addr[12], sizeof(sin->sin_addr));
+                sin->sin_port = port;
+                memcpy(&sin->sin_addr, v4, sizeof(v4));
                 addr = reinterpret_cast<const struct sockaddr*>(&storage);
             } else if (unspecified_as_loopback && IN6_IS_ADDR_UNSPECIFIED(&sin6->sin6_addr)) {
                 storage = {};
@@ -749,6 +983,43 @@ struct qore_net_security_private {
             return IN6_IS_ADDR_LOOPBACK(&reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr);
         }
         return false;
+    }
+
+    //! Returns true if the denied ranges or the rules of blockPrivateNetworks() deny the address
+    /** @param orig the address as given
+        @param addr the address that the rules apply to (see normalizeAddr()); a denied range that contains either
+        denies it, so a range that the host denies on an IPv6 translation prefix still applies (issue #6858)
+    */
+    bool isDeniedAny(const struct sockaddr* orig, const struct sockaddr* addr) const {
+        if (isDenied(addr) || (orig != addr && isDenied(orig))) {
+            return true;
+        }
+        // an IPv6 address that is not a global unicast address (outside 2000::/3), other than the unspecified address
+        // (a bind to it binds every interface; a connection to it is judged as one to the loopback address)
+        if (block_non_global_ipv6 && addr->sa_family == AF_INET6) {
+            const struct in6_addr& a = reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr;
+            if ((a.s6_addr[0] & 0xe0) != 0x20 && !IN6_IS_ADDR_UNSPECIFIED(&a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! Returns true if an allowed range contains the address as given or the address that the rules apply to
+    bool inAllowedRangeAny(const struct sockaddr* orig, const struct sockaddr* addr) const {
+        return inAllowedRange(addr) || (orig != addr && inAllowedRange(orig));
+    }
+
+    //! Returns the address for a message: the address as given, and the address that the rules apply to if it differs
+    std::string describeAddr(const struct sockaddr* orig, const struct sockaddr* addr) const {
+        std::string rv = getAddrString(orig);
+        if (orig != addr) {
+            std::string applied = getAddrString(addr);
+            if (applied != rv) {
+                rv += " (" + applied + ")";
+            }
+        }
+        return rv;
     }
 
     // Check if address is in denied ranges
@@ -855,17 +1126,79 @@ void QoreNetworkSecurityManager::addAllowedPortRange(int low, int high, int prot
 void QoreNetworkSecurityManager::blockPrivateNetworks() {
     ExceptionSink xsink;
 
-    // IPv4 private networks
-    addDeniedIPRange("127.0.0.0/8", &xsink);      // Localhost
-    addDeniedIPRange("10.0.0.0/8", &xsink);       // RFC 1918 Class A
-    addDeniedIPRange("172.16.0.0/12", &xsink);    // RFC 1918 Class B
-    addDeniedIPRange("192.168.0.0/16", &xsink);   // RFC 1918 Class C
-    addDeniedIPRange("169.254.0.0/16", &xsink);   // Link-local (includes cloud metadata)
+    // every IPv4 range that is not a public unicast destination (IANA IPv4 special-purpose registry, issue #6858)
+    // "this network" (0.0.0.0/8), which reaches the local host on common platforms, but the unspecified address
+    // 0.0.0.0 itself: a connection to it is judged as one to the loopback address (see normalizeAddr()), and a bind to
+    // it binds every interface, which a host denies explicitly if it must
+    static const char* this_network[] = {
+        "0.0.0.1/32",
+        "0.0.0.2/31",
+        "0.0.0.4/30",
+        "0.0.0.8/29",
+        "0.0.0.16/28",
+        "0.0.0.32/27",
+        "0.0.0.64/26",
+        "0.0.0.128/25",
+        "0.0.1.0/24",
+        "0.0.2.0/23",
+        "0.0.4.0/22",
+        "0.0.8.0/21",
+        "0.0.16.0/20",
+        "0.0.32.0/19",
+        "0.0.64.0/18",
+        "0.0.128.0/17",
+        "0.1.0.0/16",
+        "0.2.0.0/15",
+        "0.4.0.0/14",
+        "0.8.0.0/13",
+        "0.16.0.0/12",
+        "0.32.0.0/11",
+        "0.64.0.0/10",
+        "0.128.0.0/9",
+    };
+    for (const char* range : this_network) {
+        addDeniedIPRange(range, &xsink);
+    }
+    addDeniedIPRange("10.0.0.0/8", &xsink);       // RFC 1918
+    addDeniedIPRange("100.64.0.0/10", &xsink);    // shared address space (carrier-grade NAT)
+    addDeniedIPRange("127.0.0.0/8", &xsink);      // loopback
+    addDeniedIPRange("169.254.0.0/16", &xsink);   // link-local (includes cloud metadata)
+    addDeniedIPRange("172.16.0.0/12", &xsink);    // RFC 1918
+    addDeniedIPRange("192.0.0.0/24", &xsink);     // IETF protocol assignments
+    addDeniedIPRange("192.0.2.0/24", &xsink);     // documentation
+    addDeniedIPRange("192.88.99.0/24", &xsink);   // 6to4 relay anycast (deprecated)
+    addDeniedIPRange("192.168.0.0/16", &xsink);   // RFC 1918
+    addDeniedIPRange("198.18.0.0/15", &xsink);    // benchmarking
+    addDeniedIPRange("198.51.100.0/24", &xsink);  // documentation
+    addDeniedIPRange("203.0.113.0/24", &xsink);   // documentation
+    addDeniedIPRange("224.0.0.0/4", &xsink);      // multicast
+    addDeniedIPRange("240.0.0.0/4", &xsink);      // reserved, including the limited broadcast address
 
-    // IPv6 private networks
-    addDeniedIPRange("::1/128", &xsink);          // Localhost
-    addDeniedIPRange("fe80::/10", &xsink);        // Link-local
-    addDeniedIPRange("fc00::/7", &xsink);         // Unique local addresses
+    // every IPv6 range that is not a public unicast destination; the addresses that embed an IPv4 address are judged
+    // by it (see normalizeAddr())
+    // the unspecified address :: is judged as the loopback address for a connection, as 0.0.0.0 is
+    addDeniedIPRange("::1/128", &xsink);          // loopback
+    addDeniedIPRange("64:ff9b:1::/48", &xsink);   // local-use IPv4/IPv6 translation
+    addDeniedIPRange("100::/64", &xsink);         // discard-only
+    // IETF protocol assignments (2001::/23) but Teredo (2001::/32), which is judged by the IPv4 address it embeds
+    addDeniedIPRange("2001:1::/32", &xsink);
+    addDeniedIPRange("2001:2::/31", &xsink);
+    addDeniedIPRange("2001:4::/30", &xsink);
+    addDeniedIPRange("2001:8::/29", &xsink);
+    addDeniedIPRange("2001:10::/28", &xsink);
+    addDeniedIPRange("2001:20::/27", &xsink);
+    addDeniedIPRange("2001:40::/26", &xsink);
+    addDeniedIPRange("2001:80::/25", &xsink);
+    addDeniedIPRange("2001:100::/24", &xsink);
+    addDeniedIPRange("2001:db8::/32", &xsink);    // documentation
+    addDeniedIPRange("3fff::/20", &xsink);        // documentation
+    addDeniedIPRange("fc00::/7", &xsink);         // unique local
+    addDeniedIPRange("fe80::/10", &xsink);        // link-local
+    addDeniedIPRange("fec0::/10", &xsink);        // site-local (deprecated)
+    addDeniedIPRange("ff00::/8", &xsink);         // multicast
+    // and every other address outside the global unicast range 2000::/3 that embeds no IPv4 address (see
+    // isDeniedAny())
+    priv->block_non_global_ipv6 = true;
 
     assert(!xsink);  // These should never fail
 }
@@ -881,8 +1214,8 @@ void QoreNetworkSecurityManager::allowHTTPSOnly() {
     addAllowedPort(443, QSEC_NET_TCP);
 }
 
-bool QoreNetworkSecurityManager::allowsPort(int port, int proto) const {
-    return priv->isPortAllowed(port, proto);
+bool qore_network_security_manager_ops::allowsPortImpl(QoreNetworkSecurityManager* b, int port, int proto) {
+    return b->priv->isPortAllowed(port, proto);
 }
 
 void QoreNetworkSecurityManager::setDefaultPolicy(bool allow) {
@@ -929,13 +1262,14 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
         return true;
     }
     struct sockaddr_storage storage;
+    const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, true);
 
     // Check denied ranges first (always take precedence, also over an allowed host name)
-    if (priv->isDenied(addr)) {
+    if (priv->isDeniedAny(orig, addr)) {
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Connection to %s denied by security policy (private/blocked network)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
@@ -954,12 +1288,12 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
     // Check allowed ranges
     if (!priv->allowed_ranges.empty()) {
-        if (priv->inAllowedRange(addr)) {
+        if (priv->inAllowedRangeAny(orig, addr)) {
             return true;
         }
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Connection to %s denied by security policy (not in allowed list)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
@@ -967,7 +1301,7 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
     if (!priv->default_allow) {
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Connection to %s denied by security policy (default deny)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
@@ -989,14 +1323,21 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
         return true;
     }
     struct sockaddr_storage storage;
+    const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, false);
 
     // denied ranges keep code from reaching networks; a socket bound to a loopback address can only be reached from
-    // the local host, which is less than a bind on all interfaces exposes, so denied ranges do not apply to it
-    if (!qore_net_security_private::isLoopback(addr) && priv->isDenied(addr)) {
+    // the local host, which is less than a bind on all interfaces exposes, so denied ranges do not apply to it: only a
+    // loopback address itself, or an IPv4-mapped one, not another IPv6 form that embeds a loopback address, which would
+    // be an address of a real interface
+    bool loopback = qore_net_security_private::isLoopback(orig)
+        || (orig->sa_family == AF_INET6
+            && IN6_IS_ADDR_V4MAPPED(&reinterpret_cast<const struct sockaddr_in6*>(orig)->sin6_addr)
+            && qore_net_security_private::isLoopback(addr));
+    if (!loopback && priv->isDeniedAny(orig, addr)) {
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Binding to %s denied by security policy (private/blocked network)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
@@ -1009,19 +1350,19 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     }
 
     if (!priv->allowed_ranges.empty()) {
-        if (priv->inAllowedRange(addr)) {
+        if (priv->inAllowedRangeAny(orig, addr)) {
             return true;
         }
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Binding to %s denied by security policy (not in allowed list)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
     if (!priv->default_allow) {
         xsink->raiseException("NETWORK-ACCESS-DENIED",
             "Binding to %s denied by security policy (default deny)",
-            priv->getAddrString(addr).c_str());
+            priv->describeAddr(orig, addr).c_str());
         return false;
     }
 
@@ -1081,6 +1422,7 @@ QoreNetworkSecurityManager* QoreNetworkSecurityManager::copy() const {
     result->priv->denied_ranges = priv->denied_ranges;
     result->priv->allowed_ports = priv->allowed_ports;
     result->priv->default_allow = priv->default_allow;
+    result->priv->block_non_global_ipv6 = priv->block_non_global_ipv6;
     return result;
 }
 
@@ -1090,6 +1432,7 @@ void QoreNetworkSecurityManager::reset() {
     priv->denied_ranges.clear();
     priv->allowed_ports.clear();
     priv->default_allow = false;
+    priv->block_non_global_ipv6 = false;
 }
 
 void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& other) {
@@ -1099,6 +1442,7 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
     priv->denied_ranges = other.priv->denied_ranges;
     priv->allowed_ports = other.priv->allowed_ports;
     priv->default_allow = other.priv->default_allow;
+    priv->block_non_global_ipv6 = other.priv->block_non_global_ipv6;
 }
 
 //------------------------------------------------------------------------------
@@ -1117,8 +1461,13 @@ namespace {
 std::mutex untrusted_creators_lock;
 std::unordered_map<const QoreSandboxManager*, qore_program_id_t> untrusted_creators;
 
-//! returns the ID of the current Program, or QORE_NO_PROGRAM_ID
+//! returns the ID of the Program of the calling code, or QORE_NO_PROGRAM_ID
+/** The current Program, or the Program that compiled the code when it runs in another Program (qore#7202)
+*/
 qore_program_id_t qore_sandbox_caller_pgm_id() {
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        return code_pgm->getProgramId();
+    }
     QoreProgram* pgm = getProgram();
     return pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
 }
@@ -1131,6 +1480,33 @@ void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm) {
     qore_program_id_t id = qore_sandbox_caller_pgm_id();
     std::lock_guard<std::mutex> lck(untrusted_creators_lock);
     untrusted_creators[sm] = id;
+}
+
+int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_zones, int64 max_bytes,
+        ExceptionSink* xsink) {
+    assert(sm);
+    if (max_zones < 0 || max_bytes < 0) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "the time zone path limits cannot be negative; got: zones "
+            QLLD ", bytes " QLLD, max_zones, max_bytes);
+        return -1;
+    }
+    if (QoreSandboxComposition::members(sm)) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "a composite sandbox has no time zone path limits of its own; "
+            "the limits of each of its sandboxes apply");
+        return -1;
+    }
+    QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
+    // restricted code (also through the code of a module that acts for it) can only lower a limit: a budget that it
+    // could raise, also of a manager that it created, would let it pin memory that the host did not grant (qore#7566)
+    if ((max_zones > account->tz_max_zones.load() || max_bytes > account->tz_max_bytes.load())
+            && qore_caller_is_untrusted()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setTimeZonePathLimits(): restricted code can "
+            "only lower the time zone path limits of a sandbox");
+        return -1;
+    }
+    account->tz_max_zones.store(max_zones);
+    account->tz_max_bytes.store(max_bytes);
+    return 0;
 }
 
 int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, const char* what, ExceptionSink* xsink) {
@@ -1181,8 +1557,11 @@ const QoreNetworkSecurityManager& QoreSandboxManager::network() const {
 }
 
 // Enforcement views report the tightest positive constituent limit; zero means unlimited.
+// The manager is the one whose own limit is given (never null): its members are read with the overload for a manager,
+// as the null check of the one for a pointer, made after its own limit was read, gave GCC a path on which that limit
+// was read through a null pointer once the getters are inlined (qore#7936)
 template <typename T>
-static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
+static T sandbox_intersection_limit(const QoreSandboxManager& manager, T own,
         T (QoreSandboxManager::*get)() const) {
     if (const auto* members = QoreSandboxComposition::members(manager)) {
         for (const auto* member : *members) {
@@ -1196,6 +1575,8 @@ static T sandbox_intersection_limit(const QoreSandboxManager* manager, T own,
 }
 
 void QoreSandboxManager::setUncontrolledApiPolicy(bool allow) {
+    // a manager that refuses uncontrolled APIs makes the code that it governs restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     fs_mgr.priv->uncontrolled_api_allowed.store(allow, std::memory_order_release);
 }
 
@@ -1217,14 +1598,250 @@ bool QoreSandboxManager::trustsUncontrolledApis() const {
     return getUncontrolledApiPolicy();
 }
 
+namespace {
+//! serializes the changes of the enforcement level of the managers, which are rare, so that a lowering that found the
+//! level not fixed cannot be stored after a concurrent raise fixed it
+std::mutex enforcement_level_lock;
+}
+
+int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, ExceptionSink* xsink) {
+    assert(xsink);
+    if (level != QSEL_CODE_SAFETY && level != QSEL_TENANT_ISOLATION) {
+        xsink->raiseException("SANDBOX-ENFORCEMENT-LEVEL-ERROR", "invalid sandbox enforcement level %d; expecting "
+            "QSEL_CODE_SAFETY (%d) or QSEL_TENANT_ISOLATION (%d)", static_cast<int>(level), QSEL_CODE_SAFETY,
+            QSEL_TENANT_ISOLATION);
+        return -1;
+    }
+    if (QoreSandboxComposition::members(this)) {
+        xsink->raiseException("SANDBOX-ENFORCEMENT-LEVEL-ERROR", "the enforcement level of a composition of "
+            "sandboxes cannot be set: it is the strictest level of its members");
+        return -1;
+    }
+    qore_fs_security_private* p = fs_mgr.priv;
+    if (level == QSEL_TENANT_ISOLATION) {
+        // raising the level only adds restrictions, and fixes it
+        std::lock_guard<std::mutex> lck(enforcement_level_lock);
+        p->enforcement_level.store(QSEL_TENANT_ISOLATION, std::memory_order_release);
+        p->enforcement_level_fixed.store(true, std::memory_order_release);
+        return 0;
+    }
+    // lowering the level lifts the owner rules: never by the code that the manager governs, which is decided from the
+    // thread's sandboxes (without the lock: the walk can take the locks of Programs)
+    if (qore_thread_sandbox_governed_by(this)) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setEnforcementLevel(): code that a sandbox "
+            "governs cannot lower its enforcement level");
+        return -1;
+    }
+    // only by the creator of the manager: trusted code, or the code of the Program that created it
+    if (qore_sandbox_manager_check_change(this, "SandboxManager::setEnforcementLevel()", xsink)) {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lck(enforcement_level_lock);
+    if (p->enforcement_level_fixed.load(std::memory_order_acquire)) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setEnforcementLevel(): the enforcement level "
+            "of the sandbox was raised to tenant isolation and can no longer be lowered");
+        return -1;
+    }
+    p->enforcement_level.store(QSEL_CODE_SAFETY, std::memory_order_release);
+    return 0;
+}
+
+QoreSandboxEnforcementLevel QoreSandboxManager::getEnforcementLevel() const {
+    // a composition: the strictest level of its members
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (member->getEnforcementLevel() == QSEL_TENANT_ISOLATION) {
+                return QSEL_TENANT_ISOLATION;
+            }
+        }
+        return members->empty() ? QSEL_TENANT_ISOLATION : QSEL_CODE_SAFETY;
+    }
+    return static_cast<QoreSandboxEnforcementLevel>(fs_mgr.priv->enforcement_level.load(std::memory_order_acquire));
+}
+
+bool QoreSandboxManager::isEnforcementLevelFixed() const {
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (member->isEnforcementLevelFixed()) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return fs_mgr.priv->enforcement_level_fixed.load(std::memory_order_acquire);
+}
+
 void QoreSandboxManager::setMaxThreads(int count) {
     max_threads = count;
     // a raised limit frees slots for the thread pools waiting for one
-    notifyThreadSlotReleased();
+    qore_sandbox_manager_ops(this).notifyThreadSlotReleased();
 }
 
 int QoreSandboxManager::getMaxThreads() const {
-    return sandbox_intersection_limit<int>(this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
+    return sandbox_intersection_limit<int>(*this, max_threads.load(), &QoreSandboxManager::getMaxThreads);
+}
+
+//! true once a sandbox has an isolation domain: until then no sandbox can be mixed (see
+//! QoreSandboxComposition::callerIsMixed())
+static std::atomic<bool> qore_isolation_domains_used{false};
+
+int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xsink) {
+    // the domain decides which code may run for which tenant: only the host sets it
+    if (qore_calling_code_is_untrusted()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setIsolationDomain(): sandboxed code, or code "
+            "whose functional domains are restricted, cannot set the isolation domain of a sandbox");
+        return -1;
+    }
+    if (!domain || !*domain) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the isolation domain "
+            "must not be empty");
+        return -1;
+    }
+    if (QoreSandboxComposition::members(this)) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): a composite sandbox has "
+            "the isolation domains of its members");
+        return -1;
+    }
+    // the error is raised after the lock is released: raising an exception resolves the sandbox of the code that
+    // raises it (qore#7139), which can take the domain lock of this manager as a member of a composition
+    std::string current;
+    bool governs = false;
+    {
+        std::lock_guard<std::mutex> lck(fs_mgr.priv->domain_lock);
+        if (fs_mgr.priv->isolation_domain == domain) {
+            return 0;
+        }
+        if (fs_mgr.priv->isolation_domain.empty()) {
+            governs = fs_mgr.priv->governs.load(std::memory_order_acquire);
+            if (!governs) {
+                fs_mgr.priv->isolation_domain = domain;
+                qore_isolation_domains_used.store(true, std::memory_order_release);
+                return 0;
+            }
+        } else {
+            current = fs_mgr.priv->isolation_domain;
+        }
+    }
+    if (!current.empty()) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the isolation domain of "
+            "the sandbox is already set to '%s'; it cannot be changed", current.c_str());
+        return -1;
+    }
+    assert(governs);
+    xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the sandbox already "
+        "governs code; its isolation domain must be set before it is given to a Program");
+    return -1;
+}
+
+std::string qore_caller_isolation_domain() {
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    if (governing) {
+        std::string domain;
+        // code that the sandboxes of different tenants govern together belongs to no tenant: the mixed value is
+        // returned, never one of their domains nor that of the caller of a trusted build (fails closed)
+        if (QoreSandboxComposition::foldIsolationDomain(governing.get(), domain)) {
+            return domain;
+        }
+    }
+    // code in a trusted build that a tenant entered works for that tenant, whose sandbox the build's barrier hides
+    // (qore#6536)
+    if (const std::string* domain = qore_sandbox_build_caller_domain()) {
+        return *domain;
+    }
+    return std::string();
+}
+
+const std::string* QoreSandboxComposition::governingIsolationDomain(const QoreSandboxManager* sm) {
+    // the domain of a manager cannot change once it governs code, so it is read without a lock
+    const std::string& domain = sm->fs_mgr.priv->isolation_domain;
+    return domain.empty() ? nullptr : &domain;
+}
+
+void QoreSandboxComposition::setGoverns(QoreSandboxManager* sm) {
+    // after a concurrent setIsolationDomain() has written the domain
+    std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
+    sm->fs_mgr.priv->governs.store(true, std::memory_order_release);
+}
+
+std::string QoreSandboxManager::getIsolationDomain() const {
+    std::string domain;
+    QoreSandboxComposition::foldIsolationDomain(this, domain);
+    return domain;
+}
+
+// starts with a NUL character, so that QoreSandboxManager::setIsolationDomain() can never set it
+const std::string QoreSandboxComposition::MixedIsolationDomain("\0mixed", 6);
+
+int QoreSandboxComposition::foldIsolationDomain(const QoreSandboxManager* sm, std::string& domain) {
+    domain.clear();
+    const auto* managers = members(sm);
+    if (!managers) {
+        std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
+        domain = sm->fs_mgr.priv->isolation_domain;
+        if (domain.empty()) {
+            return 0;
+        }
+        return qore_isolation_domain_is_mixed(domain) ? -1 : 1;
+    }
+    // the sandboxes of different tenants govern code together when one tenant calls code or an object of another
+    // tenant's (whose provenance applies that tenant's sandbox), and such code belongs to neither: the composite is
+    // mixed, which every caller treats as refused (fails closed); a member without a domain belongs to no tenant and
+    // adds nothing, as for the isolation of trusted builds
+    for (const QoreSandboxManager* member : *managers) {
+        std::string d;
+        {
+            std::lock_guard<std::mutex> lck(member->fs_mgr.priv->domain_lock);
+            d = member->fs_mgr.priv->isolation_domain;
+        }
+        if (d.empty()) {
+            continue;
+        }
+        if (qore_isolation_domain_is_mixed(d) || (!domain.empty() && d != domain)) {
+            domain = MixedIsolationDomain;
+            return -1;
+        }
+        if (domain.empty()) {
+            domain = std::move(d);
+        }
+    }
+    return domain.empty() ? 0 : 1;
+}
+
+bool QoreSandboxComposition::callerIsMixed() {
+    // no sandbox has a domain: nothing can be mixed, at no cost
+    if (!qore_isolation_domains_used.load(std::memory_order_acquire)) {
+        return false;
+    }
+    try {
+        ReferenceHolder<QoreSandboxManager> sm(qore_find_thread_sandbox_manager_ref(), nullptr);
+        std::string domain;
+        return sm && foldIsolationDomain(*sm, domain) < 0;
+    } catch (std::bad_alloc&) {
+        return true;
+    }
+}
+
+int QoreSandboxComposition::inheritIsolationDomain(QoreSandboxManager* sm, ExceptionSink* xsink) {
+    if (!qore_calling_code_is_untrusted()) {
+        return 0;
+    }
+    // a sandbox that sandboxed code creates belongs to the tenant of that code
+    ReferenceHolder<QoreSandboxManager> creator(qore_find_thread_sandbox_manager_ref(), nullptr);
+    if (!creator) {
+        return 0;
+    }
+    std::string domain;
+    // code that the sandboxes of different tenants govern together belongs to no tenant, so it cannot create a
+    // sandbox of one of them, nor one without a domain that would escape theirs (fails closed)
+    if (foldIsolationDomain(*creator, domain) < 0) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "SandboxManager: code that the sandboxes of more than one "
+            "isolation domain govern together cannot create a sandbox");
+        return -1;
+    }
+    std::lock_guard<std::mutex> lck(sm->fs_mgr.priv->domain_lock);
+    assert(!sm->fs_mgr.priv->governs.load(std::memory_order_relaxed));
+    sm->fs_mgr.priv->isolation_domain = std::move(domain);
+    return 0;
 }
 
 void QoreSandboxManager::setWallTimeLimit(int64 ms) {
@@ -1232,7 +1849,7 @@ void QoreSandboxManager::setWallTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getWallTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, wall_time_limit.load(), &QoreSandboxManager::getWallTimeLimit);
 }
 
 void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
@@ -1240,7 +1857,7 @@ void QoreSandboxManager::setCPUTimeLimit(int64 ms) {
 }
 
 int64 QoreSandboxManager::getCPUTimeLimit() const {
-    return sandbox_intersection_limit<int64>(this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
+    return sandbox_intersection_limit<int64>(*this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
 }
 
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
@@ -1248,7 +1865,7 @@ void QoreSandboxManager::setMemoryLimit(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMemoryLimit() const {
-    return sandbox_intersection_limit<int64>(this, mem_account->limit.load(std::memory_order_relaxed),
+    return sandbox_intersection_limit<int64>(*this, mem_account->limit.load(std::memory_order_relaxed),
         &QoreSandboxManager::getMemoryLimit);
 }
 
@@ -1261,7 +1878,7 @@ void QoreSandboxManager::setMaxStackSize(int64 bytes) {
 }
 
 int64 QoreSandboxManager::getMaxStackSize() const {
-    return sandbox_intersection_limit<int64>(this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
+    return sandbox_intersection_limit<int64>(*this, max_stack_size.load(), &QoreSandboxManager::getMaxStackSize);
 }
 
 bool QoreSandboxManager::networkRestricts() const {
@@ -1282,24 +1899,24 @@ bool QoreSandboxManager::restricts() const {
     return networkRestricts() || filesystemRestricts() || limitsRestrict();
 }
 
-int QoreSandboxManager::acquireThreadSlot(ExceptionSink* xsink) {
+int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink) {
     bool released = false;
-    int rc = acquireThreadSlotQuiet(xsink, released);
+    int rc = qore_sandbox_manager_ops(b).acquireThreadSlotQuiet(xsink, released);
     if (released) {
         // the slots of a composition taken before a member refused one were released again
-        notifyThreadSlotReleased();
+        qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
     }
     return rc;
 }
 
-int QoreSandboxManager::acquireThreadSlotQuiet(ExceptionSink* xsink, bool& released) {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released) {
+    if (const auto* managers = QoreSandboxComposition::members(b)) {
         size_t acquired = 0;
         for (auto* manager : *managers) {
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
-                    || manager->acquireThreadSlotQuiet(xsink, released)) {
+                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released)) {
                 while (acquired) {
-                    (*managers)[--acquired]->releaseThreadSlotQuiet();
+                    qore_sandbox_manager_ops((*managers)[--acquired]).releaseThreadSlotQuiet();
                     released = true;
                 }
                 return -1;
@@ -1308,15 +1925,15 @@ int QoreSandboxManager::acquireThreadSlotQuiet(ExceptionSink* xsink, bool& relea
         }
         return 0;
     }
-    int count = active_threads.load();
+    int count = b->active_threads.load();
     while (true) {
-        int max = max_threads.load();
+        int max = b->max_threads.load();
         if (max > 0 && count >= max) {
             xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d "
                 "reached", max);
             return -1;
         }
-        if (active_threads.compare_exchange_weak(count, count + 1)) {
+        if (b->active_threads.compare_exchange_weak(count, count + 1)) {
             return 0;
         }
     }
@@ -1387,34 +2004,40 @@ void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivat
     }
 }
 
-void QoreSandboxManager::releaseThreadSlot() {
-    releaseThreadSlotQuiet();
-    notifyThreadSlotReleased();
+void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {
+    qore_sandbox_manager_ops(b).releaseThreadSlotQuiet();
+    qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
 }
 
-void QoreSandboxManager::notifyThreadSlotReleased(const AbstractPrivateData* except) {
+void qore_sandbox_manager_ops::notifyThreadSlotReleasedImpl(QoreSandboxManager* b, const AbstractPrivateData* except) {
     // a thread pool waiting for a slot of this manager, or of a member of this composition, can start a worker now
-    ThreadPool::notifySlotReleased(this, except);
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+    ThreadPool::notifySlotReleased(b, except);
+    if (const auto* managers = QoreSandboxComposition::members(b)) {
         for (auto* manager : *managers) {
             ThreadPool::notifySlotReleased(manager, except);
         }
     }
 }
 
-void QoreSandboxManager::releaseThreadSlotQuiet() {
-    if (const auto* managers = QoreSandboxComposition::members(this)) {
+void qore_sandbox_manager_ops::releaseThreadSlotQuietImpl(QoreSandboxManager* b) {
+    // the caller counted a thread of the manager, so it exists: the null test of members(const QoreSandboxManager*)
+    // would give the compiler a path releasing the count of a null manager after inlining (#7757)
+    assert(b);
+    if (const auto* managers = QoreSandboxComposition::members(*b)) {
         for (auto* manager : *managers) {
-            manager->releaseThreadSlotQuiet();
+            qore_sandbox_manager_ops(manager).releaseThreadSlotQuiet();
         }
         return;
     }
-    int prev = active_threads.fetch_sub(1);
+    int prev = b->active_threads.fetch_sub(1);
     assert(prev > 0);
     (void)prev;
 }
 
 std::atomic<int> qore_sandbox_interrupt_count{0};
+
+// see QoreClassIntern.h (qore#6842)
+std::atomic<bool> qore_sandboxed_code_present{false};
 
 #ifdef DEBUG
 thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
@@ -1542,6 +2165,7 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("interrupt_requested", static_cast<bool>(interrupt_flags.load() & QSB_INTR_REQUESTED),
         xsink);
     config->setKeyValue("uncontrolled_api_policy", getUncontrolledApiPolicy(), xsink);
+    config->setKeyValue("enforcement_level", static_cast<int64>(getEnforcementLevel()), xsink);
 
     return config.release();
 }
@@ -1561,21 +2185,37 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
     if (mode != QSEC_READ) {
         return false;
     }
-
-    const char* module_path = get_module_context_path();
-    if (!module_path || !*module_path) {
-        return false;
-    }
-
-    std::string module_root(module_path);
-    struct stat sb;
-    if (stat(module_path, &sb) || !S_ISDIR(sb.st_mode)) {
-        size_t sep = module_root.find_last_of("/\\");
-        if (sep == std::string::npos) {
-            // A module name alone does not establish a safe resource directory.
+    // only library code reads its resources this way: a module that code which is not trusted chose outside of the
+    // module path is read, with its resources, with the file-system policy of that code (qore#7518)
+    // a library module loaded into a container of such code reads its resources beneath its canonical directory of
+    // library code, and not beneath the path that that code gave
+    const char* library_root = nullptr;
+    if (qore_module_load_is_untrusted()) {
+        library_root = qore_module_load_library_root();
+        if (!library_root) {
             return false;
         }
-        module_root.resize(sep ? sep : 1);
+    }
+
+    std::string module_root;
+    if (library_root) {
+        module_root = library_root;
+    } else {
+        const char* module_path = get_module_context_path();
+        if (!module_path || !*module_path) {
+            return false;
+        }
+
+        module_root = module_path;
+        struct stat sb;
+        if (stat(module_path, &sb) || !S_ISDIR(sb.st_mode)) {
+            size_t sep = module_root.find_last_of("/\\");
+            if (sep == std::string::npos) {
+                // A module name alone does not establish a safe resource directory.
+                return false;
+            }
+            module_root.resize(sep ? sep : 1);
+        }
     }
 
     std::unique_ptr<char, decltype(&free)> canonical_root(realpath(module_root.c_str(), nullptr), &free);
@@ -1590,6 +2230,14 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
         return false;
     }
     return target.size() == root.size() || root.back() == '/' || target[root.size()] == '/';
+}
+
+bool QoreSandboxComposition::checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon,
+        const char* path, int mode, ExceptionSink* xsink) {
+    if (is_module_initialization_resource_read(canon, mode)) {
+        return true;
+    }
+    return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, xsink);
 }
 
 bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) {
@@ -1629,6 +2277,11 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->mem_account->limit.store(mem_account->limit.load());
     // the effective policy: a copy of a composition allows them only if every member does
     result->setUncontrolledApiPolicy(getUncontrolledApiPolicy());
+    // the effective enforcement level, fixed if this manager's is: a copy is never looser
+    result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
+    result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
+    // the copy belongs to the same tenant
+    result->fs_mgr.priv->isolation_domain = getIsolationDomain();
     // Don't copy interrupt state
 
     return result;
@@ -1718,8 +2371,27 @@ void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreS
     }
 }
 
+void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    creator = nullptr;
+    policy = nullptr;
+    if (!hasSandboxManager()) {
+        return;
+    }
+    AutoLocker al(sm_lock);
+    QoreSandboxManager* sm = creator_sandbox_manager.load(std::memory_order_relaxed);
+    if (sm && sm->optRef()) {
+        creator = sm;
+    }
+    sm = creator_policy_manager.load(std::memory_order_relaxed);
+    if (sm && sm->optRef()) {
+        policy = sm;
+    }
+}
+
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace) {
     QoreSandboxManager* old;
+    // a manager set or removed can make the Program's code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
@@ -1727,11 +2399,14 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
             return -1;
         }
         if (sm) {
+            // its isolation domain is fixed from now on
+            QoreSandboxComposition::setGoverns(sm);
             // referenced before it is published: a lookup that finds it without the lock must find it alive
             sm->ref();
             // the Program's code is sandboxed from now on, also once the manager is removed or the Program deleted
-            sandboxed.store(true, std::memory_order_release);
+            // the manager flag first: a reader that sees the Program sandboxed also sees that it has a manager
             any_sandbox_manager.store(true, std::memory_order_release);
+            setSandboxedFlag();
         }
         own_manager_additive.store(sm && additive, std::memory_order_release);
         old = sandbox_manager.exchange(sm, std::memory_order_acq_rel);
@@ -1757,6 +2432,242 @@ QoreSandboxManager* qore_program_private::getOwnSandboxManagerRef() {
         return sm;
     }
     return nullptr;
+}
+
+namespace {
+//! Returns true if the code that declares the class is sandboxed (see qore_class_declared_by_sandboxed_code())
+bool qore_class_own_code_sandboxed(const qore_class_private& qc, qore_program_id_t* id) {
+    // spgm is cleared under the lock before the Program can be freed (see getReferencedSourceProgram()); a builtin
+    // class without a source Program and without a released state gives false
+    std::lock_guard<std::mutex> al(qc.dataLock());
+    QoreProgram* p = qc.spgm.load();
+    if (p) {
+        if (!qore_program_is_sandboxed(p)) {
+            return false;
+        }
+        if (id) {
+            *id = qore_program_private::get(*p)->getProgramId();
+        }
+        return true;
+    }
+    if (!qc.released_sandboxed.load()) {
+        return false;
+    }
+    if (id) {
+        *id = qc.released_spgm_id.load();
+    }
+    return true;
+}
+
+//! Returns true if \a check is true for the class or one of its base classes (qore#7576)
+/** The hierarchy is walked depth first, the class before its base classes, in the order of their declaration, each
+    class once: a class reached through more than one path is not looked at again, so that the walk is linear in the
+    number of classes of the hierarchy
+*/
+template <typename F>
+bool qore_class_hierarchy_any(const qore_class_private& qc, F check) {
+    std::vector<const qore_class_private*> stack{&qc};
+    std::vector<const qore_class_private*> visited;
+    while (!stack.empty()) {
+        const qore_class_private* c = stack.back();
+        stack.pop_back();
+        if (std::find(visited.begin(), visited.end(), c) != visited.end()) {
+            continue;
+        }
+        visited.push_back(c);
+        if (check(*c)) {
+            return true;
+        }
+        if (c->scl) {
+            // pushed in reverse, so that the first base class is looked at first
+            for (auto i = c->scl->rbegin(), e = c->scl->rend(); i != e; ++i) {
+                if ((*i)->sclass) {
+                    stack.push_back(qore_class_private::get(*(*i)->sclass));
+                }
+            }
+        }
+    }
+    return false;
+}
+
+//! Returns true if the code that declares the class, or one of its base classes, is sandboxed (qore#7576)
+/** The Program whose code declares a class is its source Program (qore_class_private::spgm), also for a class that
+    was imported into another Program, whose namespace then holds it; once that Program has released the class, the
+    state that it had then is used (see qore_class_private::isSandboxedCode()).
+
+    @param qc the class
+    @param id if not null, set to the ID of the Program that declares the first sandboxed class found
+*/
+bool qore_class_declared_by_sandboxed_code(const qore_class_private& qc, qore_program_id_t* id) {
+    return qore_class_hierarchy_any(qc, [id] (const qore_class_private& c) {
+        return qore_class_own_code_sandboxed(c, id);
+    });
+}
+
+//! Returns true if the code that declares the class, or one of its base classes, is restricted (qore#7576)
+bool qore_class_declared_by_restricted_code(const qore_class_private& qc) {
+    return qore_class_hierarchy_any(qc, [] (const qore_class_private& c) {
+        return c.isRestrictedCode();
+    });
+}
+}
+
+bool qore_object_program_is_sandboxed(const QoreObject* obj) {
+    if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)) {
+        return true;
+    }
+    QoreProgram* pgm = obj->getProgram();
+    return pgm && qore_program_is_sandboxed(pgm);
+}
+
+bool qore_object_program_is_restricted(const QoreObject* obj) {
+    try {
+        // the code that declares the class or a base class (qore#7576), and the Program the class is used in
+        if (qore_class_declared_by_restricted_code(*qore_class_private::get(*obj->getClass()))) {
+            return true;
+        }
+    } catch (std::bad_alloc&) {
+        // fails closed
+        return true;
+    }
+    return qore_program_is_restricted(obj->getProgram());
+}
+
+bool qore_calling_class_is_restricted() {
+    const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    // a builtin class is trusted; sandbox_ctx is the permanent mark of a class that restricted code committed
+    // (qore#7635)
+    return cls && !cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode());
+}
+
+namespace {
+//! the restriction epoch of the process (qore#7303): starts at 1, so that 0 is never a valid epoch
+std::atomic<int64> qore_restriction_epoch_value{1};
+}
+
+int64 qore_restriction_epoch() {
+    return qore_restriction_epoch_value.load(std::memory_order_acquire);
+}
+
+#ifdef DEBUG
+namespace {
+// the pause of a change of state that can make code restricted after its first change of the epoch (tests only):
+// 0: no pause, 1: the next change pauses, 2: a change is paused
+std::mutex dbg_restriction_change_lock;
+std::condition_variable dbg_restriction_change_cond;
+int dbg_restriction_change_state = 0;
+// the Qore thread whose next change pauses
+int dbg_restriction_change_tid = 0;
+// the number of checks made by the checks that give an epoch (tests only)
+std::atomic<int64> dbg_restriction_checks{0};
+}
+
+void qore_dbg_restriction_change_pause() {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    if (dbg_restriction_change_state != 1 || dbg_restriction_change_tid != q_gettid()) {
+        return;
+    }
+    dbg_restriction_change_state = 2;
+    dbg_restriction_change_cond.notify_all();
+    dbg_restriction_change_cond.wait(lck, [] () { return dbg_restriction_change_state != 2; });
+}
+
+void qore_dbg_restriction_change_arm(int tid) {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 1;
+    dbg_restriction_change_tid = tid;
+}
+
+bool qore_dbg_restriction_change_wait_paused(int64 timeout_ms) {
+    std::unique_lock<std::mutex> lck(dbg_restriction_change_lock);
+    return dbg_restriction_change_cond.wait_for(lck, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_restriction_change_state == 2; });
+}
+
+void qore_dbg_restriction_change_resume() {
+    std::lock_guard<std::mutex> lck(dbg_restriction_change_lock);
+    dbg_restriction_change_state = 0;
+    dbg_restriction_change_cond.notify_all();
+}
+
+void qore_dbg_restriction_check_inc() {
+    dbg_restriction_checks.fetch_add(1, std::memory_order_relaxed);
+}
+
+int64 qore_dbg_restriction_check_count() {
+    return dbg_restriction_checks.load(std::memory_order_relaxed);
+}
+#endif
+
+void qore_restriction_epoch_bump() {
+    // release: the state changes before the bump can be seen by a reader that sees the new epoch; acquire: the bump
+    // is ordered after the state changes that come before it in the writer (QoreRestrictionChangeHelper)
+    qore_restriction_epoch_value.fetch_add(1, std::memory_order_acq_rel);
+}
+
+bool qore_program_is_restricted(const QoreProgram* pgm) {
+    // fails closed: true if the sandboxes cannot be resolved
+    return qore_program_restricted_state(pgm) != 0;
+}
+
+int qore_program_restricted_state(const QoreProgram* pgm) {
+    // every restricted Program is sandboxed (a Program with a manager is); checked first, as it is cheap
+    if (!pgm || !qore_program_is_sandboxed(pgm)) {
+        return 0;
+    }
+    // restricted code created the Program or committed code in it with no restricting sandbox that the Program could
+    // keep (qore#7737): restricted for good
+    if (qore_program_private::get(*const_cast<QoreProgram*>(pgm))->restricted_marked.load(
+            std::memory_order_acquire)) {
+        return 1;
+    }
+    try {
+        // evaluated now: the policy of a sandbox can be tightened after the Program started; a composition trusts
+        // its code only if every member does
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*const_cast<QoreProgram*>(pgm))
+            ->getSandboxManagerRef(), nullptr);
+        if (!sm) {
+            // a Program marked sandboxed whose sandboxes are gone (it was deleted) or that has none (it was marked
+            // sandboxed without a manager) cannot be told trusted: fails closed
+            return 1;
+        }
+        return sm->trustsUncontrolledApis() ? 0 : 1;
+    } catch (std::bad_alloc&) {
+        // the composition of the Program's sandboxes could not be made: not known (each caller fails closed in its
+        // own direction)
+        return -1;
+    }
+}
+
+int qore_program_tenant_isolated_state(const QoreProgram* pgm) {
+    if (!pgm || !qore_program_is_sandboxed(pgm)) {
+        return 0;
+    }
+    try {
+        // a composition has the strictest level of its members
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*const_cast<QoreProgram*>(pgm))
+            ->getSandboxManagerRef(), nullptr);
+        if (!sm) {
+            // no sandbox that could be asked: fails closed
+            return 1;
+        }
+        return sm->getEnforcementLevel() == QSEL_CODE_SAFETY ? 0 : 1;
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+}
+
+bool qore_object_sandboxed_program_id(const QoreObject* obj, qore_program_id_t& id) {
+    if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), &id)) {
+        return true;
+    }
+    QoreProgram* pgm = obj->getProgram();
+    if (!pgm || !qore_program_is_sandboxed(pgm)) {
+        return false;
+    }
+    id = qore_program_private::get(*pgm)->getProgramId();
+    return true;
 }
 
 QoreSandboxManager* qore_program_private::getSandboxManagerRef() {
@@ -1821,6 +2732,8 @@ bool qore_add_sandbox_to_slot(QoreThreadLock& lock, std::atomic<QoreSandboxManag
 
 void qore_program_private::addCreatorSandbox(QoreSandboxManager* sm, QoreSandboxManager* policy_sm) {
     assert(sm || policy_sm);
+    // the sandbox of the code that created the Program or added code to it can make its code restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     // after a manager is published, also when the other one cannot be combined: a thread that finds the new
     // generation finds it (see ProgramThreadCountContextHelper::sandboxChainClear())
     bool changed = false;
@@ -1857,7 +2770,13 @@ int qore_program_private::getParseCreatorSandbox(QoreParseCreatorSandbox& pcs, E
     if (!qore_caller_is_sandboxed()) {
         return 0;
     }
-    sandboxed.store(true, std::memory_order_release);
+    pcs.sandboxed = true;
+    pcs.restricted = qore_caller_has_restricted_code();
+    {
+        // the Program is sandboxed from now on (qore#7303)
+        QoreRestrictionChangeHelper rch;
+        setSandboxedFlag();
+    }
     try {
         qore_caller_sandbox_refs(pcs.sm, pcs.policy);
     } catch (std::bad_alloc&) {
@@ -1865,6 +2784,10 @@ int qore_program_private::getParseCreatorSandbox(QoreParseCreatorSandbox& pcs, E
         xsink->outOfMemory();
         return -1;
     }
+    // restricted code with no restricting sandbox that the Program could keep (a Program restricted by its flag
+    // alone): the Program is marked restricted for good when the code is committed, as the sandbox that it keeps would
+    // not tell (qore#7737; see pendCreatorSandbox() and commitPendingCreatorSandbox())
+    pcs.mark_restricted = pcs.restricted && !(pcs.sm && !pcs.sm->trustsUncontrolledApis());
     return 0;
 }
 
@@ -1903,22 +2826,48 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
         }
         pending_creator_policy = policy.release();
     }
+    // code that restricted code calls is restricted for the classes that it declares, also when a manager of a Program
+    // that trusts its code governs it: such code acts for the restricted code (qore#7635)
+    if (pcs.sandboxed && pcs.restricted) {
+        pending_restricted_caller = true;
+    }
+    // the mark of a Program restricted by its flag alone, set if the code is committed (qore#7737)
+    if (pcs.mark_restricted) {
+        pending_restricted_mark = true;
+    }
     return 0;
 }
 
-void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
+void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator) {
     QoreSandboxManager* sm;
     QoreSandboxManager* creator_sm;
     QoreSandboxManager* creator_policy;
+    QoreSandboxManager* old_retired_sm = nullptr;
+    QoreSandboxManager* old_retired_policy = nullptr;
+    // a sandboxed Program whose managers are gone is restricted (qore#7303)
+    QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
         any_sandbox_manager.store(false, std::memory_order_release);
+        // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
+        // the creator's (qore#7028)
+        old_retired_sm = retired_creator_sandbox;
+        old_retired_policy = retired_creator_policy;
+        if (keep_creator) {
+            retired_creator_sandbox = creator_sm;
+            retired_creator_policy = creator_policy;
+            creator_sm = nullptr;
+            creator_policy = nullptr;
+        } else {
+            retired_creator_sandbox = nullptr;
+            retired_creator_policy = nullptr;
+        }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy}) {
         if (m) {
             m->deref(xsink);
         }
@@ -1926,7 +2875,48 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink) {
     dropPendingCreatorSandbox();
 }
 
+void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
+    QoreSandboxManager* sm;
+    QoreSandboxManager* policy;
+    {
+        AutoLocker al(sm_lock);
+        sm = retired_creator_sandbox;
+        policy = retired_creator_policy;
+        retired_creator_sandbox = nullptr;
+        retired_creator_policy = nullptr;
+    }
+    // outside the lock: a release can destroy a manager
+    for (QoreSandboxManager* m : {sm, policy}) {
+        if (m) {
+            m->deref(xsink);
+        }
+    }
+}
+
+void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    getCreatorSandboxRefs(creator, policy);
+    if (creator || policy) {
+        return;
+    }
+    // in the teardown, the managers that it kept: the live ones are released then (qore#7028)
+    AutoLocker al(sm_lock);
+    if (retired_creator_sandbox && retired_creator_sandbox->optRef()) {
+        creator = retired_creator_sandbox;
+    }
+    if (retired_creator_policy && retired_creator_policy->optRef()) {
+        policy = retired_creator_policy;
+    }
+}
+
+bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
+    assert(parsingLocked());
+    return pending_restricted_caller || commit_restricted_caller
+        || (pending_creator_sandbox && !pending_creator_sandbox->trustsUncontrolledApis());
+}
+
 void qore_program_private::dropPendingCreatorSandbox() {
+    pending_restricted_caller = false;
+    pending_restricted_mark = false;
     if (pending_creator_sandbox) {
         pending_creator_sandbox->deref(nullptr);
         pending_creator_sandbox = nullptr;
@@ -1938,16 +2928,28 @@ void qore_program_private::dropPendingCreatorSandbox() {
 }
 
 int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
-    if (!pending_creator_sandbox && !pending_creator_policy) {
-        return 0;
-    }
-    try {
-        addCreatorSandbox(pending_creator_sandbox, pending_creator_policy);
-    } catch (std::bad_alloc&) {
-        xsink->outOfMemory();
-        return -1;
+    // the classes that the commit commits are decided with it (see initSandboxAccess()); set only when the commit
+    // goes ahead, cleared when it ends
+    const bool restricted = pending_restricted_caller;
+    const bool mark = pending_restricted_mark;
+    if (pending_creator_sandbox || pending_creator_policy) {
+        try {
+            addCreatorSandbox(pending_creator_sandbox, pending_creator_policy);
+        } catch (std::bad_alloc&) {
+            xsink->outOfMemory();
+            return -1;
+        }
     }
     dropPendingCreatorSandbox();
+    commit_restricted_caller = restricted;
+    // restricted code commits code with no restricting sandbox that the Program keeps: restricted for good
+    // (qore#7737); set only when the code is committed, so a parse that fails or is rolled back does not mark it.  The
+    // mark makes the Program and its classes restricted (qore#7303); the sandbox attached for the code changed the
+    // epoch in addCreatorSandbox(), and the classes that the commit commits are new
+    if (mark) {
+        QoreRestrictionChangeHelper rch;
+        restricted_marked.store(true, std::memory_order_release);
+    }
     return 0;
 }
 
@@ -1962,7 +2964,8 @@ bool qore_program_is_sandboxed(const QoreProgram* pgm) {
 }
 
 void qore_program_mark_sandboxed(QoreProgram& pgm) {
-    qore_program_private::get(pgm)->sandboxed.store(true, std::memory_order_release);
+    QoreRestrictionChangeHelper rch;
+    qore_program_private::get(pgm)->setSandboxedFlag();
 }
 
 namespace {
@@ -2034,8 +3037,11 @@ void qore_release_module_program_pins() {
 //------------------------------------------------------------------------------
 
 const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const QoreSandboxManager* manager) {
-    return manager && manager->fs_mgr.priv->composition
-        ? &manager->fs_mgr.priv->composition->managers : nullptr;
+    return manager ? members(*manager) : nullptr;
+}
+
+const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const QoreSandboxManager& manager) {
+    return manager.fs_mgr.priv->composition ? &manager.fs_mgr.priv->composition->managers : nullptr;
 }
 
 bool QoreSandboxComposition::same(const QoreSandboxManager* a, const QoreSandboxManager* b) {
@@ -2083,6 +3089,10 @@ QoreSandboxManager* QoreSandboxComposition::combine(const std::vector<QoreSandbo
             return manager;
         }
     }
+    // the isolation domains of the members are fixed from now on
+    for (QoreSandboxManager* member : flat) {
+        QoreSandboxComposition::setGoverns(member);
+    }
     auto composition = std::make_shared<const QoreSandboxMembers>(std::move(flat));
     ReferenceHolder<QoreSandboxManager> result(new QoreSandboxManager, nullptr);
     result->fs_mgr.priv->composition = composition;
@@ -2116,6 +3126,568 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
     return qore_thread_sandbox_allows_uncontrolled_apis(purpose == QoreSandboxManagerHelper::Policy);
 }
 
+bool qore_caller_owns_object(const QoreObject& obj) {
+    return qore_caller_created_object(obj);
+}
+
+int qore_check_caller_owns_object(const QoreObject& obj, const char* what, ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    if (qore_caller_created_object(obj)) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        "%s an object of class '%s' that its sandbox did not create", what, obj.getClassName());
+    return -1;
+}
+
+int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionSink* xsink) {
+    assert(xsink);
+    // the order of the delete operator: system object, shared object (qore#6843), owner (qore#6842)
+    if (obj.isSystemObject()) {
+        xsink->raiseException("SYSTEM-OBJECT-ERROR", "cannot delete a system constant object (class '%s')",
+            obj.getClassName());
+        return -1;
+    }
+    if (qore_object_private::get(obj)->checkSharedChange(nullptr, xsink, true)) {
+        return -1;
+    }
+    return qore_check_caller_owns_object(obj, "delete", xsink);
+}
+
+int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsink) {
+    assert(xsink);
+    // the code that transfers: never sandboxed code itself
+    const QoreProgram* pgm = getProgram();
+    const qore_class_private* class_ctx = runtime_get_class();
+    if ((pgm && qore_program_is_sandboxed(pgm)) || (class_ctx && class_ctx->isSandboxedCode())) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "sandboxed code cannot transfer an object to its caller");
+        return -1;
+    }
+    qore_object_private* priv = qore_object_private::get(obj);
+    if (priv->getSandboxOwner()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    if (!qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' can only be transferred to the "
+            "sandboxed code that the calling code serves", obj.getClassName());
+        return -1;
+    }
+    // the caller must be governed by a sandbox at the enforcement level of tenant isolation, and the object must have
+    // been created for it: its provenance names the caller's sandbox; the caller's context then owns the object
+    QoreSandboxContext* owner = qore_sandbox_transfer_owner_context(priv->sandbox_provenance);
+    if (!owner) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' can only be transferred to sandboxed "
+            "code at the enforcement level of tenant isolation, and only while the code that it was created for is "
+            "served", obj.getClassName());
+        return -1;
+    }
+    QoreSandboxContext* expected = nullptr;
+    if (!priv->sandbox_owner.compare_exchange_strong(expected, owner, std::memory_order_acq_rel)) {
+        owner->deref();
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    return 0;
+}
+
+int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    // a module is a capability, but the terminal is not lent to code that is restricted from it: library code that
+    // serves such code writes nothing to the process's terminal for it (qore#7140)
+    if (!qore_caller_restricts_terminal_io()) {
+        return 0;
+    }
+    xsink->raiseException("ILLEGAL-EXPRESSION", "%s cannot be called for code that is restricted from terminal I/O "
+        "(functional domain TERMINAL_IO, PO_NO_TERMINAL_IO)", what);
+    return -1;
+}
+
+namespace {
+int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc);
+}
+
+int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    // the rule of the process-wide settings (qore#7745): a change of a standard I/O object changes process state and
+    // records no code of the caller, so code that a trusted (governed) sandbox governs makes it as trusted code does,
+    // unless a sandbox with an isolation domain governs it; fails closed; not restricted under a module
+    // initialization barrier for the code that loads library code
+    if (!qore_process_wide_registration_decision(nullptr, 0, nullptr)) {
+        return 0;
+    }
+    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
+        "sandbox with an isolation domain governs, cannot call %s() with a system constant object: the process-wide "
+        "standard I/O objects are shared by every Program of the process", what);
+    return -1;
+}
+
+namespace {
+//! the class whose objects describe classes, and the function that returns the class (qore#7745); the function is
+//! stored last and read first, so that a function that is read comes with its class
+std::atomic<qore_classid_t> sandbox_class_descriptor_cid{0};
+std::atomic<q_sandbox_described_class_t> sandbox_class_descriptor_fn{nullptr};
+}
+
+namespace {
+//! how the value-aware registration checks judge the private data of a builtin class (qore#7745): value-free
+//! (nullptr visitor) or visited; a class that has no entry is refused
+std::shared_mutex private_data_rule_lock;
+std::unordered_map<qore_classid_t, q_private_data_values_t> private_data_rules;
+
+//! returns 1 if the private data of the class is value-free, 2 if it has a visitor (set in \a visitor), 0 if it has
+//! no rule (it is refused)
+int private_data_rule(qore_classid_t cid, q_private_data_values_t& visitor) {
+    std::shared_lock<std::shared_mutex> l(private_data_rule_lock);
+    auto i = private_data_rules.find(cid);
+    if (i == private_data_rules.end()) {
+        return 0;
+    }
+    visitor = i->second;
+    return visitor ? 2 : 1;
+}
+}
+
+void qore_class_set_private_data_value_free(const QoreClass* cls) {
+    assert(cls);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    private_data_rules[cls->getID()] = nullptr;
+}
+
+void qore_class_set_private_data_visitor(const QoreClass* cls, q_private_data_values_t visitor) {
+    assert(cls && visitor);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    private_data_rules[cls->getID()] = visitor;
+}
+
+void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
+    sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
+    sandbox_class_descriptor_fn.store(fn, std::memory_order_release);
+}
+
+namespace {
+//! The check of the values of a process-wide registration (qore_sandbox_value_is_detached(); qore#7745)
+/** Walks the value and everything that it holds: the elements of lists and hashes, the members of objects at every
+    access level (from their internal storage), and the objects of method references; each object and call reference
+    is tested for sandbox provenance, restrictions of its creator and code of a sandboxed Program.  Each container,
+    object and call reference is visited once, so cycles end; fails closed when the value is nested too deeply or
+    holds too many values, when the members of an object cannot be read now, and for a value whose target it cannot
+    judge (a reference, a weak reference to a hash or list)
+*/
+class QoreDetachedValueCheck {
+public:
+    //! the deepest nesting that is checked
+    static constexpr size_t MaxDepth = 256;
+    //! the most values that are checked
+    static constexpr size_t MaxValues = 1000000;
+
+    //! \a deep: also what objects, closures and the private data of builtin classes hold
+    QoreDetachedValueCheck(std::string* desc, bool deep = true) : desc(desc), deep(deep) {
+    }
+
+    //! returns true if the value passes; may throw std::bad_alloc
+    bool check(const QoreValue v, size_t depth) {
+        if (depth > MaxDepth || ++count > MaxValues) {
+            return fail("a value that is nested too deeply or holds too many values to be checked");
+        }
+        switch (v.getType()) {
+            case NT_LIST: {
+                const QoreListNode* l = v.get<const QoreListNode>();
+                if (seen(l)) {
+                    return true;
+                }
+                ConstListIterator i(l);
+                while (i.next()) {
+                    if (!check(i.getValue(), depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            case NT_HASH: {
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                if (seen(h)) {
+                    return true;
+                }
+                ConstHashIterator i(h);
+                while (i.next()) {
+                    if (!check(i.get(), depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            case NT_OBJECT:
+                return checkObject(v.get<const QoreObject>(), depth);
+            case NT_WEAKREF: {
+                const QoreObject* obj = v.get<const WeakReferenceNode>()->get();
+                return !obj || checkObject(obj, depth);
+            }
+            case NT_REFERENCE:
+            case NT_WEAKREF_HASH:
+            case NT_WEAKREF_LIST:
+                return fail("a reference");
+            case NT_FUNCREF:
+            case NT_RUNTIME_CLOSURE:
+                return checkCallReference(v, depth);
+            default:
+                return true;
+        }
+    }
+
+private:
+    //! referenced values that are released when it is destroyed
+    struct ValueList {
+        std::vector<QoreValue> values;
+        ~ValueList() {
+            ExceptionSink xsink;
+            for (QoreValue& v : values) {
+                v.discard(&xsink);
+            }
+            // an exception of a destructor that a released value runs is not the check's
+            xsink.clear();
+        }
+    };
+
+    //! referenced private data of the builtin classes of an object, released when it is destroyed
+    struct PrivateDataList {
+        std::vector<std::pair<qore_classid_t, AbstractPrivateData*>> data;
+        ~PrivateDataList() {
+            ExceptionSink xsink;
+            for (auto& i : data) {
+                i.second->deref(&xsink);
+            }
+            xsink.clear();
+        }
+    };
+
+    std::string* desc;
+    //! true to check what objects, closures and the private data of builtin classes hold (the registration checks and
+    //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
+    //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
+    bool deep;
+    //! the containers, objects and call references visited
+    std::unordered_set<const void*> visited;
+    size_t count = 0;
+
+    bool seen(const void* p) {
+        return !visited.insert(p).second;
+    }
+
+    bool fail(const char* what) {
+        if (desc) {
+            *desc = what;
+        }
+        return false;
+    }
+
+    bool failObject(const QoreObject* obj, const char* suffix = nullptr) {
+        if (desc) {
+            *desc = "an object of class '";
+            *desc += obj->getClassName();
+            *desc += "'";
+            if (suffix) {
+                *desc += suffix;
+            }
+        }
+        return false;
+    }
+
+    bool checkObject(const QoreObject* obj, size_t depth) {
+        if (seen(obj)) {
+            return true;
+        }
+        // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
+        // sandboxed Program, which that Program's sandbox governs whoever calls it
+        if (qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
+                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+            return failObject(obj);
+        }
+        // an object that describes a class (a reflection object of a class): the class's code, which a registry that
+        // creates objects of it runs for every later user; fails closed for one whose class is not known
+        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+            qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
+            if (obj->getClass()->getClass(cid)) {
+                const QoreClass* described = fn(obj);
+                if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
+                        nullptr)) {
+                    return failObject(obj);
+                }
+            }
+        }
+        if (!deep) {
+            return true;
+        }
+        // the members at every access level, which the object's methods use for every later caller, and the private
+        // data of its builtin classes
+        ValueList members;
+        PrivateDataList pdl;
+        if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data)) {
+            return failObject(obj, " whose members cannot be read now");
+        }
+        for (const QoreValue& m : members.values) {
+            if (!check(m, depth + 1)) {
+                return false;
+            }
+        }
+        // the private data of a builtin class is checked only through its rule: value-free, or the values that its
+        // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
+        std::vector<const AbstractPrivateData*> visited_pd;
+        for (const auto& i : pdl.data) {
+            q_private_data_values_t visitor = nullptr;
+            int rule = private_data_rule(i.first, visitor);
+            if (!rule) {
+                return failPrivateData(obj, i.first);
+            }
+            if (rule == 1) {
+                continue;
+            }
+            // virtual private data of a base class is the same as that of the class that it was created for
+            if (std::find(visited_pd.begin(), visited_pd.end(), i.second) != visited_pd.end()) {
+                continue;
+            }
+            visited_pd.push_back(i.second);
+            // an exception of a destructor that a released value runs is not the check's
+            ExceptionSink xs;
+            ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+            ReferenceHolder<QoreListNode> values(visitor(i.second), &xs);
+            if (!values) {
+                return failPrivateData(obj, i.first);
+            }
+            ConstListIterator li(*values);
+            while (li.next()) {
+                if (!check(li.getValue(), depth + 1)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool failPrivateData(const QoreObject* obj, qore_classid_t cid) {
+        if (desc) {
+            const QoreClass* pc = obj->getClass()->getClass(cid);
+            *desc = "an object of class '";
+            *desc += obj->getClassName();
+            *desc += "' with data of builtin class '";
+            *desc += pc ? pc->getName() : "<unknown>";
+            *desc += "' that cannot be checked";
+        }
+        return false;
+    }
+
+    bool checkCallReference(const QoreValue v, size_t depth) {
+        const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
+        if (seen(ref)) {
+            return true;
+        }
+        QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+        if (creation) {
+            creation->deref();
+        }
+        // the code that the reference runs: a closure's, function's or method's Program
+        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+        if (creation || !qore_callable_origin_restrictions_po(v).empty()
+                || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
+            return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+        }
+        if (!deep) {
+            return true;
+        }
+        // the values that a closure captured (and the object that it is bound to), which it runs with for every
+        // later caller
+        if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
+            ValueList captured;
+            if (closure->getCapturedValuesForCheck(captured.values)) {
+                return fail("a closure whose captured values cannot be read now");
+            }
+            for (const QoreValue& c : captured.values) {
+                if (!check(c, depth + 1)) {
+                    return false;
+                }
+            }
+        }
+        // the callback that a capability or bound callback calls
+        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+            if (!check(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)), depth + 1)) {
+                return false;
+            }
+        }
+        // and the object whose method a method reference calls, in each kind of method reference, or the value whose
+        // pseudo-method a reference calls (qore#7838)
+        const QoreObject* obj = nullptr;
+        if (const RunTimeObjectMethodReferenceNode* mr = dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)) {
+            obj = mr->getObject();
+        } else if (const RunTimeResolvedMethodReferenceNode* rmr
+                = dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)) {
+            obj = rmr->getObject();
+        } else if (const MethodCallReferenceNode* mcr = dynamic_cast<const MethodCallReferenceNode*>(ref)) {
+            obj = mcr->getObject();
+        } else if (const RunTimePseudoMethodReferenceNode* pmr
+                = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
+            return check(pmr->getValue(), depth + 1);
+        }
+        return !obj || checkObject(obj, depth + 1);
+    }
+};
+
+//! Returns true if the caller may make process-wide registrations as code that a sandbox governs: no isolation
+//! domain (also no mixed one), no restricting sandbox; the admission of SandboxManager::callDetached() (qore#7745)
+/** Fails closed: false if the sandboxes cannot be resolved; may throw std::bad_alloc
+*/
+bool qore_caller_detach_admitted() {
+    // the managers that govern the caller now
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            ctx->deref();
+        }
+    } holder{new QoreSandboxContext(false)};
+    const QoreSandboxContext* ctx = holder.ctx;
+    // a sandbox with an isolation domain (or a mixed one): what such code creates or registers could reach the code of
+    // another domain as if trusted code had created it; a manager that does not trust its code makes the code
+    // restricted
+    std::string domain = qore_caller_isolation_domain();
+    if (!domain.empty() || ctx->restricted) {
+        return false;
+    }
+    for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+            ctx->provenance_policy_manager}) {
+        if (sm && (QoreSandboxComposition::foldIsolationDomain(sm, domain) || !sm->trustsUncontrolledApis())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
+//! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved
+int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc) {
+    assert(values || !count);
+    // restricted code, or code that acts for it, is refused whatever it registers; fails closed
+    if (qore_caller_is_restricted()) {
+        return 1;
+    }
+    // code that no sandbox governs registers what it likes, as before; fails closed: governed if the governing
+    // sandbox cannot be resolved
+    if (!qore_caller_is_sandboxed()) {
+        return 0;
+    }
+    try {
+        // code that a sandbox with an isolation domain governs registers nothing that every Program shares, also no
+        // setting that stores no value
+        if (!qore_caller_detach_admitted()) {
+            return 2;
+        }
+        // code that a trusted (governed) sandbox governs: only values that carry no sandbox provenance and no code of
+        // a sandboxed Program, which would bring the interrupts and limits of the sandbox to every later user
+        QoreDetachedValueCheck check(desc);
+        for (size_t i = 0; i < count; ++i) {
+            if (!check.check(values[i], 0)) {
+                return 3;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        // fails closed
+        return 4;
+    }
+    return 0;
+}
+}
+
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep) {
+    QoreDetachedValueCheck check(desc, deep);
+    return check.check(v, 0);
+}
+
+int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+        ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    std::string desc;
+    switch (qore_process_wide_registration_decision(values, count, &desc)) {
+        case 0:
+            return 0;
+        case 1:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
+                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
+                what);
+            return -1;
+        case 2:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox with an isolation domain governs "
+                "cannot %s: a process-wide registry or setting is shared by the code of every Program in the process",
+                what);
+            return -1;
+        case 3:
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s that "
+                "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
+                "checked: a process-wide registry is shared by the code of every Program in the process; create the "
+                "value in SandboxManager::callDetached()", what, desc.c_str());
+            return -1;
+        default:
+            xsink->outOfMemory();
+            return -1;
+    }
+}
+
+bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count) {
+    return !qore_process_wide_registration_decision(values, count, nullptr);
+}
+
+QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    assert(code);
+    assert(xsink);
+    // never for restricted code, or code that acts for it, whose provenance is never left out; fails closed: the
+    // sandboxes that cannot be resolved make the code restricted
+    if (qore_caller_is_restricted()) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "SandboxManager::callDetached() cannot be called by code "
+            "that is restricted or acts for restricted code");
+        return QoreValue();
+    }
+    std::unique_ptr<QoreSandboxDetachHelper> detach;
+    try {
+        // a sandbox with an isolation domain (or a mixed one) would lose its domain with its provenance (fails closed)
+        if (!qore_caller_detach_admitted()) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "SandboxManager::callDetached() cannot be called by "
+                "code that a sandbox with an isolation domain governs");
+            return QoreValue();
+        }
+        // the managers that govern the caller now, which the creations of the call leave out (referenced by the
+        // helper)
+        struct ContextHolder {
+            QoreSandboxContext* ctx;
+            ~ContextHolder() {
+                ctx->deref();
+            }
+        } holder{new QoreSandboxContext(false)};
+        detach.reset(new QoreSandboxDetachHelper(holder.ctx));
+    } catch (std::bad_alloc&) {
+        // the call cannot be detached: nothing runs
+        xsink->outOfMemory();
+        return QoreValue();
+    }
+    return code->execValue(args, xsink);
+}
+
+int qore_check_process_wide_registration(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    assert(xsink);
+    // fails closed: true if the governing sandbox cannot be resolved; false under a module initialization barrier
+    // for the code that loads library code
+    if (!qore_caller_is_sandboxed()) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+        "%s: a process-wide registry or setting is shared by the code of every Program in the process", what);
+    return -1;
+}
+
 QoreSandboxManagerHelper::QoreSandboxManagerHelper(QoreProgram* pgm) {
     // the Program's own manager: a binary module that installs it as the manager of another Program (which then
     // governs that Program's code alone) must not install the sandbox that the Program keeps of the code that created
@@ -2125,6 +3697,21 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(QoreProgram* pgm) {
     } else {
         ptr = nullptr;
     }
+}
+
+QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm, QoreSandboxManager** policy) {
+    QoreSandboxManager* creator = nullptr;
+    QoreSandboxManager* creator_policy = nullptr;
+    if (pgm) {
+        // both managers, read together under the Program's lock (qore#7028)
+        qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getKeptCreatorSandboxRefs(creator, creator_policy);
+    }
+    if (policy) {
+        *policy = creator_policy;
+    } else if (creator_policy) {
+        creator_policy->deref();
+    }
+    return creator;
 }
 
 QoreSandboxManagerHelper::~QoreSandboxManagerHelper() {
@@ -2141,4 +3728,438 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
     if (active) {
         qore_pop_sandbox_policy_barrier();
     }
+}
+
+//------------------------------------------------------------------------------
+// Pinned paths for name-based operations (qore#7518)
+//------------------------------------------------------------------------------
+
+#ifndef _Q_WINDOWS
+//! opens a directory by an absolute path without following any link in it
+/** Each component is opened relative to the one before it with O_NOFOLLOW, so that a component that is or has become
+    a link is refused (ELOOP), as is one that is no longer a directory (ENOTDIR)
+
+    @return the descriptor, or -1 with errno set
+*/
+static int open_dir_nofollow(const std::string& dir) {
+#if defined(O_PATH)
+    const int dflags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#elif defined(O_SEARCH)
+    const int dflags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#else
+    const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+    assert(!dir.empty() && dir[0] == '/');
+    int fd;
+    do {
+        fd = open("/", dflags & ~O_NOFOLLOW);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    size_t pos = 1;
+    while (pos < dir.size()) {
+        size_t end = dir.find('/', pos);
+        if (end == std::string::npos) {
+            end = dir.size();
+        }
+        if (end > pos) {
+            std::string comp = dir.substr(pos, end - pos);
+            int nfd;
+            do {
+                nfd = openat(fd, comp.c_str(), dflags);
+            } while (nfd < 0 && errno == EINTR);
+            int err = errno;
+            // a link is refused as ENOTDIR by some systems with O_DIRECTORY (ex: Linux with O_PATH): it is reported as
+            // a link
+            if (nfd < 0 && err == ENOTDIR) {
+                struct stat lbuf;
+                if (!fstatat(fd, comp.c_str(), &lbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(lbuf.st_mode)) {
+                    err = ELOOP;
+                }
+            }
+            close(fd);
+            if (nfd < 0) {
+                errno = err;
+                return -1;
+            }
+            fd = nfd;
+        }
+        pos = end + 1;
+    }
+    return fd;
+}
+#endif
+
+QoreSandboxPinnedPath::~QoreSandboxPinnedPath() {
+#ifndef _Q_WINDOWS
+    if (dirfd >= 0) {
+        // the error of the operation is kept for the caller
+        int err = errno;
+        close(dirfd);
+        errno = err;
+    }
+#endif
+}
+
+#ifndef _Q_WINDOWS
+// true if the name ends with '/' or names a directory by its last component ('.' or '..'); the name reaches a
+// directory if it reaches anything
+static bool q_name_requires_dir(const char* name) {
+    size_t len = strlen(name);
+    if (len > 1 && name[len - 1] == '/') {
+        return true;
+    }
+    const char* leaf = strrchr(name, '/');
+    leaf = leaf ? leaf + 1 : name;
+    return !strcmp(leaf, ".") || !strcmp(leaf, "..");
+}
+#endif
+
+#ifndef _Q_WINDOWS
+// true if the name is a descriptor alias as such: /dev/fd/<digits>, with any number of '/' between its components
+static bool q_is_literal_descriptor_alias(const char* name) {
+    const char* p = name;
+    for (const char* comp : {"dev", "fd"}) {
+        if (*p != '/') {
+            return false;
+        }
+        while (*p == '/') {
+            ++p;
+        }
+        size_t len = strlen(comp);
+        if (strncmp(p, comp, len)) {
+            return false;
+        }
+        p += len;
+    }
+    if (*p != '/') {
+        return false;
+    }
+    while (*p == '/') {
+        ++p;
+    }
+    if (!isdigit((unsigned char)*p)) {
+        return false;
+    }
+    while (isdigit((unsigned char)*p)) {
+        ++p;
+    }
+    return !*p;
+}
+
+// pins a descriptor alias for reading its status: the descriptor is duplicated, and the policy is checked for the
+// file of the duplicate, which the operation then uses (pin.dirfd, with an empty leaf)
+static int pin_descriptor_alias(QoreSandboxManager& sm, const char* name, int mode, bool query,
+        QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
+    if ((!query && (mode & (QSEC_WRITE | QSEC_CREATE | QSEC_DELETE))) || !q_is_literal_descriptor_alias(name)) {
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
+            "changed under a security policy", qore_msg_path(name).c_str());
+        return -1;
+    }
+    int fd;
+    for (int flags : {O_RDONLY, O_WRONLY}) {
+        do {
+            fd = open(name, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        if (fd >= 0 || errno != EACCES) {
+            break;
+        }
+    }
+    if (fd < 0) {
+        return -2;
+    }
+    pin.dirfd = fd;
+    pin.leaf.clear();
+    pin.alias = true;
+    struct stat sbuf;
+    std::string target;
+    if (fstat(fd, &sbuf) || q_get_open_file_path(fd, sbuf, nullptr, target)) {
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor whose "
+            "file cannot be identified by a path, so the security policy cannot be applied to it",
+            qore_msg_path(name).c_str());
+        return -1;
+    }
+    ExceptionSink xsink2;
+    std::string canon;
+    {
+        qore_fs_security_private resolver;
+        canon = resolver.canonicalize(target.c_str(), &xsink2);
+    }
+    if (xsink2 || is_descriptor_alias(canon)) {
+        xsink2.clear();
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to cannot be "
+            "resolved", qore_msg_path(name).c_str());
+        return -1;
+    }
+    pin.canon = canon;
+    if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, pin.canon.c_str(), name, mode, xsink)) {
+        return -1;
+    }
+    q_dbg_fs_swap_point(name);
+    return 0;
+}
+#endif
+
+int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry, QoreSandboxPinnedPath& pin,
+        ExceptionSink* xsink, bool lookup) {
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -2;
+#else
+    assert(pin.dirfd < 0);
+    // an operation that only queries the object (QSEC_PIN_QUERY) can query a descriptor alias
+    bool query = mode & QSEC_PIN_QUERY;
+    mode &= ~QSEC_PIN_QUERY;
+    // a lookup of an entry (lstat()) reaches the object when the name ends with '/' or with '.' or '..', or is '/'
+    if (entry && lookup && (q_name_requires_dir(name) || !strcmp(name, "/"))) {
+        entry = false;
+    }
+    std::string canon_parent;
+    {
+        qore_fs_security_private resolver;
+        if (entry) {
+            // the entry itself: the directory holding it is resolved, its last component is not
+            std::string n(name);
+            while (n.size() > 1 && n.back() == '/') {
+                n.pop_back();
+                pin.dir_required = true;
+            }
+            size_t sep = n.rfind('/');
+            std::string dir = sep == std::string::npos ? std::string(".") : (sep ? n.substr(0, sep) : std::string("/"));
+            pin.leaf = sep == std::string::npos ? n : n.substr(sep + 1);
+            if (pin.leaf.empty() || pin.leaf == "." || pin.leaf == "..") {
+                errno = EINVAL;
+                return -2;
+            }
+            canon_parent = resolver.canonicalize(dir.c_str(), xsink);
+        } else {
+            // the object that the name reaches: every component is resolved; a name that requires a directory is
+            // checked to reach one, and its trailing '/' is not given to the operation, as it would make the operation
+            // follow a link that replaced the directory afterwards
+            pin.dir_required = q_name_requires_dir(name);
+            std::string canon = resolver.canonicalize(name, xsink);
+            if (!*xsink) {
+                if (canon == "/") {
+                    canon_parent = "/";
+                    pin.leaf = ".";
+                } else {
+                    size_t sep = canon.rfind('/');
+                    canon_parent = sep ? canon.substr(0, sep) : std::string("/");
+                    pin.leaf = canon.substr(sep + 1);
+                }
+            }
+        }
+        if (*xsink) {
+            return -1;
+        }
+    }
+    if (pin.leaf == ".") {
+        pin.canon = canon_parent;
+    } else {
+        pin.canon = canon_parent == "/" ? "/" + pin.leaf : canon_parent + "/" + pin.leaf;
+    }
+
+    // a descriptor alias (/dev/fd/N where /dev/fd is not a link: macOS, the BSDs) reaches the file of the descriptor,
+    // whatever its path, so it cannot be pinned by its path; only the status of a descriptor named as such is given,
+    // through a duplicate of the descriptor whose file the policy is checked for; any other operation in /dev/fd is
+    // denied
+    if (is_descriptor_alias(pin.canon) || is_descriptor_alias(canon_parent + "/")) {
+        return pin_descriptor_alias(sm, name, mode, query, pin, xsink);
+    }
+
+    // the directory is pinned: the operation acts in it, whatever its path reaches afterwards
+    pin.dirfd = open_dir_nofollow(canon_parent);
+    if (pin.dirfd < 0) {
+        // a component that is a link (it became one after the path was resolved) denies the operation; one that is
+        // not a directory (ENOTDIR) is the error of the operation, as without a policy
+        if (errno == ELOOP) {
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+                "checked", qore_msg_path(name).c_str());
+            return -1;
+        }
+        return -2;
+    }
+
+    // the policy is checked for the canonical path pinned, without resolving it again: the directory was opened along
+    // it without following a link, so the decision applies to the directory pinned; the error names the path as given
+    if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, pin.canon.c_str(), name, mode, xsink)) {
+        return -1;
+    }
+    if (pin.dir_required) {
+        if (entry) {
+            // a name ending with '/' keeps it for an operation on an entry (that does not follow a link with it), to
+            // which the operating system applies its rules
+            pin.leaf += '/';
+        } else if (pin.leaf != ".") {
+            struct stat sbuf;
+            if (fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+                return -2;
+            }
+            if (!S_ISDIR(sbuf.st_mode)) {
+                errno = ENOTDIR;
+                return -2;
+            }
+        }
+    }
+
+    // test hook: a concurrent change of the file system after the path was pinned
+    q_dbg_fs_swap_point(name);
+    return 0;
+#endif
+}
+
+int q_fchmodat_nofollow(int dirfd, const char* leaf, int mode) {
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#else
+    // a change of mode that does not follow a link: supported on macOS and by Linux with fchmodat2()
+    if (!fchmodat(dirfd, leaf, mode, AT_SYMLINK_NOFOLLOW)) {
+        return 0;
+    }
+    if (errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL) {
+        return -1;
+    }
+#if defined(O_PATH) && defined(__linux__)
+    // the object is opened without following a link, and its mode is changed through the descriptor's procfs link,
+    // which reaches the object itself
+    int fd;
+    do {
+        fd = openat(dirfd, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+    // the mode of a link is not changed (as with AT_SYMLINK_NOFOLLOW, which Linux does not support for links)
+    if (S_ISLNK(sbuf.st_mode)) {
+        errno = ELOOP;
+        return -1;
+    }
+    char proc_path[64];
+    snprintf(proc_path, sizeof proc_path, "/proc/self/fd/%d", fd);
+    return chmod(proc_path, mode);
+#else
+    // without a change of mode that does not follow a link, the operation is refused rather than raced
+    errno = ENOTSUP;
+    return -1;
+#endif
+#endif
+}
+
+int q_sandbox_pinned_stat(QoreSandboxManager& sm, const char* name, bool follow, struct stat& sbuf,
+        ExceptionSink* xsink) {
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#else
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, !follow, pin, xsink, true)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return fstat(pin.dirfd, &sbuf) ? -1 : 0;
+    }
+    return fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) ? -1 : 0;
+#endif
+}
+
+#ifdef Q_HAVE_STATVFS
+int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct statvfs& vfs, ExceptionSink* xsink) {
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#else
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, QSEC_READ, false, pin, xsink)) {
+        return -1;
+    }
+    if (pin.alias) {
+        return fstatvfs(pin.dirfd, &vfs) ? -1 : 0;
+    }
+#ifdef O_PATH
+    // the object is reached without following a link and without opening it
+    int fd = openat(pin.dirfd, pin.leaf.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    int rc = fstatvfs(fd, &vfs);
+    int err = errno;
+    close(fd);
+    errno = err;
+    return rc ? -1 : 0;
+#else
+    // an object on the file system of the directory pinned has that file system; another one is a directory on which
+    // a file system is mounted, which is opened as a directory without following a link
+    struct stat lsb, dsb;
+    if (fstatat(pin.dirfd, pin.leaf.c_str(), &lsb, AT_SYMLINK_NOFOLLOW) || fstat(pin.dirfd, &dsb)) {
+        return -1;
+    }
+    if (S_ISLNK(lsb.st_mode)) {
+        // the object was replaced by a link after it was checked
+        errno = ELOOP;
+        return -1;
+    }
+    if (lsb.st_dev == dsb.st_dev) {
+        return fstatvfs(pin.dirfd, &vfs) ? -1 : 0;
+    }
+    int fd = openat(pin.dirfd, pin.leaf.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
+        | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    int rc = fstatvfs(fd, &vfs);
+    int err = errno;
+    close(fd);
+    errno = err;
+    return rc ? -1 : 0;
+#endif
+#endif
+}
+#endif
+
+int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
+#ifdef _Q_WINDOWS
+    errno = ENOSYS;
+    return -1;
+#else
+    QoreSandboxPinnedPath pin;
+    if (q_sandbox_pin_path(sm, name, mode | QSEC_PIN_QUERY, false, pin, xsink)) {
+        return -1;
+    }
+    if (pin.alias) {
+        // a descriptor alias can be opened for the access of the descriptor
+        int acc = fcntl(pin.dirfd, F_GETFL);
+        if (acc < 0) {
+            return -1;
+        }
+        acc &= O_ACCMODE;
+        if (((amode & R_OK) && acc == O_WRONLY) || ((amode & W_OK) && acc == O_RDONLY)) {
+            errno = EACCES;
+            return -1;
+        }
+        return 0;
+    }
+    // the access of the object is checked without opening it (which has side effects on devices and FIFOs)
+    if (!faccessat(pin.dirfd, pin.leaf.c_str(), amode, AT_EACCESS | AT_SYMLINK_NOFOLLOW)) {
+        return 0;
+    }
+    if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP && errno != EOPNOTSUPP) {
+        return -1;
+    }
+    // without a check of access that does not follow a link, the object is opened for the access without following a
+    // link, blocking or making a terminal the controlling terminal
+    int fd = openat(pin.dirfd, pin.leaf.c_str(), ((amode & W_OK) ? ((amode & R_OK) ? O_RDWR : O_WRONLY) : O_RDONLY)
+        | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    close(fd);
+    return 0;
+#endif
 }

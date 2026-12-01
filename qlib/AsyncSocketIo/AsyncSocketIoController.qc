@@ -53,8 +53,9 @@ public enum IoCommand : string {
     The process should use a single global controller instance, obtained via
     @ref getGlobalAsyncIoController(). This avoids cross-controller deadlocks that
     can occur when object destructors fire on one controller's I/O thread and cancel
-    operations on a different controller. The global controller is created during
-    module initialization with \c autostop=True.
+    operations on a different controller. The global controller is created on first use by
+    trusted code, with \c autostop=True; sandboxed code gets a wrapper of its own (see
+    @ref getGlobalAsyncIoController()).
 
     All higher-level components (\c HttpServerAsyncIo::HttpAsyncSocketIoController,
     \c HttpClientIo::HttpClientConnectionManager) use the global controller by
@@ -80,21 +81,42 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     #! Creates the object with an explicit autostop flag
     /** @param autostop if @ref True "True", the I/O thread will automatically stop when all
         operations complete (after a grace period); if @ref False "False", the I/O thread runs
-        until explicitly shut down
-        @param logger an optional logger for diagnostic output
+        until explicitly shut down; the flag is a setting of the process-wide async I/O controller, which is left
+        unchanged for code that is restricted or acts for restricted code: the object then uses the process's setting
+        (see @ref sandbox_process_wide_registries)
+        @param logger an optional logger for diagnostic output; it is also set as the logger of the process-wide
+        async I/O controller, except for code that is restricted or acts for restricted code, and for a logger that
+        records the provenance of a sandbox (see @ref sandbox_process_wide_registries)
     */
     constructor(bool autostop, *LoggerInterface logger) : LoggerWrapper(logger) {
-        Qore::AsyncIoController::setAutostop(auto_stop: autostop);
+        # the autostop flag of the global controller is process-wide: a setting that stores no code (issue #6836,
+        # qore#7745)
+        if (SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+            Qore::AsyncIoController::setAutostop(auto_stop: autostop);
+        }
         if (logger) {
-            Qore::AsyncIoController::setLogger(logger: logger);
+            setControllerLogger(logger);
         }
     }
 
     #! Creates the object with autostop disabled by default
-    /** @param logger an optional logger for diagnostic output
+    /** @param logger an optional logger for diagnostic output; it is also set as the logger of the process-wide
+        async I/O controller, except for code that is restricted or acts for restricted code, and for a logger that
+        records the provenance of a sandbox (see @ref sandbox_process_wide_registries)
     */
     constructor(*LoggerInterface logger) : LoggerWrapper(logger) {
         if (logger) {
+            setControllerLogger(logger);
+        }
+    }
+
+    #! Sets the logger of the process-wide controller, unless the caller may not register it
+    /** The object keeps the logger for its own messages in any case; the logger is not set for code that is restricted
+        or acts for restricted code, nor for code that a sandbox governs if the logger records the provenance of a
+        sandbox (qore#7745)
+    */
+    private:internal setControllerLogger(LoggerInterface logger) {
+        if (SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
             Qore::AsyncIoController::setLogger(logger: logger);
         }
     }
@@ -111,6 +133,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     /** Useful for testing and verifying that operations have been properly cleaned up.
 
         @return the number of active poll operations in the controller's cache
+
+        @throw PERMISSION-DENIED code that is sandboxed or acts for sandboxed code cannot call this method, which
+        counts the operations of every caller of the process-wide controller (see
+        @ref sandbox_process_wide_registries)
     */
     int getCacheSize() {
         return Qore::AsyncIoController::getCacheSize();
@@ -119,6 +145,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     #! Sets the autostop flag
     /** @param autostop if @ref True "True", the I/O thread will automatically stop when all
         operations complete (after a 2-second grace period to avoid unnecessary stop/restart cycles)
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the autostop
+        flag, which is a setting of the process-wide async I/O controller (see @ref sandbox_process_wide_registries)
     */
     setAutostop(bool autostop = True) [dom=PROCESS_CONTROL] {
         Qore::AsyncIoController::setAutostop(auto_stop: autostop);
@@ -127,6 +156,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     #! Returns the autostop flag
     /** @return @ref True "True" if the I/O thread will automatically stop when all operations
         complete
+
+        @note any code can read the flag, also code that is sandboxed or acts for sandboxed code: it is a setting of
+        the process-wide controller that only trusted code can change
     */
     bool getAutostop() {
         return Qore::AsyncIoController::getAutostop();
@@ -249,12 +281,19 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         # than blocking the caller forever.  (Queue::get(0) blocks forever, so
         # a non-positive value is treated as "not given".)
         if (exists queue_safety_timeout && queue_safety_timeout > 0ms) {
+            int wait_start = clock_get_monotonic_us();
             try {
                 q.get(queue_safety_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "QUEUE-TIMEOUT") {
                     rethrow;
                 }
+                # the controller delivers the operation's timeout (to) long before this bound: reaching it means that a
+                # completion was lost or late, which is a controller bug (qore#7694)
+                log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): the safety bound of "
+                    "%d ms passed after %d ms without a completion from the controller (the operation's own timeout "
+                    "was %d ms; owner %y); the operation is canceled", int(queue_safety_timeout),
+                    (clock_get_monotonic_us() - wait_start) / 1000, int(to), owner);
                 # Controller did not deliver within the explicit safety bound:
                 # cancel the (possibly orphaned) operation and treat the wait
                 # as timed out / not signaled.
@@ -355,10 +394,54 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
     #! Sets the logger for the controller
     /** @param logger the logger to use for diagnostic output, or @ref nothing to disable logging
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set or clear the
+        logger, which is also the logger of the process-wide async I/O controller (see
+        @ref sandbox_process_wide_registries); code that a sandbox governs cannot set a logger that records the
+        provenance of a sandbox (create it in Qore::SandboxManager::callDetached())
     */
     setLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
+        # checked before the logger is changed: the logger of the global controller is process-wide (qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("set the logger of the async I/O controller", logger);
         LoggerWrapper::setLogger(logger);
         Qore::AsyncIoController::setLogger(logger: logger);
+    }
+
+    #! Returns the logger that the methods of LoggerWrapper log through and change the level of
+    /** The process-wide wrapper (see @ref getGlobalAsyncIoController()) has no logger for code that is sandboxed or
+        acts for sandboxed code, which therefore can neither log through the logger that trusted code set nor change
+        its level (issue #7666)
+    */
+    private *LoggerInterface getLogger() {
+        if (SandboxManager::isSharedObject(self) && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        return LoggerWrapper::getLogger();
+    }
+
+    #! Returns @ref True if the passed logger is the logger used to log, @ref False if not
+    /** For code that is sandboxed or acts for sandboxed code, the process-wide wrapper has no logger (issue #7666);
+        such code can only compare a logger that it already holds, through the base class method, but it can neither
+        get, use nor change the logger
+    */
+    bool isLogger(LoggerInterface logger) {
+        if (SandboxManager::isSharedObject(self) && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            return False;
+        }
+        return LoggerWrapper::isLogger(logger);
+    }
+
+    #! A copy of the process-wide wrapper that code that is sandboxed or acts for sandboxed code makes has no logger
+    /** The copy is not shared, so it would otherwise give its caller the logger that trusted code set on the
+        process-wide wrapper (issue #7666).  The class clears the member itself: the copy keeps the provenance of the
+        process-wide wrapper and is not the caller's (see @ref sandbox_object_ownership), so the setter, which
+        accepts only the owner of the object, would refuse it
+    */
+    copy(AsyncSocketIoController old) {
+        if (SandboxManager::isSharedObject(old) && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            # LoggerWrapper's logger member is private:hierarchy, so the subclass resets it directly
+            self.logger = NOTHING;
+        }
     }
 
     #! Sets the maximum number of callback and task worker threads
@@ -369,6 +452,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         This setting takes effect when the underlying worker pool is next created.
 
         @param max_workers maximum worker count; \c 0 means automatic sizing
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the maximum
+        number of workers, which is a setting of the process-wide async I/O controller (see
+        @ref sandbox_process_wide_registries)
     */
     setMaxCallbackWorkers(int max_workers = 0) [dom=PROCESS_CONTROL] {
         Qore::AsyncIoController::setMaxCallbackWorkers(max_workers: max_workers);
@@ -380,7 +467,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
         @param task the closure or call reference to execute on a thread pool worker
         @param cancel an optional closure or call reference to call if the task is canceled
-        (e.g., during controller shutdown)
+        (e.g., during controller shutdown), or if the end of the process refuses it, in which case it is called in
+        the calling thread before the \c ASYNC-IO-SHUTDOWN-ERROR exception is raised
 
         @throw INVALID-FUNCTION-ACCESS a caller that may not control threads passed code that is not its own module's;
         see @ref Qore::AsyncIoController::submitTask() "AsyncIoController::submitTask()"
@@ -442,10 +530,13 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         <em>the callback's Program does not allow thread control (PO_NO_THREAD_CONTROL)</em>; see
         @ref Qore::AsyncIoController::addTimer() "AsyncIoController::addTimer()"
 
+        @param cancel_callback optional code run when the module cleanup cancels the timer at the end of the process;
+        see @ref Qore::AsyncIoController::addTimer() "AsyncIoController::addTimer()"
+
         @throw INVALID-FUNCTION-ACCESS a caller that may not control threads passed code that is not its own module's
     */
-    int addTimer(date deadline, code<nothing()> callback, string owner) {
-        return Qore::AsyncIoController::addTimer(deadline, callback, owner);
+    int addTimer(date deadline, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        return Qore::AsyncIoController::addTimer(deadline, callback, owner, cancel_callback);
     }
 
     #! Adds a timer that fires after the given delay, measured on the monotonic clock
@@ -486,12 +577,15 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
 
         @return the unique timer ID that can be passed to cancelTimer() to cancel the timer
 
+        @param cancel_callback optional code run when the module cleanup cancels the timer at the end of the process;
+        see @ref Qore::AsyncIoController::addTimer() "AsyncIoController::addTimer()"
+
         @throw INVALID-FUNCTION-ACCESS a caller that may not control threads passed code that is not its own module's
 
         @since AsyncSocketIo 3.0
     */
-    int addTimerDelay(timeout delay, code<nothing()> callback, string owner) {
-        return Qore::AsyncIoController::addTimerDelay(delay, callback, owner);
+    int addTimerDelay(timeout delay, code<nothing()> callback, string owner, *code<nothing()> cancel_callback) {
+        return Qore::AsyncIoController::addTimerDelay(delay, callback, owner, cancel_callback);
     }
 
     #! Cancels a pending timer
@@ -515,12 +609,68 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
     own controller instances. This single-controller architecture eliminates
     cross-controller deadlocks.
 
-    @return the process-wide AsyncSocketIoController singleton
+    The logger of the wrapper (see @ref AsyncSocketIoController::setLogger()) is set by trusted code and is also the
+    logger of the process-wide controller: code that is sandboxed or acts for sandboxed code gets a new wrapper of the
+    same controller with each call instead, which has no logger (see @ref sandbox_process_wide_registries), so that
+    it cannot log through the process's logger or test which logger it is, and a logger that it gives its wrapper is
+    not used by any other caller.  The new wrapper is transferred to a caller to which the owner rules apply, which
+    a sandbox at the @ref sandbox_enforcement_level "enforcement level" of tenant isolation governs (see
+    @ref Qore::SandboxManager::isTenantIsolated() "SandboxManager::isTenantIsolated()" and
+    @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"); code that
+    sandboxes govern only for code safety owns every object for the owner rules, as trusted code does, and keeps the
+    wrapper without a transfer.  Creating that wrapper leaves the autostop setting of the controller as it is.
+
+    @return the process-wide AsyncSocketIoController singleton, or for code that is sandboxed or acts for sandboxed
+    code, a new wrapper without a logger
 
     @see AsyncSocketIoController
 */
 public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
-    return globalController ?? (globalController = new AsyncSocketIoController(True));
+    # the logger of the global wrapper is process-wide: not reachable by sandboxed code, which gets a wrapper of its
+    # own, as a shared one could be given a logger through a subclass or reflection (issue #6836)
+    if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+        AsyncSocketIoController rv();
+        # the new wrapper is the caller's own, so that it can give it a logger: only a caller to which the owner rules
+        # apply (a sandbox at the enforcement level of tenant isolation governs it) owns objects and can be given one;
+        # code that a sandbox governs only for code safety owns every object, as trusted code does, and the transfer
+        # would be refused for it (issues #8147, #8167)
+        if (SandboxManager::isTenantIsolated()) {
+            SandboxManager::transferObjectToCaller(rv);
+        }
+        return rv;
+    }
+    # the controller is created when the module is initialized, for no caller (issue #6996); autostop is enabled when
+    # it is first returned, as when it was created here
+    if (!globalController) {
+        globalController = GlobalAsyncIoControllerHolder::controller;
+        Qore::AsyncIoController::setAutostop(auto_stop: True);
+    }
+    return globalController;
+}
+
+#! Holds the process-wide controller, which is created for every caller, not for the caller that needs it first
+#! (issue #6996)
+/** An object that library code creates while it serves a restricted caller runs its code for that caller (its
+    provenance): the process-wide controller is shared by every caller, so it is created when the module is
+    initialized, which is not a call by any caller; the constructor used changes no process-wide setting.  It is
+    marked as shared by every Program (see @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"),
+    so that code that is sandboxed or acts for sandboxed code cannot change its state (its logger) if it obtains it
+    (issue #7666)
+*/
+class GlobalAsyncIoControllerHolder {
+    public {
+        #! the process-wide controller
+        static AsyncSocketIoController controller = GlobalAsyncIoControllerHolder::create();
+    }
+
+    #! Creates the process-wide controller and marks it as shared when trusted code creates it
+    private:internal static AsyncSocketIoController create() {
+        AsyncSocketIoController ctrl();
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(ctrl);
+        }
+        return ctrl;
+    }
 }
 
 our *AsyncSocketIoController globalController;

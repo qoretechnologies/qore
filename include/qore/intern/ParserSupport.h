@@ -143,8 +143,13 @@ struct TryModuleError {
 
 #define YYLTYPE class QoreParserLocation
 
+class ExceptionSink;
+
 //! The state of a parse that the parser shares with its scanner
 struct QoreParseState {
+   explicit QoreParseState(ExceptionSink& xsink) : xsink(xsink) {}
+   ExceptionSink& xsink;
+
    //! The token or grammar rule currently constructing executable source nodes.
    LexicalSemanticPolicy semantic_policy;
    //! true if the parse stops at an error, and the scanner ends the input
@@ -170,16 +175,22 @@ struct QoreParseState {
    //! true if the parentheses of the last expression in parentheses are those of a list: (a, b), not ((a, b)), so
    //! that its elements are the arguments of a call (issue #1867)
    bool paren_list = false;
-   //! for each source file that the scanner reads and that has not ended, the first byte of the line that the last
-   //! block read ends in, or -1 if it ends with a newline: a file whose last line is a parse directive without a
-   //! newline gets one at its end, as the rules of the parse directives end with a newline (qore_scanner_read(),
-   //! issue #2740)
-   std::map<FILE*, int> file_line_first;
+   struct FileInput {
+      int line = 1;
+      int line_first = -1;   //!< first byte on the current line, for a directive at EOF
+      char partial[4];       //!< prefix of a UTF-8 character split across scanner reads
+      unsigned partial_size = 0;
+   };
+   std::map<FILE*, FileInput> files;
    //! for each file included with %include whose scan has not ended, the end of the last token of the including file
    //! (its last line and column), where the scan of the including file resumes: the location of a token starts at the
    //! end of the last one, so the scan of an included file starts at its first line and column (issue #6561)
    std::vector<std::pair<int, int>> include_resume_loc;
 };
+
+//! Returns zero for valid source, the first malformed line, or -1 if cancellation raised an exception.
+DLLLOCAL int qore_invalid_source_utf8_line(const char* text, size_t size, ExceptionSink& xsink,
+        bool* final_directive = nullptr);
 
 //! returns the description of a syntax error on a line that starts with % and \a name, which no parse directive's
 //! rule matched: an unknown parse directive, with the closest one, or one with invalid syntax (issue #56)
@@ -195,8 +206,13 @@ DLLLOCAL extern QoreParseState* yyget_extra(yyscan_t scanner);
 //! Ends the input of a parse that has not reached the end of its input, as when the parser's stack is exhausted
 DLLLOCAL void qore_scanner_end_input(yyscan_t scanner);
 DLLLOCAL extern int yyparse(yyscan_t yyscanner);
-DLLLOCAL extern struct yy_buffer_state* yy_scan_string(const char*, yyscan_t scanner);
-DLLLOCAL extern struct yy_buffer_state* yy_scan_bytes(const char*, int, yyscan_t scanner);
+//! Makes the given bytes the input of the scanner; the scanner's own buffer is the current one afterwards (qore#7774)
+/** The parser does not name flex's buffer type or declare flex's yy_scan_bytes() itself: its return type is not the
+    same in every release of flex (flex 2.7.8 declares it as \c yybuffer, a different type than the \c
+    yy_buffer_state* of the releases before it), and two declarations of one function with different return types
+    do not compile
+*/
+DLLLOCAL void qore_scanner_scan_bytes(const char* bytes, int len, yyscan_t scanner);
 DLLLOCAL void yyset_in(FILE* in_str, yyscan_t yyscanner);
 DLLLOCAL int yylex_destroy(yyscan_t yyscanner);
 DLLLOCAL void yyset_lineno(int line_number, yyscan_t yyscanner);

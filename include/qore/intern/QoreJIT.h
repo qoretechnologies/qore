@@ -42,6 +42,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
+
+#include "qore/intern/QoreTypeOwner.h"
 #include <thread>
 #include <queue>
 #include <condition_variable>
@@ -616,8 +618,21 @@ struct BatchCalleeInfo {
     std::string call_ref_path;           //!< Canonical Qore function path for exact call-reference dispatch
     bool single_variant_function = false; //!< True when call_ref_path names exactly one function variant
     bool approach_b_eligible = false;    //!< True if fast entry exists
+    //! True if the callee has a reference parameter fast entry (issue #7271)
+    /** A callee that has no fast entry (approach_b_eligible is false) only because parameters of a reference type are
+        not private to its body has a fast entry named fast_name that takes its other parameters as arguments and
+        reads and writes its reference parameters through the runtime stack, as its normal entry does: a call binds
+        them there first (qore_rt_bind_fast_entry_ref_params()) and releases them once the fast entry has returned
+        (qore_rt_unbind_fast_entry_ref_params()).  The fast entry takes an argument for every parameter, which it
+        ignores for a reference parameter.  Only the calls that bind the reference parameters call it: every other
+        use of a fast entry checks approach_b_eligible.
+    */
+    bool ref_fast_entry = false;
     bool generic_specialized_fast_entry = false; //!< Fast entry is valid only for specialization_key
+    bool local_method_takes_args = false; //!< A locally lowered method with a parameter that takes its argument over
+    bool guarded_method_entry = false; //!< Local owning entry that requires the declaring method context
     bool implicit_self_method = false;   //!< Fast entry reuses the caller's self/class context
+    bool receiver_context_fast_entry = false; //!< Exact-class dot calls install the receiver and use the method's AOT context
     bool context_independent_fast_entry = false; //!< True if fast entry does not require its own AOT context
     //! True if the body of the JIT fast entry does not observe the object and class context it runs in, so that a
     //! direct native call need not switch to the callee's (QoreIRToLLVM::nativeCallNeedsFunctionContext())
@@ -649,6 +664,12 @@ struct BatchCalleeInfo {
     unsigned num_params = 0;             //!< Number of parameters
     std::vector<BatchCalleeParamKind> param_kinds; //!< Fast-entry parameter ABI kinds
     std::vector<uint8_t> param_rejects_nothing; //!< True for params that cannot accept NOTHING
+    //! The values that each param's type takes as no value and that its argument is checked for before the fast
+    //! entry is called (QoreFastEntryDeadValueCheck flags, qore#7760): a deleted object for a type that can take an
+    //! object, a class type too (qore#7779), a list or hash freed under a weak reference for a type that can take one
+    //! (@ref auto and an untyped param keep both); computed from the signature, not stored in an AOT binary: empty if
+    //! not known, when every argument that can be such a value is checked
+    std::vector<uint8_t> param_dead_value_checks;
     std::vector<uint8_t> param_noescape; //!< Boxed params that can remain borrowed for the call
     std::vector<uint8_t> param_may_modify; //!< Params rebound or mutated inside the callee
     std::vector<const LocalVar*> capture_locals; //!< Read-only scalar captures passed to fast entries
@@ -756,7 +777,7 @@ DLLLOCAL bool qore_ir_resolve_batch_function_summaries(
             const QoreIRFunction*>>& functions,
         std::unordered_map<const AbstractQoreFunctionVariant*,
             BatchCalleeInfo>& batch_callees,
-        bool collect_body_dependency_provenance = false);
+        bool collect_body_dependency_provenance = false, bool preserve_debug_calls = false);
 
 //! Fuse exact fixed aggregate return projections in an owned compilation IR.
 DLLLOCAL size_t qore_ir_fuse_batch_aggregate_return_projections(
@@ -774,6 +795,16 @@ DLLLOCAL std::vector<BatchCalleeParamKind> qore_ir_get_fast_entry_param_kinds(
 DLLLOCAL bool qore_ir_fast_entry_param_is_private(
         const QoreIRFunction& ir_func, const LocalVar* local);
 
+//! Return true when a parameter is one that the callers of a reference parameter fast entry bind on the runtime stack
+//! (BatchCalleeInfo::ref_fast_entry): a parameter of a reference type that no closure captures, which the body
+//! reads and writes through the runtime stack (issue #7271)
+DLLLOCAL bool qore_ir_fast_entry_param_is_runtime_reference(const LocalVar* local);
+
+//! Clears the NOTHING checks of the arguments of the parameters of a reference parameter fast entry that its callers
+//! bind on the runtime stack: the binding checks them as the fast call paths do (issue #7271)
+DLLLOCAL void qore_ir_clear_runtime_reference_param_nothing_checks(const AbstractQoreFunctionVariant* variant,
+        BatchCalleeInfo& info);
+
 //! Derive a stable typed call ABI from exact declared parameter types.  Unlike
 //! fast-entry kinds, these kinds do not depend on one lowered body and can be
 //! reconstructed independently by an AOT closure caller and its dispatcher.
@@ -785,6 +816,16 @@ DLLLOCAL BatchCalleeParamKind qore_ir_get_scalar_local_kind(const LocalVar* loca
 
 //! Derive fast-entry parameter NOTHING rejection metadata from the signature.
 DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
+        const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
+
+//! The values that a fast-entry param's type takes as no value (BatchCalleeInfo::param_dead_value_checks)
+enum QoreFastEntryDeadValueCheck : uint8_t {
+    QFE_DEAD_OBJECT = 1 << 0,     //!< a deleted object
+    QFE_FREED_CONTAINER = 1 << 1, //!< a list or hash freed under a weak reference
+};
+
+//! Derive the values that the params of a fast entry take as no value (BatchCalleeInfo::param_dead_value_checks)
+DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
         const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
 
 //! Derive the fast-entry return ABI from the exact declared return type and
@@ -824,6 +865,8 @@ public:
         Commit,
         //! in the installing phase, before the result is published to the variants
         Install,
+        //! at the end of a compile, before the compile in progress is cleared (finishBgCompileWork(), qore#7831)
+        Finish,
         //! the number of hold points: not a hold point; it stays last (the sizes of the tables indexed by a hold point)
         Count,
     };
@@ -860,6 +903,8 @@ public:
         unsigned num_params = 0;             //!< Number of parameters (for fast entry signature)
         bool batch_only = false;              //!< Do not publish or promote this internal callee
         std::vector<const LocalVar*> capture_locals; //!< Explicit read-only closure captures
+        //! True if the callee can have a reference parameter fast entry (see BatchCalleeInfo::ref_fast_entry)
+        bool ref_fast_entry = false;
     };
     bool compileFunctionBatch(const QoreIRFunction& root_func, std::string& error,
             void* root_deopt_counter,
@@ -977,6 +1022,22 @@ public:
     */
     static uint64_t getMaxJITHandlerCost();
 
+    //! Returns the largest number of LLVM instructions of the module of a function (or batch) that is optimized and
+    //! compiled to native code, 0 for no limit (qore#7174)
+    /** The IR instruction count (getMaxJITIRInstructions()) does not tell how large the native code of a function is:
+        an instruction on an untyped value lowers to about three times the LLVM code of one on a typed value (about
+        41 against 14 LLVM instructions per IR instruction), and LLVM's optimization and code generation, which take
+        nearly all the time of a compilation, grow faster than the size of the function; a function of untyped
+        locals within the IR budget took 40 s and 0.9 GB to compile.  The size of the lowered module is checked
+        before it is optimized: a function over it stays on the IR tier, as one over the IR budget does.
+
+        The default is 150000 LLVM instructions (a function of typed locals at the IR budget lowers to about 140000);
+        override it with the QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, where 0 means "no limit".  An
+        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit),
+        there is no limit either.
+    */
+    static uint64_t getMaxJITLLVMInstructions();
+
     //! Returns the process-wide LLVM optimization level used for JIT compilation.
     /** 0 (no optimization) to 3 (most aggressive); the default is 3, matching the default of the
         qcc AOT compiler.  Overridable with the
@@ -1083,6 +1144,12 @@ public:
     */
     bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func);
 
+    //! For tests: the next background compile of the function named that is accepted arms an epoch hold of type
+    //! retirement, as the compile of a specialization does (see enqueueBgCompile(); qore#7549)
+    /** @param func the name of the root function of the compile (the name of its IR function up to the \c "@")
+    */
+    void dbgForceBgCompileEpochHold(const std::string& func);
+
     //! For tests: waits until the background compile thread is stopped at the given hold point
     /** @return false if it was not stopped there within \a timeout_ms milliseconds
     */
@@ -1090,6 +1157,10 @@ public:
 
     //! For tests: returns true if the background compile thread is stopped at a hold point
     bool dbgBgCompileHeld();
+
+    //! For tests: returns true if the background compiler is idle as waitForBgCompileQueue() waits for it: no work
+    //! queued and none in progress (qore#7831)
+    bool dbgBgCompileIdle();
 
     //! For tests: takes the compilation mutex as a synchronous compile does (see lockForSyncCompile())
     /** @return false if the JIT refused, as for a synchronous compile; else the mutex is held: release it with
@@ -1325,6 +1396,9 @@ private:
         bool has_callees = false;                           //!< true if callees should be compiled
         //! the Programs whose code the work lowers, each one once; set when the work is accepted
         std::vector<const QoreProgram*> pgms;
+        //! holds back the free of the declarations that the IR of a specialization names, which the enqueuing thread
+        //! read, while the work is queued or compiled: the compile thread has no epoch of its own (issue #6419)
+        QoreTypeEpochHold type_epoch_hold;
     };
 
     // Background compilation thread management
@@ -1453,6 +1527,9 @@ private:
     std::string dbg_bg_hold_func[static_cast<int>(BgCompileHoldPoint::Count)];
     //! the name of the in-progress compile's root function up to the "@"; protected by bg_queue_mutex
     std::string dbg_bg_in_progress_func;
+    //! the function whose next accepted work arms an epoch hold, none if empty (dbgForceBgCompileEpochHold());
+    //! protected by bg_queue_mutex
+    std::string dbg_bg_force_epoch_hold;
 
     //! Stops the compile thread at \a point if a test armed a hold there; bg_queue_mutex is held
     void dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldPoint point);
@@ -1537,8 +1614,9 @@ private:
     // unregistered before the locks are destroyed
     //! the JIT caches are only accessed under cache_mutex, which is a leaf lock
     QoreForkStdMutex cache_fork_handler{cache_mutex, QFLR_LEAF, "jit_cache"};
-    //! the queue of the background compiler; its conditions are created again in the child
-    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_LEAF, "jit_bg_queue", QFLM_ACQUIRE,
+    //! the queue of the background compiler, taken with the program registry's lock held, so at its own rank
+    //! (qore#7814); its conditions are created again in the child
+    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_JIT_BG_QUEUE, "jit_bg_queue", QFLM_ACQUIRE,
         {&bg_queue_cv, &bg_queue_empty_cv}};
     CompileForkHandler compile_fork_handler{*this};
 
@@ -1559,5 +1637,11 @@ private:
     //! Complete a background work item: release refs, update active count, and notify waiters.
     void finishBgCompileWork(BgCompileWork& work);
 };
+
+#ifdef DEBUG
+//! builds and runs an optimization pipeline with an optimization level that was never written (a debug hook, see
+//! dbg_llvm_uninitialized_level()); returns 0, or -1 if no target machine can be created
+DLLLOCAL int qore_jit_dbg_pipeline_uninitialized_level();
+#endif
 
 #endif

@@ -7,7 +7,7 @@
     Binary modules are shared libraries (<tt>.so</tt> / <tt>.dylib</tt> / <tt>.dll</tt>) that extend the %Qore language with new classes,
     functions, constants, and namespaces.
 
-    Since %Qore 3.0, binary modules use Module API 2.3, which requires a single
+    Since %Qore 3.0, binary modules use Module API 2.4, which requires a single
     \c extern \c "C" module description function instead of the old-style exported global variables.
 
     @subsection module_api_version Module API Version
@@ -20,8 +20,8 @@
     - looked up by its feature name (\c %%requires, @ref Qore::load_module() "load_module()"), only the files of the
       supported module API are considered, so the module is not found; the \c LOAD-MODULE-ERROR exception names each
       file of the feature built for another module API that is in the module path:
-      <tt>...; found '/usr/lib/qore-modules/xml-api-2.2.qmod' built for module API 2.2: rebuild it for module API
-      2.3</tt>
+      <tt>...; found '/usr/lib/qore-modules/xml-api-2.3.qmod' built for module API 2.3: rebuild it for module API
+      2.4</tt>
     - loaded by its path, it is refused with a \c LOAD-MODULE-ERROR exception that reports the API mismatch
 
     Module API 2.1 covers all public ABI changes made during %Qore 3.0 development after module API 2.0 was introduced
@@ -30,7 +30,13 @@
     the source-compatible callback invocation slots for lexical semantics in ResolvedCallReferenceNode; a module built
     with the 2.1 headers is refused.  Module API 2.3 adds QoreModuleInfo::cmd_caller_aware and
     QoreModuleCommandContext, through which a module command handler judges the code that issues a command (see the
-    parse command handler below); a module built with the 2.2 headers is refused.
+    parse command handler below). Module API 2.4 preserves opaque references across value transfers.
+    Rebuild modules with the matching headers so that a transfer to a raw node releases its opaque registration.
+
+    For reflection, use the overloads of \c qore_type_get_code_param_types() and \c qore_type_get_type_arguments()
+    that copy types into a caller-supplied vector (issue #6419). The feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF
+    and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF identify these overloads. The library still exports the deprecated
+    one-argument forms (issue #6936).
 
     @note Any change to inline code, or to an exported or inline-visible type or function, in the public headers
     (<tt>include/qore</tt>, outside <tt>include/qore/intern</tt>) that a module compiled with the previous headers would
@@ -189,7 +195,7 @@
     implements module API 2.3; the library then refuses the module for its API version, without the write:
     @code{.cpp}
     // the field exists only in a library that implements module API 2.3
-    if (is_module_api_supported(2, 3)) {
+    if (is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR)) {
         mod_info.cmd_caller_aware = true;
     }
     @endcode
@@ -292,7 +298,11 @@ static int my_set_option(Datasource* ds, const char* opt, const QoreValue val, E
     barrier such as \c SandboxManager::callWithSystemPolicy() or a capability) allows uncontrolled APIs, so every
     entry that restricts the connection has a policy manager, and a restricted connection is checked against the
     policy managers of the entries that restrict it.  An empty record (\c size() == 0) is never a permission:
-    \c QoreDatasourceConnectChoosers::allowsUncontrolledApis() reports it as restricted.  Call them as
+    \c QoreDatasourceConnectChoosers::allowsUncontrolledApis() reports it as restricted.  A driver whose
+    connections reach domains that the database domain does not cover (files, the network or processes that its own
+    code reaches) also reads \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() for each entry
+    (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS, qore#7910): the domains of the code that the entry acted for,
+    which, unlike \c getRestrictions(), counts the restricted caller of library module code.  Call them as
     \c Datasource::getConnectOptions() is called: from the open function, or while the thread holds the connection
     (also for the driver's own reconnect):
 
@@ -430,6 +440,19 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
       there
     - a module that also supports %Qore versions without QoreModuleInfo::ns tests @ref QORE_HAS_MODULE_NS_PURGE and
       calls QoreNamespace::clear() in its \c del function otherwise
+    - the classes of the module can be freed after the \c del function has run: those of the static system namespace,
+      and those that the module added to a Program at run time when something keeps them to the end of the process
+      (an object or a Program held in static storage); the \c del function must leave what their constructors,
+      destructors, methods and private data use valid, as the module's code is never unloaded
+    - a class, hashdecl or enum that the module adds to a Program at run time is freed with that Program once nothing
+      uses it: another Program's declarations, functions and imports that name it keep it, but a declaration that the
+      module adds at run time to a namespace that no Program owns (its own namespace or the static system namespace)
+      does not, as it would keep it until the end of the process, and a function variant added there that names it is
+      refused (QoreNamespace::addBuiltinVariant() throws a QoreStandardException); a variant added to a Program's copy
+      of a function that it shares with such a namespace is the Program's (the Program gets its own copy of the
+      function) and keeps what it names; a declaration or function that
+      names the declarations of a Program is added to that Program's namespace, where it keeps what it names for as
+      long as it lives
 
     @code{.cpp}
     static QoreNamespace MyModuleNS("Qore::mymodule");
@@ -461,6 +484,56 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
     also prints \c "[TEARDOWN] declarations of Programs left after qore_cleanup(): N", the number of class, hashdecl and
     enum declarations of deleted Programs that were not freed when the library cleanup ended (N must be 0 unless a value
     or a Program held at static scope references them).
+
+    @subsection module_process_end Cleanup When the Process Ends
+
+    A module's \c del function runs only when qore_cleanup() deletes the module.  The process can end without it:
+    \c exit() with no other thread running ends it with C \c exit(), and \c exit() on the signal handler thread or
+    while other threads run ends it with \c _Exit(), which runs no \c atexit() handler and no static destructor.  A
+    module that has to clean up something outside the process when the process ends, such as temporary files or
+    directories, registers a process-end callback with qore_register_process_end_callback()
+    (@ref QORE_HAS_PROCESS_END_CALLBACKS), which runs once per process, at the first of these points that the process
+    reaches, with the reason:
+    - #QPE_CLEANUP: qore_cleanup() starts its teardown (the end of the script, or a host that embeds the library calls
+      it), after the exit hooks have run and the %Qore threads have ended, before anything is torn down: all modules
+      are loaded, and a module can end what it still has in progress (such as an operation on a foreign thread) before
+      the library is torn down
+    - #QPE_EXIT: \c exit() with no other application thread running, before C \c exit()
+    - #QPE_QUICK_EXIT: \c exit() on the signal handler thread or while other threads run, before \c _Exit(): other
+      threads can still run and hold any lock, so the callback must not wait for a lock that another thread can hold
+      (it can use a try-lock) and should only do what it can with its own data, such as removing files with system
+      calls
+
+    The callbacks run in the reverse order of their registration, on the thread that reached the point.  A callback
+    must not throw, run %Qore code, start threads or call \c exit(), and must end in a bounded time: a thread that
+    reaches one of the points while the callbacks run on another thread waits for them at most 10 seconds, and then
+    goes on with its own end of the process.  qore_deregister_process_end_callback() never waits, so it can be called
+    in the \c del function with any lock held.  A child process created with \c fork() does not run its parent's
+    callbacks.  The fatal ends of the process (a signal that ends it with its default action, \c SIGKILL, a crash)
+    run no callback.
+
+    @code{.cpp}
+    static int64_t my_process_end_id = 0;
+
+    static void my_process_end(qore_process_end_e reason, void* arg) {
+        // remove the module's temporary files; for QPE_QUICK_EXIT, with a try-lock only
+    }
+
+    static QoreStringNode* mymodule_module_init() {
+    #ifdef QORE_HAS_PROCESS_END_CALLBACKS
+        my_process_end_id = qore_register_process_end_callback(my_process_end, nullptr);
+    #endif
+        return nullptr;
+    }
+
+    static void mymodule_module_delete() {
+    #ifdef QORE_HAS_PROCESS_END_CALLBACKS
+        if (my_process_end_id > 0) {
+            qore_deregister_process_end_callback(my_process_end_id);
+        }
+    #endif
+    }
+    @endcode
 
     @subsection module_thread_exit Thread Cleanup Functions and Thread-Local Destructors
 
@@ -583,6 +656,19 @@ int max = max_conn ? atoi(max_conn.c_str()) : 10;
     - Before %Qore 3.0, \c copy() was called with the parent Program's lock held, and a thread of the module that
       took the Program's lock while it held the module's lock (to parse, for example) could deadlock with a thread
       creating a child Program.
+    - A module whose callbacks can fail derives its data from AbstractQoreProgramExternalDataEx instead, whose
+      \c copy(), \c init() and \c doDeref() take an ExceptionSink.  An exception raised in \c copy() or \c init()
+      fails the creation of the child Program with that exception (\c Program::constructor() raises it), and the
+      copies already made are released, without \c init() having been called on them; an exception raised in
+      \c doDeref() is reported to the code that deletes the Program.  The callbacks must raise their errors in the
+      sink and never let a C++ exception escape.  A \c copy() that returns \c nullptr without an exception still
+      means that the child does not inherit the data.  A module that also builds with older %Qore versions uses
+      the class when \c _QORE_HAS_PROGRAM_EXTERNAL_DATA_EX is defined.
+    - A C++ exception (\c AbstractException) that the callbacks of a class derived from
+      AbstractQoreProgramExternalData alone let escape is converted to a %Qore exception as a safety net; a failed
+      \c copy() then fails the creation of the child as well.  Before %Qore 3.0, such an exception escaped the
+      creation of the child, and the child was created without the data of a module whose \c copy() could not
+      report an error.
 
     @code{.cpp}
 // the data of the module in a Program, created by the module's ns_init() function

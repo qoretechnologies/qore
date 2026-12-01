@@ -38,6 +38,7 @@
 #include "qore/intern/QoreAOTExprNodeRegistry.h"
 #include "qore/intern/QoreAOTExprSlotRegistry.h"
 #include "qore/intern/QoreIR.h"
+#include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreModuleSourceFingerprints.h"
 
@@ -846,6 +847,8 @@ static bool apply_parse_option_flags(QoreParseOptions& po, std::string& error) {
 static bool show_targets = false;
 // Phase 1 compile-time opt:
 static bool strip_debug_info = false;
+//! -g: compile with debugging (qore#7676): the debug support that costs performance (see the help text)
+static bool compile_debugging = false;
 static const char* time_trace_path = nullptr;
 // Phase 5a: OptimizeNone+NoInline for functions exceeding this block count
 // (0 = disabled). Trades runtime optimization for dramatic compile-time
@@ -1429,7 +1432,11 @@ static void print_usage(const char* prog) {
            "                         Input files and depfiles keep physical paths. Not\n"
            "                         for incremental .qo or object-link modes.\n");
     printf("      --strip-debug-info Strip DWARF debug info (faster compile, no debugger)\n");
-    printf("  -g                     Emit DWARF debug info (default)\n");
+    printf("  -g                     Compile with debugging: calls report their entry and exit\n"
+           "                         to a debugger attached at any time, every function can be\n"
+           "                         stepped, and -O0 keeps the calls to step into; costs\n"
+           "                         performance, so off by default (DWARF debug info is on\n"
+           "                         either way unless --strip-debug-info)\n");
     printf("      --time-trace[=PATH]  Emit Chrome-format trace of opt+codegen passes\n");
     printf("                         (default PATH: qcc.trace.json; view at chrome://tracing)\n");
     printf("      --big-fn-threshold=N  Mark functions >= N IR blocks as OptimizeNone+NoInline\n");
@@ -1463,8 +1470,9 @@ static void print_usage(const char* prog) {
            "                         For the build of AOT modules: rewrite <qmod>.sources.stamp\n"
            "                         for each module that the module loader would find out of\n"
            "                         date (a source or dependency of its depfile with another\n"
-           "                         content, or an optional module that is available now);\n"
-           "                         fails if a module cannot be checked\n");
+           "                         content, an optional module that is available now, or\n"
+           "                         another builtin API identity than that of this Qore\n"
+           "                         library); fails if a module cannot be checked\n");
     printf("\n");
     printf("Examples:\n");
     printf("  %s script.qr                   # Compile to 'script' executable\n", prog);
@@ -1490,6 +1498,9 @@ static void print_version() {
     printf("qcc (Qore Code Compiler) v%s\n", QCC_VERSION);
     printf("Using Qore library v%s\n", qore_version_string);
     printf("AOT runtime identity: %s\n", qore_aot_runtime_identity);
+    printf("Builtin API identity: %s\n", qore_builtin_api_identity);
+    // the version of the format of the images that this qcc writes (a test skips what an earlier format lacks)
+    printf("AOT binary format: %u\n", (unsigned)QORE_AOT_BINARY_VERSION);
     // the build checks the AOT modules with this qcc (QoreMacros.cmake, qore#6598)
     printf("Build checks: module-sources\n");
     printf("Built with LLVM for JIT/AOT compilation\n");
@@ -1634,8 +1645,9 @@ static int parse_options_cmdline(int argc, char** argv) {
                 strip_debug_info = true;
                 break;
             case 'g':
-                // -g: explicitly request debug info (default, but overrides --strip-debug-info
-                // when both given)
+                // -g: compile with debugging (qore#7676), which includes the DWARF debug info (on by default; -g
+                // overrides an earlier --strip-debug-info)
+                compile_debugging = true;
                 strip_debug_info = false;
                 break;
             case 'Y':
@@ -1916,6 +1928,10 @@ struct AOTDumpMetadataBlob {
 static uint16_t read_u16_le(const uint8_t* p) {
     return static_cast<uint16_t>(p[0])
         | (static_cast<uint16_t>(p[1]) << 8);
+}
+
+static uint32_t read_u32_le(const uint8_t* p) {
+    return static_cast<uint32_t>(read_u16_le(p)) | (static_cast<uint32_t>(read_u16_le(p + 2)) << 16);
 }
 
 //! Returns the length of the encoded AOT metadata at \a data, with its checksum (QORE_AOT_METADATA_CHECKSUM_VERSION)
@@ -2819,6 +2835,7 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
         case AOTExprKind::UNARY_MINUS:
         case AOTExprKind::UNARY_PLUS:
         case AOTExprKind::BIT_NOT:
+        case AOTExprKind::READ_REFERENCE:
             return dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx);
 
         case AOTExprKind::QUESTION:
@@ -2956,9 +2973,14 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
         }
 
         case AOTExprKind::DOT_EVAL_TARGET: {
+            uint8_t flags;
+            const char* owner = nullptr;
             if (!dump_skip_string_ref(reader, p, end)
                     || !dump_skip_string_ref(reader, p, end)
-                    || !dump_skip_bytes(p, end, 1)) {
+                    || !dump_read_u8(p, end, flags)
+                    || !qore_aot_valid_dot_target_flags(flags, slot_form)
+                    || ((flags & QORE_AOT_DOT_EVAL_TARGET_FAMILY)
+                        && (!dump_skip_string_ref(reader, p, end, &owner) || !owner || !*owner))) {
                 return false;
             }
             if (!slot_form) {
@@ -2978,7 +3000,7 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
             return dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx);
 
         case AOTExprKind::CLOSURE_CREATE: {
-            // flags, class type, native body key (QORE_AOT_FEAT_NATIVE_CLOSURE_BODY), location (v26), return type
+            // flags, class type, native body key (QORE_AOT_FEAT_NATIVE_CLOSURE_BODY), locations (v26, v54), return type
             if (!dump_skip_string_ref(reader, p, end)
                     || !dump_skip_string_ref(reader, p, end)) {
                 return false;
@@ -2988,6 +3010,11 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
                 return false;
             }
             if (reader.getHeader().version >= QORE_AOT_SOURCE_LOCATIONS_VERSION
+                    && !dump_skip_source_location(reader, p, end)) {
+                return false;
+            }
+            // the location of the closure's signature (qore#7787), after the location of its block
+            if (reader.getHeader().version >= QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION
                     && !dump_skip_source_location(reader, p, end)) {
                 return false;
             }
@@ -4111,9 +4138,10 @@ static void dump_aot_metadata_blob(const AOTDumpMetadataBlob& blob, size_t index
     }
     printf("\n");
     printf("    label: %s\n", label ? label : "");
-    printf("    kind:%s%s\n",
+    printf("    kind:%s%s%s\n",
         (hdr.flags & QORE_AOT_FLAG_IS_MODULE) ? " module" : "",
-        (hdr.flags & QORE_AOT_FLAG_HAS_TOPLEVEL) ? " toplevel" : "");
+        (hdr.flags & QORE_AOT_FLAG_HAS_TOPLEVEL) ? " toplevel" : "",
+        (hdr.flags & QORE_AOT_FLAG_DEBUGGING) ? " debugging" : "");
     printf("    format: %u (current %u)%s%s\n", hdr.version, QORE_AOT_BINARY_VERSION,
         hdr.version == QORE_AOT_BINARY_VERSION ? "" : " MISMATCH",
         (hdr.flags & QORE_AOT_FLAG_METADATA_CHECKSUM) ? ", checksum verified" : "");
@@ -4304,6 +4332,10 @@ struct QOLinkInputInfo {
 
 struct QOLinkIssue {
     std::string consumer;
+    //! the source file of the code of the consumer that refers to the symbol, if known
+    std::string consumer_source;
+    //! the kind of the symbol that the consumer imports
+    QoreAOTSymbolKind kind = QoreAOTSymbolKind::NAMESPACE;
     std::string path;
     std::string dependency_class;
     std::string expected;
@@ -5007,6 +5039,8 @@ static bool validate_qo_link_inputs(const std::vector<QOLinkInputInfo>& inputs,
 
             QOLinkIssue issue;
             issue.consumer = input.path;
+            issue.consumer_source = rec.consumer_source_file;
+            issue.kind = rec.kind;
             issue.path = rec.qore_path;
             issue.dependency_class = qoreAOTDependencyClassName(dep_class);
             if (dep_class == QoreAOTDependencyClass::QORE_API
@@ -5687,6 +5721,32 @@ static void collect_object_metadata_quiet(const char* path,
     }
 
     extract_aot_metadata_from_object(*obj, blobs, seen);
+}
+
+//! Returns true if every AOT binary in the objects was compiled with the debugging choice of this link (qore#7676)
+/** Linked code is code with debugging only if all of it was compiled with it, and a module linked from objects (-F, -a)
+    makes the debug IR and slot maps of its functions again with the choice of the link; an object compiled with
+    another choice is an error, which names it
+*/
+static bool check_link_inputs_debugging(const std::vector<std::string>& paths, const char* mode_label) {
+    for (const std::string& path : paths) {
+        std::vector<AOTDumpMetadataBlob> blobs;
+        std::set<std::string> seen;
+        collect_object_metadata_quiet(path.c_str(), blobs, seen);
+        for (const AOTDumpMetadataBlob& blob : blobs) {
+            if (blob.bytes.size() < 8 || read_u32_le(blob.bytes.data()) != QORE_AOT_BINARY_MAGIC) {
+                continue;
+            }
+            const bool debugging = (read_u16_le(blob.bytes.data() + 6) & QORE_AOT_FLAG_DEBUGGING) != 0;
+            if (debugging != compile_debugging) {
+                fprintf(stderr, "error: %s: '%s' was compiled %s debugging (qcc -g), but the link is %s it; compile "
+                    "and link all objects with the same -g choice\n", mode_label, path.c_str(),
+                    debugging ? "with" : "without", compile_debugging ? "with" : "without");
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 static std::string hex64_string(uint64_t value) {
@@ -8197,6 +8257,7 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
     write_json_file_string_field(f, "target_triple", target_triple ? target_triple : "", 4);
     write_json_file_bool_field(f, "include_source", include_source, 4);
     write_json_file_bool_field(f, "strip_debug_info", strip_debug_info, 4);
+    write_json_file_bool_field(f, "debugging", compile_debugging, 4);
     write_json_file_bool_field(f, "warnings_are_errors", warnings_are_errors, 4);
     write_json_file_bool_field(f, "allow_unresolved_imports", allow_unresolved_qo_imports, 4);
     write_json_file_bool_field(f, "strict_call_relocations", strict_call_relocations, 4);
@@ -8600,6 +8661,7 @@ static void print_aot_module_info(const char* path) {
     for (const std::string& dir : info.appended_module_paths) {
         printf("      %s\n", dir.c_str());
     }
+    printf("    builtin API identity: %s\n", info.builtin_api_identity.c_str());
 }
 
 static int dump_aot_info_for_file(const char* path) {
@@ -9563,12 +9625,33 @@ static bool validate_script_object_body_contracts(
         }
         return false;
     }
+    // a name that code refers to as a global variable, a constant, a static class variable or an enum member that
+    // no linked object defines: a parse of the objects' sources in one Program refuses it ("cannot resolve
+    // bareword"), and an object compiled with -L defers it to run time, where its use fails (issue #6902)
+    std::vector<const QOLinkIssue*> unresolved_refs;
+    for (const QOLinkIssue& issue : plan.unresolved_imports) {
+        if (issue.dependency_class != "native_body"
+                && (issue.kind == QoreAOTSymbolKind::GLOBAL || issue.kind == QoreAOTSymbolKind::CONSTANT
+                    || issue.kind == QoreAOTSymbolKind::STATIC_VAR
+                    || issue.kind == QoreAOTSymbolKind::ENUM_MEMBER)) {
+            unresolved_refs.push_back(&issue);
+        }
+    }
     bool valid = unresolved.empty() && ambiguous.empty()
-        && mismatches.empty();
+        && mismatches.empty() && unresolved_refs.empty();
     if (!valid) {
         print_qo_link_issues("unresolved body contract", unresolved);
         print_qo_link_issues("ambiguous body contract", ambiguous);
         print_qo_link_issues("body contract hash mismatch", mismatches);
+        for (const QOLinkIssue* issue : unresolved_refs) {
+            fprintf(stderr, "error: unresolved reference to %s '%s' in %s (object %s): no linked object defines it\n",
+                issue->kind == QoreAOTSymbolKind::GLOBAL ? "global variable or constant"
+                    : issue->kind == QoreAOTSymbolKind::CONSTANT ? "constant"
+                    : issue->kind == QoreAOTSymbolKind::STATIC_VAR ? "static class variable or scoped constant"
+                    : "enum member",
+                issue->path.c_str(), issue->consumer_source.empty() ? "<unknown source>"
+                    : issue->consumer_source.c_str(), issue->consumer.c_str());
+        }
     }
     if (initialize_qore) {
         qore_cleanup();
@@ -9884,6 +9967,9 @@ static int link_script_objects_to_executable(const std::string& output,
             mode_label, output.c_str());
         return 1;
     }
+    if (!check_link_inputs_debugging(object_paths, mode_label)) {
+        return 1;
+    }
     if (!validate_script_object_body_contracts(object_paths)) {
         return 1;
     }
@@ -9961,10 +10047,10 @@ static int link_script_objects_to_executable(const std::string& output,
             san.c_str(), san.c_str());
     }
     fprintf(glue,
+        // qore_aot_script_end_batch() prints the error of a batch that fails itself, and records none for
+        // qore_last_error(): nothing more is printed (qore#7700)
         "    int rc = qore_aot_script_end_batch(pgm);\n"
         "    if (rc != 0) {\n"
-        "        fprintf(stderr, \"batch flush failed: %%s\\n\",\n"
-        "            qore_last_error(pgm));\n"
         "        qore_destroy_program(pgm);\n"
         "        qore_cleanup();\n"
         "        qore_fork_child_quick_exit(1);\n"
@@ -9972,8 +10058,9 @@ static int link_script_objects_to_executable(const std::string& output,
         "    }\n"
         "    rc = qore_run_callable(pgm, \"%s\", NULL);\n"
         "    if (rc != 0) {\n"
-        "        fprintf(stderr, \"entry %s returned %%d: %%s\\n\",\n"
-        "            rc, qore_last_error(pgm));\n"
+        "        const char* entry_err = qore_last_error(pgm);\n"
+        "        fprintf(stderr, \"entry %s returned %%d%%s%%s\\n\",\n"
+        "            rc, entry_err ? \": \" : \"\", entry_err ? entry_err : \"\");\n"
         "    }\n"
         "    qore_destroy_program(pgm);\n"
         "    qore_cleanup();\n"
@@ -10081,6 +10168,13 @@ int main(int argc, char** argv) {
     // (AOT layer already reads several QORE_AOT_* vars; this extends the set).
     if (strip_debug_info) {
         SystemEnvironment::set("QORE_AOT_NO_DEBUG_INFO", "1", 1);
+    }
+    // the compilation has debugging exactly when -g is given, whatever the environment says, as the manifest records
+    // the option (qore#7676)
+    if (compile_debugging) {
+        SystemEnvironment::set("QORE_AOT_DEBUGGING", "1", 1);
+    } else {
+        SystemEnvironment::unset("QORE_AOT_DEBUGGING");
     }
     if (time_trace_path) {
         SystemEnvironment::set("QORE_AOT_TIME_TRACE", time_trace_path, 1);
@@ -10355,6 +10449,12 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+        {
+            std::vector<std::string> link_paths(argv + optind, argv + argc);
+            if (!check_link_inputs_debugging(link_paths, "--link-qo")) {
+                return 1;
+            }
+        }
         std::vector<QOLinkInputInfo> inputs;
         inputs.reserve(argc - optind);
         qcc_init_qore();
@@ -10722,6 +10822,9 @@ int main(int argc, char** argv) {
             output = basename + ".qoa";
         }
 
+        if (!check_link_inputs_debugging(object_paths, "archive")) {
+            return 1;
+        }
         qcc_init_qore();
         std::string error;
         bool ok = QoreAOT::archiveModuleFromObjects(
@@ -10794,6 +10897,9 @@ int main(int argc, char** argv) {
             output = basename + ".qmod";
         }
 
+        if (!check_link_inputs_debugging(object_paths, "--from-objects")) {
+            return 1;
+        }
         qcc_init_qore();
         std::string error;
         bool ok = QoreAOT::compileModuleFromObjects(

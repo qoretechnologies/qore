@@ -436,7 +436,23 @@ hashdecl ScanStatsInfo {
     int exclusive_restarts;
 
     //! graph nodes (objects, closure-bound variables, lists, hashes, closures and references) the scans entered
+    /** A scan does not enter the part of the graph that an earlier scan recorded as a closed region (a part that
+        cannot reach the scan's root) while nothing in it has changed, and the passes that a scan abandons or
+        restarts are counted as well, so this depends on what other threads did before and during the scans; see
+        \c unsealed_nodes
+    */
     int nodes;
+
+    //! nodes of the graphs walked by the scans that completed that are outside the closed regions they recorded
+    /** The nodes in a cycle with each scan's root, and every node that cannot be part of a closed region (for
+        example, an object whose data can change without a scan, or anything that leads to one), counted once per
+        scan that completed: the part of the graph that every scan started at the root walks, whichever closed
+        regions are current.  Unlike \c nodes, it does not depend on the order of the scans made by other threads,
+        so it measures how the scans' work grows with the graph they walk.
+
+        @since %Qore 3.0
+    */
+    int unsealed_nodes;
 
     //! the total time spent in the scans, in milliseconds
     float total_ms;
@@ -478,7 +494,14 @@ hashdecl ScanWaitInfo {
 }
 
 //! exception information hash
-/** @since %Qore 0.8.13
+/** Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" is given the locations (\c file,
+    \c source, the \c callstack and those of the exceptions in \c next) with the file names of the sources only, as
+    their directories are external information; see @ref no-external-info "%no-external-info"
+
+    @since %Qore 0.8.13
+
+    @since %Qore 3.0 the locations name the files without their directories for code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"
 */
 hashdecl ExceptionInfo {
     //! exception type: \c "User" or \c "System"; see @ref exception_type_constants
@@ -570,8 +593,13 @@ exit(0);
     @endcode
 
     @see abort()
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing exit(softint status = 0) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("exit", xsink)) {
+        return QoreValue();
+    }
    qore_exit_process(status);
 }
 
@@ -584,8 +612,13 @@ abort();
     @endcode
 
     @see exit()
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing abort() [dom=PROCESS] {
+    if (qore_check_process_control("abort", xsink)) {
+        return QoreValue();
+    }
    threads_initialized = false;
    abort();
 }
@@ -624,8 +657,9 @@ background sub () { while (auto job = jobs.get()) { job(); } }();
 register_exit_hook(sub () { jobs.push(NOTHING); });
     @endcode
 
-    @throw EXIT-HOOK-ERROR a sandbox governs the code that calls this function; or the hooks of the process have
-    started to run; or the hooks of the current Program have started to run, because it is being deleted
+    @throw EXIT-HOOK-ERROR the code that calls this function is sandboxed or acts for sandboxed code, also through a
+    policy barrier or a system-policy capability (the exit hooks are process-wide, see
+    @ref sandbox_process_wide_registries); or the hooks of the process have started to run; or the hooks of the current Program have started to run, because it is being deleted
 
     @see deregister_exit_hook()
 
@@ -698,8 +732,9 @@ nothing exec(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS,PROCESS] {
 
     @param command the command to execute with %system() (3)
 
-    @return the exit code of the process executed, or -1 if the process did not exit normally or could not be waited
-    for
+    @return the exit status of the command; for a command that a signal ended, 128 + the number of the signal, as a
+    shell reports it, whatever \c /bin/sh runs it (some shells, such as busybox \c sh, run the last command in
+    their own process, which the signal then ends); -1 if the process could not be waited for
 
     @throw SYSTEM-ERROR the command contains a NUL character (\c arg is \c EINVAL), the process to execute the
     command could not be started, or the thread that waits for it could not be started (the process is then killed)
@@ -724,8 +759,11 @@ int rc = system("ls -l");
     - backquote()
     - @ref backquote_operator "the backquote operator"
 
-    @since %Qore 3.0 a command with a NUL character raises \c SYSTEM-ERROR; previously the command was cut at the NUL
-    character
+    @since
+    - %Qore 3.0 a command with a NUL character raises \c SYSTEM-ERROR; previously the command was cut at the NUL
+      character
+    - %Qore 3.0 a command that a signal ended gives 128 + the number of the signal also where \c /bin/sh runs the
+      last command in its own process (busybox \c sh); previously -1 there
  */
 int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     // the command is passed to the shell as a C string, which would be cut at a NUL character
@@ -751,7 +789,7 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
             xsink) != QoreChildWaitResult::EXITED) {
             return -1;
         }
-        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        return qore_child_exit_code(status);
     };
 #endif
 
@@ -843,7 +881,13 @@ int system(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
     // the command gets a copy of the environment, which must not change while it is copied; the C library's
     // system() copies it and waits for the command, so the environment cannot change until the command exits
     QoreEnvironmentReadLock env_lock;
-    return system(command->c_str());
+    int status = system(command->c_str());
+#if !defined(_Q_WINDOWS) && defined(HAVE_SYS_WAIT_H)
+    // the wait status of the shell, as the other paths give it; -1 if the command could not be run
+    return status == -1 ? -1 : qore_child_exit_code(status);
+#else
+    return status;
+#endif
 #else
     return missing_function_error("system", xsink);
 #endif
@@ -974,8 +1018,13 @@ setgroups(l);
     @param group_ids a list of supplementary group IDs for the current process
 
     @since %Qore 0.8.11.1
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setgroups", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETGROUPS
     if (group_ids->empty())
         return QoreValue();
@@ -1157,8 +1206,20 @@ if (pid = fork()) {
       crash if unsafe operations are called after a fork()
     - the signal-handling thread cannot be reliably started on some platforms after a fork(), so signal handling is
       currently disabled in the child process after a fork() on all platforms but Linux and macOS
+    - a child process created by a thread other than the main thread (the thread that initialized the library, which
+      ends the process when it returns), or by a thread of such a child that %Qore started, ends when its last thread
+      that %Qore started has ended, with exit status 0, as @ref exit() "exit()" ends a process; if another thread is
+      still finishing or a signal handler is running then, the process ends at once, after the buffers of its
+      standard output and error are written.  A thread of an embedding application or of a module's library that
+      runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end
+      by itself.  The code of the threads can end the child with @ref exit() "exit()", also with another status
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int fork() [dom=PROCESS] {
+    if (qore_check_process_control("fork", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_FORK
 #ifdef HAVE_SIGNAL_HANDLING
    // we may not fork from within a signal handler
@@ -1208,8 +1269,13 @@ int fork() [dom=PROCESS] {
 if (kill(pid, SIGTERM))
     printf("error sending signal to pid %d: %s\n", pid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int kill(softint pid, softint signal = SIGHUP) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS] {
+    if (qore_check_process_control("kill", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_KILL
    return kill(pid, signal);
 #else
@@ -1263,8 +1329,14 @@ srand(now());
     @see rand() for a function that returns a random number related to the seed given here
 
     @since %Qore 0.8.13 the random number generator is seeded randomly when the %Qore library is initialized
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing srand(softint seed) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("srand", xsink)) {
+      return QoreValue();
+   }
 #ifdef HAVE_RANDOM
    srandom((int)seed);
 #else
@@ -1422,8 +1494,13 @@ nothing dirname() [flags=RUNTIME_NOOP] {
 if (setuid(uid))
     printf("setuid %d: %s\n", uid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setuid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETUID
    return setuid((int)uid);
 #else
@@ -1444,8 +1521,13 @@ int setuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (seteuid(uid))
     printf("seteuid %d: %s\n", uid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("seteuid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETEUID
    return seteuid((int)uid);
 #else
@@ -1466,8 +1548,13 @@ int seteuid(softint uid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setgid(gid))
     printf("setgid %d: %s\n", gid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setgid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETGID
    return setgid((int)gid);
 #else
@@ -1488,8 +1575,13 @@ int setgid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setegid(gid))
     printf("setegid %d: %s\n", gid, strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setegid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("setegid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETEGID
    return setegid((int)gid);
 #else
@@ -1507,8 +1599,13 @@ int setegid(softint gid) [flags=NAMED_ARGS;dom=PROCESS] {
 if (setsid() == -1)
     printf("setsid(): %s\n", strerror());
     @endcode
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 int setsid() [dom=PROCESS] {
+    if (qore_check_process_control("setsid", xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SETSID
    return setsid();
 #else
@@ -1535,7 +1632,7 @@ if (!exists host)
     @since %Qore 3.0 a hostname with a NUL character returns @ref nothing, and @ref Qore::errno() "errno()" returns
     \c EINVAL; previously the hostname was cut at the NUL character and the name before it was looked up
  */
-*string gethostbyname(string hostname) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
+*string gethostbyname(string hostname) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
    if (q_check_no_nul(hostname->c_str(), hostname->size())) {
       return QoreValue();
@@ -1574,7 +1671,7 @@ if (!exists hostname)
 
     @see gethostbyaddr_long() for a version of this function that returns all host information, including all hostname aliases and all addresses
  */
-*string gethostbyaddr(string address, softint family = AF_INET) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
+*string gethostbyaddr(string address, softint family = AF_INET) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the address is parsed as a C string, which would be cut at a NUL character
    if (q_check_no_nul(address->c_str(), address->size(), "address", "addresses", "GETHOSTBYADDR-ERROR", xsink)) {
       return QoreValue();
@@ -1608,7 +1705,7 @@ if (!ah)
     @since %Qore 3.0 a hostname with a NUL character returns @ref nothing, and @ref Qore::errno() "errno()" returns
     \c EINVAL; previously the hostname was cut at the NUL character and the name before it was looked up
  */
-*hash<auto> gethostbyname_long(string hostname) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
+*hash<auto> gethostbyname_long(string hostname) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
    if (q_check_no_nul(hostname->c_str(), hostname->size())) {
       return QoreValue();
@@ -1647,7 +1744,7 @@ if (!ah)
 
     @see gethostbyaddr() for a simpler version of this function that returns just a single hostname for the address
  */
-*hash<auto> gethostbyaddr_long(string address, softint family = AF_INET) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
+*hash<auto> gethostbyaddr_long(string address, softint family = AF_INET) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the address is parsed as a C string, which would be cut at a NUL character
    if (q_check_no_nul(address->c_str(), address->size(), "address", "addresses", "GETHOSTBYADDR-ERROR", xsink)) {
       return QoreValue();
@@ -1703,7 +1800,7 @@ list<hash<auto>> l = getaddrinfo("localhost");
     @since %Qore 3.0 a node or service name with a NUL character raises \c QOREADDRINFO-GETINFO-ERROR; previously the
     name was cut at the NUL character
  */
-list<hash<auto>> getaddrinfo(*string node, *softstring service, softint family = AF_UNSPEC, softint flags = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO] {
+list<hash<auto>> getaddrinfo(*string node, *softstring service, softint family = AF_UNSPEC, softint flags = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the names are passed to the resolver as C strings, which would be cut at a NUL character
    if (q_check_host_service(node, service, "QOREADDRINFO-GETINFO-ERROR", xsink)) {
       return QoreValue();
@@ -1744,7 +1841,7 @@ list<hash<auto>> l = f.get();
 
     @since %Qore 3.0
  */
-Future getaddrinfo_async(*string node, *softstring service, softint family = AF_UNSPEC, softint flags = 0, softint socktype = SOCK_STREAM, softint protocol = 0, timeout timeout = -1) [flags=NAMED_ARGS;dom=EXTERNAL_INFO] {
+Future getaddrinfo_async(*string node, *softstring service, softint family = AF_UNSPEC, softint flags = 0, softint socktype = SOCK_STREAM, softint protocol = 0, timeout timeout = -1) [flags=NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the names are passed to the resolver as C strings, which would be cut at a NUL character
    if (q_check_host_service(node, service, "QOREADDRINFO-GETINFO-ERROR", xsink)) {
       return QoreValue();
@@ -1778,7 +1875,7 @@ hash<auto> peer_info = f.get(100ms);
 
     @since %Qore 3.0
  */
-Future getnameinfo_async(string address, softint family = AF_INET, softint port = 0, timeout timeout = -1) [flags=NAMED_ARGS;dom=EXTERNAL_INFO] {
+Future getnameinfo_async(string address, softint family = AF_INET, softint port = 0, timeout timeout = -1) [flags=NAMED_ARGS;dom=EXTERNAL_INFO,NETWORK] {
    // the address is parsed as a C string, which would be cut at a NUL character
    if (q_check_no_nul(address->c_str(), address->size(), "address", "addresses", "QOREADDRINFO-GETNAMEINFO-ERROR",
          xsink)) {
@@ -1808,8 +1905,13 @@ close_all_fd();
     @note if there are file descriptors open by Qore when this function is called, this function will also close those
     file descriptors; normally this function should only be used when starting a new process after a fork() and exec()
     to close any inherited descriptors, for example
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
  */
 nothing close_all_fd(*softbool standard_fds) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("close_all_fd", xsink)) {
+        return QoreValue();
+    }
 #if defined(HAVE_UNISTD_H) && defined(_SC_OPEN_MAX)
     int start = standard_fds ? 0 : 3;
     // get max file descriptor
@@ -1991,6 +2093,7 @@ list<hash<ScanStatsInfo>> get_scan_stats() [flags=RET_VALUE_ONLY;dom=EXTERNAL_IN
         hh->setKeyValueIntern("total_ms", r.total_ns / 1e6);
         hh->setKeyValueIntern("wait_ms", r.wait_ns / 1e6);
         hh->setKeyValueIntern("max_ms", r.max_ns / 1e6);
+        hh->setKeyValueIntern("unsealed_nodes", static_cast<int64>(r.unsealed));
         rv->push(h.release(), xsink);
     }
     return rv.release();
@@ -2053,8 +2156,14 @@ list<hash<ScanWaitInfo>> get_scan_waits() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
     @see qore_get_library_options()
 
     @since %Qore 0.9.3.1
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 int qore_set_library_options(int options) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("qore_set_library_options", xsink)) {
+        return QoreValue();
+    }
     return qore_set_library_options(options);
 }
 
@@ -2091,8 +2200,14 @@ int qore_get_library_options() [dom=PROCESS] {
     @see get_global_http2_mode()
 
     @since %Qore 3.0
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("set_global_http2_mode", xsink)) {
+        return QoreValue();
+    }
     // the mode is compared as a C string, which would be cut at a NUL character
     if (q_check_no_nul(mode->c_str(), mode->size(), "HTTP/2 mode", "HTTP/2 modes", "SET-GLOBAL-HTTP2-MODE-ERROR",
             xsink)) {
@@ -2127,8 +2242,14 @@ nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
     @see get_global_http2_mode()
 
     @since %Qore 3.0
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
 */
 nothing set_global_http2_mode(enum<HTTP2Mode> mode) [flags=NAMED_ARGS;dom=PROCESS] {
+    if (qore_check_process_control("set_global_http2_mode", xsink)) {
+        return QoreValue();
+    }
     int64 mode_val = mode.getAsBigInt();
     if (mode_val < HTTP2_MODE_DISABLED || mode_val > HTTP2_MODE_REQUIRED) {
         xsink->raiseException("SET-GLOBAL-HTTP2-MODE-ERROR",
@@ -2166,6 +2287,8 @@ string get_global_http2_mode() {
     blacklisted, -2 = module already in blacklist
 
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
+        which is process-wide and a security control of the host (see @ref sandbox_process_wide_registries)
 
     A blacklisted module is refused in every form and however it is loaded: as a binary module, an AOT module, a
     source module or a @ref separated_modules "separated module" (by name, by the path of its file or directory, with
@@ -2177,6 +2300,11 @@ string get_global_http2_mode() {
     @since %Qore 2.1
 */
 int qore_add_module_to_blacklist(string name, string message = "by an API call") [flags=NAMED_ARGS;dom=PROCESS] {
+    // the blacklist is process-wide and a security control of the host: code that any sandbox governs cannot change
+    // it (qore#6744, qore#7745)
+    if (qore_check_process_wide_registration("change the module blacklist", xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper n(name, QCS_DEFAULT, xsink);
     if (*xsink || check_blacklist_name(**n, xsink)) {
         return QoreValue();
@@ -2195,6 +2323,8 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
     @throw BLACKLIST-ERROR the module is already loaded or its load is in progress (in any thread), so it cannot be
     blacklisted
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the registry,
+        which is process-wide and a security control of the host (see @ref sandbox_process_wide_registries)
 
     If the given module is already in the blacklist, then no error is raised
 
@@ -2203,6 +2333,11 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
     @since %Qore 2.1
 */
 int qore_add_module_to_blacklist_ex(string name, string message = "by an API call") [flags=NAMED_ARGS;dom=PROCESS] {
+    // the blacklist is process-wide and a security control of the host: code that any sandbox governs cannot change
+    // it (qore#6744, qore#7745)
+    if (qore_check_process_wide_registration("change the module blacklist", xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper n(name, QCS_DEFAULT, xsink);
     if (*xsink || check_blacklist_name(**n, xsink)) {
         return QoreValue();

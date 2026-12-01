@@ -27,6 +27,11 @@ public namespace MemcachedDataProvider {
 /** Provides connection support for memcached servers using the memcached:// and memcacheds:// URL schemes.
 */
 public class MemcachedConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
+    #! The connection's clients connect to a network host (qore#6981)
+    private final int getConnectionDomainsImpl() {
+        return DOM_NETWORK;
+    }
+
     public {
         #! Connection scheme information
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MemcachedDataProvider",
@@ -99,6 +104,10 @@ public class MemcachedConnection inherits ConnectionProvider::AbstractConnection
         @return a MemcachedDataProvider object
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the data provider is created from the connection's members and its constructor options: for restricted code
+        # that was lent the connection, from its creator's members, and with options that cannot change the target
+        # (qore#7327)
+        getLentDataProviderSource(constructor_options);
         return new MemcachedDataProvider({"memcached": get()} + constructor_options);
     }
 

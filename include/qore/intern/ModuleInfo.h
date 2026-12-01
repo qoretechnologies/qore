@@ -160,6 +160,12 @@ struct ChildModuleInfo {
     std::string err;
     //! the description of the child's own load exception with CMS_FAILED, the reason with CMS_SKIPPED
     std::string desc;
+    //! true if \a desc can be given to code restricted from external information (qore#7507)
+    /** The description of a failure is that of the child's load exception, built for the code that requested the load
+        (see QoreRestrictedMessageScopeHelper): it names files of the host unless that code was restricted from external
+        information, and it is then not given to code with this restriction, which reads the module hash later
+    */
+    bool desc_restricted_safe = true;
 
     DLLLOCAL ChildModuleInfo(const char* spec, const char* name) : spec(spec), name(name) {
     }
@@ -200,6 +206,11 @@ public:
     version_list_t version_list;
     // list of dependent modules to reexport
     name_vec_t rmod;
+    //! the modules that the module's own directives required directly, in the order of the directives
+    /** \c %%requires, \c %%requires(reexport) and successful \c %%try-module requests of a user module, the
+        dependencies that a binary module declares; reported as \c required-modules by get_module_hash() (#7796)
+    */
+    name_vec_t reqmod;
 
     // for binary modules
     DLLLOCAL QoreAbstractModule(const char* cwd, const char* fn, const char* n, const char* d,
@@ -231,6 +242,19 @@ public:
 
     DLLLOCAL const QoreString& getFileNameStr() const {
         return filename;
+    }
+
+    //! Returns the requests of the failed %try-module directives that an AOT module (qmod) was compiled with, those
+    //! of the modules it requires included (QoreAOTModuleFileInfo); empty for a module loaded from its source
+    /** The module of a qmod that requires the module is compiled with them too (qore#6157)
+    */
+    DLLLOCAL const std::vector<std::string>& getUnavailableOptionalModules() const {
+        return unavailable_optional_modules;
+    }
+
+    //! Sets the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    DLLLOCAL void setUnavailableOptionalModules(const std::vector<std::string>& specs) {
+        unavailable_optional_modules = specs;
     }
 
     DLLLOCAL const char* getDesc() const {
@@ -308,6 +332,18 @@ public:
         rmod.push_back(m);
     }
 
+    //! records a module that this module's own directives required directly; a module recorded already is ignored
+    /** the module manager mutex must be held when calling this method
+    */
+    DLLLOCAL void addModuleRequirement(const char* m) {
+        for (const std::string& r : reqmod) {
+            if (r == m) {
+                return;
+            }
+        }
+        reqmod.push_back(m);
+    }
+
     //! sets the child modules declared by this module with the %try-child-module parse directive
     /** @param specs the child module specifications in declaration order
 
@@ -326,8 +362,17 @@ public:
 
     DLLLOCAL void addToProgram(QoreProgram* pgm, ExceptionSink& xsink) const {
         addToProgramImpl(pgm, xsink);
-        if (!xsink)
+        // the namespace initialization of an AOT user module loads the modules that it reexports itself, before it
+        // merges the module's namespace, and only when it gets that far; they are not loaded again here, also not
+        // after an initialization that stopped and handled its error itself (#7796)
+        if (!xsink && !rmod.empty() && !reexportsInNamespaceInit()) {
             reexport(xsink, pgm);
+        }
+    }
+
+    //! returns true if the module's namespace initialization loads the modules that it reexports (rmod) itself
+    DLLLOCAL virtual bool reexportsInNamespaceInit() const {
+        return false;
     }
 
     DLLLOCAL bool equalTo(const QoreAbstractModule* m) const {
@@ -404,6 +449,9 @@ public:
     }
 
 protected:
+    //! the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    std::vector<std::string> unavailable_optional_modules;
+
     QoreString filename,
         name,
         desc,
@@ -531,6 +579,15 @@ public:
 //! Returns true if the innermost module load in progress in this thread is library code (see
 //! QoreModuleManager::isTrustedModulePath())
 DLLLOCAL bool qore_module_load_is_trusted();
+
+//! returns true if a module that is not library code is being loaded on this thread: one that code which is not
+//! trusted chose outside of the module path (its own files are read with the file-system policy of that code)
+DLLLOCAL bool qore_module_load_is_untrusted();
+
+//! returns the canonical directory of library code of a library module that is being loaded into a container of
+//! code that is not trusted on this thread, or nullptr (qore#7518)
+DLLLOCAL const char* qore_module_load_library_root();
+
 
 class QoreModuleDefContextHelper : public QoreModuleDefContext {
 protected:
@@ -685,6 +742,22 @@ struct QoreAOTModuleFileInfo;
 //! The attributes of the module manager's mutex: an error-checking mutex in a debug build, the default otherwise
 DLLLOCAL const pthread_mutexattr_t* qore_module_manager_mutex_attr();
 
+//! Where the module search found a module: a directory of the module search path and the name it appended
+/** Whether the module is library code is decided by where it was found (see QoreModuleManager::isTrustedModulePath()),
+    whatever the form of the directory's path (qore#7319)
+*/
+struct QoreModuleFoundIn {
+    //! the directory of the module search path, as given (prepended, configured or appended; relative or not)
+    const char* dir;
+    //! the name that the search appended to it: \c "<name>.qm", \c "<name>[-api-X.Y].qmod",
+    //! \c "<name>/<name>[-api-X.Y].qmod" or \c "<name>" (a separated module's directory)
+    std::string rel;
+    //! true if \a dir is a directory of the process-wide module path (which only trusted code sets): a module that is
+    //! library code keeps the path that it was found by only then; otherwise it keeps the canonical path judged, so
+    //! that no later change of a link in a path that a Program chose can lead its reads elsewhere (qore#7319)
+    bool process_path = false;
+};
+
 class QoreModuleManager {
     friend class QoreAbstractModule;
     friend class ModuleLoadMapHelper;
@@ -698,7 +771,12 @@ public:
     DLLLOCAL ~QoreModuleManager() {
     }
 
-    DLLLOCAL void init(bool se);
+    //! Initializes the module manager
+    /** @param se show module errors
+        @param lib_path the physical path of this libqore if the caller has resolved it (see qore_init()), else
+        nullptr; used to find the build tree of the library (qore#7030)
+    */
+    DLLLOCAL void init(bool se, const char* lib_path = nullptr);
     DLLLOCAL void delUser();
     DLLLOCAL void cleanup();
 
@@ -714,6 +792,9 @@ public:
     DLLLOCAL int issueRuntimeCmd(const char* mname, QoreProgram* pgm, const QoreString& cmd, ExceptionSink* xsink,
         QoreModuleCommandContext::Origin origin = QoreModuleCommandContext::MC_RUNTIME,
         const QoreParseOptions* declared_po = nullptr);
+
+    //! Appends the command to the description of the exception that a module command raised (qore#6741)
+    DLLLOCAL static void appendModuleCmdErrorDesc(ExceptionSink& xsink, const QoreString& cmd);
 
     //! Registers a module under its current name
     /** The first time a module is registered, what was decided when it was loaded (see
@@ -906,7 +987,8 @@ public:
 
         Reads only data that is set once by init(), so it needs no lock.
     */
-    DLLLOCAL bool isTrustedModulePath(const char* path, std::string* load_path = nullptr) const;
+    DLLLOCAL bool isTrustedModulePath(const char* path, std::string* load_path = nullptr,
+            const QoreModuleFoundIn* found_in = nullptr) const;
 
     //! Gives the Program of an AOT module being initialized the sandbox that the Program of its source module gets
     /** As for a source module (see loadSeparatedModule()), a module that is not library code (see
@@ -1131,6 +1213,23 @@ public:
         }
     }
 
+    //! Reserves the name of a module that is compiled in the module load map; the mutex must not be held
+    /** As the module loader reserves the name of a module that it loads (ModuleLoadMapHelper), but without counting
+        a nested module load, as the module is not loaded (#7808)
+
+        @param name the module's feature name
+        @param xsink receives an error if another thread is loading a module of the same name
+
+        @return true if the name was reserved and must be released with releaseCompiledModuleName(); false if this
+        thread is loading a module of that name already (its load keeps the name reserved) or if an error was raised
+    */
+    DLLLOCAL bool reserveCompiledModuleName(const char* name, ExceptionSink& xsink);
+
+    //! Releases the reservation of reserveCompiledModuleName(); the mutex must not be held
+    /** A load of the name in another thread that waits for it then loads the module, which was not registered
+    */
+    DLLLOCAL void releaseCompiledModuleName(const char* name);
+
     //! Records the dependency registration of \a name with the mutex locked; the mutex must not be held
     DLLLOCAL void getUserModuleRegistrationLocked(const char* name, QoreUserModuleRegistration& reg) {
         AutoLocker al(mutex);
@@ -1160,6 +1259,16 @@ public:
         AutoLocker al(mutex);
         rollbackUserModuleDependency(saved);
     }
+
+    //! Passes the native module requirements of the user module \a name, which is being deleted, to the user modules
+    //! that it was applied to at run time without a record (runtime_importer_map) (qore#7310)
+    /** Each such module left requires the native modules that \a name requires, and it is recorded as an importer of
+        the user modules that \a name requires, whose native modules it then requires in their place when they are
+        deleted: the declarations that it imported can name the classes of any of them.  Called by
+        deleteUserModule(), with the mutex held or in the teardown at the end of the process (delUser(), cleanup()),
+        which runs in one thread; cleanup() also records each run-time import as a requirement of its own.
+    */
+    DLLLOCAL void passNativeRequirementsToImporters(const char* name);
 
     DLLLOCAL void removeUserModuleDependency(const char* name, const char* orig_name = 0) {
         //printd(5, "QoreModuleManager::removeUserModuleDependency() name: '%s' orig: '%s'\n", name,
@@ -1239,12 +1348,38 @@ public:
     */
     DLLLOCAL void getModuleDependencies(const char* name, strset_t& deps);
 
+    //! Orders the given modules so that each comes before the modules that it requires (qore#7432, qore#7445)
+    /** The order of the teardown of the data of the module Programs (delUser()): a module requires the modules that it
+        requires directly or through other modules, user modules (loaded from source or AOT modules) and binary
+        modules alike, also those recorded at run time (getTeardownModuleDependencies()).  A cycle is broken at one of
+        its own modules, never at a module that it requires, preferring one that no module left requires statically
+        (qore#7451); other ties are resolved in the given order.  Takes the mutex.
+
+        @param names the names of the modules, reordered
+    */
+    DLLLOCAL void orderModulesDependentsFirst(std::vector<std::string>& names);
+
     //! Returns true if the module dependency map already has a path from \a from to \a to
     /** A path from \a from to \a to means that \a to must be deleted before \a from; adding the reverse edge
         would make a cycle, which module teardown (delUser()) cannot resolve.  The mutex must be held when
         calling this method.
     */
     DLLLOCAL bool hasUserModuleDependencyPath(const std::string& from, const std::string& to);
+
+#ifdef DEBUG
+    //! Test hook (dbg_module_load_waiters()): waits until at least \a count threads wait for the load of \a name
+    //! that another thread runs; returns false on timeout (qore#7232)
+    DLLLOCAL bool dbgWaitLoadWaiters(const char* name, unsigned count, int timeout_ms);
+
+    //! Test hook (dbg_module_load_hold()): reserves \a name in the module load map as a load in progress of this
+    //! thread, which stays reserved until dbgReleaseLoad() also after the thread has ended; returns false if the name
+    //! is in the map already (#7808)
+    DLLLOCAL bool dbgHoldLoad(const char* name);
+
+    //! Test hook (dbg_module_load_release()): releases the reservation of dbgHoldLoad(), from any thread, as a load
+    //! that registered no module; returns false if \a name is not reserved as a load in progress (#7808)
+    DLLLOCAL bool dbgReleaseLoad(const char* name);
+#endif
 
     //! Attaches the child modules declared by \a mi with the %try-child-module parse directive
     /** Must be called with the mutex held and only after \a mi has been registered in the module map; the
@@ -1353,6 +1488,10 @@ private:
         ModuleLoadState state = MLS_INITIALIZING;
         std::string err;                        // valid iff state == MLS_FAILED
         std::string desc;                       // valid iff state == MLS_FAILED
+        // true if code that is sandboxed or acts for sandboxed code raised the failure: the waiters raise it marked
+        // (qore#7232); valid iff state == MLS_FAILED
+        bool err_sandboxed = false;
+        qore_program_id_t err_pgm_id = 0;       // the ID of the sandboxed Program of the failure, or 0
         unsigned waiters = 0;                   // cross-thread waiters currently parked on this entry
 
         DLLLOCAL ModuleLoadEntry(int tid) : owner_tid(tid) {}
@@ -1381,6 +1520,10 @@ protected:
         see qore_module_manager_mutex_attr()
     */
     QoreThreadLock mutex{qore_module_manager_mutex_attr()};
+#ifdef DEBUG
+    //! signaled when a thread starts to wait for the load of a module in another thread (see dbgWaitLoadWaiters())
+    QoreCondition dbg_load_waiter_cond;
+#endif
 
     // user module dependency map: module -> dependents
     ModMap md_map;
@@ -1400,6 +1543,13 @@ protected:
         records, and a static requirement recorded later removes the entry
     */
     ModMap runtime_dep_map;
+    //! user module -> the user modules whose Programs it was applied to at run time without being recorded as required
+    //! by them, as it requires them (a cycle; see trySetModuleProgramUserDependencyLocked()) (qore#7310)
+    /** Their Programs hold the declarations that they imported from it, which can name the classes of the native modules
+        that it requires: when it is deleted, they require those native modules in its place
+        (passNativeRequirementsToImporters()), so that such a native module is not deleted before them
+    */
+    ModMap runtime_importer_map;
 
     // module blacklist — name and reason are stored as std::string so the map owns
     // its own copies; callers pass through ephemeral buffers (TempEncodingHelper
@@ -1423,6 +1573,9 @@ protected:
         @param held the modules imported into the Programs that still hold data
     */
     DLLLOCAL strset_t getUserModulesLeftForCleanup(const strset_t& held);
+
+    //! Collects direct dependencies and runtime-only edges for both phases of module teardown
+    DLLLOCAL void getTeardownModuleDependencies(struct QoreTeardownDependencies& graph);
 
     //! Gets the modules that the given binary module requires; returns true if it is a native binary module
     /** A native binary module is a binary module that is not an AOT user module; its dependencies are those declared
@@ -1490,12 +1643,16 @@ protected:
         @param wsink the warning sink, if warnings can be raised in it; not the caller's exception sink, as a
         warning raised there would be an error
         @param warning_mask the warnings enabled in \a wsink
+        @param found_path the path where the module was found when the loader loads another file for it: the module
+        of the build of this library for a link into another build of its source tree (qore#7030); whether the
+        module is library code is decided by this path (see isTrustedModulePath())
     */
     DLLLOCAL QoreAbstractModule* loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
             const char* feature = nullptr, bool reexport = false, QoreProgram* mpgm = nullptr,
             QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE,
             qore_binary_module_desc_t mod_desc = nullptr, bool source_available = false,
-            ExceptionSink* wsink = nullptr, int warning_mask = 0);
+            ExceptionSink* wsink = nullptr, int warning_mask = 0, const char* found_path = nullptr,
+            const QoreModuleFoundIn* found_in = nullptr);
 
     //! Returns the first module request that can be loaded now, from the %try-module requests that failed
     /** Each module is loaded if possible, as a %try-module directive in the source module would; the module
@@ -1571,7 +1728,7 @@ protected:
     DLLLOCAL QoreAbstractModule* loadUserModuleFromPath(ExceptionSink& xsink, ExceptionSink& wsink, const char* path,
             const char* feature = nullptr, QoreProgram* tpgm = nullptr, bool reexport = false,
             QoreProgram* mpgm = nullptr, QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE,
-            int warning_mask = QP_WARN_MODULES);
+            int warning_mask = QP_WARN_MODULES, const QoreModuleFoundIn* found_in = nullptr);
 
     DLLLOCAL QoreAbstractModule* loadUserModuleFromSource(ExceptionSink& xsink, ExceptionSink& wsink,
             const char* path, const char* feature, QoreProgram* tpgm, const char* src, bool reexport,
@@ -1580,7 +1737,8 @@ protected:
     //! loads separated module. see #2966
     DLLLOCAL QoreAbstractModule* loadSeparatedModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* path,
             const char* feature, QoreProgram* tpgm, bool reexport = false, QoreProgram* mpgm = nullptr,
-            QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES);
+            QoreProgram* path_pgm = nullptr, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES,
+            const QoreModuleFoundIn* found_in = nullptr);
 
     DLLLOCAL QoreAbstractModule* setupUserModule(ExceptionSink& xsink, std::unique_ptr<QoreUserModule>& mi,
             QoreUserModuleDefContextHelper& qmd, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES);
@@ -1620,6 +1778,9 @@ public:
 
     //! returns the Program of an AOT user module, or nullptr for a binary module
     DLLLOCAL QoreProgram* getModuleProgram() const override;
+
+    //! returns true for an AOT user module, whose namespace initialization loads its reexported modules
+    DLLLOCAL bool reexportsInNamespaceInit() const override;
 
     DLLLOCAL virtual ~QoreBuiltinModule() {
         printd(5, "QoreBuiltinModule::~QoreBuiltinModule() '%s' (feature '%s'): %s calling module_delete: %p\n",
@@ -1810,9 +1971,13 @@ enum QoreModuleRecordLock : unsigned char {
     //! the module manager's mutex is held when the context is opened and when it is closed
     QMRL_HELD,
     //! the mutex is not held: the context locks it to record the registration and to roll it back; used by the AOT
-    //! compile functions, whose module is parsed but never registered.  The name is not reserved while it is parsed:
-    //! a compilation concurrent with a load of a module of the same name in another thread is not supported (qcc
-    //! and qore --compile-module compile in one thread, before any other code runs)
+    //! compile functions, whose module is parsed but never registered.  The name is reserved in the module load map
+    //! while the module is parsed, as the module loader reserves the name of a module that it loads: a request for
+    //! the module in its own source, or in the source of a module that it requires (a require cycle), is then
+    //! satisfied by the module being compiled instead of loading its source a second time, and a load of the name
+    //! in another thread waits for the compilation to end, as for a load in progress; a compilation of a name that
+    //! another thread is loading fails: the context raises \c LOAD-MODULE-ERROR, and the compile functions parse
+    //! nothing (#7808)
     QMRL_LOCK,
     //! the context of a binary module: the source of an AOT module initialized with the legacy entry point
     //! qore_aot_module_init(), which runs without the mutex, locked as with QMRL_LOCK.  No user module dependency is
@@ -1839,6 +2004,10 @@ public:
     DLLLOCAL ~QoreUserModuleDefContextHelper() {
         set_module_context_name(old_name);
         set_module_context_path(old_path);
+
+        if (name_reserved) {
+            QMM.releaseCompiledModuleName(mod_name);
+        }
 
         if (!registered && !dup) {
             if (rlock == QMRL_HELD) {
@@ -1870,7 +2039,12 @@ public:
         return mod_name;
     }
 
-    DLLLOCAL void setNameInit(const char* name);
+    //! Declares the name of the module at \a loc, the location of the module declaration, and opens its header
+    /** A module is declared once: a second declaration in the parse of the module (in the same file, another file of
+        a separated module or an included file) raises a parse error at its own location (qore#7794); the module
+        keeps the name of the first declaration, and the header is not opened again.
+    */
+    DLLLOCAL void setNameInit(const QoreProgramLocation* loc, const char* name);
 
     //! applies the declared domains to the module's Program and lifts them from the header's own restrictions
     DLLLOCAL virtual int64 applyDomains(int64 dom) override;
@@ -1890,6 +2064,8 @@ protected:
     QoreParseOptions header_po;
     //! the scoped options of the header's code, which end with the header (see close())
     ParseOptionsOverlayFrame header_frame{ParseOptionsOverlayFrame::MODULE_HEADER};
+    //! the location of the module declaration once the module is declared (see setNameInit())
+    const QoreProgramLocation* name_loc = nullptr;
 
     ExceptionSink& xsink;
     bool dup;
@@ -1897,6 +2073,9 @@ protected:
     QoreModuleRecordLock rlock;
     //! true if the module was registered and keeps the dependency registrations of its load
     bool registered = false;
+    //! true if the context reserved the module's name in the module load map (QMRL_LOCK), which it releases when it
+    //! closes
+    bool name_reserved = false;
     //! the registration of the module name when its load began: a module being reloaded is still registered
     QoreUserModuleRegistration saved_reg;
 };

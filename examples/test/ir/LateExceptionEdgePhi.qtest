@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+
+%exec-class LateExceptionEdgePhiTest
+
+#! qore#7904: the late exception-edge elision of an invoke keeps the handler's phis while the block still branches there
+/** Runs qore-late-exception-edge-phi-test (late_exception_edge_phi.cpp): a block with a comparison whose exception
+    target is the handler, and an invoke to the same handler that the pass elides; the phi of the handler keeps the
+    incoming value of the block, and the verifier accepts the function after the pass.  Without the comparison, the
+    phi loses the incoming value of the block, which no longer branches there.
+*/
+class LateExceptionEdgePhiTest inherits QUnit::Test {
+    constructor() : Test("late exception-edge elision phis", "1.0", \ARGV) {
+        addTestCase("the handler's phis after the elision of an invoke", \nativeTest());
+        set_return_value(main());
+    }
+
+    private nativeTest() {
+        string native = ENV.QORE_LATE_EXCEPTION_EDGE_PHI_TEST
+            ?? dirname(TestInterpreter::qore_interpreter()) + "/qore-late-exception-edge-phi-test";
+        if (!is_file(native)) {
+            testSkip("the native late exception-edge phi test executable is not available");
+            return;
+        }
+        string prefix;
+        foreach string name in (("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")) {
+            if (ENV{name}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                prefix += name + "=" + shellQuote(ENV{name}) + " ";
+            }
+        }
+        int rc;
+        string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertEq("PASS: 2 late exception-edge phi checks\n", output);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

@@ -29,11 +29,38 @@ print_usage () {
   echo "                           (-b in QORE_TEST_OPTS), is aborted at once.  On Linux, the state, CPU time and"
   echo "                           kernel wait channel of each of its threads are printed when it exceeds it and"
   echo "                           again before it is aborted, with /proc/pressure and the cgroup's cpu.stat and"
-  echo "                           memory.events."
+  echo "                           memory.events; if the CPU pressure of the last 5 minutes (the \"some\" line,"
+  echo "                           avg300) was 50% or more, it says that the machine was CPU-starved and the"
+  echo "                           timeout is probably not a hang (qore#7353).  Before any signal, the native"
+  echo "                           call stacks of all threads of"
+  echo "                           every other process of the test (those that descend from it, and those it"
+  echo "                           started that were adopted: with its mark on Linux, in its process group"
+  echo "                           elsewhere) are printed, each with its process ID and command line (gdb or"
+  echo "                           eu-stack on Linux, sample or lldb on macOS; see QORE_TEST_STACK_TOOLS).  Where"
+  echo "                           perl or setsid is available, the test runs in a process group of its own, and"
+  echo "                           the processes left in it are killed once the test"
+  echo "                           has ended, as they are when a signal ends the run; otherwise the test is"
+  echo "                           signalled alone.  In a run from a terminal, the test is then a background"
+  echo "                           process group: with 'stty tostop', or if it changes the terminal's attributes,"
+  echo "                           it is stopped by SIGTTOU."
   echo "  QORE_TEST_CGROUP         The cgroup directory whose cpu.stat and memory.events are printed then (default:"
   echo "                           the test's cgroup v2 directory under /sys/fs/cgroup)."
+  echo "  QORE_TEST_TMP_LEAKS      'report' (the default), 'fail' or 'off': each test gets a temporary directory of"
+  echo "                           its own as TMPDIR, and what it leaves there is removed and reported as a warning,"
+  echo "                           or fails the test ('fail', as in CI) unless the test is listed in"
+  echo "                           examples/test/runner/tmp-leak-known.txt; 'off' (or empty) gives tests the run's"
+  echo "                           TMPDIR (qore#7817, qore#7823)."
   echo "  QORE_TEST_STACK_DUMP_WAIT"
   echo "                           Seconds to wait for those stacks before the test is ended (default: 30)."
+  echo "  QORE_TEST_STACK_TOOLS    The tools that capture the native call stacks of the test's other"
+  echo "                           processes, tried in order until one succeeds (default: 'gdb eu-stack' on"
+  echo "                           Linux, 'sample lldb' on macOS); another command is run as '<command> <pid>'."
+  echo "  QORE_TEST_STACK_CAPTURE_WAIT"
+  echo "                           Seconds a capture of one process may take before it is killed (default: 30;"
+  echo "                           a whole number, at least 1)."
+  echo "  QORE_TEST_STACK_CAPTURE_TOTAL"
+  echo "                           Seconds all the captures of a test may take together (default: 120; a whole"
+  echo "                           number, at least 1)."
   echo "  QORE_TEST_INTERRUPT_WAIT Seconds a test may take to end after a signal ends the run (default: 10); it is"
   echo "                           killed then."
   echo "  CI_NODE_INDEX            Shard index (1-based) for parallel test execution."
@@ -42,6 +69,10 @@ print_usage () {
   echo "  QORE_TEST_DURATION_PROFILE"
   echo "                           The column of test-durations.tsv used (default: CI_JOB_NAME without its shard)."
   echo "  QORE_TEST_DURATIONS_FILE The durations file (default: examples/test/docker_test/test-durations.tsv)."
+  echo "  QORE_TEST_TIME_BINS      The time programs that -t tries, in order (default: time, /usr/bin/time,"
+  echo "                           /bin/time and the one in PATH); set it empty to use none, so that the shell's time"
+  echo "                           keyword is used if the shell has one (tests of the runner use it to be independent of"
+  echo "                           the host)."
   echo "  QORE_EXCLUDE_PERF_TESTS  Set to '1' to exclude performance tests (same as -E)."
   echo "  QORE_PERF_TESTS_ONLY    Set to '1' to run only performance tests (same as -P), and the tests that"
   echo "                           declare '# test-release-build: <why>', which check a release build (the CI"
@@ -54,14 +85,33 @@ print_usage () {
   echo "  QORE_TEST_PLATFORM_SUBSET"
   echo "                           Set to 'macos' to run only the tests that declare '# test-platform: macos - <why>'"
   echo "                           (the macOS CI job sets it): the tests whose checks depend on the platform."
+  echo "  QCC                      The qcc that the tests use (also QORE_QCC, QORE_QCC_EXECUTABLE; default: the"
+  echo "                           build's, and the one in the PATH for the tests that find none there).  On macOS,"
+  echo "                           a run with a build refuses a qore or a qcc that loads a libqore other than the"
+  echo "                           build's, or that cannot be checked (not a Mach-O program) (#7029)."
+  echo "  QORE_LIBDIR              The directory of the build's libqore, if set: qcc links the tests' programs with"
+  echo "                           the libqore there; the run refuses another directory (#7029)."
   echo "  QORE_TEST_QMOD_DIR       Directory with AOT qmods to prefer before ./qlib."
   echo "  QORE_TEST_SOURCE_MODULES Set to '1' to ignore the default build qmod directory."
-  echo "  QORE_MODULE_DIR_ONLY     When set, QORE_MODULE_DIR is the complete module path: the directories of the"
-  echo "                           installed modules that the build compiled its qmods against (listed by cmake in"
-  echo "                           qore-external-module-dirs.txt in the build directory) are not appended to it."
-  echo "                           Otherwise they are appended to QORE_MODULE_DIR (those it already holds are not"
-  echo "                           added again), so they are searched after it and before the module directories"
-  echo "                           compiled into the qore of the build (its installation prefix)."
+  echo "  QORE_TEST_ALLOW_BUILD_MISMATCH"
+  echo "                           Set to '1' to run the tests although the build does not match the tree; the run"
+  echo "                           says so.  Before anything runs, the commit that the build was made from (qore"
+  echo "                           --version's git hash) must be in the tree's repository, and the files the build is"
+  echo "                           made from (lib/, include/, qlib/, modules/, cmake/, the C and C++ sources and CMake"
+  echo "                           files) must not differ from it, unless the build, configured from this tree, is"
+  echo "                           newer than them; changes to tests are allowed.  A tree without git needs"
+  echo "                           .git-archive-revision naming the build's commit.  The qcc and the .qmod files the"
+  echo "                           tests use must come from the same build.  Otherwise the run ends with a MISMATCH"
+  echo "                           error naming both commits and the first files that differ.  The files' times"
+  echo "                           do not show a configure without a build, a removed file that was not built"
+  echo "                           since, or an include/ header that a module was built with but libqore was not;"
+  echo "                           ccache's hard_link or file_clone can make a built change look older (see the"
+  echo "                           comment of check_build() in run_tests.sh)."
+  echo "  QORE_MODULE_DIR_ONLY     Configured builds use QORE_EXTERNAL_MODULE_DIRS from CMake after the build and"
+  echo "                           source paths. Set QORE_MODULE_DIR_ONLY (even to an empty value) to use the"
+  echo "                           external paths in QORE_MODULE_DIR instead. Older builds keep in-tree caller paths."
+  echo "  QORE_TEST_ALLOW_EXTERNAL_INCLUDES"
+  echo "                           Set to 1 to preserve QORE_INCLUDE_DIR entries outside the source and build trees."
   echo "  QORE_TEST_BUILD_JOBS     Jobs a test that builds a CMake project runs (default: the number of CPUs, at"
   echo "                           least 2), e.g. examples/test/ir/CMakeBuildHelpers*.qtest."
   echo "  QORE_TEST_PRESERVE_PROVIDER_ENV"
@@ -564,10 +614,33 @@ if [ -z "$QORE" ] || [ -z "$LIBQORE" ]; then
     exit 1
 fi
 
+if [ ! -f "$LIBQORE" ]; then
+    # a libqore that is not there cannot be compared with the one that the programs of the tests load (#7029)
+    echo "ERROR: the libqore of the run ($LIBQORE, LIBQORE_BINARY) does not exist; set LIBQORE_BINARY to the build's" \
+        "libqore. Exiting." >&2
+    exit 1
+fi
+
 export QORE_BINARY="$QORE"
 export LIBQORE_BINARY="$LIBQORE"
 
 QORE_DIR=`dirname "$QORE"`
+# QORE_LIBDIR is where qcc takes libqore from for the programs that it links, and the directory that it records in them
+# (before the libqore that it loaded; lib/QoreAOT.cpp getLibqoreDir()), and where the tests look for qcc: one that names
+# another directory (an installation) makes the tests' programs load another libqore (#7029)
+if [ -n "$QORE_LIBDIR" ] \
+        && [ "$(cd "$QORE_LIBDIR" 2>/dev/null && pwd -P)" != "$(cd "$(dirname "$LIBQORE")" && pwd -P)" ]; then
+    echo "ERROR: QORE_LIBDIR ($QORE_LIBDIR) is not the directory of the libqore of the run ($LIBQORE): the programs" \
+        "that qcc compiles in the tests would load the libqore in QORE_LIBDIR (#7029); unset it or set it to the" \
+        "build's directory. Exiting." >&2
+    exit 1
+fi
+if [ -n "$QORE_LIBDIR" ]; then
+    # absolute: qcc records the directory in the programs that it links as it is given, and a relative one would be
+    # taken from the directory that a program runs in (#7029)
+    QORE_LIBDIR=`cd "$QORE_LIBDIR" && pwd -P`
+    export QORE_LIBDIR
+fi
 QORE_BUILD_DIR="$QORE_DIR"
 if [ -n "$QORE_LIBDIR" ] && [ -d "$QORE_LIBDIR" ]; then
     QORE_BUILD_DIR="$QORE_LIBDIR"
@@ -609,6 +682,1393 @@ if [ -n "$BUILD_QMOD_DIR" ]; then
     BUILD_QMOD_DIR=`cd "$BUILD_QMOD_DIR" && pwd -P`
 fi
 
+# The timeout command (see the time limit of a test below): gtimeout on macOS (GNU coreutils) where there is no timeout
+if command -v timeout >/dev/null 2>&1; then
+    TIMEOUT_CMD=timeout
+elif command -v gtimeout >/dev/null 2>&1; then
+    TIMEOUT_CMD=gtimeout
+else
+    TIMEOUT_CMD=""
+fi
+
+# The build must match the tree (qore#6897): the tests and the qlib sources of one tree run with the qore, libqore, qcc
+# and .qmod files of another build produced failures that looked like anything but a mismatch.  Before any test runs
+# (check_build(), once the library path of the tests is set up, so that each program finds the libqore that it finds
+# for the tests), the commit that the build was made from (the "git hash" of qore --version, run through the qore that
+# the tests use) is compared with the tree:
+# - in a git working tree, the commit must be in the tree's repository, and the files that the build is made from
+#   (BUILD_INPUT_PATHSPECS: libqore, the programs, the modules and the CMake files; not the tests, the documentation or
+#   the scripts) must not differ between that commit and the working tree.  When the build was configured from this
+#   very tree (its CMakeCache.txt names it), a file that differs is accepted if what the tests use that the build makes
+#   from it is newer than it (build_references()): the build then has it (an uncommitted change that was built, or a
+#   commit made after the build), while a file changed after the build (an edit or a checkout that was not built) is
+#   not.  A file that the build makes nothing from that the tests use (a source under examples/ that a test compiles
+#   when it runs, a file of a binary module that CMake does not build here, a module in qlib that has no .qmod, which
+#   is loaded from its source, a file that is not a source) is not compared, and neither is a file that is gone.  A
+#   new file that git does not know of is not seen.  The times tell what a build has only as far as the build writes
+#   what the tests use again, so these cases are not seen, and QORE_TEST_ALLOW_BUILD_MISMATCH=1 runs one that is
+#   refused wrongly:
+#   - a configure that is not followed by a build hides a change of a CMake file (the generator's files are written),
+#     and a source of lib/ that a CMake file adds is in no depfile until a build compiles it (see
+#     read_libqore_sources());
+#   - a CMake file that CMake did not read when it configured the build and that no custom command of the build depends
+#     on or runs is not compared (cmake_read_file(), read_cmake_inputs()): a script that a command touching no stamp
+#     runs without depending on it (a POST_BUILD command), a record that a tool reads, and a new file that the next
+#     configure would read (a Find module, a file that a glob or an EXISTS test finds), which is in no list of what
+#     CMake read;
+#   - a script of a custom command that touches no stamp is compared with the first output of the command, which keeps
+#     its time when the command writes it only if its content changes: a change of the script that leaves the output as
+#     it was is refused until the output changes, so such a command of the Qore build touches a stamp (see
+#     read_cmake_inputs());
+#   - a file removed from libqore, a module in qlib, a binary module or the test programs and not built since;
+#   - a header of include/ counts as built when anything that includes such headers was built after it (libqore, qcc,
+#     qore, a binary module), so an old libqore is accepted when a module that includes the header was built again;
+#     a header that an example module includes too is not compared with the example module;
+#   - a source of a test program is compared with each object compiled from it, also that of a helper target that was
+#     built once and that a normal build does not make again, which is then refused until that target is built;
+#   - an object file that ccache made a hard link or a clone of (hard_link, file_clone) has the time of the cached
+#     object, which may be older than a change that was built, so that the change is refused.
+# - in a tree without git (an archive), .git-archive-revision must name the commit (an archive that git makes has
+#   it, see .gitattributes), and it must be the build's;
+# - the qcc programs that the tests use (tests_qccs(): QCC, QORE_QCC, QORE_QCC_EXECUTABLE, the build's qcc, or the one
+#   in the PATH) and the .qmod files that they load (the build's qlib-qmod or QORE_TEST_QMOD_DIR,
+#   and the build that each qlib/*.qmod symlink points into) must come from the same build: the qore next to each of
+#   them must be the qore used or name the same commit.
+# A mismatch ends the run with a MISMATCH error naming both commits and the first paths that differ, unless
+# QORE_TEST_ALLOW_BUILD_MISMATCH=1, with which the run goes on and says so.  Each program and git command it runs is
+# limited to BUILD_CHECK_WAIT seconds by the timeout command (a libqore that hangs in its initialization cannot hold up
+# the run), and git never fetches (GIT_NO_LAZY_FETCH: a partial clone would fetch a missing object from the network).
+# The files are compared by their size and mtime (core.checkStat=minimal, core.trustctime=false), not by their owner,
+# inode and ctime: a CI job runs chown -R on the tree before the tests, which would make git read every file (qore#7615).
+# A git command that the time limit killed ends the run with the exit code 75 (EX_TEMPFAIL), and a BUILD CHECK FAILED
+# message that says that it is no mismatch (the host is slow or stalled: run the tests again); with
+# QORE_TEST_ALLOW_BUILD_MISMATCH=1 the run goes on.
+
+# The files that the build is made from, as git pathspecs from the root of the tree (decided from the inputs of
+# CMakeLists.txt): not the tests and the documentation of the binary modules; under examples/, the C and C++ sources and
+# CMake files, of which only those that the build compiles count (see build_references())
+BUILD_INPUT_PATHSPECS="lib include qlib modules cmake CMakeLists.txt :(glob)*.cpp :(glob)*.c :(glob)*.h :(glob)*.in
+:(glob)examples/**/*.cpp :(glob)examples/**/*.cc :(glob)examples/**/*.c :(glob)examples/**/*.h :(glob)examples/**/*.hpp
+:(glob)examples/**/*.qpp :(glob)examples/**/CMakeLists.txt :(glob)examples/**/*.cmake :(exclude,glob)modules/*/test/**
+:(exclude,glob)modules/*/docs/**"
+BUILD_CHECK_WAIT=${QORE_TEST_BUILD_CHECK_WAIT:-60}
+
+# Runs the given command, limited to BUILD_CHECK_WAIT seconds where there is a timeout command
+run_build_check() {
+    if [ -n "$TIMEOUT_CMD" ]; then
+        $TIMEOUT_CMD -s KILL $BUILD_CHECK_WAIT "$@"
+    else
+        "$@"
+    fi
+}
+
+# Prints the commit that the given qore was built from (its --version's "git hash", which libqore holds), or nothing
+# if it names none.  The qore that the tests use runs with their library path.  Another qore (the second argument is
+# 1: the one next to a qcc or to .qmod files) runs with the libqore next to it first in the library path, if it has one,
+# as its build's tests would, or else without LD_LIBRARY_PATH, so that it loads the libqore that its own loader finds
+# (an installed one): with the tests' path, which comes before its RUNPATH on Linux, it would load the build's libqore
+# and name the build's commit.  It runs in a subshell, so that the shell's own LD_LIBRARY_PATH is left as it is.
+build_git_hash() {
+    (
+        if [ "$2" = 1 ]; then
+            hash_dir=`dirname "$1"`
+            if [ -f "$hash_dir/libqore.so" ] || [ -f "$hash_dir/libqore.dylib" ]; then
+                LD_LIBRARY_PATH="$hash_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                export LD_LIBRARY_PATH
+            else
+                unset LD_LIBRARY_PATH
+            fi
+        fi
+        run_build_check "$1" --version 2>/dev/null
+    ) | sed -n 's/^[	 ]*git hash:[	 ]*\([0-9a-f]\{40,64\}\)[	 ]*$/\1/p' | head -1
+}
+
+# Runs git in the tree; safe.directory: a tree that another user owns (a CI job's checkout) is read all the same.
+# The commands read the build's commit and its files only, which a shallow clone of that commit has (see
+# examples/test/runner/test_ci_shallow_clone.py).
+tree_git() {
+    # env: "VAR=value function" would leave the variable set (and exported) in bash
+    run_build_check env GIT_NO_LAZY_FETCH=1 git -c safe.directory='*' -C "$QORE_SOURCE_DIR" "$@"
+}
+
+# Prints the physical path of the given directory, or nothing
+physical_dir() {
+    (cd "$1" 2>/dev/null && pwd -P)
+}
+
+# Prints the physical path of the given file (its directories and its own symbolic links resolved), or nothing
+physical_file() {
+    (
+        file_name=$1
+        while :; do
+            cd "`dirname "$file_name"`" 2>/dev/null || exit 1
+            file_name=`basename "$file_name"`
+            if [ ! -L "$file_name" ]; then
+                break
+            fi
+            file_name=`readlink "$file_name"`
+        done
+        echo "`pwd -P`/$file_name"
+    )
+}
+
+# Prints the qcc programs that the tests use, one per line: each one that QCC, QORE_QCC or QORE_QCC_EXECUTABLE names
+# (tests read different ones of them), the build's qcc in the directories that the tests look in (QORE_LIBDIR, which
+# must be the directory of the build's libqore, and next to qore: examples/test/TestInterpreter.qm and the tests that
+# look for qcc themselves), and the one in the PATH, which a test that finds none in the variable that it reads and in
+# the directory that it looks in takes
+tests_qccs() {
+    for qcc_candidate in "$QCC" "$QORE_QCC" "$QORE_QCC_EXECUTABLE"; do
+        if [ -n "$qcc_candidate" ]; then
+            case "$qcc_candidate" in
+                */*) echo "$qcc_candidate" ;;
+                *) command -v "$qcc_candidate" 2>/dev/null ;;
+            esac
+        fi
+    done
+    for qcc_dir in "${QORE_LIBDIR:-$QORE_DIR}" "$QORE_DIR"; do
+        if [ -f "$qcc_dir/qcc" ]; then
+            echo "$qcc_dir/qcc"
+        fi
+    done
+    if [ ! -f "${QORE_LIBDIR:-$QORE_DIR}/qcc" ] || [ ! -f "$QORE_DIR/qcc" ]; then
+        command -v qcc 2>/dev/null
+    fi
+}
+
+# Returns 0 if the given file is a Mach-O program (thin or universal)
+is_macho() {
+    case "`od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n'`" in
+        cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|bebafeca) return 0 ;;
+    esac
+    return 1
+}
+
+# Prints the paths, symbolic links resolved, of the libqore images that the loader reports for the given program
+# (macOS), run with --version within BUILD_CHECK_WAIT seconds.  env sets DYLD_PRINT_LIBRARIES for the program itself,
+# after the timeout command, which macOS may protect (/usr/bin/timeout), so that it is not removed
+loaded_libqore() {
+    run_build_check env DYLD_PRINT_LIBRARIES=1 "$1" --version 2>&1 >/dev/null </dev/null \
+        | sed -n 's/^dyld[^ ]* \(<[^>]*> \)\{0,1\}\(\/.*\/libqore\.[^/]*dylib\)$/\2/p' \
+        | while IFS= read -r loaded_lib; do
+            physical_file "$loaded_lib" || echo "$loaded_lib"
+        done
+}
+
+# Ends the run unless the given program (a description, then the program) is a Mach-O program that loads the build's
+# libqore (EXPECTED_LIBQORE) and no other (#7029)
+check_loaded_libqore() {
+    if [ ! -f "$2" ] || ! is_macho "$2"; then
+        echo "ERROR: $1 is not a Mach-O program: the libqore that it loads cannot be checked; the tests could run on" \
+            "another libqore (#7029). Exiting." >&2
+        exit 1
+    fi
+    check_loaded=`loaded_libqore "$2"`
+    if [ -z "$check_loaded" ]; then
+        echo "ERROR: $1 reports no libqore (DYLD_PRINT_LIBRARIES): the libqore that it loads cannot be checked; the" \
+            "tests could run on another libqore (#7029). Exiting." >&2
+        exit 1
+    fi
+    while IFS= read -r check_lib; do
+        if [ "$check_lib" != "$EXPECTED_LIBQORE" ]; then
+            echo "ERROR: $1 loads $check_lib, not the libqore of the run ($LIBQORE, $EXPECTED_LIBQORE); the tests" \
+                "would run on another libqore (#7029).$3 Exiting." >&2
+            exit 1
+        fi
+    done <<CHECK_LOADED_EOF
+$check_loaded
+CHECK_LOADED_EOF
+}
+
+BUILD_MISMATCH=""
+# Adds a line to the description of the mismatch
+build_mismatch() {
+    BUILD_MISMATCH="$BUILD_MISMATCH  $*
+"
+}
+
+# Why the tree could not be compared with the build in time, or nothing: not a mismatch (qore#7615)
+BUILD_CHECK_ERROR=""
+# Returns 0 if the exit code is that of a command that the time limit of run_build_check() ended: 124, or 137 where
+# the timeout command passes on the kill (BusyBox)
+build_check_killed() {
+    [ "$1" -eq 124 ] || [ "$1" -eq 137 ]
+}
+
+# Checks that the qore next to the given file (qcc, or a .qmod directory: the first argument names it) is the build's,
+# or names the build's commit
+check_companion_build() {
+    companion_dir=`physical_dir "$2"`
+    if [ -n "$companion_dir" ] && [ "$companion_dir" = "$QORE_BUILD_DIR" ]; then
+        return
+    fi
+    if [ -n "$companion_dir" ] && [ -x "$companion_dir/qore" ]; then
+        companion_hash=`build_git_hash "$companion_dir/qore" 1`
+        if [ "$companion_hash" = "$BUILD_HASH" ]; then
+            return
+        fi
+        build_mismatch "$1: from the build in $companion_dir, made from commit ${companion_hash:-unknown}, not" \
+            "$BUILD_HASH"
+        return
+    fi
+    build_mismatch "$1: from $2, which has no qore that names its commit: they cannot be told to be the build's"
+}
+
+# Adds each of the given files that exists to BUILD_REFS, one per line (a pattern of the shell that matches nothing
+# stays as it is, and does not exist)
+add_build_refs() {
+    for build_ref in "$@"; do
+        if [ -e "$build_ref" ]; then
+            case "
+$BUILD_REFS" in
+                *"
+$build_ref
+"*) ;;
+                *) BUILD_REFS="$BUILD_REFS$build_ref
+" ;;
+            esac
+        fi
+    done
+}
+
+# Adds to BUILD_REFS the object files that the build compiled from the given source file under examples/ (CMake writes
+# them in the build directory of the source's CMake directory, as <that directory>/CMakeFiles/<target>.dir/<source>.o,
+# so each directory that contains the source is tried), or, with a second argument, those compiled from the sources of
+# the given directory itself (not of its subdirectories)
+add_build_objects() {
+    object_prefix=""
+    object_rest=$1
+    while :; do
+        object_dir=$QORE_BUILD_DIR/${object_prefix:+$object_prefix/}CMakeFiles
+        if [ -z "$2" ]; then
+            add_build_refs "$object_dir/"*.dir/"$object_rest.o"
+        elif [ -n "$object_rest" ]; then
+            add_build_refs "$object_dir/"*.dir/"$object_rest"/*.o
+        else
+            add_build_refs "$object_dir/"*.dir/*.o
+            return
+        fi
+        case "$object_rest" in
+            */*)
+                object_prefix=${object_prefix:+$object_prefix/}${object_rest%%/*}
+                object_rest=${object_rest#*/}
+                ;;
+            *)
+                if [ -z "$2" ]; then
+                    return
+                fi
+                object_prefix=${object_prefix:+$object_prefix/}$object_rest
+                object_rest=""
+                ;;
+        esac
+    done
+}
+
+# Adds to BUILD_REFS the object files of the targets of the given directory under examples/ (an example module, built
+# by add_subdirectory()): those in its build directory, in its target directories up to two levels deep
+add_module_objects() {
+    object_dir=$QORE_BUILD_DIR/$1/CMakeFiles
+    add_build_refs "$object_dir/"*.dir/*.o "$object_dir/"*.dir/*/*.o "$object_dir/"*.dir/*/*/*.o
+}
+
+# Prints the directory of the example module of the given file under examples/: the nearest directory, from the file's
+# own up to examples/, whose CMakeLists.txt defines a target; nothing if there is none
+example_module_dir() {
+    module_dir=${1%/*}
+    while [ "$module_dir" != examples ] && [ -n "$module_dir" ]; do
+        if [ -f "$QORE_SOURCE_DIR/$module_dir/CMakeLists.txt" ] \
+                && grep -Eq '^[	 ]*(add_library|add_executable|qore_binary_module|qore_external_binary_module)[	 ]*\(' \
+                "$QORE_SOURCE_DIR/$module_dir/CMakeLists.txt" 2>/dev/null; then
+            echo "$module_dir"
+            return
+        fi
+        case "$module_dir" in
+            */*) module_dir=${module_dir%/*} ;;
+            *) return ;;
+        esac
+    done
+}
+
+# Prints the .qmod that the tests load for the given module in qlib, in either layout (qlib/<name>.qmod for a module
+# in one file, qlib/<name>/<name>.qmod for a separated one; see cmake/QoreMacros.cmake): the build's, or the one that
+# qlib links to; nothing if there is none (the module is loaded from its source)
+qlib_module_qmod() {
+    for qmod in "$BUILD_QMOD_DIR/$1.qmod" "$BUILD_QMOD_DIR/$1/$1.qmod" "$QORE_SOURCE_DIR/qlib/$1.qmod" \
+            "$QORE_SOURCE_DIR/qlib/$1/$1.qmod"; do
+        case "$qmod" in
+            /*) ;;
+            *) continue ;;
+        esac
+        if [ -e "$qmod" ]; then
+            echo "$qmod"
+            return
+        fi
+    done
+}
+
+# Sets LIBQORE_SOURCES to the C and C++ sources of lib/ (relative to the tree, one per line, between newlines) that
+# the compiler read for libqore, from the depfiles that it wrote next to libqore's objects (<build>/CMakeFiles/
+# libqore.dir/**/*.o.d), and LIBQORE_DEPFILES to 1; a source can be in libqore without an object of its own: the single
+# compilation unit, which is the default, includes most of them, and in a build with an object for each source, a few
+# are included by another one (the handlers of the expression registries).  Only CMake's Makefile generators leave the
+# depfiles there (CMakeCache.txt's CMAKE_GENERATOR): Ninja keeps the dependencies in .ninja_deps and removes the
+# depfiles of what it compiles, so that those left are a former Makefile build's.  Where there are none, where they
+# name no source of lib/, or where they cannot be read within the time limit, LIBQORE_DEPFILES is 0, and every source
+# is compared.  A depfile's paths escape a space ("\ "), "#" ("\#") and "$" ("$$"), and continue on the next line after
+# a "\"; "x/../" and "./" are removed from a path.  They start with the source directory that CMake was configured
+# with (build_source) or with the tree's physical path.  The file names are listed and the files read by one command
+# each, each limited in time, so that nothing is left running when a file system stalls.
+read_libqore_sources() {
+    LIBQORE_SOURCES_READ=1
+    LIBQORE_DEPFILES=0
+    LIBQORE_SOURCES=""
+    if ! run_build_check grep -q '^CMAKE_GENERATOR:INTERNAL=.*Makefiles[[:space:]]*$' "$QORE_BUILD_DIR/CMakeCache.txt" \
+            2>/dev/null; then
+        return
+    fi
+    depfile_list=`mktemp "${TMPDIR:-/tmp}/qore-build-depfiles.XXXXXX"` || return
+    BUILD_CHECK_FILES="$BUILD_CHECK_FILES $depfile_list"
+    if ! run_build_check find "$QORE_BUILD_DIR/CMakeFiles/libqore.dir" -name '*.o.d' > "$depfile_list" 2>/dev/null \
+            || [ ! -s "$depfile_list" ]; then
+        rm -f "$depfile_list"
+        return
+    fi
+    # $(...): backslashes in the program are not taken by the shell, as in `...`
+    libqore_sources=$(run_build_check env QORE_DEP_PREFIX_A="${build_source%/}/" QORE_DEP_PREFIX_B="$QORE_SOURCE_DIR/" \
+        awk 'function add(t,   a, b) {
+            # only a C or C++ source (most are headers)
+            if (t !~ /\.(c|cc|cpp)$/) {
+                return
+            }
+            # "x/../" and "./" are removed
+            while (sub(/\/\.\//, "/", t)) {
+            }
+            while (sub(/\/[^\/]+\/\.\.\//, "/", t)) {
+            }
+            a = ENVIRON["QORE_DEP_PREFIX_A"]
+            b = ENVIRON["QORE_DEP_PREFIX_B"]
+            if (a != "/" && index(t, a) == 1) {
+                t = substr(t, length(a) + 1)
+            } else if (index(t, b) == 1) {
+                t = substr(t, length(b) + 1)
+            } else {
+                return
+            }
+            if (t ~ /^lib\/.*\.(c|cc|cpp)$/ && !(t in seen)) {
+                seen[t] = 1
+                print t
+            }
+        }
+        BEGIN {
+            # a read that fails (a depfile that cannot be read, or that is removed while it is read) ends the read with
+            # an error, so that every source is compared
+            while ((list_rc = (getline file < ARGV[1])) > 0) {
+                # a line ends a token: one that continues ends with a "\" after a space
+                while ((line_rc = (getline line < file)) > 0) {
+                    if (substr(line, length(line), 1) == "\\") {
+                        line = substr(line, 1, length(line) - 1)
+                    }
+                    if (index(line, "\\") == 0 && index(line, "$$") == 0) {
+                        n = split(line, tokens, /[ \t]+/)
+                        for (i = 1; i <= n; ++i) {
+                            if (tokens[i] != "") {
+                                add(tokens[i])
+                            }
+                        }
+                        continue
+                    }
+                    token = ""
+                    n = length(line)
+                    for (i = 1; i <= n; ++i) {
+                        c = substr(line, i, 1)
+                        d = substr(line, i + 1, 1)
+                        if (c == "\\" && (d == " " || d == "#" || d == "\\")) {
+                            token = token d
+                            ++i
+                        } else if (c == "$" && d == "$") {
+                            token = token "$"
+                            ++i
+                        } else if (c == " " || c == "\t") {
+                            if (token != "") {
+                                add(token)
+                            }
+                            token = ""
+                        } else {
+                            token = token c
+                        }
+                    }
+                    if (token != "") {
+                        add(token)
+                    }
+                }
+                if (line_rc < 0) {
+                    exit 1
+                }
+                close(file)
+            }
+            if (list_rc < 0) {
+                exit 1
+            }
+            exit
+        }' "$depfile_list" 2>/dev/null)
+    depfile_rc=$?
+    rm -f "$depfile_list"
+    if [ $depfile_rc -ne 0 ] || [ -z "$libqore_sources" ]; then
+        return
+    fi
+    LIBQORE_SOURCES="
+$libqore_sources
+"
+    LIBQORE_DEPFILES=1
+}
+
+# Sets CMAKE_INPUTS to the files of the tree that CMake read when it configured the build (relative to the tree, one per
+# line, between newlines), as the generator records them to run CMake again when one of them changes: the
+# CMAKE_MAKEFILE_DEPENDS list of <build>/CMakeFiles/Makefile.cmake (the Makefile generators) or the inputs of the
+# RERUN_CMAKE statement of the Ninja files (see below), and CMAKE_INPUTS_KNOWN to 1; where neither can be read within
+# the time limit, or the list does not name the tree's CMakeLists.txt, CMAKE_INPUTS_KNOWN is 0, and every CMake file is
+# compared (issue #7900).  It sets CMAKE_CONFIGURE_STAMP to the file that the generator writes whenever CMake
+# configures the build, which a file that CMake read is compared with: CMakeFiles/Makefile.cmake, build.ninja
+# (CMakeFiles/common.ninja with Ninja Multi-Config), or else CMakeCache.txt; CMake writes CMakeCache.txt only when the
+# cache changes, so that a configure after a change of a CMake file leaves it older than the change (issue #7902).
+# In the same read, it sets CMAKE_COMMAND_DEPS to the files of the CMake kinds of the tree (those of the case in
+# build_references()) that a custom command of the build depends on or runs, each with a file that the command writes
+# whenever it runs, as "<file><TAB><written file>" lines, the written file an absolute path (issue #7902):
+# - a command that touches files (cmake -E touch <file>..., its stamps): each file that it depends on (a script, a
+#   helper script, a template) and each script that it runs (cmake -P <script>) is paired with each stamp; a command of
+#   a target that runs its commands at each build touches a stamp so (cmake/QoreMacrosIntern.cmake), and so does a
+#   command that writes its real output only when its content changes (cmake/QoreStampedCommand.cmake), which keeps its
+#   time then and would be refused for good;
+# - another command: each file that it depends on is paired with its first output (a stamp that a script touches, such
+#   as the SUCCESS_STAMP of cmake/QoreWriteContentDigest.cmake, or a file that it writes at each run); a script that it
+#   runs without depending on it (a POST_BUILD command of a target) is in no pair.
+# The Makefile generators write a command as a rule of <build>/<directory>/CMakeFiles/<target>.dir/build.make, for
+# each target of the CMAKE_DEPEND_INFO_FILES list of Makefile.cmake (not the projects that FetchContent builds while
+# CMake configures, under _deps/*-subbuild): "<first output>: <file>" lines (make escapes "\", " ", "#" with "\", "$"
+# as "$$" and "=" as "$(EQUALS)"), and the command lines after them, each starting with a tab ("$$" is "$").  Ninja
+# writes it as a CUSTOM_COMMAND statement: "build <outputs> | <implicit outputs>: CUSTOM_COMMAND <inputs> | <implicit
+# inputs> || <order-only inputs>", whose outputs are its OUTPUT and then its BYPRODUCTS, with the command lines in its
+# COMMAND variable (on an indented line after it), joined with "&&" (Ninja escapes " ", ":" and "$" with "$").  The
+# command lines are split into words as the shell splits them (quotes and backslashes), and a "cd <directory>" sets the
+# directory of the relative paths after it.  The Ninja files are <build>/build.ninja, or, with the Ninja Multi-Config
+# generator, <build>/CMakeFiles/common.ninja and the CMakeFiles/impl-<configuration>.ninja of the configuration of the
+# qore under test (the directory under the build directory that it is in, if there is such a file for it, or else the
+# default configuration, which build.ninja includes).
+# A path that is not absolute is relative to the build directory; "x/../" and "./" are removed, and the source directory
+# that CMake was configured with (build_source) or the tree's physical path is removed from the start of a file of the
+# tree.  Ninja continues a statement on the next line (without its leading blanks) after a "$" at the end of a line.
+CMAKE_INPUTS_READ=0
+read_cmake_inputs() {
+    CMAKE_INPUTS_READ=1
+    CMAKE_INPUTS_KNOWN=0
+    CMAKE_INPUTS=""
+    CMAKE_COMMAND_DEPS=""
+    CMAKE_CONFIGURE_STAMP=$QORE_BUILD_DIR/CMakeCache.txt
+    if [ -f "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake" ]; then
+        set -- "$QORE_BUILD_DIR/CMakeFiles/Makefile.cmake"
+        cmake_inputs_kind=make
+    elif [ -f "$QORE_BUILD_DIR/build.ninja" ]; then
+        cmake_inputs_kind=ninja
+        # Ninja Multi-Config: build.ninja includes the files of the default configuration
+        cmake_inputs_config=`sed -n 's|^include CMakeFiles/impl-\(.*\)\.ninja$|\1|p' "$QORE_BUILD_DIR/build.ninja" \
+            2>/dev/null | head -1`
+        if [ -n "$cmake_inputs_config" ] && [ -f "$QORE_BUILD_DIR/CMakeFiles/common.ninja" ]; then
+            cmake_inputs_qore_dir=`physical_dir "$QORE_DIR"`
+            case "$cmake_inputs_qore_dir" in
+                "${QORE_BUILD_DIR%/}"/*)
+                    cmake_inputs_qore_config=${cmake_inputs_qore_dir#"${QORE_BUILD_DIR%/}"/}
+                    cmake_inputs_qore_config=${cmake_inputs_qore_config%%/*}
+                    if [ -f "$QORE_BUILD_DIR/CMakeFiles/impl-$cmake_inputs_qore_config.ninja" ]; then
+                        cmake_inputs_config=$cmake_inputs_qore_config
+                    fi
+                    ;;
+            esac
+            set -- "$QORE_BUILD_DIR/CMakeFiles/common.ninja" \
+                "$QORE_BUILD_DIR/CMakeFiles/impl-$cmake_inputs_config.ninja"
+        else
+            set -- "$QORE_BUILD_DIR/build.ninja"
+        fi
+    else
+        return
+    fi
+    # the first file is the one that the generator writes whenever CMake configures the build (see above)
+    CMAKE_CONFIGURE_STAMP=$1
+    # $(...): backslashes in the program are not taken by the shell, as in `...`.  The program prints "I<TAB><file>"
+    # for a file that CMake read, "C<TAB><file><TAB><written file>" for a pair of CMAKE_COMMAND_DEPS, and "K" at the
+    # end if the list of the files that CMake read names the tree CMakeLists.txt.
+    cmake_inputs=$(run_build_check env QORE_DEP_PREFIX_A="${build_source%/}/" QORE_DEP_PREFIX_B="$QORE_SOURCE_DIR/" \
+        QORE_DEP_BUILD="${QORE_BUILD_DIR%/}/" QORE_DEP_KIND="$cmake_inputs_kind" awk '
+        # removes the escapes of Ninja: "$" and the character after it are that character
+        function unescape(s,   r, i, n, c) {
+            if (!index(s, "$")) {
+                return s
+            }
+            r = ""
+            n = length(s)
+            for (i = 1; i <= n; ++i) {
+                c = substr(s, i, 1)
+                if (c == "$" && i < n) {
+                    c = substr(s, ++i, 1)
+                }
+                r = r c
+            }
+            return r
+        }
+        # removes the escapes of the Makefile generators: "\" and the character after it are that character, "$$" is "$"
+        # and "$(EQUALS)" is "="
+        function make_unescape(s,   r, i, n, c) {
+            if (!index(s, "\\") && !index(s, "$")) {
+                return s
+            }
+            r = ""
+            n = length(s)
+            for (i = 1; i <= n; ++i) {
+                c = substr(s, i, 1)
+                if (c == "\\" && i < n) {
+                    c = substr(s, ++i, 1)
+                } else if (c == "$" && substr(s, i + 1, 1) == "$") {
+                    ++i
+                } else if (c == "$" && substr(s, i + 1, 8) == "(EQUALS)") {
+                    c = "="
+                    i += 8
+                }
+                r = r c
+            }
+            return r
+        }
+        # splits the given text at its spaces into words[1..n] and returns n: a part that ends in an odd number of the
+        # escape character ("$" for Ninja, "\" for make) is joined with the next one (the space is escaped), and empty
+        # words are left out; the words keep their escapes.  The text is split, not read character by character (a line
+        # of thousands of paths would take seconds so with some awks).
+        function split_words(s, words, e,   parts, n, j, k, m, t, esc, part) {
+            n = split(s, parts, / /)
+            m = 0
+            t = ""
+            esc = 0
+            for (j = 1; j <= n; ++j) {
+                part = parts[j]
+                if (esc) {
+                    t = t " " part
+                } else {
+                    if (t != "") {
+                        words[++m] = t
+                    }
+                    t = part
+                }
+                k = length(part)
+                while (k > 0 && substr(part, k, 1) == e) {
+                    --k
+                }
+                esc = (length(part) - k) % 2
+            }
+            if (t != "") {
+                words[++m] = t
+            }
+            return m
+        }
+        # splits a command line into words[1..n] as the shell does and returns n: blanks separate words outside quotes,
+        # a backslash outside quotes takes the next character, nothing is special between single quotes, and between
+        # double quotes a backslash takes a "$", a backquote, a double quote or a backslash after it
+        function shell_words(s, words,   n, i, c, d, t, q, inword) {
+            n = 0
+            t = ""
+            q = ""
+            inword = 0
+            for (i = 1; i <= length(s); ++i) {
+                c = substr(s, i, 1)
+                if (q == "\047") {
+                    if (c == "\047") {
+                        q = ""
+                    } else {
+                        t = t c
+                    }
+                } else if (q == "\"") {
+                    if (c == "\"") {
+                        q = ""
+                    } else if (c == "\\" && index("$`\"\\", d = substr(s, i + 1, 1)) && d != "") {
+                        t = t d
+                        ++i
+                    } else {
+                        t = t c
+                    }
+                } else if (c == " " || c == "\t") {
+                    if (inword) {
+                        words[++n] = t
+                        t = ""
+                        inword = 0
+                    }
+                } else {
+                    inword = 1
+                    if (c == "\047" || c == "\"") {
+                        q = c
+                    } else if (c == "\\" && i < length(s)) {
+                        t = t substr(s, ++i, 1)
+                    } else {
+                        t = t c
+                    }
+                }
+            }
+            if (inword) {
+                words[++n] = t
+            }
+            return n
+        }
+        # the given path made absolute (relative to the build directory), with "x/../" and "./" removed
+        function absolute(t) {
+            if (substr(t, 1, 1) != "/") {
+                t = ENVIRON["QORE_DEP_BUILD"] t
+            }
+            while (sub(/\/\.\//, "/", t)) {
+            }
+            while (sub(/\/[^\/]+\/\.\.\//, "/", t)) {
+            }
+            return t
+        }
+        # the given path relative to the tree, or "" if it is not in the tree
+        function tree_path(t,   a, b) {
+            if (t == "") {
+                return ""
+            }
+            t = absolute(t)
+            a = ENVIRON["QORE_DEP_PREFIX_A"]
+            b = ENVIRON["QORE_DEP_PREFIX_B"]
+            if (a != "/" && index(t, a) == 1) {
+                return substr(t, length(a) + 1)
+            }
+            if (index(t, b) == 1) {
+                return substr(t, length(b) + 1)
+            }
+            return ""
+        }
+        # the given file of the tree if it is of the CMake kinds, else ""
+        function cmake_kind(t) {
+            t = tree_path(t)
+            if (t == "" || index(t, "\t") || !(t ~ /(^|\/)CMakeLists\.txt$/ || t ~ /\.cmake$/ || t ~ /^cmake\// \
+                    || t ~ /\.in$/)) {
+                return ""
+            }
+            return t
+        }
+        # a file that CMake read
+        function add(t) {
+            t = tree_path(t)
+            if (t == "") {
+                return
+            }
+            if (t == "CMakeLists.txt") {
+                top = 1
+            }
+            print "I\t" t
+        }
+        # a file that the command being read depends on
+        function add_command_input(t) {
+            t = cmake_kind(t)
+            if (t != "") {
+                deps[++ndeps] = t
+            }
+        }
+        # a command line of the command being read (without the escapes of the generator), kept until the end of the
+        # command if it may run a script or touch a file
+        function add_command_line(s) {
+            if (index(s, "-E touch ")) {
+                touches = 1
+            } else if (!index(s, "-P ")) {
+                return
+            }
+            lines[++nlines] = s
+        }
+        # a command line of a command that touches a file: the scripts that it runs (cmake -P <script>) and the files
+        # that it touches (cmake -E touch <file>...)
+        function command_line(s,   words, n, i, dir, p, t) {
+            n = shell_words(s, words)
+            dir = ""
+            for (i = 1; i <= n; ++i) {
+                if (words[i] == "cd" && i < n) {
+                    p = words[++i]
+                    dir = (substr(p, 1, 1) == "/" || dir == "") ? p : dir "/" p
+                } else if (words[i] == "-P" && i < n) {
+                    p = words[++i]
+                    t = cmake_kind((substr(p, 1, 1) == "/" || dir == "") ? p : dir "/" p)
+                    if (t != "") {
+                        scripts[++nscripts] = t
+                    }
+                } else if (words[i] == "-E" && i < n && words[i + 1] == "touch") {
+                    for (i += 2; i <= n && words[i] !~ /^(&&|\|\||;|\|)$/; ++i) {
+                        p = words[i]
+                        stamps[++nstamps] = absolute((substr(p, 1, 1) == "/" || dir == "") ? p : dir "/" p)
+                    }
+                }
+            }
+        }
+        # the end of a command: prints its pairs (see above); first_output is its first output, as the generator writes
+        # it (unescaped by first_kind: "make" or "ninja")
+        function end_command(   j, k, out, words) {
+            # the command lines are read only if one of them touches a file (most of those that run a script are the
+            # clean rules of the targets)
+            if (touches) {
+                for (j = 1; j <= nlines; ++j) {
+                    command_line(lines[j])
+                }
+            }
+            nlines = 0
+            touches = 0
+            if (nstamps) {
+                for (k = 1; k <= nstamps; ++k) {
+                    for (j = 1; j <= ndeps; ++j) {
+                        print "C\t" deps[j] "\t" stamps[k]
+                    }
+                    for (j = 1; j <= nscripts; ++j) {
+                        print "C\t" scripts[j] "\t" stamps[k]
+                    }
+                }
+            } else if (ndeps && first_output != "") {
+                # the targets of a rule of make (one, as CMake writes them)
+                if (first_kind == "make" && split_words(first_output, words, "\\")) {
+                    first_output = words[1]
+                }
+                out = absolute(first_kind == "make" ? make_unescape(first_output) : unescape(first_output))
+                for (j = 1; j <= ndeps; ++j) {
+                    print "C\t" deps[j] "\t" out
+                }
+            }
+            ndeps = 0
+            nscripts = 0
+            nstamps = 0
+            first_output = ""
+        }
+        # a statement of Ninja (without "build "): the outputs end at the word that ends in a ":" that is not escaped
+        # (an even number of "$" before it), then come the rule and the inputs.  Returns the rule; the inputs of a
+        # RERUN_CMAKE statement are the files that CMake read, those of a CUSTOM_COMMAND statement start a command.
+        function ninja_statement(s,   words, n, j, k, m, t, phase, sep, rule) {
+            n = split_words(s, words, "$")
+            phase = 0
+            for (j = 1; j <= n; ++j) {
+                t = words[j]
+                if (phase == 0) {
+                    sep = 0
+                    k = length(t)
+                    if (substr(t, k, 1) == ":") {
+                        m = k - 1
+                        while (m > 0 && substr(t, m, 1) == "$") {
+                            --m
+                        }
+                        if ((k - 1 - m) % 2 == 0) {
+                            sep = 1
+                            t = substr(t, 1, k - 1)
+                        }
+                    }
+                    if (t != "" && first == "") {
+                        first = t
+                    }
+                    if (sep) {
+                        phase = 1
+                    }
+                } else if (phase == 1) {
+                    rule = t
+                    if (rule != "CUSTOM_COMMAND" && rule != "RERUN_CMAKE") {
+                        return rule
+                    }
+                    if (rule == "CUSTOM_COMMAND") {
+                        end_command()
+                        first_output = first
+                        first_kind = "ninja"
+                    }
+                    phase = 2
+                } else if (t == "||" || t == "|@") {
+                    break
+                } else if (t != "|") {
+                    if (rule == "RERUN_CMAKE") {
+                        add(unescape(t))
+                    } else {
+                        add_command_input(unescape(t))
+                    }
+                }
+            }
+            return rule
+        }
+        # the build.make next to the given DependInfo.cmake (of CMAKE_DEPEND_INFO_FILES): a command is the rules of a
+        # target (one or more lines "<target>: <dependency>") and the command lines after them
+        function build_make(f,   l, c, i, target, deps_text, targets, n, j, recipe, line) {
+            sub(/DependInfo\.cmake$/, "build.make", f)
+            if (substr(f, 1, 1) != "/") {
+                f = ENVIRON["QORE_DEP_BUILD"] f
+            }
+            target = ""
+            recipe = 0
+            while ((getline l < f) > 0) {
+                c = substr(l, 1, 1)
+                if (c == "\t") {
+                    # a command line of the current target
+                    if (target != "" && (index(l, "-P ") || index(l, "-E touch "))) {
+                        line = substr(l, 2)
+                        gsub(/\$\$/, "$", line)
+                        add_command_line(line)
+                    }
+                    recipe = 1
+                    continue
+                }
+                # the ":" of a rule: the first one that a blank or the end of the line follows and that is not escaped
+                i = (c == "#" || c == "") ? 0 : ((match(l, /[^\\]:[ \t]/) || match(l, /[^\\]:$/)) ? RSTART + 1 : 0)
+                if (!i) {
+                    end_command()
+                    target = ""
+                    continue
+                }
+                # a rule: another target, or one after the command lines of the same one, starts another command
+                if (recipe || substr(l, 1, i - 1) != target) {
+                    end_command()
+                    target = substr(l, 1, i - 1)
+                    recipe = 0
+                    first_output = target
+                    first_kind = "make"
+                }
+                # only a line that names a file of the CMake kinds is read (most rules are those of the objects)
+                deps_text = substr(l, i + 1)
+                if (index(deps_text, ".cmake") || index(deps_text, "cmake/") || index(deps_text, "CMakeLists.txt") \
+                        || index(deps_text, ".in")) {
+                    gsub(/\t/, " ", deps_text)
+                    n = split_words(deps_text, targets, "\\")
+                    for (j = 1; j <= n; ++j) {
+                        add_command_input(make_unescape(targets[j]))
+                    }
+                }
+            }
+            end_command()
+            close(f)
+        }
+        BEGIN {
+            kind = ENVIRON["QORE_DEP_KIND"]
+        }
+        # Makefile.cmake: one quoted path per line in the lists of set(CMAKE_MAKEFILE_DEPENDS ...) and
+        # set(CMAKE_DEPEND_INFO_FILES ...)
+        kind == "make" && /^set\(CMAKE_MAKEFILE_DEPENDS/ {
+            in_list = 1
+            next
+        }
+        kind == "make" && /^set\(CMAKE_DEPEND_INFO_FILES/ {
+            in_info = 1
+            next
+        }
+        kind == "make" && (in_list || in_info) {
+            if ($0 ~ /^[ \t]*\)/) {
+                if (in_list) {
+                    found = 1
+                }
+                in_list = 0
+                in_info = 0
+                next
+            }
+            line = $0
+            sub(/^[ \t]*"/, "", line)
+            sub(/"[ \t]*$/, "", line)
+            if (in_list) {
+                add(line)
+            } else {
+                build_make(line)
+            }
+            next
+        }
+        # the Ninja files: the statements, continued after a "$" at the end of a line, and the COMMAND variable of a
+        # CUSTOM_COMMAND statement on an indented line after it; any other line ends a command
+        kind == "ninja" {
+            if (in_stmt) {
+                line = $0
+                sub(/^[ \t]+/, "", line)
+            } else if (substr($0, 1, 6) == "build ") {
+                line = $0
+            } else {
+                if (in_command && $0 ~ /^[ \t]+COMMAND = /) {
+                    line = $0
+                    sub(/^[ \t]+COMMAND = /, "", line)
+                    add_command_line(unescape(line))
+                } else if ($0 !~ /^[ \t]/) {
+                    end_command()
+                    in_command = 0
+                }
+                next
+            }
+            # an odd number of "$" at the end: the last one continues the statement
+            k = length(line)
+            while (k > 0 && substr(line, k, 1) == "$") {
+                --k
+            }
+            more = (length(line) - k) % 2
+            if (more) {
+                line = substr(line, 1, length(line) - 1)
+            }
+            stmt = stmt line
+            in_stmt = 1
+            if (more) {
+                next
+            }
+            in_stmt = 0
+            s = stmt
+            stmt = ""
+            first = ""
+            end_command()
+            rule = ninja_statement(substr(s, 7))
+            in_command = (rule == "CUSTOM_COMMAND")
+            if (rule == "RERUN_CMAKE") {
+                found = 1
+            }
+            next
+        }
+        END {
+            end_command()
+            if (found && top) {
+                print "K"
+            }
+        }' "$@") || return
+    CMAKE_COMMAND_DEPS=`printf '%s\n' "$cmake_inputs" | sed -n 's/^C	//p'`
+    case "$cmake_inputs" in
+        K|*"
+K") ;;
+        *) return ;;
+    esac
+    CMAKE_INPUTS="
+`printf '%s\n' "$cmake_inputs" | sed -n 's/^I	//p'`
+"
+    CMAKE_INPUTS_KNOWN=1
+}
+
+# Returns 0 if CMake read the given file of the tree when it configured the build, or if that cannot be known (see
+# read_cmake_inputs())
+cmake_read_file() {
+    if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+        read_cmake_inputs
+    fi
+    if [ $CMAKE_INPUTS_KNOWN -eq 0 ]; then
+        return 0
+    fi
+    case "$CMAKE_INPUTS" in
+        *"
+$1
+"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Adds to BUILD_REFS the files that the custom commands of the build that depend on the given file of the tree or run it
+# write whenever they run (see read_cmake_inputs())
+add_command_outputs() {
+    if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+        read_cmake_inputs
+    fi
+    case "
+$CMAKE_COMMAND_DEPS" in
+        *"
+$1	"*) ;;
+        *) return ;;
+    esac
+    while IFS='	' read -r command_input command_output; do
+        if [ "$command_input" = "$1" ]; then
+            add_build_refs "$command_output"
+        fi
+    done <<COMMAND_DEPS_EOF
+$CMAKE_COMMAND_DEPS
+COMMAND_DEPS_EOF
+}
+
+# Sets BUILD_REFS to the files that the tests use that the build makes from the given changed file (relative to the
+# tree), one per line, whose times tell whether the build has the change (see above), or to nothing if the tests use
+# nothing that the build makes from it.  BUILD_REFS_ANY is 1 if the build has the change when the file is older than
+# any of them, and 0 if it must be older than all.  Each is found with the shell's own commands, so that a diff of many
+# files costs little.  Only a file of a kind that a target compiles is compared, and only with what the tests use,
+# never with an object of a helper target that a normal build does not make again (such as one that compiles libqore's
+# sources once more), which would keep a file refused for good:
+# - a CMake file: the file that the generator writes when CMake configures the build again (CMAKE_CONFIGURE_STAMP, see
+#   read_cmake_inputs()), if CMake read the file when it configured the build (cmake_read_file()), and the files that
+#   the custom commands that depend on it or run it write whenever they run (their stamps, or else their first outputs;
+#   see read_cmake_inputs()); under examples/, only that file, and only for one in a directory that CMake has
+#   processed;
+# - a source of a module in qlib (.qm, .qc; not its other files, which the .qmod does not hold): the module's .qmod
+#   (see qlib_module_qmod()), or nothing (it is loaded from its source);
+# - a source of libqore (lib/: C, C++, qpp, bison, flex, assembler and headers): libqore, but nothing for a C or C++
+#   source that the compiler did not read for libqore in a build of this tree (a file of another platform, or a
+#   program's own; see read_libqore_sources());
+# - a header of include/: any of libqore, qcc, qore and the binary modules' files (BUILD_REFS_ANY): a header that only
+#   modules include is in a module that was built again, not in libqore;
+# - a source of a binary module (modules/<name>/: C, C++, qpp, headers, Qore): the module's file, or nothing if the
+#   build has not built it;
+# - a C or C++ source at the root of the tree: the program it is part of (qcc, qr, qore);
+# - a file under examples/: the objects compiled from it (a test program's source: a helper target's object, if one was
+#   built once, is compared too), or, for a header or a qpp file, the objects compiled from the sources of its own
+#   directory and those of its example module's targets (see example_module_dir()), never of a directory above; or
+#   nothing (a source that a test compiles when it runs, which CMake does not compile).
+build_references() {
+    BUILD_REFS=""
+    BUILD_REFS_ANY=0
+    case "$1" in
+        examples/*/CMakeLists.txt|examples/*.cmake)
+            # only one that CMake has processed (a build directory of its own): a test compiles some fixtures with a
+            # CMakeLists.txt of their own when it runs
+            if [ -d "$QORE_BUILD_DIR/${1%/*}/CMakeFiles" ]; then
+                if [ $CMAKE_INPUTS_READ -eq 0 ]; then
+                    read_cmake_inputs
+                fi
+                add_build_refs "$CMAKE_CONFIGURE_STAMP"
+            fi
+            ;;
+        CMakeLists.txt|*/CMakeLists.txt|*.cmake|cmake/*|*.in)
+            # only a file that CMake read when it configured the build (see read_cmake_inputs()): not a file of cmake/
+            # that only a tool reads, such as cmake/module-api-headers.txt (issue #7900)
+            if cmake_read_file "$1"; then
+                add_build_refs "$CMAKE_CONFIGURE_STAMP"
+            fi
+            # and the stamps of the custom commands that depend on it or run it: a script that the build runs, such as
+            # cmake/QoreWriteAOTLinkConfig.cmake (issue #7902)
+            add_command_outputs "$1"
+            ;;
+        qlib/*.qm|qlib/*.qc)
+            ref_module=${1#qlib/}
+            ref_module=${ref_module%%/*}
+            ref_module=${ref_module%.qm}
+            ref_module=${ref_module%.qc}
+            ref_qmod=`qlib_module_qmod "$ref_module"`
+            if [ -n "$ref_qmod" ]; then
+                add_build_refs "$ref_qmod"
+            fi
+            ;;
+        lib/*.c|lib/*.cc|lib/*.cpp)
+            # in a build of this tree, a source that the compiler did not read for libqore is not in it; another
+            # tree's build is compared for every source
+            if [ "$same_tree" = 1 ]; then
+                if [ $LIBQORE_SOURCES_READ -eq 0 ]; then
+                    read_libqore_sources
+                fi
+                if [ $LIBQORE_DEPFILES -eq 1 ]; then
+                    case "$LIBQORE_SOURCES" in
+                        *"
+$1
+"*) ;;
+                        *) return ;;
+                    esac
+                fi
+            fi
+            add_build_refs "$LIBQORE"
+            ;;
+        lib/*.h|lib/*.hpp|lib/*.qpp|lib/*.ypp|lib/*.lpp|lib/*.y|lib/*.l|lib/*.s|lib/*.S|lib/*.inc)
+            add_build_refs "$LIBQORE"
+            ;;
+        include/*)
+            BUILD_REFS_ANY=1
+            add_build_refs "$LIBQORE" "$QORE_BUILD_DIR/qcc" "$QORE_BUILD_DIR/qore" "$QORE_BUILD_DIR/modules/"*/*.qmod
+            ;;
+        modules/*.c|modules/*.cc|modules/*.cpp|modules/*.h|modules/*.hpp|modules/*.qpp|modules/*.qm|modules/*.qc)
+            ref_module=${1#modules/}
+            ref_module=${ref_module%%/*}
+            add_build_refs "$QORE_BUILD_DIR/modules/$ref_module/"*.qmod
+            ;;
+        examples/*)
+            add_build_objects "$1"
+            case "$1" in
+                *.h|*.hpp|*.qpp)
+                    if [ -z "$BUILD_REFS" ]; then
+                        BUILD_REFS_ANY=1
+                        add_build_objects "${1%/*}" directory
+                        ref_module_dir=`example_module_dir "$1"`
+                        if [ -n "$ref_module_dir" ]; then
+                            add_module_objects "$ref_module_dir"
+                        fi
+                    fi
+                    ;;
+            esac
+            ;;
+        qcc-main.cpp) add_build_refs "$QORE_BUILD_DIR/qcc" ;;
+        qr-*.cpp) add_build_refs "$QORE_BUILD_DIR/qr" ;;
+        *-single-compilation-unit.cpp) ;;
+        *.c|*.cc|*.cpp|*.h)
+            add_build_refs "$QORE_BUILD_DIR/qore"
+            if [ -z "$BUILD_REFS" ]; then
+                add_build_refs "$LIBQORE"
+            fi
+            ;;
+    esac
+}
+
+# Returns 0 if the build has the change of the given file by the times of the
+# files in BUILD_REFS (see build_references())
+build_has_change() {
+    build_newer=0
+    build_older=0
+    while IFS= read -r build_ref; do
+        if [ -z "$build_ref" ]; then
+            continue
+        fi
+        if [ "$1" -nt "$build_ref" ]; then
+            build_newer=1
+        else
+            build_older=1
+        fi
+    done <<BUILD_REFS_EOF
+$BUILD_REFS
+BUILD_REFS_EOF
+    if [ $BUILD_REFS_ANY -eq 1 ]; then
+        [ $build_older -eq 1 ]
+    else
+        [ $build_newer -eq 0 ]
+    fi
+}
+
+check_build_matches_tree() {
+    BUILD_HASH=`build_git_hash "$QORE"`
+    BUILD_TREE_HASH=""
+    if [ -z "$BUILD_HASH" ]; then
+        build_mismatch "the build ($QORE) does not name the commit it was made from (qore --version shows no git hash)"
+        return
+    fi
+    if [ -e "$QORE_SOURCE_DIR/.git" ]; then
+        if ! command -v git > /dev/null 2>&1; then
+            build_mismatch "the tree is a git working tree, but git is not installed to compare it with the build"
+            return
+        fi
+        BUILD_TREE_HASH=`tree_git rev-parse --verify -q "HEAD^{commit}" 2>/dev/null`
+        tree_git cat-file -e "$BUILD_HASH^{commit}" 2>/dev/null
+        build_cat_file_rc=$?
+        if build_check_killed $build_cat_file_rc; then
+            BUILD_CHECK_ERROR="git was killed after $BUILD_CHECK_WAIT s (QORE_TEST_BUILD_CHECK_WAIT) while it looked for"
+            BUILD_CHECK_ERROR="$BUILD_CHECK_ERROR the build's commit in the tree's repository: not a mismatch, the host or"
+            BUILD_CHECK_ERROR="$BUILD_CHECK_ERROR its file system is slow or stalled"
+            return
+        fi
+        if [ $build_cat_file_rc -ne 0 ]; then
+            build_mismatch "the build's commit $BUILD_HASH is not in the tree's repository (the tree is at" \
+                "${BUILD_TREE_HASH:-an unknown commit})"
+            return
+        fi
+        # set -f: the pathspecs are not file name patterns for the shell; git's messages (a warning on a diff that
+        # works) are no file names: they are shown only if the diff fails
+        build_errors=`mktemp "${TMPDIR:-/tmp}/qore-build-check.XXXXXX"` || build_errors=/dev/null
+        if [ "$build_errors" != /dev/null ]; then
+            BUILD_CHECK_FILES="$BUILD_CHECK_FILES $build_errors"
+        fi
+        # core.checkStat=minimal, core.trustctime=false: a file is compared by its size and mtime, not by its owner,
+        # inode and ctime.  A CI job runs chown -R on the tree before the tests, which changes the owner and the ctime
+        # of every file, so that git's stat data of the index matched none and git read and hashed all of them (155
+        # MB in 10,773 files), which took longer than the time limit on a loaded runner (qore#7615)
+        set -f
+        build_changes=`tree_git -c core.checkStat=minimal -c core.trustctime=false diff --name-only --no-renames \
+            "$BUILD_HASH" -- $BUILD_INPUT_PATHSPECS 2>"$build_errors"`
+        build_diff_rc=$?
+        set +f
+        build_diff_errors=`cat "$build_errors" 2>/dev/null`
+        if [ "$build_errors" != /dev/null ]; then
+            rm -f "$build_errors"
+        fi
+        if build_check_killed $build_diff_rc; then
+            BUILD_CHECK_ERROR="git was killed after $BUILD_CHECK_WAIT s (QORE_TEST_BUILD_CHECK_WAIT) while it compared"
+            BUILD_CHECK_ERROR="$BUILD_CHECK_ERROR the tree with it: not a mismatch, the host or its file system is slow or"
+            BUILD_CHECK_ERROR="$BUILD_CHECK_ERROR stalled"
+            return
+        fi
+        if [ $build_diff_rc -ne 0 ]; then
+            build_mismatch "the tree cannot be compared with the build's commit $BUILD_HASH: $build_diff_errors"
+            return
+        fi
+        if [ -z "$build_changes" ]; then
+            return
+        fi
+        # a build configured from this tree: the files that it is newer than are in it
+        build_source=`run_build_check sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$QORE_BUILD_DIR/CMakeCache.txt" \
+            2>/dev/null`
+        same_tree=0
+        LIBQORE_SOURCES_READ=0
+        CMAKE_INPUTS_READ=0
+        if [ -n "$build_source" ] && [ "`physical_dir "$build_source"`" = "$QORE_SOURCE_DIR" ]; then
+            same_tree=1
+        fi
+        stale=""
+        stale_count=0
+        while IFS= read -r path; do
+            if [ -z "$path" ]; then
+                continue
+            fi
+            # A file that is gone, in a build of this tree, is not compared (a directory's time is no build's: an
+            # editor's file changes it).  Another build that has a file that the tree no longer has differs, if the
+            # tests use what it makes from it.
+            file=$QORE_SOURCE_DIR/$path
+            if [ ! -e "$file" ] && [ $same_tree -eq 1 ]; then
+                continue
+            fi
+            build_references "$path"
+            if [ -z "$BUILD_REFS" ]; then
+                continue
+            fi
+            if [ $same_tree -eq 1 ] && build_has_change "$file"; then
+                continue
+            fi
+            stale_count=$((stale_count + 1))
+            stale="$stale    $path
+"
+            # the first ten are enough to tell
+            if [ $stale_count -ge 10 ]; then
+                stale_count="10 or more"
+                break
+            fi
+        done <<BUILD_CHANGES_EOF
+$build_changes
+BUILD_CHANGES_EOF
+        if [ -n "$stale" ]; then
+            if [ $same_tree -eq 1 ]; then
+                build_mismatch "$stale_count file(s) of the build changed since the build was made (from commit" \
+                    "$BUILD_HASH; the tree is at $BUILD_TREE_HASH); the first of them:"
+            else
+                build_mismatch "$stale_count file(s) of the build differ between the build's commit $BUILD_HASH" \
+                    "and the tree (at $BUILD_TREE_HASH), and the build was not made from this tree; the first of them:"
+            fi
+            BUILD_MISMATCH="$BUILD_MISMATCH$stale"
+        fi
+    else
+        marker=`grep -v '^#' "$QORE_SOURCE_DIR/.git-archive-revision" 2>/dev/null | head -1 | tr -d ' \t\r'`
+        case "$marker" in
+            *[!0-9a-f]*|"")
+                build_mismatch "the tree has no git repository and no .git-archive-revision naming the commit it was" \
+                    "made from (an archive that git makes has it), so it cannot be compared with the build's commit" \
+                    "$BUILD_HASH"
+                ;;
+            *)
+                BUILD_TREE_HASH=$marker
+                if [ "$marker" != "$BUILD_HASH" ]; then
+                    build_mismatch "the tree was made from commit $marker (.git-archive-revision), the build from" \
+                        "$BUILD_HASH"
+                fi
+                ;;
+        esac
+    fi
+}
+
+# Prints the physical path of the given file, with the links that lead to it resolved (at most 32), or nothing if it
+# does not exist; ls prints a link's target after "->" (BusyBox's readlink takes one file)
+link_physical_file() {
+    (
+        file_path=$1
+        file_links=0
+        while [ -L "$file_path" ] && [ $file_links -lt 32 ]; do
+            file_target=`ls -ld "$file_path" 2>/dev/null`
+            file_target=${file_target##* -> }
+            case "$file_target" in
+                /*) file_path=$file_target ;;
+                *) file_path=${file_path%/*}/$file_target ;;
+            esac
+            file_links=$((file_links + 1))
+        done
+        if [ -e "$file_path" ] && cd -P "${file_path%/*}" 2>/dev/null; then
+            echo "$PWD/${file_path##*/}"
+        fi
+    )
+}
+
+# Checks the qcc and the .qmod files that the tests use (see above).  The links of qlib are checked as the module loader
+# uses them (qore#7030, lib/ModuleManager.cpp qore_own_build_qmod()): when the directory of the run's libqore has a
+# CMakeCache.txt (a regular file) whose CMAKE_HOME_DIRECTORY's qlib is this tree's qlib (both physically), the loader
+# does not load a link of this tree's qlib to the module at the same path in a qlib-qmod directory (qlib/<name>.qmod to
+# <dir>/qlib-qmod/<name>.qmod, qlib/<name>/<name>.qmod to <dir>/qlib-qmod/<name>/<name>.qmod), whichever build that is:
+# it loads libqore's own build's module instead, or none, so such a link is not checked.  Otherwise (the libqore of
+# another tree's build, a libqore without CMakeCache.txt next to it, such as an installed one or one in a directory of
+# each configuration, build/Release/) the loader follows every link, and every link is checked.
+check_build_parts() {
+    if [ -z "$BUILD_HASH" ]; then
+        return
+    fi
+    tests_qcc_list=`tests_qccs`
+    if [ -n "$tests_qcc_list" ]; then
+        while IFS= read -r test_qcc; do
+            check_companion_build "the qcc that the tests use ($test_qcc)" "`dirname "$test_qcc"`"
+        done <<TESTS_QCC_EOF
+$tests_qcc_list
+TESTS_QCC_EOF
+    fi
+    if [ -n "$BUILD_QMOD_DIR" ]; then
+        check_companion_build "the .qmod files in $BUILD_QMOD_DIR" "`dirname "$BUILD_QMOD_DIR"`"
+    fi
+    # whether the loader replaces the links of this tree's qlib (see above): by the directory of the file of the run's
+    # libqore (LIBQORE_BINARY may be a link into another directory)
+    loader_replaces_links=0
+    libqore_build=`link_physical_file "$LIBQORE"`
+    libqore_build=${libqore_build%/*}
+    if [ -n "$libqore_build" ] && [ -f "$libqore_build/CMakeCache.txt" ]; then
+        libqore_source=`run_build_check sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' \
+            "$libqore_build/CMakeCache.txt" 2>/dev/null | head -1`
+        if [ -n "$libqore_source" ] \
+                && [ "`physical_dir "$libqore_source/qlib"`" = "`physical_dir "$QORE_SOURCE_DIR/qlib"`" ]; then
+            loader_replaces_links=1
+        fi
+    fi
+    # The builds that the links to .qmod files in the tree's qlib (at any depth, as the loader finds them) lead to, each
+    # once: ls prints each link and its target, after "->" (BusyBox's readlink takes one file).  A link's target is
+    # taken as the loader takes it: the physical path of the file that the link resolves to, or, if that does not
+    # exist, the link's own target, relative to the link's directory.  A link of this tree's qlib, qlib/<path>, to
+    # <dir>/qlib-qmod/<path> is not checked when the loader replaces it (see above), also not one into the run's own
+    # build, whose modules are checked as the build's (BUILD_QMOD_DIR).  The build of any other link is the directory
+    # above its target's qlib-qmod, or above the target's directory.  The cd commands run in the pipeline's subshell,
+    # which leaves the runner's directory as it is, and cost no process for each link.
+    qmod_link_dirs=`find "$QORE_SOURCE_DIR/qlib" -name '*.qmod' -type l -exec ls -ld {} + 2>/dev/null \
+        | while IFS= read -r qmod_line; do
+            qmod_link=${qmod_line% -> *}
+            qmod_link=$QORE_SOURCE_DIR/qlib/${qmod_link#*"$QORE_SOURCE_DIR/qlib/"}
+            qmod_target=${qmod_line##* -> }
+            qmod_rel=${qmod_link#"$QORE_SOURCE_DIR/qlib/"}
+            qmod_dir=${qmod_link%/*}
+            case "$qmod_target" in
+                /*) qmod_full=$qmod_target ;;
+                *) qmod_full=$qmod_dir/$qmod_target ;;
+            esac
+            qmod_resolved=$(link_physical_file "$qmod_full")
+            if [ -n "$qmod_resolved" ]; then
+                qmod_full=$qmod_resolved
+            fi
+            if [ $loader_replaces_links -eq 1 ]; then
+                case "$qmod_full" in
+                    */qlib-qmod/"$qmod_rel") continue ;;
+                esac
+            fi
+            case "$qmod_full" in
+                */qlib-qmod/*) echo "${qmod_full%%/qlib-qmod/*}" ;;
+                *) echo "${qmod_full%/*/*}" ;;
+            esac
+        done | sort -u`
+    if [ -n "$qmod_link_dirs" ]; then
+        while IFS= read -r qmod_build; do
+            check_companion_build "the qlib .qmod links into $qmod_build" "$qmod_build"
+        done <<QMOD_LINKS_EOF
+$qmod_link_dirs
+QMOD_LINKS_EOF
+    fi
+}
+
+# Checks that the build matches the tree (see above); ends the run on a mismatch, unless it is allowed
+check_build() {
+    check_build_matches_tree
+    # a comparison that did not finish in time says nothing about the build: it ends the run with a code of its own
+    # (75, EX_TEMPFAIL: run again), which is no mismatch (qore#7615)
+    if [ -n "$BUILD_CHECK_ERROR" ]; then
+        echo "*** BUILD CHECK FAILED: the tree could not be compared with the build's commit ${BUILD_HASH:-unknown}:" \
+            "$BUILD_CHECK_ERROR ***"
+        if [ "$QORE_TEST_ALLOW_BUILD_MISMATCH" = 1 ]; then
+            echo "*** the tests run all the same: QORE_TEST_ALLOW_BUILD_MISMATCH=1 ***"
+        else
+            echo "*** run the tests again, or with a larger QORE_TEST_BUILD_CHECK_WAIT; QORE_TEST_ALLOW_BUILD_MISMATCH=1" \
+                "runs them without the comparison. Exiting. ***"
+            exit 75
+        fi
+    fi
+    check_build_parts
+    if [ -z "$BUILD_MISMATCH" ]; then
+        return
+    fi
+    echo "*** MISMATCH: the build does not match the tree: the tests would run with a build made from other" \
+        "sources (build: $QORE, commit ${BUILD_HASH:-unknown}; tree: $QORE_SOURCE_DIR, commit" \
+        "${BUILD_TREE_HASH:-unknown}):"
+    printf '%s' "$BUILD_MISMATCH"
+    if [ "$QORE_TEST_ALLOW_BUILD_MISMATCH" = 1 ]; then
+        echo "*** the tests run all the same: QORE_TEST_ALLOW_BUILD_MISMATCH=1 ***"
+    else
+        echo "*** rebuild, or test the tree the build was made from; QORE_TEST_ALLOW_BUILD_MISMATCH=1 runs the tests" \
+            "all the same. Exiting. ***"
+        exit 1
+    fi
+}
+
 export LD_LIBRARY_PATH=$QORE_LIB_PATH
 TEST_MODULE_DIRS=""
 if [ -n "$BUILD_QMOD_DIR" ]; then
@@ -621,19 +2081,56 @@ if [ -n "$BUILD_MODULE_DIRS" ]; then
         TEST_MODULE_DIRS="$BUILD_MODULE_DIRS"
     fi
 fi
-if [ -n "$TEST_MODULE_DIRS" ]; then
-    export QORE_MODULE_DIR=$TEST_MODULE_DIRS:$QORE_SOURCE_DIR/qlib:$QORE_MODULE_DIR
-else
-    export QORE_MODULE_DIR=$QORE_SOURCE_DIR/qlib:$QORE_MODULE_DIR
+# Print the existing directories under the source or build root, in search order. Resolve relative paths here,
+# before the runner enters the test directories. Resolve symlinks and .. before checking the directory boundary.
+in_tree_search_path() (
+    remaining=$1
+    filtered=
+    while [ -n "$remaining" ]; do
+        entry=${remaining%%:*}
+        case "$remaining" in
+            *:*) remaining=${remaining#*:} ;;
+            *) remaining= ;;
+        esac
+        [ -n "$entry" ] || continue
+        case "$entry" in
+            /*) ;;
+            *) entry=$QORE_SOURCE_DIR/$entry ;;
+        esac
+        dir=$(CDPATH= cd -P "$entry" 2>/dev/null && pwd -P) || continue
+        case "$dir/" in
+            "${QORE_SOURCE_DIR%/}/"*|"${QORE_BUILD_DIR%/}/"*) filtered=${filtered:+$filtered:}$dir ;;
+        esac
+    done
+    printf '%s' "$filtered"
+)
+
+if [ "$QORE_TEST_ALLOW_EXTERNAL_INCLUDES" != 1 ] && [ -n "${QORE_INCLUDE_DIR+set}" ]; then
+    QORE_INCLUDE_DIR=$(in_tree_search_path "$QORE_INCLUDE_DIR")
+    if [ -z "$QORE_INCLUDE_DIR" ]; then
+        unset QORE_INCLUDE_DIR
+    fi
 fi
-# The directories of the installed modules that the build compiled its qlib qmods against (written by cmake): a qmod
-# requires the modules it was compiled with, and the build's qore does not search these directories when they are
-# outside its prefix, so without them the qmod falls back to its source (BINARY-MODULE-SOURCE-FALLBACK).  They come
-# last in QORE_MODULE_DIR, so the modules of the build and of this tree come first; qore searches QORE_MODULE_DIR before
-# the module directories compiled into it, so they also come before those of its installation prefix.  A directory
-# that QORE_MODULE_DIR already holds is not added again.  With QORE_MODULE_DIR_ONLY set, the caller gives the
-# complete module path (the CI jobs give a link farm of the native modules only), and none are added; qore reads it
-# as set even when it is empty.
+
+# A configured build uses exactly its recorded paths. Older builds append their recorded paths to the caller's
+# in-tree paths. A caller setting QORE_MODULE_DIR_ONLY explicitly supplies its own external paths in either case.
+if [ -z "${QORE_MODULE_DIR_ONLY+set}" ]; then
+    if [ -f "$QORE_BUILD_DIR/qore-external-module-dirs.txt" ] && \
+            grep -q '^QORE_EXTERNAL_MODULE_DIRS:STRING=' "$QORE_BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
+        QORE_MODULE_DIR=$(cat "$QORE_BUILD_DIR/qore-external-module-dirs.txt")
+        export QORE_MODULE_DIR_ONLY=1
+    elif [ -n "$QORE_MODULE_DIR" ]; then
+        QORE_MODULE_DIR=$(in_tree_search_path "$QORE_MODULE_DIR")
+    fi
+fi
+if [ -n "$TEST_MODULE_DIRS" ]; then
+    export QORE_MODULE_DIR=$TEST_MODULE_DIRS:$QORE_SOURCE_DIR/qlib${QORE_MODULE_DIR:+:$QORE_MODULE_DIR}
+else
+    export QORE_MODULE_DIR=$QORE_SOURCE_DIR/qlib${QORE_MODULE_DIR:+:$QORE_MODULE_DIR}
+fi
+# Older builds append their recorded paths after the caller directories.
+# A caller that sets QORE_MODULE_DIR_ONLY supplies its own external paths (the CI jobs use a native module farm).
+# The runtime treats even an empty QORE_MODULE_DIR_ONLY as set.
 if [ -z "${QORE_MODULE_DIR_ONLY+set}" ] && [ -f "$QORE_BUILD_DIR/qore-external-module-dirs.txt" ]; then
     _external_module_dirs=`cat "$QORE_BUILD_DIR/qore-external-module-dirs.txt"`
     _old_ifs=$IFS
@@ -656,6 +2153,11 @@ fi
 # use the same build binary rather than the system-installed qore.
 export QORE_EXECUTABLE="$QORE"
 
+# Every valgrind that a test starts reads its options from VALGRIND_OPTS as well: the suppressions of the reports of
+# the libraries that Qore uses that are not errors of Qore (LLVM's JIT; see examples/test/valgrind.supp) apply to all
+# of them; the options of the caller's environment come after, so that they can add to them
+export VALGRIND_OPTS="--suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+
 # Keep qore tests hermetic by default. Developer shells often have Qorus or
 # application provider discovery configured, which can make negative provider
 # lookup tests print unrelated module-load diagnostics.
@@ -677,7 +2179,7 @@ if [ $MEASURE_TIME -eq 1 ]; then
         TIME_OK=$?
     }
 
-    TIME_BINS="time /usr/bin/time /bin/time `which time`"
+    TIME_BINS=${QORE_TEST_TIME_BINS-"time /usr/bin/time /bin/time `which time 2>/dev/null`"}
     for tm in $TIME_BINS; do
         TIME_BIN=$tm
         test_time
@@ -687,8 +2189,13 @@ if [ $MEASURE_TIME -eq 1 ]; then
         TIME_CMD=""
     done
 
-    if [ "$TIME_CMD" = "" ]; then
+    # without a time program, the shell's time keyword, if the shell has one (dash, the /bin/sh of Debian and Ubuntu,
+    # has none: no time is reported then); a keyword is not a program, so it must come before the timeout command,
+    # which can only run programs (TIME_KEYWORD)
+    TIME_KEYWORD=0
+    if [ "$TIME_CMD" = "" ] && (eval "time -p true") >/dev/null 2>&1; then
         TIME_CMD="time -p"
+        TIME_KEYWORD=1
     fi
 fi
 
@@ -710,6 +2217,47 @@ else
             esac
             ;;
     esac
+fi
+
+# the build must match the tree, before anything runs: with the library path that the tests get (see above)
+# the check's temporary files (see read_libqore_sources() and check_build_matches_tree()) are removed if a signal ends
+# the run during the check, which comes before the runner's own traps are set
+BUILD_CHECK_FILES=""
+# the run is ended by the signal itself, so that its caller sees why (see runner_signaled())
+for build_check_signal in HUP INT TERM; do
+    trap "rm -f \$BUILD_CHECK_FILES; trap - $build_check_signal; kill -$build_check_signal \$\$" $build_check_signal
+done
+check_build
+trap - HUP INT TERM
+
+# The children of the tests run the interpreter of the run (QORE_BINARY): QORE_BIN, which TestInterpreter.qm takes
+# first, is for a test run without this script, and one left in the environment would run another qore (#7029)
+unset QORE_BIN
+
+# On macOS the dynamic loader ignores LD_LIBRARY_PATH: a program finds libqore through the directories recorded in it
+# (LC_RPATH), and a program that qcc compiles records the directory of the libqore that qcc loaded (or QORE_LIBDIR,
+# checked above).  DYLD_LIBRARY_PATH would not help, as macOS removes it from the environment of a protected program
+# (/bin/sh, /usr/bin/env, perl), which its children then do not get.  So the qore and the qcc that the tests use must
+# load the build's libqore by themselves: one from a build directory copied from another tree loads the other tree's,
+# and a qcc from another build or installation (QCC in the environment, or the one in the PATH that the tests take
+# when the build has none) compiles programs that load its own.  A run with a build refuses them (#7029), and a qore or
+# qcc that the loader cannot be asked about (a script, or a program that does not report the libqore it loads).  A
+# libqore that is not a Mach-O library (it exists, see above) is a stand-in that no program can load (the runner's
+# checkers), and is not checked.
+if [ "$QORE_IS_BUILD_TREE" = "1" ] && [ "`uname -s`" = "Darwin" ] && is_macho "$LIBQORE"; then
+    EXPECTED_LIBQORE=`physical_file "$LIBQORE" || echo "$LIBQORE"`
+    check_loaded_libqore "the qore of the run ($QORE)" "$QORE"
+    tests_qcc_hint=" Build the build's qcc (cmake --build <build> --target qcc), or name a qcc that loads the"\
+" build's libqore in QCC, QORE_QCC and QORE_QCC_EXECUTABLE and put it first in the PATH."
+    tests_qcc_list=`tests_qccs`
+    if [ -n "$tests_qcc_list" ]; then
+        while IFS= read -r check_qcc; do
+            check_loaded_libqore "the qcc that the tests use ($check_qcc)" "$check_qcc" "$tests_qcc_hint"
+        done <<TESTS_QCC_EOF
+$tests_qcc_list
+TESTS_QCC_EOF
+    fi
+    unset tests_qcc_list tests_qcc_hint check_qcc
 fi
 
 # Enable core dumps for crash diagnostics
@@ -826,6 +2374,28 @@ core_has_test_mark() {
     LC_ALL=C tr -c 'A-Za-z0-9_=.' '\n' < "$1" 2>/dev/null | grep -qxF "QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK"
 }
 
+# The bound in seconds of a debugger run that prints the stacks of a test: a debugger can hang (debuginfod lookups, a
+# damaged core), and must not hang the run (qore#6893)
+DEBUGGER_TIMEOUT=${QORE_TEST_DEBUGGER_TIMEOUT:-120}
+
+# Runs the debugger command given after the bound in seconds, ending it when the bound has passed (TIMEOUT_CMD, with
+# SIGKILL 10 s after its signal); its output says if it did
+run_debugger() {
+    _bound=$1
+    shift
+    if [ -z "$TIMEOUT_CMD" ]; then
+        "$@"
+        return
+    fi
+    $TIMEOUT_CMD -k 10 $_bound "$@"
+    _debugger_exit=$?
+    # GNU timeout: 124, or 137 after the SIGKILL; BusyBox timeout: 143 (SIGTERM)
+    case $_debugger_exit in
+        124|137|143) echo "*** the debugger did not end within $_bound s; it was ended ***" ;;
+    esac
+    return $_debugger_exit
+}
+
 # Sets CORE_FILE to the core the current test left (see list_new_test_cores())
 find_test_core() {
     CORE_FILE=""
@@ -838,13 +2408,11 @@ find_test_core() {
         if [ -z "$NEW_CORES" ]; then
             continue
         fi
-        if [ "$TEST_JOBS" -le 1 ]; then
-            CORE_FILE=$(printf '%s\n' "$NEW_CORES" | head -1)
-            break
-        fi
-        # Tests that run at the same time (TEST_JOBS > 1) write their cores to the same places, so a new core is the
-        # test's only when its name has the process ID of the test as a part of its own (core.%e.%p.%t on Linux CI,
-        # core.%P on macOS CI), or when it holds the test's mark: the core of a process that the test started
+        # Other programs, and tests that run at the same time (TEST_JOBS > 1), write their cores to the same places
+        # (a kernel core directory can be shared, e.g. /tmp), so a new core is the test's only when its name has the
+        # process ID of the test as a part of its own (core.%e.%p.%t on Linux CI, core.%P on macOS CI), or when it
+        # holds the test's mark: the core of a process that the test started.  A new core that is neither is not the
+        # test's, also in a serial run: no core is reported then, rather than another program's (qore#6893)
         if [ -n "$TEST_PID" ]; then
             CORE_FILE=$(printf '%s\n' "$NEW_CORES" | awk -v pid="$TEST_PID" \
                 '{ n = split($0, path, "/"); m = split(path[n], part, ".") }
@@ -1096,6 +2664,25 @@ WATCHDOG_ERROR_TESTS=""
 WATCHDOG_ERROR_COUNT=0
 WATCHDOG_ERROR_PASSED_COUNT=0
 
+# What a test leaves in its temporary directory: QORE_TEST_TMP_LEAKS, "report" (the default: a warning), "fail" (the
+# test fails; CI sets it) or "off" (or empty: the tests share the run's TMPDIR); each test gets a TMPDIR of its own
+# unless it is "off" (see run_test() and check_test_tmpdir(); qore#7817, qore#7823)
+case "${QORE_TEST_TMP_LEAKS-report}" in
+    report|fail)
+        QORE_TEST_TMP_LEAKS=${QORE_TEST_TMP_LEAKS-report}
+        ;;
+    off|"")
+        QORE_TEST_TMP_LEAKS=""
+        ;;
+    *)
+        echo "ERROR: QORE_TEST_TMP_LEAKS is \"report\", \"fail\" or \"off\": '$QORE_TEST_TMP_LEAKS'" >&2
+        exit 1
+        ;;
+esac
+# the tests that still leave files in their temporary directory, reported but not failed with "fail": one path from
+# the root of the source tree per line (examples/test/runner/test_tmp_leak_known.py checks the list)
+TMP_LEAK_KNOWN_FILE="$BASE_TEST_PATH/runner/tmp-leak-known.txt"
+
 # The number of tests run at the same time: QORE_TEST_JOBS, a number or "auto" (the number of CPUs); 1 by default.
 # A parallel run prints the output of each test when the test has ended, as a whole.  A test that cannot run beside
 # others declares a lane on its own line:
@@ -1134,13 +2721,7 @@ fi
 # test that hangs is still reported quickly.
 # Use gtimeout on macOS (GNU coreutils), timeout on Linux.
 TEST_TIMEOUT=${TEST_TIMEOUT:-300}
-if command -v timeout >/dev/null 2>&1; then
-    TIMEOUT_CMD=timeout
-elif command -v gtimeout >/dev/null 2>&1; then
-    TIMEOUT_CMD=gtimeout
-else
-    TIMEOUT_CMD=""
-fi
+# (TIMEOUT_CMD is set above, before the build is checked)
 
 # GNU timeout aborts a test that exceeds its time limit, so the test dumps core and the stacks of its threads
 # show where it hangs; BusyBox timeout (Alpine) keeps SIGTERM, as the exit code of an abort there would be
@@ -1161,6 +2742,11 @@ remove_runner_files() {
             rm -f "$f"
         fi
     done
+    # the temporary directory of a test that an interrupted run did not get to check (see run_test())
+    if [ -n "$TEST_EVENT_DIR" ] && [ -e "$TEST_EVENT_DIR/tmp" ]; then
+        chmod -R u+rwx "$TEST_EVENT_DIR/tmp" 2>/dev/null
+        rm -rf "$TEST_EVENT_DIR/tmp"
+    fi
     if [ -n "$TEST_EVENT_DIR" ]; then
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
     fi
@@ -1171,6 +2757,9 @@ trap remove_runner_files 0
 # changed since the flag was set (*_before_pid, $! then: the previous test's watchdog, for example)
 test_pid=""
 test_starting=0
+# the process group of the test (its process ID; see exec_in_test_group()) from its start until it has been ended or
+# left to the checks after the test
+test_group=""
 test_before_pid=""
 watchdog_pid=""
 watchdog_starting=0
@@ -1182,7 +2771,102 @@ test_has_mark() {
     if [ -r /proc/self/environ ]; then
         tr '\0' '\n' < /proc/$1/environ 2>/dev/null | grep -qx "QORE_TEST_PROCESS_MARK=$2"
     else
-        ps -E -ww -o command= -p $1 2>/dev/null | grep -q "QORE_TEST_PROCESS_MARK=$2\( \|$\)"
+        # ps -E prints the environment after the arguments: they are removed first, so that a process whose arguments
+        # name the mark (the "env QORE_TEST_PROCESS_MARK=..." that starts a test) does not count.  If the process
+        # executes another program between the two calls, its arguments are not removed, and are searched too.
+        mark_args=`ps -ww -o command= -p $1 2>/dev/null`
+        mark_all=`ps -E -ww -o command= -p $1 2>/dev/null`
+        case " ${mark_all#"$mark_args"} " in
+            *" QORE_TEST_PROCESS_MARK=$2 "*) return 0 ;;
+        esac
+        return 1
+    fi
+}
+
+# A test that the watchdog watches (see run_with_watchdog()) runs as the leader of a process group of its own, so
+# that every process it starts, and every process those start, can be ended with it when it exceeds its time limit or
+# the run is interrupted, on every platform: a process that a test leaves is otherwise found only on Linux (see
+# find_test_survivors()), and nothing ended the processes of a timed-out test elsewhere (qore#6835: macOS kept the
+# children of such tests for days).  The group is made by perl (setpgid(), in the runner's session), or by setsid
+# (a session of its own, which is a process group too) where there is no perl; there is no portable shell command for
+# it ("set -m" needs a terminal in dash and BusyBox sh).  Without either, or if perl cannot make the group, the test is
+# signalled alone, as before.  A process that a test starts and that leaves the group (setsid(), setpgid()) is not
+# ended with it.
+TEST_GROUP_TOOL=""
+if command -v perl > /dev/null 2>&1 && perl -e 'exit 0' > /dev/null 2>&1; then
+    TEST_GROUP_TOOL=perl
+elif command -v setsid > /dev/null 2>&1; then
+    TEST_GROUP_TOOL=setsid
+fi
+
+# Replaces the shell with the given command, as the leader of a process group of its own if it can (see above).  The
+# shell is a process run in the background by a non-interactive shell, so it is not the leader of a group already:
+# setsid would otherwise fork, and its process would not be the test's.
+exec_in_test_group() {
+    case "$TEST_GROUP_TOOL" in
+        perl)
+            # a group that cannot be made is no reason not to run the test: it runs in the runner's group then
+            exec perl -e 'setpgrp(0, 0) or warn "run_tests.sh: the test runs without a process group of its own:" .
+                    " setpgrp: $!\n";
+                exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n"' -- "$@"
+            ;;
+        setsid) exec setsid "$@" ;;
+    esac
+    exec "$@"
+}
+
+# The shell that starts the tests (this runner, or the shell that runs a test of a parallel run; see
+# run_tests_parallel()): the parent of each test's process
+RUNNER_SHELL_PID=$$
+
+# Returns 0 if the given process is a child of RUNNER_SHELL_PID that the shell has not waited for (it runs, or is a
+# zombie): its ID, and the ID of the group it leads, then belong to the test.  Not the test's QORE_TEST_PROCESS_MARK
+# (test_has_mark()): macOS shows no environment of a system binary (ps -E), such as the perl or env that starts the
+# test, or a test that is a shell script.  /proc on Linux, read by a builtin, so that the shell waits for no child
+# between the check and the signal; ps elsewhere, while which the shell may wait for the test if it ends just then:
+# its ID would then have to be taken by another process in the instant until the signal.
+test_is_shell_child() {
+    child_parent=""
+    if [ -r /proc/self/stat ]; then
+        child_stat=""
+        { IFS= read -r child_stat < /proc/$1/stat; } 2>/dev/null
+        # the fields after the command name, which is in parentheses and may contain either: the state, the parent
+        child_stat=${child_stat##*) }
+        child_parent=${child_stat#* }
+        child_parent=${child_parent%% *}
+    else
+        child_parent=`ps -o ppid= -p $1 2>/dev/null`
+    fi
+    [ -n "$child_parent" ] && [ $child_parent -eq $RUNNER_SHELL_PID ] 2>/dev/null
+}
+
+# Sends the given signal to the process group of the test whose process is given (it leads the group), or to the
+# test's process alone if there is no such group (it has not made it yet, or cannot).  Nothing is sent if the process
+# is no longer the shell's child: a shell waits for a background child that has ended during any command it runs in
+# the foreground (sh, dash), and keeps its status for a "wait" later, so the test may have ended and been waited for
+# already, and its ID may be another process's; the group, if anything is left of it, is killed once the test has been
+# waited for (end_test_group()).  Whether the group exists is checked before the signal, rather than taken from its
+# result, which is a failure also when it reaches some of the group but not all (another user's process): the test's
+# process would get the signal twice.
+signal_test_group() {
+    if ! test_is_shell_child $2; then
+        return
+    fi
+    if [ -n "$TEST_GROUP_TOOL" ] && kill -0 -$2 2>/dev/null; then
+        kill -$1 -$2 2>/dev/null
+    else
+        kill -$1 $2 2>/dev/null
+    fi
+}
+
+# Kills what is left of the process group of the test whose process is given, once that process has ended and has been
+# waited for (see exec_in_test_group()).  The group's ID cannot be taken by another process or group while the group
+# has a process; once it has none, the signal finds no group, unless every process ID has been used since the test was
+# waited for, an instant before, and the process that got the ID leads a group.  The test's QORE_TEST_PROCESS_MARK
+# cannot tell: macOS shows no environment of a system binary (ps -E), such as a cat that the test started.
+end_test_group() {
+    if [ -n "$TEST_GROUP_TOOL" ] && [ -n "$1" ]; then
+        kill -KILL -$1 2>/dev/null
     fi
 }
 
@@ -1247,11 +2931,17 @@ runner_signaled() {
         watchdog_pid=""
     fi
     end_test_survivors "$test_pid"
+    # the group of a test that has ended and been waited for, whose processes were not ended yet
+    if [ -z "$test_pid" ] && [ -n "$test_group" ]; then
+        end_test_group $test_group
+        test_group=""
+    fi
     if [ -n "$test_pid" ]; then
+        # the signal goes to every process of the test (see exec_in_test_group())
         if [ "$1" = INT ]; then
-            kill -TERM $test_pid 2>/dev/null
+            signal_test_group TERM $test_pid
         else
-            kill -$1 $test_pid 2>/dev/null
+            signal_test_group $1 $test_pid
         fi
         # the helper reads the trap's report that the test has ended from a FIFO of the runner's own, for at most
         # TEST_INTERRUPT_WAIT seconds, and then kills the test, but only a process that still has the test's
@@ -1270,25 +2960,30 @@ runner_signaled() {
                 # the signals the trap ignores would be ignored by the commands run here too (an ignored signal is
                 # inherited): the timeout command could not end its reader with SIGTERM
                 trap - HUP INT TERM
+                # this process is not the shell that waits for the test: the shell may wait for it between the check
+                # in signal_test_group() and the signal (the ID would then have to be taken in that instant)
                 if ! $TIMEOUT_CMD $TEST_INTERRUPT_WAIT sh -c 'read -r ended' <&5 2>/dev/null \
                         && test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
                     echo "*** the run is interrupted, and the test did not end within ${TEST_INTERRUPT_WAIT}s:" \
                         "SIGKILL sent ***"
-                    kill -KILL $test_pid 2>/dev/null
+                    signal_test_group KILL $test_pid
                 fi
             ) &
             interrupt_helper=$!
         elif test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
             echo "*** the run is interrupted, and the runner cannot wait for the test for a limited time: SIGKILL" \
                 "sent ***"
-            kill -KILL $test_pid 2>/dev/null
+            signal_test_group KILL $test_pid
         fi
         # for the tests of run_tests.sh: reports that the trap waits for the test
         if [ -n "$QORE_TEST_RUNNER_TRAP_REPORT" ]; then
             echo waiting > "$QORE_TEST_RUNNER_TRAP_REPORT"
         fi
         wait $test_pid 2>/dev/null
+        # what is left of the test's group: processes that handle or ignore the signal
+        end_test_group $test_pid
         test_pid=""
+        test_group=""
         if [ -n "$interrupt_helper" ]; then
             echo ended >&5
             wait $interrupt_helper 2>/dev/null
@@ -1323,7 +3018,8 @@ TEST_EVENT_TMP=${TMPDIR:-/tmp}
 TEST_EVENT_DIR=$(mktemp -d "${TEST_EVENT_TMP%/}/qore-test-events.XXXXXX") || exit 1
 TEST_EVENT_FIFO="$TEST_EVENT_DIR/events"
 
-# A test that exceeds its time limit is first sent SIGUSR1 when the signal cannot end it (see run_with_watchdog()):
+# A test that exceeds its time limit first has the native call stacks of its other processes printed (see
+# capture_descendant_stacks() below), and is then sent SIGUSR1 when the signal cannot end it (see run_with_watchdog()):
 # a QUnit test then prints the call stacks of all its threads and reports it through the event FIFO.  Once it has
 # reported it, has ended, or QORE_TEST_STACK_DUMP_WAIT seconds (default 30) have passed, it is aborted (SIGABRT), so
 # that it dumps core, and sent SIGKILL 60 seconds later.  A test that SIGUSR1 would end, without a core dump and
@@ -1341,6 +3037,471 @@ for opt in $QORE_TEST_OPTS; do
         -b|--disable-signals) TEST_SIGNALS_ENABLED=0 ;;
     esac
 done
+
+# Before a test that exceeds its time limit is sent any signal, the native call stacks of all threads of every process
+# of the test (test_stack_processes()) are printed where its output goes, each labelled with the process's ID and
+# command line (qore#6888): the test's own process has its Qore call stacks (SIGUSR1) and its core, but a hang in a
+# program that the test started showed only as a timeout.  The tools are tried in the order of QORE_TEST_STACK_TOOLS
+# (default: gdb, then eu-stack, on Linux; sample, then lldb, on macOS), the next one when one is not installed or
+# fails; gdb, eu-stack, lldb and sample are run with the options that print every thread's stack, any other command as
+# "<command> <pid>".  In a CI job, gdb and eu-stack run as root through the job's helper
+# (QORE_TEST_STACK_CAPTURE_HELPER; see examples/test/docker_test/ci-stack-capture.sh, which describes what it
+# accepts); if it does not read its request, the tool runs as the runner's user.  A capture can change what the process
+# does next: a debugger's attach stops it and resumes it, which ends some of its blocking system calls with EINTR
+# (lldb: read(); gdb and eu-stack on Linux: epoll_wait() and sigtimedwait(), for example), while sample reads the
+# threads of a suspended task, which is why it comes first on macOS.
+#
+# Each capture is ended with SIGKILL by the timeout command after QORE_TEST_STACK_CAPTURE_WAIT seconds (default 30),
+# and the captures together take at most QORE_TEST_STACK_CAPTURE_TOTAL seconds (default 120; the checks before each
+# capture, each limited to TEST_STACK_SCAN_WAIT seconds, count against it as well, except before the first one), so a
+# debugger that hangs cannot hold up the run; a tool that is missing, fails or is ended for its time is reported, as
+# is each process left without its stacks.  Every read of /proc that the scan of the test's processes makes is limited
+# to TEST_STACK_SCAN_WAIT seconds too: a read of a process's environment or command line waits while the process holds
+# the lock of its memory map, as one stuck in a page fault (D state, a hung NFS or FUSE file) does.  A debugger that is
+# killed while attached can leave its target stopped (T): the test's process group is killed after the test (and, on
+# Linux, every process with the test's mark), but on macOS a stopped process that left the group is not (as any
+# process that leaves it; see exec_in_test_group()).  A debugger that cannot attach prints why.  An attach that the
+# system refuses (ptrace's EPERM on Linux: yama's ptrace_scope lets a process that does not have CAP_SYS_PTRACE, such
+# as a test run as an ordinary user, attach only to its own descendants, and the watchdog's debugger is not an ancestor
+# of the test's processes; lldb's refusal on macOS) is reported in one line, and the test's other processes and tools
+# are not tried (see stack_attach_refused()); the test is then signalled as without the captures.  The watchdog reads
+# no event while it captures, so a run interrupted meanwhile ends its test once the captures have ended (see
+# runner_signaled()).
+TEST_STACK_CAPTURE_WAIT=${QORE_TEST_STACK_CAPTURE_WAIT:-30}
+TEST_STACK_CAPTURE_TOTAL=${QORE_TEST_STACK_CAPTURE_TOTAL:-120}
+# both are whole numbers of seconds, 1 to 999999999: shell arithmetic on anything else (2m, 1.5) is an error that ended
+# the watchdog, which then never ended the test, and the timeout command takes 0 for no limit
+if ! stack_number=`expr "x$TEST_STACK_CAPTURE_WAIT" : 'x0*\([1-9][0-9]\{0,8\}\)$'`; then
+    echo "run_tests.sh: QORE_TEST_STACK_CAPTURE_WAIT=$TEST_STACK_CAPTURE_WAIT is not a whole number of" \
+        "seconds from 1 to 999999999: 30 is used" >&2
+    stack_number=30
+fi
+TEST_STACK_CAPTURE_WAIT=$stack_number
+if ! stack_number=`expr "x$TEST_STACK_CAPTURE_TOTAL" : 'x0*\([1-9][0-9]\{0,8\}\)$'`; then
+    echo "run_tests.sh: QORE_TEST_STACK_CAPTURE_TOTAL=$TEST_STACK_CAPTURE_TOTAL is not a whole number of" \
+        "seconds from 1 to 999999999: 120 is used" >&2
+    stack_number=120
+fi
+TEST_STACK_CAPTURE_TOTAL=$stack_number
+# the limit of each scan of the processes of a test and of each read of a process's command line (see above)
+TEST_STACK_SCAN_WAIT=10
+if [ -n "$QORE_TEST_STACK_TOOLS" ]; then
+    TEST_STACK_TOOLS=$QORE_TEST_STACK_TOOLS
+elif [ "`uname -s`" = Darwin ]; then
+    TEST_STACK_TOOLS="sample lldb"
+else
+    TEST_STACK_TOOLS="gdb eu-stack"
+fi
+
+# Prints the IDs of the processes of the given test process, in ascending order, without the test's own: those that
+# descend from it, those in its process group (it leads one; see exec_in_test_group()), and on Linux those with the
+# test's QORE_TEST_PROCESS_MARK in their environment (see find_test_survivors()): the last two find a process that a
+# process of the test started and that was adopted by another process after its parent ended (a server started with
+# "&" by a shell that the test ran), with an environment of its own (env -i) or out of the group (setsid).  Always the
+# machine's processes, never QORE_TEST_PROC.  Each scan is limited (see above); one that does not end in time, and on
+# macOS a test that does not lead its group, are reported on standard error.
+test_stack_processes() {
+    if [ -r /proc/self/stat ]; then
+        # the process ID, parent and group are the 1st, 4th and 5th fields of /proc/<pid>/stat; the 2nd is the command
+        # name in parentheses, which may contain either, so the fields are counted after its last ")"
+        {
+            $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_root=$1 'BEGIN {
+                for (i = 1; i < ARGC; ++i) {
+                    f = ARGV[i]
+                    if ((getline line < f) > 0) {
+                        last = 0
+                        while ((j = index(substr(line, last + 1), ")")) > 0) {
+                            last += j
+                        }
+                        split(substr(line, last + 2), field, " ")
+                        pid = f
+                        sub(/^\/proc\//, "", pid)
+                        sub(/\/stat$/, "", pid)
+                        parent[pid] = field[2]
+                        group[pid] = field[3]
+                    }
+                    close(f)
+                }
+                found[stack_root] = 1
+                do {
+                    added = 0
+                    for (p in parent) {
+                        if (!(p in found) && (parent[p] in found)) {
+                            found[p] = 1
+                            added = 1
+                        }
+                    }
+                } while (added)
+                for (p in found) {
+                    print p
+                }
+                for (p in group) {
+                    if (group[p] == stack_root) {
+                        print p
+                    }
+                }
+                exit
+            }' /proc/[0-9]*/stat 2>/dev/null
+            case $? in
+                124|137)
+                    echo "*** the scan of the processes of test $1 (/proc/*/stat) did not end within" \
+                        "${TEST_STACK_SCAN_WAIT}s ***" >&2
+                    ;;
+            esac
+            if [ -n "$TEST_PROCESS_MARK" ]; then
+                $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk \
+                        -v stack_mark="QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK" 'BEGIN {
+                    RS = "\0"
+                    for (i = 1; i < ARGC; ++i) {
+                        f = ARGV[i]
+                        while ((getline e < f) > 0) {
+                            if (e == stack_mark) {
+                                sub(/^\/proc\//, "", f)
+                                sub(/\/environ$/, "", f)
+                                print f
+                                fflush()
+                                break
+                            }
+                        }
+                        close(f)
+                    }
+                    exit
+                }' /proc/[0-9]*/environ 2>/dev/null
+                case $? in
+                    124|137)
+                        echo "*** the scan of the processes of test $1 with its mark (/proc/*/environ) did not end" \
+                            "within ${TEST_STACK_SCAN_WAIT}s: a process that holds the lock of its memory map (D" \
+                            "state) blocks it; the processes found until then are captured ***" >&2
+                        ;;
+                esac
+            fi
+        }
+    else
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -A -o pid= -o ppid= -o pgid= 2>/dev/null | awk -v root=$1 '
+            { parent[$1] = $2; group[$1] = $3 }
+            END {
+                found[root] = 1
+                do {
+                    added = 0
+                    for (p in parent) {
+                        if (!(p in found) && (parent[p] in found)) {
+                            found[p] = 1
+                            added = 1
+                        }
+                    }
+                } while (added)
+                for (p in found) {
+                    print p
+                }
+                # the test leads its group: the group is the test
+                if (group[root] == root) {
+                    for (p in group) {
+                        if (group[p] == root) {
+                            print p
+                        }
+                    }
+                } else if (root in group) {
+                    printf "*** test %s does not lead a process group: the processes it started that another process" \
+                        " adopted are not found ***\n", root > "/dev/stderr"
+                }
+            }'
+    fi | awk -v root=$1 '$1 != root && $1 ~ /^[0-9]+$/' | sort -un
+}
+
+# Returns 0 if the given process (the second argument) is still a process of the given test process (see
+# test_stack_processes()), checked just before it is captured: its process ID may have been taken by another process
+# since the scan, which narrows the window in which that is possible to the instant between the check and the attach.
+# The check is limited (see above), and a process whose check does not end in time is taken for none of the test's.
+test_stack_process_check() {
+    if [ -r /proc/self/stat ]; then
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT awk -v stack_check=$2 -v root=$1 \
+                -v mark="${TEST_PROCESS_MARK:+QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK}" 'BEGIN {
+            # its group, then its parent and theirs (see test_stack_processes())
+            p = stack_check
+            for (n = 0; n < 100000 && p > 1; ++n) {
+                f = "/proc/" p "/stat"
+                if ((getline line < f) <= 0) {
+                    break
+                }
+                close(f)
+                last = 0
+                while ((j = index(substr(line, last + 1), ")")) > 0) {
+                    last += j
+                }
+                split(substr(line, last + 2), field, " ")
+                if ((n == 0 && field[3] == root) || field[2] == root) {
+                    exit 0
+                }
+                p = field[2]
+            }
+            if (mark != "") {
+                RS = "\0"
+                f = "/proc/" stack_check "/environ"
+                while ((getline e < f) > 0) {
+                    if (e == mark) {
+                        exit 0
+                    }
+                }
+            }
+            exit 1
+        }' 2>/dev/null
+    else
+        case "
+`test_stack_processes $1 2>/dev/null`
+" in
+            *"
+$2
+"*) return 0 ;;
+        esac
+        return 1
+    fi
+}
+
+# Prints the command line of the given process (empty if it has none, has ended, or cannot be read in time); /proc on
+# Linux, where BusyBox ps has no -p
+process_command_line() {
+    if [ -r /proc/self/cmdline ]; then
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT cat /proc/$1/cmdline 2>/dev/null | tr '\0' ' ' | sed 's/ $//'
+    else
+        $TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -ww -o command= -p $1 2>/dev/null
+    fi
+}
+
+# Returns 0 if the given process has ended: it is gone, or a zombie (or dead) that its parent has not reaped yet, to
+# which a debugger cannot attach either (gdb then prints the same notice as for a refused attach).  On Linux, a
+# process whose main thread has ended while its other threads run shows that thread as a zombie: it has not ended if
+# it has another thread (the 20th field of its stat, the 18th after the command name).
+process_ended() {
+    if [ -r /proc/self/stat ]; then
+        # the file is an argument, so that its open is limited too; the state follows the command name, which is in
+        # parentheses and may contain either
+        stack_stat=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT cat /proc/$1/stat 2>/dev/null`
+        stack_state=${stack_stat##*) }
+        stack_threads=`printf '%s\n' "$stack_state" | awk '{ print $18 }'`
+        stack_state=${stack_state%% *}
+        if [ "$stack_state" = Z ] && [ "${stack_threads:-1}" -gt 1 ] 2>/dev/null; then
+            return 1
+        fi
+    else
+        stack_state=`$TIMEOUT_CMD -s KILL $TEST_STACK_SCAN_WAIT ps -o stat= -p $1 2>/dev/null`
+        stack_state=`printf '%s' "$stack_state" | tr -d ' '`
+    fi
+    case "$stack_state" in
+        ''|Z*|X*|x*) return 0 ;;
+    esac
+    return 1
+}
+
+# Runs gdb or eu-stack (the first argument) on the given process with the given time limit in seconds through the CI
+# job's helper (see above), as root; prints its output, and returns the tool's exit code, 126 if the helper refused the
+# request, 137 if it did not answer in time, or 125 if it did not read the request (the tool is then run as the
+# runner's user).  The answer comes through a FIFO in the runner's own directory, which the helper opens as the
+# runner's user.
+runs_stack_helper() {
+    # the helper takes a limit of at most 300 s (see ci-stack-capture.sh)
+    if [ $3 -gt 300 ]; then
+        set -- $1 $2 300
+    fi
+    stack_reply="${TEST_EVENT_DIR:-${TMPDIR:-/tmp}}/stack-reply.$$"
+    rm -f "$stack_reply" "$stack_reply.out"
+    if ! mkfifo -m 600 "$stack_reply" 2>/dev/null; then
+        echo "*** the FIFO for the answer of the stack capture helper cannot be made: $stack_reply ***"
+        return 125
+    fi
+    # one line, which a FIFO takes whole; the helper holds its FIFO open, so the open blocks only if it has ended
+    if ! $TIMEOUT_CMD -s KILL 5 sh -c 'printf "%s\n" "$2" > "$1"' sh "$QORE_TEST_STACK_CAPTURE_HELPER" \
+            "$2 $3 $TEST_PROCESS_MARK $1 $stack_reply" 2>/dev/null; then
+        rm -f "$stack_reply"
+        echo "*** the stack capture helper ($QORE_TEST_STACK_CAPTURE_HELPER) does not read its requests: $1 runs" \
+            "as the runner's user ***"
+        return 125
+    fi
+    # the answer is read up to its status line, which ends it, not up to the end of the FIFO: a read that waits when
+    # the helper closes it can miss the end on macOS (#8000)
+    $TIMEOUT_CMD -s KILL $(($3 + 30)) awk '{ print; fflush() } /^qore-stack-capture-status: / { exit }' \
+        "$stack_reply" > "$stack_reply.out" 2>/dev/null
+    rm -f "$stack_reply"
+    grep -v '^qore-stack-capture-status: ' "$stack_reply.out" 2>/dev/null
+    stack_status=`sed -n 's/^qore-stack-capture-status: \([0-9][0-9]*\)$/\1/p' "$stack_reply.out" 2>/dev/null | \
+        tail -1`
+    rm -f "$stack_reply.out"
+    if [ -z "$stack_status" ]; then
+        echo "*** the stack capture helper did not answer within $(($3 + 30))s ***"
+        return 137
+    fi
+    return $stack_status
+}
+
+# Runs the given stack tool on the given process with the given time limit in seconds (see above); its exit code
+runs_stack_tool() {
+    case "$1" in
+        gdb|eu-stack)
+            if [ -n "$QORE_TEST_STACK_CAPTURE_HELPER" ] && [ -p "$QORE_TEST_STACK_CAPTURE_HELPER" ]; then
+                runs_stack_helper "$@"
+                stack_helper_rc=$?
+                if [ $stack_helper_rc -ne 125 ]; then
+                    return $stack_helper_rc
+                fi
+            fi
+            ;;
+    esac
+    case "$1" in
+        gdb)
+            DEBUGINFOD_URLS= $TIMEOUT_CMD -s KILL $3 gdb -nx -batch -iex "set debuginfod enabled off" -p $2 \
+                -ex "thread apply all bt"
+            ;;
+        eu-stack) DEBUGINFOD_URLS= $TIMEOUT_CMD -s KILL $3 eu-stack -p $2 ;;
+        lldb) $TIMEOUT_CMD -s KILL $3 lldb --no-lldbinit --batch -p $2 -o "thread backtrace all" -o detach ;;
+        sample) $TIMEOUT_CMD -s KILL $3 sample $2 1 -file /dev/stdout ;;
+        *) $TIMEOUT_CMD -s KILL $3 "$1" $2 ;;
+    esac
+}
+
+# Returns 0 if the given output of a stack tool shows that the system refused to let it attach, whatever the tool's
+# exit code (gdb 17 prints "Could not attach to process.  ..." and "ptrace: <error>." and exits with 0): on Linux,
+# gdb's "ptrace: " and "Could not attach to process" lines, eu-stack's error for its attach, or the CI job's helper's
+# "ptrace restricted" refusal (see runs_stack_helper()); on macOS, lldb's "error: attach failed: ... Not allowed to
+# attach to process".  The patterns are anchored at the start of a line, so that a stack does not match them.  A
+# process that has ended gives the same lines ("ptrace: No such process."): the caller checks that first.
+stack_attach_failed() {
+    if [ -r /proc/self/stat ]; then
+        grep -q -E '^(ptrace: |Could not attach to process|eu-stack: .*(Operation not permitted|Permission denied))' \
+            "$1" 2>/dev/null \
+            || grep -q '^qore-stack-capture: refused: ptrace restricted' "$1" 2>/dev/null
+    else
+        grep -q -E '^error: attach failed: .*Not allowed to attach to process' "$1" 2>/dev/null
+    fi
+}
+
+# Prints why the system refused to let a stack tool attach to the given process, in one line, with the processes given
+# after it, which are not captured (see above): on Linux, yama's ptrace_scope, or the container's seccomp profile or
+# capabilities, decide for every process alike; on macOS, the system decides for the debugger (developer tools access)
+# and for the process (a system binary, or one built with the hardened runtime)
+stack_attach_refused() {
+    stack_refused_pid=$1
+    shift
+    if [ -r /proc/self/stat ]; then
+        stack_scope=`cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null`
+        case "$stack_scope" in
+            1)
+                stack_why="without CAP_SYS_PTRACE a process may attach only to its own descendants, and the"
+                stack_why="$stack_why watchdog's debugger is not an ancestor of the test's processes"
+                ;;
+            2) stack_why="only a process with CAP_SYS_PTRACE may attach" ;;
+            3) stack_why="no process may attach" ;;
+            *) stack_why="the container's seccomp profile or missing CAP_SYS_PTRACE forbid the attach" ;;
+        esac
+        echo "*** ptrace restricted: yama ptrace_scope=${stack_scope:-unset}, no stacks captured (processes $*):" \
+            "$stack_why ***"
+    else
+        echo "*** ptrace restricted: the system does not allow lldb to attach to process $stack_refused_pid, no" \
+            "stacks captured (processes $*): it allows a debugger to attach only with developer tools access" \
+            "(DevToolsSecurity), and never to a system binary or a program built with the hardened runtime ***"
+    fi
+}
+
+# Prints the native call stacks of every process of the given test process (see above).  It cannot fail the watchdog,
+# and returns only once every capture has ended.
+capture_descendant_stacks() {
+    if [ -z "$TIMEOUT_CMD" ]; then
+        return 0
+    fi
+    # each tool's output goes through a file in the runner's own directory, so that a refused attach can be explained;
+    # the scan's reports go through it too, as its output is the list
+    stack_out="${TEST_EVENT_DIR:-${TMPDIR:-/tmp}}/stacks.$$"
+    stack_pids=`test_stack_processes $1 2> "$stack_out"`
+    cat "$stack_out" 2>/dev/null
+    if [ -z "$stack_pids" ]; then
+        rm -f "$stack_out"
+        return 0
+    fi
+    stack_tools=""
+    for tool in $TEST_STACK_TOOLS; do
+        if command -v "$tool" > /dev/null 2>&1; then
+            stack_tools="$stack_tools $tool"
+        fi
+    done
+    if [ -z "$stack_tools" ]; then
+        echo "*** the native call stacks of the processes of test $1 cannot be captured: none of the tools" \
+            "($TEST_STACK_TOOLS) is installed ***"
+    fi
+    # the first capture has the whole of the total time (up to the limit of one), taken with the same clock reading as
+    # the end of the total, so that a second that begins in between does not shorten it
+    stack_now=`date +%s`
+    stack_end=$((stack_now + TEST_STACK_CAPTURE_TOTAL))
+    stack_secs=$TEST_STACK_CAPTURE_TOTAL
+    stack_refused=0
+    for pid in $stack_pids; do
+        printf '%s\n' "*** native call stacks of process $pid (a process of test $1): `process_command_line $pid` ***"
+        if process_ended $pid; then
+            echo "*** process $pid has ended ***"
+            stack_secs=""
+            continue
+        fi
+        stack_done=0
+        for tool in $stack_tools; do
+            if [ -z "$stack_secs" ]; then
+                stack_secs=$((stack_end - `date +%s`))
+            fi
+            if [ $stack_secs -gt $TEST_STACK_CAPTURE_WAIT ]; then
+                stack_secs=$TEST_STACK_CAPTURE_WAIT
+            fi
+            if [ $stack_secs -le 0 ]; then
+                echo "*** process $pid: not captured, as the captures have taken their ${TEST_STACK_CAPTURE_TOTAL}s" \
+                    "(QORE_TEST_STACK_CAPTURE_TOTAL) ***"
+                stack_done=1
+                break
+            fi
+            # the list is as old as the captures before (see test_stack_process_check())
+            if ! test_stack_process_check $1 $pid; then
+                echo "*** process $pid is no longer found among the processes of the test ***"
+                stack_done=1
+                break
+            fi
+            # the tool has no terminal input and not the watchdog's event FIFO (descriptor 4)
+            runs_stack_tool $tool $pid $stack_secs < /dev/null > "$stack_out" 2>&1 4>&-
+            stack_rc=$?
+            cat "$stack_out" 2>/dev/null
+            stack_limit=$stack_secs
+            stack_secs=""
+            case $stack_rc in
+                124|137)
+                    echo "*** process $pid: $tool did not end within ${stack_limit}s and was killed ***"
+                    stack_done=1
+                    break
+                    ;;
+            esac
+            # An attach that the system refuses, whatever the tool's exit code, is refused for the other processes and
+            # tools too: one line says so, and no other is tried, so a test whose stacks cannot be read does not report
+            # it for each of them.  A process that ended meanwhile gives the same notice, and is reported as ended.
+            if stack_attach_failed "$stack_out"; then
+                if process_ended $pid; then
+                    echo "*** process $pid has ended ***"
+                    stack_done=1
+                    break
+                fi
+                stack_attach_refused $pid `printf '%s\n' $stack_pids | awk -v pid=$pid '$1 == pid { found = 1 } found'`
+                stack_refused=1
+                break
+            fi
+            if [ $stack_rc -eq 0 ]; then
+                stack_done=1
+                break
+            fi
+            echo "*** process $pid: $tool failed (exit code $stack_rc) ***"
+        done
+        stack_secs=""
+        if [ $stack_refused -eq 1 ]; then
+            break
+        fi
+        if [ $stack_done -eq 0 ] && [ -n "$stack_tools" ]; then
+            echo "*** process $pid: no tool could capture its call stacks ***"
+        fi
+    done
+    rm -f "$stack_out"
+    echo "*** end of the native call stacks of the processes of test $1 ***"
+    return 0
+}
 
 # The events that the watchdog of a test reads from the event FIFO, one per line:
 # - "handler <pid>": QUnit has installed its SIGUSR1 handler, which prints the call stacks of the test's threads, in
@@ -1377,6 +3538,23 @@ watchdog_message() {
     fi
 }
 
+# Returns 0 if descriptor 4, open for reading and writing, is a FIFO (or a pipe): a line written to it is read back
+# from it.  The lines before it, which a process left by an earlier test that still has the FIFO's name may have
+# written, are skipped (and so dropped); the line names the test (TEST_PROCESS_MARK), so it is not one of theirs.  A
+# regular file it might be instead ends without the line (its offset is after the line written), as does /dev/null, so
+# the check never waits: a FIFO has the line.  The descriptor itself is checked: on macOS, stat() of /dev/fd/4 was seen
+# to describe descriptor 4 of another process that looked up /dev/fd/4 at the same time (qore#7931).
+event_fd_is_fifo() {
+    fifo_check_line="fifo-check $TEST_PROCESS_MARK"
+    echo "$fifo_check_line" 2>/dev/null >&4 || return 1
+    while IFS= read -r fifo_check 2>/dev/null <&4; do
+        if [ "$fifo_check" = "$fifo_check_line" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Runs a test (the arguments after the time limit) with its time limit; returns the test's exit code, or 124 if it
 # exceeded its time limit.  Sets WATCHDOG_TEST_EXIT to the test's own exit code, WATCHDOG_TIMED_OUT to 1 if the
 # watchdog ended the test as it exceeded its time limit, and WATCHDOG_ERROR to 1 if the watchdog failed; both are 0
@@ -1390,24 +3568,27 @@ run_with_watchdog() {
     rm -f "$TEST_EVENT_FIFO"
     # The FIFO is opened for reading and writing, so that neither the writes below nor the test's block; a redirection
     # of exec that fails ends the shell, so it is opened in a subshell first.  Descriptor 4 must be the FIFO: a read of
-    # any other file ends at once without an event, which the watchdog took for the time limit when the FIFO had been
-    # removed before it was opened, and the open had made a regular file.  /dev/fd/4 is this shell's descriptor where
-    # /dev/fd exists (bash also has it without); elsewhere the name is checked, which no other runner uses.
+    # any other file ends at once without an event, which the watchdog would take for the end of its events.
+    # A read-write redirection creates the file it opens if it is missing, so the FIFO is opened only once its name is
+    # known to be a FIFO: in the directory of the test's events, which only this runner makes, writes and removes
+    # (see TEST_EVENT_DIR and run_tests_parallel()), so it is still the FIFO when it is opened, and the open never
+    # makes a file.  The descriptor is then checked by itself (see event_fd_is_fifo()), not by the name /dev/fd/4: on
+    # macOS, stat() of /dev/fd/<n> can describe descriptor <n> of another process that looks up the same name at the
+    # same time, so the check failed for a FIFO that was opened (qore#7931).
     watchdog_fifo=0
-    if ! mkfifo "$TEST_EVENT_FIFO" || ! (exec 4<>"$TEST_EVENT_FIFO") 2>/dev/null; then
-        watchdog_fifo_error="cannot be made or opened"
+    if ! mkfifo "$TEST_EVENT_FIFO"; then
+        watchdog_fifo_error="cannot be made"
+    elif [ ! -p "$TEST_EVENT_FIFO" ]; then
+        watchdog_fifo_error="was removed after it was made, before it was opened"
+    elif ! (exec 4<>"$TEST_EVENT_FIFO") 2>/dev/null; then
+        watchdog_fifo_error="cannot be opened"
     else
         exec 4<>"$TEST_EVENT_FIFO"
-        if [ -e /dev/fd/4 ]; then
-            if [ -p /dev/fd/4 ]; then
-                watchdog_fifo=1
-            fi
-        elif [ -p "$TEST_EVENT_FIFO" ]; then
+        if event_fd_is_fifo; then
             watchdog_fifo=1
-        fi
-        if [ $watchdog_fifo -eq 0 ]; then
+        else
             exec 4>&-
-            watchdog_fifo_error="was removed before it was opened, and the open made a file that is not a FIFO"
+            watchdog_fifo_error="was opened, but the descriptor opened is not the FIFO"
         fi
     fi
     # Without the FIFO, the time limit is kept by the timeout command
@@ -1416,6 +3597,7 @@ run_with_watchdog() {
         watchdog_message "*** WATCHDOG ERROR: the watchdog's event FIFO $TEST_EVENT_FIFO $watchdog_fifo_error:" \
             "the test is run with a plain time limit ***"
         WATCHDOG_ERROR=1
+        PLAIN_TIMEOUT=1
         if [ -n "$TEST_LOG" ]; then
             $TIMEOUT_CMD $TIMEOUT_SIGNAL_OPTS $limit "$@" >> "$TEST_LOG" 2>&1
         else
@@ -1426,13 +3608,27 @@ run_with_watchdog() {
     fi
     test_before_pid=$!
     test_starting=1
-    # a parallel run writes the output of the test to its log (TEST_LOG)
+    # a parallel run writes the output of the test to its log (TEST_LOG).  The test runs in a process group of its
+    # own (see exec_in_test_group()); the mark is in its environment from the start, so that the process has it also
+    # before the command that makes the group has replaced itself with the test
+    # Linux libqore records the kernel's sender PID when the test's default signal handler exits with
+    # 128 + signal. The parent PID makes the diagnostic specific to the test itself.
+    QORE_TEST_SIGNAL_PARENT="$RUNNER_SHELL_PID"
     if [ -n "$TEST_LOG" ]; then
-        QORE_TEST_EVENT_FIFO="$TEST_EVENT_FIFO" "$@" 4>&- >> "$TEST_LOG" 2>&1 &
+        (
+            QORE_TEST_EVENT_FIFO="$TEST_EVENT_FIFO" QORE_TEST_PROCESS_MARK="$TEST_PROCESS_MARK"
+            export QORE_TEST_EVENT_FIFO QORE_TEST_PROCESS_MARK QORE_TEST_SIGNAL_PARENT
+            exec_in_test_group "$@"
+        ) 4>&- >> "$TEST_LOG" 2>&1 &
     else
-        QORE_TEST_EVENT_FIFO="$TEST_EVENT_FIFO" "$@" 4>&- &
+        (
+            QORE_TEST_EVENT_FIFO="$TEST_EVENT_FIFO" QORE_TEST_PROCESS_MARK="$TEST_PROCESS_MARK"
+            export QORE_TEST_EVENT_FIFO QORE_TEST_PROCESS_MARK QORE_TEST_SIGNAL_PARENT
+            exec_in_test_group "$@"
+        ) 4>&- &
     fi
     test_pid=$!
+    test_group=$test_pid
     test_starting=0
     # the process of the test (env executes qore), whose core is found by its process ID (see find_test_core())
     TEST_PID=$test_pid
@@ -1562,6 +3758,19 @@ event $1
                     echo "    pressure $resource: `tr '\n' ' ' < "$proc/pressure/$resource" 2>/dev/null`"
                 fi
             done
+            # a test that exceeds its limit on a machine whose CPUs were contended for most of the last five minutes
+            # (the "some" line of the CPU pressure: a task was waiting for a CPU for half of the time or more) was
+            # probably starved, not hung: its threads sleep in the kernel and its children keep ending (qore#7353)
+            if [ "$1" = "at its time limit" ] && [ -r "$proc/pressure/cpu" ]; then
+                starved=`awk '$1 == "some" { for (i = 2; i <= NF; ++i) if ($i ~ /^avg300=/) {
+                        v = substr($i, 8) + 0; if (v >= 50) { printf "%s", substr($i, 8); exit } } }' \
+                    "$proc/pressure/cpu" 2>/dev/null`
+                if [ -n "$starved" ]; then
+                    echo "    the machine was CPU-starved while the test ran (a task waited for a CPU ${starved}% of the" \
+                        "last 5 minutes): this timeout is probably not a hang; run the test alone, run fewer jobs at" \
+                        "once, or raise TEST_TIMEOUT"
+                fi
+            fi
             # the test's own cgroup (v2: the "0::<path>" line), which is /sys/fs/cgroup itself in a container's cgroup
             # namespace
             cgroup=$QORE_TEST_CGROUP
@@ -1576,6 +3785,47 @@ event $1
             return 0
         }
 
+        # The watchdog's own process ID (a subshell's $$ is the runner's), for watchdog_check_test(): its parent is the
+        # runner's shell while that shell runs; "sh -c" is its child, as a command substitution would run it in one more
+        # subshell
+        watchdog_self=""
+        if sh -c 'echo $PPID' > "$TEST_EVENT_DIR/watchdog-self" 2>/dev/null; then
+            read -r watchdog_self < "$TEST_EVENT_DIR/watchdog-self"
+        fi
+        rm -f "$TEST_EVENT_DIR/watchdog-self"
+
+        # Returns 0 if test_pid is still the test's process: while the runner's shell runs (it is still the watchdog's
+        # parent), its child that it has not waited for (test_is_shell_child()); and always a process with the test's
+        # QORE_TEST_PROCESS_MARK (test_has_mark()).  A shell that is killed with SIGKILL (a kill by process ID) runs no
+        # trap, so nothing stops its watchdog (see runner_signaled()) or tells it that the test has ended; at the
+        # test's time limit, the test's process ID may then be another process's, which must not be signalled
+        # (qore#6875: the watchdog subshell of a test of another run was killed with SIGKILL).  Once that shell has
+        # ended, its process ID may be another shell's too, whose child may have the test's ID: only the mark counts
+        # then.  So an orphaned test that hangs is still ended, unless its process shows no environment (macOS shows
+        # none of a system binary, ps -E: a test that is a shell script, for example), which is then left running.
+        # Otherwise this prints that nothing is sent, and the watchdog ends.  The runner's shell may wait for the test
+        # between the check and the signal (it then writes "exit"): the ID would have to be taken by another process in
+        # that instant.
+        watchdog_check_test() {
+            if [ -n "$watchdog_self" ] && test_is_shell_child $watchdog_self && test_is_shell_child $test_pid; then
+                return 0
+            fi
+            if test_has_mark $test_pid "$TEST_PROCESS_MARK"; then
+                return 0
+            fi
+            echo "*** process $test_pid is no longer the test: nothing is sent to it ***"
+            exit $status
+        }
+
+        # Sends the given signal to the test, after the message given, if any, once watchdog_check_test() has passed
+        watchdog_signal() {
+            watchdog_check_test
+            if [ -n "$2" ]; then
+                echo "$2"
+            fi
+            kill -$1 $test_pid 2>/dev/null
+        }
+
         watchdog_wait $limit exit
         # the test has ended, or the read failed before the time limit: the test is not ended for that (an
         # interrupted run stops the watchdog with "exit" too, in this phase or any later one; see runner_signaled())
@@ -1583,25 +3833,29 @@ event $1
             exit $status
         fi
         status=$((status | 1))
+        # the message printed with the timeout signal, if it is not sent after SIGUSR1
+        timeout_message=""
+        watchdog_check_test
         print_test_threads "at its time limit"
+        capture_descendant_stacks $test_pid
         if [ $TEST_SIGNALS_ENABLED -eq 0 ]; then
-            echo "*** the test exceeded its ${limit}s limit: SIG$TEST_TIMEOUT_SIGNAL sent (signal handling is" \
-                "disabled) ***"
+            timeout_message="*** the test exceeded its ${limit}s limit: SIG$TEST_TIMEOUT_SIGNAL sent (signal handling is \
+disabled) ***"
         elif usr1_cannot_end_test; then
-            echo "*** the test exceeded its ${limit}s limit: SIGUSR1 sent for the call stacks of its threads ***"
-            kill -USR1 $test_pid 2>/dev/null
+            watchdog_signal USR1 \
+                "*** the test exceeded its ${limit}s limit: SIGUSR1 sent for the call stacks of its threads ***"
             if watchdog_wait $TEST_STACK_DUMP_WAIT dumped exit && watchdog_got exit; then
                 exit $status
             fi
             # again after the wait for the call stacks, so that the CPU time each thread used meanwhile shows
             print_test_threads "before SIG$TEST_TIMEOUT_SIGNAL"
         else
-            echo "*** the test exceeded its ${limit}s limit: SIG$TEST_TIMEOUT_SIGNAL sent at once, as it does not" \
-                "handle SIGUSR1, which would end it without its call stacks or a core dump ***"
+            timeout_message="*** the test exceeded its ${limit}s limit: SIG$TEST_TIMEOUT_SIGNAL sent at once, as it \
+does not handle SIGUSR1, which would end it without its call stacks or a core dump ***"
         fi
-        kill -$TEST_TIMEOUT_SIGNAL $test_pid 2>/dev/null
+        watchdog_signal $TEST_TIMEOUT_SIGNAL "$timeout_message"
         if ! watchdog_wait 60 exit; then
-            kill -KILL $test_pid 2>/dev/null
+            watchdog_signal KILL
         fi
         exit $status
     ) &
@@ -1626,10 +3880,71 @@ event $1
             watchdog_message "*** WATCHDOG ERROR: the watchdog ended with exit code $watchdog_rc ***"
             ;;
     esac
+    # The test exceeded its time limit, and the watchdog has ended it (SIGUSR1 for its call stacks, then SIGABRT): the
+    # processes it started are ended too, as nothing else would end them.  Those of a test that ended by itself are
+    # left to the check for the processes a test leaves (see find_test_survivors()), which fails the test for them.
+    if [ $WATCHDOG_TIMED_OUT -eq 1 ]; then
+        end_test_group $TEST_PID
+    fi
+    test_group=""
     if [ $WATCHDOG_TIMED_OUT -eq 1 ]; then
         return 124
     fi
     return $WATCHDOG_TEST_EXIT
+}
+
+# Removes a temporary directory of a test (the argument), also with entries that the test made unwritable; returns
+# non-zero if it is still there
+remove_test_tmpdir() {
+    if [ ! -e "$1" ]; then
+        return 0
+    fi
+    chmod -R u+rwx "$1" 2>/dev/null
+    rm -rf "$1" 2>/dev/null
+    [ ! -e "$1" ]
+}
+
+# Returns success if the test (the argument) is listed in TMP_LEAK_KNOWN_FILE: it still leaves files in its temporary
+# directory, which is reported but does not fail it (qore#7823)
+is_known_tmp_leak() {
+    [ -f "$TMP_LEAK_KNOWN_FILE" ] || return 1
+    known_test=`printf '%s\n' "$1" | sed 's|^\./||'`
+    grep -v '^[	 ]*#' "$TMP_LEAK_KNOWN_FILE" | grep -qxF "$known_test"
+}
+
+# Reports and removes what a test left in its temporary directory (TEST_TMPDIR, see run_test()), after the processes
+# it left running have been ended; with QORE_TEST_TMP_LEAKS=fail, a test that passed fails for it, unless it is listed
+# in TMP_LEAK_KNOWN_FILE (qore#7817, qore#7823).  The caches that tools keep in TMPDIR (xcrun's on macOS, which the
+# compiling tests run) are not the test's: they are removed without a report
+check_test_tmpdir() {
+    if [ -z "$TEST_TMPDIR" ] || [ ! -d "$TEST_TMPDIR" ]; then
+        return
+    fi
+    # entries that the test made unreadable are listed too
+    chmod -R u+rwx "$TEST_TMPDIR" 2>/dev/null
+    tmp_left=`ls -A "$TEST_TMPDIR" 2>/dev/null | grep -v '^xcrun_db'`
+    if [ -n "$tmp_left" ]; then
+        tmp_count=`printf '%s\n' "$tmp_left" | wc -l | tr -d ' '`
+        if [ "$QORE_TEST_TMP_LEAKS" = fail ] && is_known_tmp_leak "$test"; then
+            echo "*** WARNING: the test left files in its temporary directory (TMPDIR; $tmp_count entries); it is" \
+                "listed in $TMP_LEAK_KNOWN_FILE, so it does not fail; they are removed: ***"
+        elif [ "$QORE_TEST_TMP_LEAKS" = fail ]; then
+            echo "*** FAILURE: the test left files in its temporary directory (TMPDIR; $tmp_count entries); they are removed: ***"
+            if [ $test_exit -eq 0 ]; then
+                test_exit=1
+            fi
+        else
+            echo "*** WARNING: the test left files in its temporary directory (TMPDIR; $tmp_count entries); they are" \
+                "removed (qore#7817): ***"
+        fi
+        printf '%s\n' "$tmp_left" | head -20 | sed 's/^/  /'
+        if [ "$tmp_count" -gt 20 ]; then
+            echo "  ..."
+        fi
+    fi
+    if ! remove_test_tmpdir "$TEST_TMPDIR"; then
+        echo "*** WARNING: the temporary directory of the test cannot be removed: $TEST_TMPDIR ***"
+    fi
 }
 
 # Prints the header of a test (the arguments: the test and its number)
@@ -1670,11 +3985,29 @@ run_test() {
     # find_test_survivors())
     TEST_PROCESS_MARK="$$.$i"
     TEST_ENV="env QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK"
+    # with QORE_TEST_TMP_LEAKS, the test's own temporary directory, given to it as TMPDIR (which tmp_location(),
+    # TmpDir, TmpFile and mktemp use): it is in the directory of the test's events, which is the test's own in a
+    # parallel run, so tests running beside each other do not share it, and what the test leaves in it is reported
+    # after it (see check_test_tmpdir()).  The AOT batch memory ledger stays in the runner's temporary directory
+    # (QORE_AOT_MEMORY_LEDGER_DIR), so that the batch compiles of tests running beside each other still share their
+    # memory admission (qore#7823).  A test that makes UNIX sockets makes them in a short directory (TestSocketDir), as
+    # the deeper TMPDIR would lengthen their paths (at most 104 bytes on macOS)
+    TEST_TMPDIR=""
+    if [ -n "$QORE_TEST_TMP_LEAKS" ] && [ -n "$TEST_EVENT_DIR" ]; then
+        remove_test_tmpdir "$TEST_EVENT_DIR/tmp"
+        if mkdir "$TEST_EVENT_DIR/tmp"; then
+            TEST_TMPDIR="$TEST_EVENT_DIR/tmp"
+            TEST_ENV="$TEST_ENV TMPDIR=$TEST_TMPDIR QORE_AOT_MEMORY_LEDGER_DIR=${QORE_AOT_MEMORY_LEDGER_DIR:-${TMPDIR:-/tmp}}"
+        else
+            echo "*** WARNING: no temporary directory of its own for the test: $TEST_EVENT_DIR/tmp ***"
+        fi
+    fi
     # set by run_with_watchdog()
     WATCHDOG_TEST_EXIT=""
     WATCHDOG_TIMED_OUT=0
     WATCHDOG_ERROR=0
     TEST_PID=""
+    PLAIN_TIMEOUT=0
     # a parallel run writes the output of the test to its log (TEST_LOG), which is printed when the test has ended;
     # it is opened for appending, as the watchdog appends its messages to it too
     TEST_LOG_REDIRECT=""
@@ -1684,7 +4017,12 @@ run_test() {
     fi
     if [ $MEASURE_TIME -eq 1 ]; then
         if [ -n "$TIMEOUT_CMD" ]; then
-            eval $TIMEOUT_CMD $TIMEOUT_SIGNAL_OPTS $THIS_TEST_TIMEOUT $TIME_CMD $TEST_ENV $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT $TEST_LOG_REDIRECT
+            PLAIN_TIMEOUT=1
+            if [ $TIME_KEYWORD -eq 1 ]; then
+                eval $TIME_CMD $TIMEOUT_CMD $TIMEOUT_SIGNAL_OPTS $THIS_TEST_TIMEOUT $TEST_ENV $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT $TEST_LOG_REDIRECT
+            else
+                eval $TIMEOUT_CMD $TIMEOUT_SIGNAL_OPTS $THIS_TEST_TIMEOUT $TIME_CMD $TEST_ENV $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT $TEST_LOG_REDIRECT
+            fi
         else
             eval $TIME_CMD $TEST_ENV $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT $TEST_LOG_REDIRECT
         fi
@@ -1736,6 +4074,10 @@ EOF
         fi
     fi
 
+    # A test removes the files it creates (in its own TmpDir or make_tmp_dir()), also when it fails: what it leaves in
+    # its temporary directory is reported, after its own output, and removed (qore#7817)
+    check_test_tmpdir
+
     # The watchdog failed: the test's result is its own, but the run fails as a harness error, so that the failure is
     # not lost
     if [ $WATCHDOG_ERROR -eq 1 ]; then
@@ -1743,31 +4085,44 @@ EOF
             "is its own, but the run fails ***"
     fi
 
-    # GNU timeout returns 124; busybox timeout (Alpine) returns 143 (128+SIGTERM)
-    if [ $test_exit -eq 124 ] || [ $test_exit -eq 143 ]; then
-        if [ $WATCHDOG_TIMED_OUT -eq 1 ] && [ "$WATCHDOG_TEST_EXIT" -gt 128 ]; then
+    # Only the watchdog knows whether its deadline expired. The plain timeout command used by -t and
+    # the FIFO fallback can return its child's status, including the same 124 or 143 it uses for a timeout.
+    inspect_timeout_core=0
+    if [ $WATCHDOG_TIMED_OUT -eq 1 ]; then
+        if [ "$WATCHDOG_TEST_EXIT" -gt 128 ]; then
             echo "TIMEOUT: test exceeded ${THIS_TEST_TIMEOUT}s limit (it was ended by signal" \
                 "`expr $WATCHDOG_TEST_EXIT - 128`)"
         else
             echo "TIMEOUT: test exceeded ${THIS_TEST_TIMEOUT}s limit"
         fi
-        # the stacks of the threads of a test aborted by the watchdog or the timeout show where it hangs
-        if { [ $WATCHDOG_TIMED_OUT -eq 1 ] || [ -n "$TIMEOUT_SIGNAL_OPTS" ]; } && command -v gdb > /dev/null 2>&1; then
-            find_test_core
-            TIMEOUT_CORE=$CORE_FILE
-            if [ -n "$TIMEOUT_CORE" ]; then
-                echo "*** Core dump of the hung test: $TIMEOUT_CORE - extracting the stacks of its threads ***"
-                BT_FILE="$CORE_DIR/backtrace-`test_artifact_name "$test"`-timeout.txt"
-                gdb -batch -ex "thread apply all bt" -ex "quit" "$QORE" "$TIMEOUT_CORE" > "$BT_FILE" 2>&1
-                head -500 "$BT_FILE"
+        inspect_timeout_core=1
+    elif [ $test_exit -eq 124 ] || [ $test_exit -eq 143 ]; then
+        if [ $PLAIN_TIMEOUT -eq 1 ]; then
+            echo "The timeout command returned status $test_exit (limit ${THIS_TEST_TIMEOUT}s; expiry unconfirmed)"
+            if [ -n "$TIMEOUT_SIGNAL_OPTS" ]; then
+                inspect_timeout_core=1
             fi
+        elif [ $test_exit -eq 143 ]; then
+            echo "TEST EXIT: status 143 (128 + SIGTERM); no watchdog deadline expired"
+        else
+            echo "TEST EXIT: status 124; no watchdog deadline expired"
+        fi
+    fi
+
+    if [ $inspect_timeout_core -eq 1 ] && command -v gdb > /dev/null 2>&1; then
+        find_test_core
+        TIMEOUT_CORE=$CORE_FILE
+        if [ -n "$TIMEOUT_CORE" ]; then
+            echo "*** Core dump of the test: $TIMEOUT_CORE - extracting the stacks of its threads ***"
+            BT_FILE="$CORE_DIR/backtrace-`test_artifact_name "$test"`-timeout.txt"
+            run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "thread apply all bt" -ex "quit" "$QORE" \
+                "$TIMEOUT_CORE" > "$BT_FILE" 2>&1
+            head -500 "$BT_FILE"
         fi
     fi
 
     if [ $test_exit -ne 0 ]; then
-        # BusyBox reports its deliberate timeout termination as SIGTERM (143). It is already
-        # recorded above; rerunning that hung test under gdb would lose the timeout entirely.
-        # Capture crash diagnostics only for unexpected signals.
+        # SIGTERM is a termination request. Rerunning the test under a debugger would discard the original event.
         if [ $test_exit -gt 128 ] && [ $test_exit -ne 143 ]; then
             SIG_NUM=`expr $test_exit - 128`
             echo "*** CRASH: test killed by signal $SIG_NUM (exit code $test_exit) ***"
@@ -1781,7 +4136,7 @@ EOF
                 # resulting SIGPIPE kills tee and gdb, so the saved artifact is truncated too.  The
                 # crashing thread is printed LAST by "thread apply all bt", so it is exactly what
                 # such a truncation loses; dump it first so it survives both the file and the head.
-                gdb -batch -ex "bt full" -ex "thread apply all bt full" -ex "quit" \
+                run_debugger $DEBUGGER_TIMEOUT gdb -batch -ex "bt full" -ex "thread apply all bt full" -ex "quit" \
                     "$QORE" "$CORE_FILE" > "$BT_FILE" 2>&1
                 head -500 "$BT_FILE"
                 # Move core to artifact directory for CI collection (don't delete)
@@ -1793,8 +4148,8 @@ EOF
                 echo "*** Core dump found: $CORE_FILE - extracting backtrace ***"
                 BT_FILE="$CORE_DIR/backtrace-${TEST_ARTIFACT_NAME}.txt"
                 # the crashing thread first, as the head of the file is what the log shows
-                lldb --batch -c "$CORE_FILE" "$QORE" -o "thread backtrace" -o "thread backtrace all" \
-                    > "$BT_FILE" 2>&1
+                run_debugger $DEBUGGER_TIMEOUT lldb --batch -c "$CORE_FILE" "$QORE" -o "thread backtrace" \
+                    -o "thread backtrace all" > "$BT_FILE" 2>&1
                 head -500 "$BT_FILE"
                 # a macOS core holds the whole address space (gigabytes); the macOS CI machine cannot upload
                 # artifacts, and a few cores would fill its disk
@@ -1805,7 +4160,9 @@ EOF
                 echo "*** No core dump found; re-running under gdb to try to capture backtrace ***"
                 BT_FILE="$CORE_DIR/backtrace-${TEST_ARTIFACT_NAME}.txt"
                 # Filter out thread creation/exit noise (both glibc [New Thread] and musl [New LWP] formats)
-                gdb -batch -ex run -ex "bt full" -ex "thread apply all bt full" -ex quit \
+                # the test runs again under the debugger: its own time limit and the debugger's bound
+                run_debugger `expr $THIS_TEST_TIMEOUT + $DEBUGGER_TIMEOUT` \
+                    gdb -batch -ex run -ex "bt full" -ex "thread apply all bt full" -ex quit \
                     --args $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT 2>&1 \
                     | grep -v '^\[New Thread\|^\[Thread.*exited\]\|^\[New LWP\|^\[LWP.*exited\]\|^\[Detaching' \
                     > "$BT_FILE"
@@ -1815,8 +4172,10 @@ EOF
                 # SIGABRT raised without a message (e.g. a libpthread or malloc integrity check)
                 if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
                     REPORT=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/qore*.ips 2>/dev/null | head -1)
-                    # tests that run at the same time: the newest report of the test's process
-                    if [ "$TEST_JOBS" -gt 1 ] && [ -n "$TEST_PID" ]; then
+                    # the newest report of the test's process: other qore processes, and tests that run at the same
+                    # time, write reports there too (qore#6893); the newest report is taken only when the test's
+                    # process ID is not known
+                    if [ -n "$TEST_PID" ]; then
                         REPORT=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/qore*.ips 2>/dev/null \
                             | while read -r r; do if grep -q "\"pid\" *: *$TEST_PID," "$r"; then echo "$r"; break; fi; done)
                     fi
@@ -1835,7 +4194,9 @@ EOF
                 if [ -n "$CI" ] && sudo -n true 2>/dev/null; then
                     LLDB="sudo -n -E lldb"
                 fi
-                $LLDB --batch -o run -k "thread backtrace all" -k quit \
+                # the test runs again under the debugger: its own time limit and the debugger's bound
+                run_debugger `expr $THIS_TEST_TIMEOUT + $DEBUGGER_TIMEOUT` \
+                    $LLDB --batch -o run -k "thread backtrace all" -k quit \
                     -- $QORE $QORE_TEST_OPTS $test $TEST_OUTPUT_FORMAT > "$BT_FILE" 2>&1
                 head -500 "$BT_FILE"
             else
@@ -1986,7 +4347,8 @@ EOF
                         trap 'runner_signaled TERM 15 job' TERM
                         # the process ID of this shell, for stop_parallel_tests(), once its traps are set; a run that is
                         # stopped before it is recorded is found here
-                        sh -c 'echo $PPID' > "$dir/shell.new" && mv "$dir/shell.new" "$dir/shell"
+                        sh -c 'echo $PPID' > "$dir/shell.new" && RUNNER_SHELL_PID=`cat "$dir/shell.new"` \
+                            && mv "$dir/shell.new" "$dir/shell"
                         if [ -f "$RUN_DIR/stopped" ]; then
                             exit 143
                         fi
@@ -2077,6 +4439,8 @@ stop_parallel_tests() {
             cat "$output"
         fi
     done
+    # also the temporary directories of the tests (QORE_TEST_TMP_LEAKS) with entries that a test made unwritable
+    chmod -R u+rwx "$RUN_DIR" 2>/dev/null
     rm -rf "$RUN_DIR"
     RUN_DIR=""
 }

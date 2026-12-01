@@ -33,10 +33,14 @@ set(_QORE_MACROS_INTERN_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # Creates the targets that write the qcc format fingerprint and the AOT runtime identity header derived from it
 #
 # qore_aot_runtime_identity_targets(STAMP <fingerprint> INPUT_LIST <manifest> INPUT_LABELS <labels>
-#                                   HEADER <identity header>)
+#                                   HEADER <identity header>
+#                                   [DOMAIN_SOURCES <list> DOMAIN_TABLE <table>])
 #
-# - qcc-format-version writes the fingerprint of the files named in INPUT_LIST (QoreWriteContentDigest.cmake), and
-#   then the header (QoreWriteAOTRuntimeIdentity.cmake); each file is rewritten only when its content changes
+# - qcc-format-version writes the table of the functional domains of the builtins declared in the generated sources
+#   named in DOMAIN_SOURCES first, if given (QoreWriteBuiltinDomainTable.cmake; INPUT_LIST names the table, so that the
+#   identity covers it, qore#7508), then the fingerprint of the files named in INPUT_LIST
+#   (QoreWriteContentDigest.cmake), and then the header (QoreWriteAOTRuntimeIdentity.cmake); each file is rewritten
+#   only when its content changes
 # - qore-aot-runtime-identity depends on it, for the targets that compile the header in
 #
 # Both files are written by the commands of a target that runs in every build, never by a custom command: the
@@ -49,7 +53,7 @@ set(_QORE_MACROS_INTERN_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # is newer than a qmod exactly when the qmod was compiled for a previous identity or build configuration, and since it
 # is only rewritten when its content changes, a build in which no fingerprinted source changed rebuilds nothing.
 function(qore_aot_runtime_identity_targets)
-    cmake_parse_arguments(_QARI "" "STAMP;INPUT_LIST;INPUT_LABELS;HEADER" "" ${ARGN})
+    cmake_parse_arguments(_QARI "" "STAMP;INPUT_LIST;INPUT_LABELS;HEADER;DOMAIN_SOURCES;DOMAIN_TABLE" "" ${ARGN})
     foreach(_qari_arg STAMP INPUT_LIST INPUT_LABELS HEADER)
         if (NOT _QARI_${_qari_arg})
             message(FATAL_ERROR "qore_aot_runtime_identity_targets() requires ${_qari_arg}")
@@ -58,7 +62,23 @@ function(qore_aot_runtime_identity_targets)
     if (_QARI_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "qore_aot_runtime_identity_targets(): unknown arguments: ${_QARI_UNPARSED_ARGUMENTS}")
     endif()
+    if ((_QARI_DOMAIN_SOURCES AND NOT _QARI_DOMAIN_TABLE) OR (_QARI_DOMAIN_TABLE AND NOT _QARI_DOMAIN_SOURCES))
+        message(FATAL_ERROR "qore_aot_runtime_identity_targets(): DOMAIN_SOURCES and DOMAIN_TABLE are given together")
+    endif()
+    set(_qari_domain_command)
+    set(_qari_domain_byproducts)
+    if (_QARI_DOMAIN_TABLE)
+        set(_qari_domain_command COMMAND ${CMAKE_COMMAND}
+            -DINPUT_LIST=${_QARI_DOMAIN_SOURCES}
+            -DOUTPUT=${_QARI_DOMAIN_TABLE}
+            -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteBuiltinDomainTable.cmake)
+        set(_qari_domain_byproducts ${_QARI_DOMAIN_TABLE})
+    endif()
+    # The target runs in every build, and its scripts rewrite their outputs only when their content changes; it touches
+    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).
+    set(_qari_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qcc-format-version.stamp)
     add_custom_target(qcc-format-version
+        ${_qari_domain_command}
         COMMAND ${CMAKE_COMMAND}
             -DINPUT_LIST=${_QARI_INPUT_LIST}
             -DINPUT_LABELS=${_QARI_INPUT_LABELS}
@@ -68,7 +88,8 @@ function(qore_aot_runtime_identity_targets)
             -DINPUT=${_QARI_STAMP}
             -DOUTPUT=${_QARI_HEADER}
             -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteAOTRuntimeIdentity.cmake
-        BYPRODUCTS ${_QARI_STAMP} ${_QARI_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E touch ${_qari_ran}
+        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER} ${_qari_ran}
         COMMENT "Checking the qcc format-version fingerprint and the AOT runtime identity"
         VERBATIM
     )
@@ -463,11 +484,15 @@ macro(create_git_revision)
     # Build-time refresh: re-run on every build so the embedded hash always
     # matches HEAD.  ALL ensures it runs even when no other target depends
     # on it; libqore is wired to depend on this target in CMakeLists.txt.
+    # It touches a stamp after the script, from which run_tests.sh tells whether
+    # the build has a change of the script (qore#7902).
     add_custom_target(UpdateGitRevision ALL
         COMMAND ${CMAKE_COMMAND}
             -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
             -DOUTPUT_FILE=${_git_rev_file}
             -P ${CMAKE_SOURCE_DIR}/cmake/UpdateGitRevision.cmake
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
+        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
         COMMENT "Updating git-revision.h with source revision"
         VERBATIM)
 endmacro()
@@ -724,7 +749,9 @@ endif()
 if(STL_SLIST_FOUND)
 message(STATUS "STL slist found: ${SLIST_TYPE}")
 else()
-message(WARNING "couldn't find an STL slist")
+# an expected condition, as with libc++, which has none: no Qore source includes the generated header or tests the
+# HAVE_*SLIST macros, and the header is not installed
+message(STATUS "no STL slist found (not required)")
 endif()
 
 configure_file(${CMAKE_SOURCE_DIR}/cmake/stl_slist.in

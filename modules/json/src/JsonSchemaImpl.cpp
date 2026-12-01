@@ -27,6 +27,10 @@
 #include <set>
 #include <functional>
 #include <vector>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <iterator>
 
 const TypedHashDecl* hashdeclJsonSchemaValidationError = nullptr;
 const TypedHashDecl* hashdeclJsonSchemaValidationResult = nullptr;
@@ -83,7 +87,8 @@ JsonSchemaValidator::JsonSchemaValidator(const QoreStringNode* schema_json, Exce
         xsink->raiseException("JSON-SCHEMA-ERROR", "Schema string cannot be null");
         return;
     }
-    initFromJsonString(schema_json->c_str(), xsink);
+    // the whole text: a NUL byte does not end it (issue #6841)
+    initFromJsonString(std::string(schema_json->c_str(), schema_json->size()), xsink);
 }
 
 JsonSchemaValidator::JsonSchemaValidator(const QoreHashNode* schema_hash, ExceptionSink* xsink)
@@ -177,7 +182,8 @@ jsoncons::json JsonSchemaValidator::qoreToJson(QoreValue val, ExceptionSink* xsi
 
         case NT_STRING: {
             QoreStringValueHelper str(val);
-            return jsoncons::json(str->c_str());
+            // the whole string, with any NUL characters, is validated (issue #6841)
+            return jsoncons::json(std::string(str->c_str(), str->size()));
         }
 
         case NT_LIST: {
@@ -195,15 +201,21 @@ jsoncons::json JsonSchemaValidator::qoreToJson(QoreValue val, ExceptionSink* xsi
 
         case NT_HASH: {
             const QoreHashNode* hash = val.get<const QoreHashNode>();
-            jsoncons::json obj = jsoncons::json::object();
+            // the members are collected and the object is built in one step, which sorts them once: an object keeps
+            // its members sorted in a vector, so that inserting them one by one moves the members after each one and
+            // takes time quadratic in their number (qore#7754); the keys of a hash are unique
+            std::vector<std::pair<std::string, jsoncons::json>> members;
+            members.reserve(hash->size());
             ConstHashIterator it(hash);
             while (it.next()) {
-                obj[it.getKey()] = qoreToJson(it.get(), xsink, depth + 1);
+                jsoncons::json member = qoreToJson(it.get(), xsink, depth + 1);
                 if (*xsink) {
                     return jsoncons::json::null();
                 }
+                members.emplace_back(it.getKey(), std::move(member));
             }
-            return obj;
+            return jsoncons::json(jsoncons::json_object_arg, std::make_move_iterator(members.begin()),
+                std::make_move_iterator(members.end()));
         }
 
         case NT_NUMBER: {
@@ -239,7 +251,22 @@ jsoncons::json JsonSchemaValidator::qoreToJson(QoreValue val, ExceptionSink* xsi
     }
 }
 
+// the sets of the property names of a validated instance hash them with the keyed hash of the process (qore#7750)
+static_assert(qore_is_keyed_hasher<jsoncons::jsonschema::property_name_set::hasher>::value,
+    "the property name sets of the JSON schema validator use the keyed hash of the process");
+static_assert(std::is_same_v<decltype(jsoncons::jsonschema::evaluation_results::evaluated_properties),
+    jsoncons::jsonschema::property_name_set>, "the evaluated properties of jsoncons are a property name set");
+
+//! records the site of the property name sets of the validator in debug builds (QORE_KEYED_HASH_SITE())
+static void json_schema_keyed_hash_site() {
+#ifdef DEBUG
+    jsoncons::jsonschema::property_name_set probe;
+    QORE_KEYED_HASH_SITE("json-schema-1", probe);
+#endif
+}
+
 bool JsonSchemaValidator::validate(QoreValue data, ExceptionSink* xsink) const {
+    json_schema_keyed_hash_site();
     if (!valid || !schema) {
         xsink->raiseException("JSON-SCHEMA-ERROR", "Schema is not valid");
         return false;
@@ -276,6 +303,7 @@ bool JsonSchemaValidator::validate(QoreValue data, ExceptionSink* xsink) const {
 }
 
 QoreHashNode* JsonSchemaValidator::validateWithErrors(QoreValue data, ExceptionSink* xsink) const {
+    json_schema_keyed_hash_site();
     assert(hashdeclJsonSchemaValidationError);
     assert(hashdeclJsonSchemaValidationResult);
 

@@ -64,6 +64,20 @@ public const string CCS_CUSTOMIZED = "customized";
 #! Abstract base class for connections
 /** this class can be specialized to provide for user-defined connection types
 
+    @par Lending a Connection
+    A connection object that trusted code lends to restricted or sandboxed code (see @ref sandbox_lent_connections)
+    lends its configuration with it: the code that holds the object can read its URL, options and credentials, as it can
+    use its clients (see @ref sandbox_lent_ownership).  Code that may not receive the host's secrets (sandboxed code,
+    and code restricted from external information) gets connection objects from lookup functions such as
+    @ref ConnectionProvider::get_connection() "get_connection()" only from modules that resolve names for it (see
+    @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them or
+    when it creates them itself.  A host that wants restricted code to use a connection without its credentials lends it
+    a data provider or a client created from the connection instead: a data provider does not give restricted code that
+    it is lent the connection object that it was created from, nor credentials that it keeps itself, while restricted
+    code that created the data provider itself gets them (see checkCallerMayReceiveConnection()), and a client, also
+    the client that a data provider uses and returns, keeps its credentials from restricted code only where its class
+    documents it.
+
     @deprecated use AbstractConnectionWithInfo instead
 */
 public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapper, OptionHelper {
@@ -102,10 +116,51 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         *date last_check;
 
         #! status string; in case of a connection error this string will be the error string
+        /** \c "not checked" until the connection is checked by a ping or a connection is made with it; then \c "OK"
+            or the error string of the last failed check
+        */
         string status = "not checked";
 
-        #! connection status flag; set by monitoring or explicit pings/connections
-        bool up = True;
+        #! connection status flag: @ref True "True" only when the connection has been proven to be up
+        /** A connection is not up until it is proven to be up: this flag is @ref False "False" for a connection that
+            has never been checked (then @ref status is \c "not checked" and @ref last_check is @ref nothing, so a
+            reader can tell a connection that was never checked from one that is down).
+
+            It is set to @ref True "True" by a successful ping (@ref handlePingSuccess(), called by @ref ping() and by
+            connection monitoring), by a successful connection made with @ref get() with \a connect
+            @ref True "True", and by the first connection that an async HTTP or REST client acquired with
+            @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
+            \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
+            unless the last ping failed, and to @ref False "False" by a failed ping (@ref handlePingFailed()), also one
+            that throws its error.  It is not changed by:
+            - an object acquired with \a connect @ref False "False" with @ref get(), or an object acquired with
+              @ref getAsync() before it has connected, which do not prove that the connection can be made (async
+              objects connect on demand); a connection used only through the data providers that use async clients
+              (the REST connections' data providers, for example) comes up with their first connection
+            - a connection that cannot be made with @ref get() or @ref getAsync(), which sets @ref status to its error
+              only (issue #4852)
+            - an automatic ping (@ref PF_AUTOMATIC_PING) skipped because the connection disables automatic pings
+            - a successful connection made with @ref get() after a failed ping: a connection that a ping found down
+              comes up with a successful ping, whose transition a monitor handles
+
+            What a ping checks depends on the connection class (its \c pingImpl() method): by default it makes a connection
+            with @ref get(), and connection classes check more, such as a request to the server.  A REST connection
+            without the \c ping_method option, for example, checks its configuration (a connection that is not yet
+            authorized fails) and that the server can be reached (TCP and TLS), but not its credentials or its
+            authorization against the server, which only a ping with \c ping_method or a request checks; up then
+            means reachable and configured, not authenticated.
+
+            A connection object restored by deserialization or copied keeps the state of the object it was made from,
+            except that a connection serialized with the status \c "not checked" is restored as not up (one
+            serialized before %ConnectionProvider 3.1 has \c up @ref True "True" with that status).  A connection
+            serialized before %ConnectionProvider 3.1 that was never pinged but whose connection failed with
+            @ref get() has \c up @ref True "True" with the error as its status, which cannot be told apart from a
+            connection that was up, and it is restored as up.  The state is
+            changed and read under a lock, so @ref up and @ref status are consistent in @ref getInfo().
+
+            @since %ConnectionProvider 3.1 a connection that was never checked is not up (it was up before)
+        */
+        bool up = False;
 
         #! monitoring flag
         bool monitor;
@@ -127,6 +182,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! optional code for default post-processing of objects created by getImpl()
         /** must take the connection object and the object created as arguments
+
+            @deprecated use setPostProcessing(), whose code sandboxed code cannot read: any code can read this public
+            member, also the code of sandboxed tenants, which would get the host's code (qore#6749); code set with
+            setPostProcessing() is used instead of the code set here
         */
         static *code post_processing;
 
@@ -224,6 +283,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
+
+        @throw PERMISSION-DENIED the calling code is restricted from the functional domain of the connection's
+        clients (see getConnectionDomainsImpl()); a connection is a capability of the code that creates it, also
+        when it is deserialized (qore#7052)
     */
     deprecated
     constructor(string name,
@@ -269,6 +332,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
 
         @note use constructor(\c hash&lt;auto&gt; config, \c *hash&lt;auto&gt; attr) instead
+
+        @throw PERMISSION-DENIED the calling code is restricted from the functional domain of the connection's
+        clients (see getConnectionDomainsImpl()); a connection is a capability of the code that creates it, also
+        when it is deserialized (qore#7052)
     */
     deprecated constructor(string name, string description, string url, hash<auto> attributes = {},
             hash<auto> options = {}, *LoggerInterface logger) : LoggerWrapper(logger) {
@@ -278,6 +345,48 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             "url": url,
             "opts": options,
         }, attributes);
+    }
+
+    private:internal {
+        #! Refuses sandboxed callers a connection of a module with uncontrolled external I/O
+        /** Created with the connection, also when it is deserialized, so that it runs with the connection's
+            provenance; created while serving a sandboxed caller, it would run under that caller's sandbox for every
+            caller
+        */
+        transient DataProvider::DataProviderSandboxCheck sandbox_check();
+
+        #! Serializes the changes of the connection's state (@ref up and @ref status) and their reads (issue #7236)
+        transient Mutex state_lock();
+
+        #! @ref True "True" while the last ping failed: then only a successful ping marks the connection up again
+        /** A connection made with get() marks only a connection that no failed ping marked down up, so that a
+            connection that a monitor saw go down comes up through a ping and its transition handling (issue #7236)
+        */
+        bool down_by_ping;
+
+        #! The functional domains that the code that created the connection is restricted from (qore#6981)
+        /** Set when the connection is created, also when it is deserialized: code restricted from the domains that
+            the connection's clients use cannot create the connection (qore#7052; see checkCreation() and
+            getConnectionDomainsImpl())
+        */
+        transient int creator_restrictions = AbstractConnection::getCreatorRestrictions();
+
+        #! The proof that the code that created the connection may create an HTTP client connection manager (qore#7262)
+        /** Taken when the connection is created, also when it is deserialized, and bound to the connection's URL then;
+            get() and getAsync() grant it to the next HTTP client created in their thread (see
+            HttpClientIo::HttpClientCreatorProofGrant), so a connection that trusted code created and lent creates
+            clients for the code that uses it that are the trusted code's, which reach only the connection's target.
+            It is never handed to the connection's class
+        */
+        transient *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
+        /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
+        */
+        transient *hash<auto> creator_target;
+
+        #! The test hook called after a lent connection was checked (see dbgSetLentTargetHook(); qore#7327)
+        static *code<nothing(AbstractConnection)> dbg_lent_target_hook;
     }
 
     #! creates the AbstractConnection object
@@ -298,16 +407,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
+        @throw PERMISSION-DENIED the calling code is restricted from the functional domain of the connection's
+        clients (see getConnectionDomainsImpl()); a connection is a capability of the code that creates it, also
+        when it is deserialized (qore#7052)
     */
-    private:internal {
-        #! Refuses sandboxed callers a connection of a module with uncontrolled external I/O
-        /** Created with the connection, also when it is deserialized, so that it runs with the connection's
-            provenance; created while serving a sandboxed caller, it would run under that caller's sandbox for every
-            caller
-        */
-        transient DataProvider::DataProviderSandboxCheck sandbox_check();
-    }
-
     constructor(hash<auto> config, *hash<auto> attr) {
         constructorInit(config, attr);
     }
@@ -358,12 +461,13 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
     }
 
     #! Returns the connection safe URL (without password info)
-    /** @return the connection safe URL (without password info)
+    /** @return the connection safe URL (without password info); the URL that the connection shows when this method
+        is called (see getShownUrl())
 
         @since %ConnectionProvider 1.7
     */
     string getSafeUrl() {
-        return safe_url;
+        return getShownUrl();
     }
 
     #! Returns True if the connection requires OAuth2 authorization before it can be used
@@ -453,7 +557,8 @@ conn.checkSandboxAccess(True);
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
-        return getFileLocationRedirectImpl(path, write);
+        # the redirect's location is derived from the connection's members (qore#7327)
+        return getLentTargetSource().getFileLocationRedirectImpl(path, write);
     }
 
     #! Returns @ref True if this connection provides a native file location handler
@@ -469,6 +574,8 @@ conn.checkSandboxAccess(True);
 
     #! Returns a native file location handler object for this connection
     /** @return an object inheriting \c FileLocationHandler::AbstractFileLocationHandler
+
+        A connection that reads its configured TLS files remains subject to the active sandbox's filesystem policy.
 
         @throw FILE-LOCATION-UNSUPPORTED this connection does not provide a native file location handler
 
@@ -492,7 +599,129 @@ conn.checkSandboxAccess(True);
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
-        return getFileLocationHandlerImpl();
+        # the handler's client is created from the connection's members (qore#7327)
+        return getLentTargetSource().getFileLocationHandlerImpl();
+    }
+
+    #! Sets or clears the default post-processing code of the objects that every connection creates
+    /** The code is called with the connection object and the object created by getImpl() or getAsyncImpl() each time
+        get() or getAsync() of any connection returns an object, for every caller.
+
+        @param callback the code to call, or @ref nothing "NOTHING" to clear it; it takes the connection object
+        and the object created as arguments
+
+        @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code: the code is
+        process-wide and runs for every caller
+
+        @note code set here is used instead of the code of the deprecated @ref post_processing member, which any code
+        can read
+
+        @since ConnectionProvider 3.1
+    */
+    static setPostProcessing(*code callback) [dom=PROCESS_CONTROL] {
+        # process-wide: it runs for every caller, of other tenants and of trusted code (qore#6749)
+        SandboxManager::checkProcessWideRegistrationOf("set the default post-processing code of connections", callback);
+        ConnectionPostProcessing::callback = callback;
+    }
+
+    #! Returns the default post-processing code of the objects that every connection creates
+    /** @return the code set with setPostProcessing(), else the code of the deprecated @ref post_processing member, or
+        @ref nothing "NOTHING" if neither is set or if the calling code is sandboxed or acts for sandboxed code, which
+        does not get the host's code (see @ref sandbox_process_wide_registries)
+
+        @since ConnectionProvider 3.1
+    */
+    static *code getPostProcessing() [dom=PROCESS_CONTROL] {
+        # the code is process-wide and configured by the host: not handed to sandboxed code (qore#6749)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        return ConnectionPostProcessing::callback ?? post_processing;
+    }
+
+    #! Checks if the calling code may receive a connection or its credentials from an object holding it
+    /** A client or data provider that holds a connection, or credentials taken from one, calls this method in each
+        public method that returns them, with the program id of the code that created the object (its owner, recorded
+        with @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()" when the object is
+        created), and if it returns @ref True, calls
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" with the owner too: a host
+        that lends restricted code such an object grants it the use of the connection, but not the connection object
+        itself, which would lend it the connection's configuration and credentials as well (see
+        @ref sandbox_lent_connections), while restricted code that created the object itself, from a connection of its
+        own or one that it was lent, reads what the object holds.
+
+        The calling code is restricted here if it may not receive the host's secrets
+        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()":
+        code that a sandbox governs, or code restricted from external information), or if it is restricted from a
+        functional domain of connections (\c NETWORK, \c FILESYSTEM or \c DATABASE), as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it: in a method
+        of an object that the host lent, the code that the object was lent to counts, and the methods of an object
+        that restricted code created run as that code's, so unrestricted code that did not create such an object is
+        refused as well.  Code that is not restricted is not checked, and the method returns @ref False for it.  The
+        host's own code that restricted code calls answers for itself: a host that hands restricted code such a
+        function or method of its own grants what it returns.
+
+        For restricted code, the method returns @ref True after refusing the code that a sandbox does not restrict as
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" judges it (code that parse options
+        restrict, and code that a sandbox governs that trusts it with uncontrolled APIs), unless its program is the
+        owner, as @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" lets such code through; it
+        fails closed: an object whose owner is unknown refuses such code.  The
+        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" call that follows decides for the code
+        that a sandbox restricts and for tenants (also for the library code that acts for them, and for a class that
+        they declared, which it refuses): it must be made by the method that returns the secret itself, as its
+        decision reads the frame of the method that calls it, so this method cannot make it.
+
+        A copy of the object keeps the owner of the object that it copies, a deserialized object is owned by the code
+        that deserializes it (which holds what was serialized), and an object that the object creates to share what it
+        holds (a child data provider) is given its owner where the class says so; a class whose child takes a secret
+        from a client, which can be lent, gives the child no owner, so that it refuses all restricted code.
+
+        @param owner the program id of the code that created the object, or @ref nothing if it is unknown
+        @param what what the method returns, for the exception's message (ex: \c "connection")
+
+        @return @ref True if the calling code is restricted, and the method that returns the secret must call
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" itself; @ref False if
+        the calling code is not restricted
+
+        @throw PERMISSION-DENIED the calling code is restricted, a sandbox does not restrict it, and its program is not
+        \a owner
+
+        @par Example:
+        @code{.py}
+class MyDataProvider inherits AbstractDataProvider {
+    private:internal {
+        transient *int owner = SandboxManager::getCallerProgramId();
+    }
+
+    ...
+
+    *MyRestConnection getConnection() {
+        if (AbstractConnection::checkCallerMayReceiveConnection(owner, "connection")) {
+            SandboxManager::checkSecretAccess(owner, "connection");
+        }
+        return conn;
+    }
+}
+        @endcode
+
+        @since ConnectionProvider 3.1
+    */
+    static bool checkCallerMayReceiveConnection(*int owner, string what) {
+        if (SandboxManager::callerMayReceiveHostSecrets()
+            && !SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE)) {
+            return False;
+        }
+        # code that a sandbox restricts is checked by SandboxManager::checkSecretAccess() in the method that returns
+        # the secret, which lets other code through; such code gets the secret only from an object that it created
+        if (!SandboxManager::isRestricted()) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists owner || !exists caller || caller != owner) {
+                throw "PERMISSION-DENIED", sprintf("restricted code cannot take the %s of an object that it does not "
+                    "own: a client or data provider that is lent grants the use of its connection, but not the "
+                    "connection object or its credentials", what);
+            }
+        }
+        return True;
     }
 
     #! Resolves a file location path against a connection base path, rejecting any result outside the base
@@ -546,7 +775,17 @@ conn.checkSandboxAccess(True);
 
         @return a @ref PingInfo hash
 
-        @since %ConnectionProvider 2.0
+        A successful ping marks the connection up (@ref handlePingSuccess()), and a failed ping marks it down
+        (@ref handlePingFailed()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
+
+        An automatic ping (@ref PF_AUTOMATIC_PING) of a connection whose automatic pings are disabled (the
+        \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
+        are and returns \c ok @ref True "True" with \c ping_info <tt>{"skipped": True}</tt>
+
+        @since
+        - %ConnectionProvider 2.0
+        - %ConnectionProvider 3.1 a failed ping marks the connection down also when its error is thrown, and a
+          skipped automatic ping does not mark it up
     */
     hash<PingInfo> ping(int ping_flags = 0) {
         # before the ping: a refused caller does not change the status of the connection for its other users
@@ -554,25 +793,43 @@ conn.checkSandboxAccess(True);
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
+        # a ping creates a client from the connection's members, which restricted code that was lent the connection
+        # can change (qore#7327); refused before the status of the connection changes; the ping, which changes the
+        # status of this object, creates its client with getLentTargetSource()
+        checkLentTarget();
         hash<PingInfo> rv(self{"name", "desc", "opts"} + {
             "ping_flags": ping_flags,
         });
         # Ping results are diagnostics, including when authentication fails. Apply
         # the same sensitive-option policy as getInfo() before returning either result.
-        map remove rv.opts{$1.key}, getConnectionSchemeInfo().options.pairIterator(), $1.value.sensitive;
-        rv.url = safe_url;
+        rv.opts = getSafeOptions(rv.opts);
+        rv.url = getShownUrl();
 
-        last_check = now_us();
-
-        if (ping_flags & PF_THROW_EXCEPTION) {
-            return pingIntern(rv);
+        # issue #7236: an automatic ping of a connection whose automatic pings are disabled checks nothing, so it
+        # leaves the state of the connection (up, status and last_check) as it is
+        if ((ping_flags & PF_AUTOMATIC_PING) && disable_automatic_pings) {
+            return rv += {
+                "ok": True,
+                "time": 0s,
+                "info": "automatic pings are disabled; the connection was not checked",
+                "ping_info": {"skipped": True},
+            };
         }
+
+        date start = now_us();
+        last_check = start;
 
         try {
             return pingIntern(rv);
         } catch (hash<ExceptionInfo> ex) {
-            date delta = now_us() - last_check;
+            # the start of the ping, not last_check, which a connection made by the ping sets as well
+            date delta = now_us() - start;
+            # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
+            # by the ping before it failed has marked it up
             handlePingFailed(delta, ex);
+            if (ping_flags & PF_THROW_EXCEPTION) {
+                rethrow;
+            }
             return rv += {
                 "ok": False,
                 "time": delta,
@@ -607,9 +864,7 @@ conn.checkSandboxAccess(True);
     #! performs the ping by executing get(); returns a @ref PingInfo hash
     private hash<PingInfo> pingIntern(hash<PingInfo> rv) {
         date start = now_us();
-        if (!(rv.ping_flags & PF_AUTOMATIC_PING) || !disable_automatic_pings) {
-            pingImpl();
-        }
+        pingImpl();
         date delta = now_us() - start;
         handlePingSuccess(delta);
         return rv += {
@@ -642,8 +897,14 @@ conn.checkSandboxAccess(True);
         serializable information about the connection, see @ref getInfoAsData()
     */
     hash<ConnectionInfo> getInfo(*hash<auto> opts) {
-        hash<ConnectionInfo> h = cast<hash<ConnectionInfo>>(self{
-            "name", "display_name", "short_desc", "desc", "url", "monitor", "last_check", "updated", "status", "up",
+        # issue #7236: up and status are read together
+        hash<auto> state;
+        {
+            AutoLock al(state_lock);
+            state = self{"status", "up"};
+        }
+        hash<ConnectionInfo> h = cast<hash<ConnectionInfo>>(state + self{
+            "name", "display_name", "short_desc", "desc", "url", "monitor", "last_check", "updated",
             "loopback", "enabled", "locked", "supports_customization", "customization_status",
             "customization_timestamp", "debug_data", "tags", "children_can_support_apis",
             "children_can_support_records", "children_can_support_observers", "children_can_support_messages",
@@ -661,16 +922,47 @@ conn.checkSandboxAccess(True);
         }
         h.opts = orig_opts;
         if (!opts.with_passwords) {
-            h.url = safe_url;
+            h.url = getShownUrl();
             delete h.url_hash.password;
             # remove all sensitive option values as well
-            map remove h.opts{$1.key}, getConnectionSchemeInfo().options.pairIterator(), $1.value.sensitive;
+            h.opts = getSafeOptions(h.opts);
         }
         # sort options by key
         if (h.opts) {
             h.opts = h.opts{sort(keys h.opts)};
         }
         return h;
+    }
+
+    #! Returns the safe URL that the connection shows, made when it is shown
+    /** Used for getSafeUrl(), the \c url of the information (getInfo() without the \c with_passwords option) and
+        the ping results of the connection; the base implementation returns the \c safe_url member, which is made when
+        the connection is created; a connection whose safe URL depends on state that can change afterwards (such as
+        the drivers that are loaded) reimplements it to make the URL when it is shown (qore#7275)
+
+        @return the safe URL to show
+
+        @since ConnectionProvider 3.1
+    */
+    private string getShownUrl() {
+        return safe_url;
+    }
+
+    #! Returns the options of the connection without the values of its sensitive options
+    /** Used for the information (getInfo() without the \c with_passwords option) and the ping results of the
+        connection: the base implementation removes the options that the connection scheme declares sensitive; a
+        connection whose options can hold credentials that its scheme does not declare reimplements it, and calls the
+        base implementation to remove the declared ones (qore#7017, qore#7070)
+
+        @param opts the options of the connection
+
+        @return the options to show
+
+        @since ConnectionProvider 3.1
+    */
+    private *hash<auto> getSafeOptions(*hash<auto> opts) {
+        map remove opts{$1.key}, getConnectionSchemeInfo().options.pairIterator(), $1.value.sensitive;
+        return opts;
     }
 
     #! Returns a @ref ConnectionDataInfo hash of information about the connection
@@ -804,33 +1096,52 @@ conn.checkSandboxAccess(True);
 
     #! returns the underlying connection object
     /** calls @ref getImpl() to actually acquire the connection object
+
+        With \a connect @ref True "True", a connection that is made marks the connection up (@ref up is set to
+        @ref True "True" and @ref status to \c "OK") unless the last ping failed, and one that cannot be made sets
+        @ref status to its error without marking the connection down; see @ref up
+
+        @since %ConnectionProvider 3.1 a connection that is made marks the connection up
     */
     object get(bool connect = True, *hash<auto> rtopts) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
-        if (!connect) {
-            object o = getImpl(False, rtopts);
-            if (post_processing) {
-                post_processing(self, o);
+        # the HTTP client that the connection creates for restricted code that was lent the connection is the
+        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
+        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        *HttpClientIo::HttpClientCreatorProofGrant grant;
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            # a client that the connection's code creates from its members, which the restricted code can change,
+            # connects only to the target that the connection's creator gave (qore#7262)
+            checkLentClientTarget();
+            if (creator_proof) {
+                grant = creator_proof.grantNext();
             }
+        }
+        # the object that the client is created from: the connection itself, or for restricted code that was lent it,
+        # a private copy with its creator's target (see getLentTargetSource(); qore#7327)
+        AbstractConnection src = getLentTargetSource(rtopts);
+        if (!connect) {
+            object o = src.getImpl(False, rtopts);
+            postProcess(o);
             return o;
         }
 
         on_exit
             last_check = now_us();
 
-        # issue #4852: do not change the connection status based on whether or not a connection can be made
+        # issue #4852: a connection that cannot be made does not mark the connection down; only a failed ping does
 
         try {
-            object o = getImpl(True, rtopts);
-            if (post_processing) {
-                post_processing(self, o);
-            }
+            object o = src.getImpl(True, rtopts);
+            postProcess(o);
+            # issue #7236: a connection made with the connection proves that it is up
+            handleConnected();
             return o;
         } catch (hash<ExceptionInfo> ex) {
-            status = sprintf("%s: %s", ex.err, ex.desc);
+            setErrorStatus(ex);
             rethrow;
         }
     }
@@ -847,6 +1158,13 @@ conn.checkSandboxAccess(True);
         @throw CONNECTION-ASYNC-UNSUPPORTED if the connection type does not support async I/O
         (the base class implementation throws this; subclasses override @ref getAsyncImpl()
         to provide the async variant)
+        @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
+        clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
+        connection, that is it is restricted from the \c NETWORK functional domain, or a sandbox that refuses
+        uncontrolled APIs governs it and it is not the program of the connection's creator: the manager is the
+        creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
+        (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
+        be the creator's (qore#7262, qore#7862)
 
         @since ConnectionProvider 2.2
 
@@ -857,26 +1175,73 @@ conn.checkSandboxAccess(True);
         if (SandboxManager::isRestricted()) {
             checkSandboxAccess(True);
         }
-        if (!connect) {
-            object o = getAsyncImpl(False, rtopts);
-            if (post_processing) {
-                post_processing(self, o);
+        # the HTTP client that the connection creates for restricted code that was lent the connection is the
+        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
+        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        *HttpClientIo::HttpClientCreatorProofGrant grant;
+        if (isRestrictedBorrower()) {
+            # the connection's members, which the borrower can change, name the target that the async client is created
+            # for: it is the creator's, or the borrower would build its own client for another target with the
+            # connection's options and own it (qore#7862)
+            checkLentAsyncTarget();
+            if (creator_proof) {
+                grant = creator_proof.grantNext();
             }
+        }
+        # the client is created from the connection's members, which restricted code that was lent the connection can
+        # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
+        AbstractConnection src = getLentTargetSource(rtopts);
+        if (!connect) {
+            object o = src.getAsyncImpl(False, rtopts);
+            postProcess(o);
+            watchFirstConnection(o);
             return o;
         }
 
-        on_exit
-            last_check = now_us();
-
         try {
-            object o = getAsyncImpl(True, rtopts);
-            if (post_processing) {
-                post_processing(self, o);
-            }
+            object o = src.getAsyncImpl(True, rtopts);
+            postProcess(o);
+            # issue #7236: an async object does not prove that the connection is up, as async objects connect on
+            # demand (getAsyncImpl() of the HTTP, REST and FTP connections ignores "connect"), so it is no check of
+            # the connection and changes neither its state nor last_check; its first connection does (qore#7274)
+            watchFirstConnection(o);
             return o;
         } catch (hash<ExceptionInfo> ex) {
-            status = sprintf("%s: %s", ex.err, ex.desc);
+            last_check = now_us();
+            setErrorStatus(ex);
             rethrow;
+        }
+    }
+
+    #! Marks the connection up when the async client that getAsync() created was first connected
+    /** An async HTTP or REST client connects on demand: when its first request is submitted on a connection, which is
+        possible only on a connection that was made successfully (connected, and with the TLS handshake made for
+        HTTPS), the connection is marked up as by @ref get() with \a connect @ref True "True": @ref up is set to
+        @ref True "True" and @ref status to \c "OK", unless a failed ping marked the connection down (issue #4852),
+        and @ref last_check is set.  A client that cannot connect (a closed port, a refused certificate) changes
+        nothing.  The result of the request is not considered: liveness by the response of a request is the job of a
+        ping (qore#7274).
+
+        @param o the object created by getAsyncImpl(); objects that do not support it are left as they are
+    */
+    private:internal watchFirstConnection(object o) {
+        code<nothing()> cb = sub () {
+            last_check = now_us();
+            handleConnected();
+        };
+        if (o instanceof HttpClientIo::HttpClientConnectionManager) {
+            cast<HttpClientIo::HttpClientConnectionManager>(o).setFirstConnectionCallback(cb, creator_proof);
+        } else if (o.hasCallableMethod("setFirstConnectionCallback")) {
+            call_object_method(o, "setFirstConnectionCallback", cb, creator_proof);
+        }
+    }
+
+    #! Calls the default post-processing code, if any, with the object created (see setPostProcessing())
+    private:internal postProcess(object o) {
+        # read here, as the code that the host set is used for every caller
+        *code pp = ConnectionPostProcessing::callback ?? post_processing;
+        if (pp) {
+            pp(self, o);
         }
     }
 
@@ -960,7 +1325,8 @@ conn.checkSandboxAccess(True);
         if (subtype == getType()) {
             return getDataProvider(constructor_options);
         }
-        return getDataProviderImpl(subtype, constructor_options);
+        # the data provider's client is created from the connection's members (qore#7327)
+        return getLentDataProviderSource(constructor_options).getDataProviderImpl(subtype, constructor_options);
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -1020,7 +1386,12 @@ conn.checkSandboxAccess(True);
         @since ConnectionProvider 1.7.1
     */
     object getPollImpl() {
-        return getImpl(False);
+        # the client is handed to the caller as get()'s is: it is checked for code restricted from NETWORK (qore#7262)
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            checkLentClientTarget();
+        }
+        # the client is created from a private copy with the creator's target for restricted code (qore#7327)
+        return getLentTargetSource().getImpl(False);
     }
 
     #! Returns @ref True if the connection supports the async request API
@@ -1058,21 +1429,32 @@ conn.checkSandboxAccess(True);
     }
 
     #! Handles a successful ping operation on the connection
+    /** Marks the connection up: sets @ref up to @ref True "True" and @ref status to \c "OK"
+
+        @param delta the duration of the ping
+    */
     handlePingSuccess(date delta) {
-        up = True;
-        status = "OK";
+        setState(True, "OK", False);
     }
 
     #! Handles a failed ping operation on the connection
+    /** Marks the connection down: sets @ref up to @ref False "False" and @ref status to the error
+
+        @param delta the duration of the ping
+        @param ex the exception that the ping raised
+    */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        up = False;
-        status = sprintf("%s: %s", ex.err, ex.desc);
+        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
     }
 
     #! Handles a failed ping operation on the connection
+    /** Marks the connection down: sets @ref up to @ref False "False" and @ref status to \a err
+
+        @param delta the duration of the ping
+        @param err the error string
+    */
     handlePingFailed(date delta, string err) {
-        up = False;
-        status = err;
+        setState(False, err, True);
     }
 
     #! Returns a ConnectionOptionInfo hash from a DataProviderOptionInfo hash
@@ -1126,6 +1508,542 @@ conn.checkSandboxAccess(True);
         }
         string targ = "http" + (ssl ? "s" : "");
         return regex_subst(url, "^" + scheme, targ);
+    }
+
+    #! Called by get() for code restricted from the NETWORK domain before the connection's client is created
+    /** A connection class whose get() creates a client that connects outside the connection manager of HttpClientIo
+        (a synchronous client) checks with checkLentNetworkTarget() the target and the proxy that the client is
+        created for from the connection's members, which restricted code that was lent the connection can change;
+        this implementation checks nothing (qore#7262)
+
+        @throw PERMISSION-DENIED the target or the proxy is not the one that the connection's creator gave
+
+        @since %ConnectionProvider 3.1
+    */
+    private checkLentClientTarget() {
+    }
+
+    #! Called by getAsync() for a restricted borrower before the connection's async client is created (qore#7862)
+    /** A connection class whose async client is, or creates, an @ref HttpClientIo::HttpClientConnectionManager
+        "HttpClientConnectionManager" checks with checkLentNetworkTarget() the target and the proxy that the client is
+        created for from the connection's members, which a restricted borrower can change; this implementation checks
+        nothing
+
+        @throw PERMISSION-DENIED the target or the proxy is not the one that the connection's creator gave
+
+        @since %ConnectionProvider 3.1
+    */
+    private checkLentAsyncTarget() {
+    }
+
+    #! Returns @ref True if the clients of the connection are bound to its creator's target by a rule of their own
+    /** The clients of an HTTP-based connection are bound to the target of the connection's creator by its creator
+        proof (see checkLentClientTarget()): restricted code that is lent the connection may change the members of
+        the connection within that target.  Other connections are confined by checkLentTarget(); this implementation
+        returns @ref False (qore#7327)
+
+        @since %ConnectionProvider 3.1
+    */
+    private bool hasCreatorBoundClients() {
+        return False;
+    }
+
+    #! Returns @ref True if the connection's clients are confined to its creator's target for the calling code
+    /** That is if the calling code was lent the connection and is restricted from a functional domain that the
+        connection's clients use (see getConnectionDomainsImpl()), and the clients are not bound to the creator's
+        target by a rule of their own (see hasCreatorBoundClients(); qore#7327)
+    */
+    final private:internal bool isLentTargetConfined() {
+        return !hasCreatorBoundClients() && SandboxManager::isLentToRestricted(getLentDomains());
+    }
+
+    #! Returns @ref True if the connection's file and location options are confined to its creator's for the caller
+    /** That is if the clients of the connection are bound to its creator's target by a rule of their own (see
+        hasCreatorBoundClients()), and the calling code was lent the connection and is restricted from the
+        \c FILESYSTEM or \c NETWORK domain: all of FilePathOptions are confined, whether the connection's scheme
+        declares them or not, as its clients take any of them from its options
+    */
+    final private:internal bool isLentFilePathConfined() {
+        # a location option can also name a remote location, which the connection's module code reads apart from its
+        # bound clients, so they are confined for code restricted from the NETWORK domain as well
+        return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
+    }
+
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
+    /** That is if it is restricted from the \c NETWORK functional domain, or if a sandbox that refuses uncontrolled APIs
+        governs it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and it is not the
+        program of the connection's creator: restricted code that created the connection uses it as its own.  The client or
+        the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
+        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the
+        owner of the connection's secrets (the options of its client, the proxy credentials and the cookies of its
+        manager)
+
+        @since %ConnectionProvider 3.1
+    */
+    final private bool isRestrictedBorrower() {
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return True;
+        }
+        if (!SandboxManager::isRestricted()) {
+            return False;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        return !creator_proof || !exists caller || caller != creator_proof.getOwnerProgramId();
+    }
+
+    #! Returns the program id of the code that created the connection, if known (qore#7864)
+    /** For the classes of the connection's own module family that hand the secrets of a client that they create for a
+        restricted borrower to the creator (see isRestrictedBorrower())
+
+        @since %ConnectionProvider 3.1
+    */
+    final private:hierarchy *int getCreatorProgramId() {
+        return creator_proof ? creator_proof.getOwnerProgramId() : NOTHING;
+    }
+
+    #! Returns the functional domains that the code that is lent the connection is confined for
+    /** The domains that its clients use (see getConnectionDomainsImpl()), and \c FILESYSTEM if its members can name
+        files that its module code reads (see getFilePathOptions() and canUseFilePathsImpl())
+    */
+    final private:internal int getLentDomains() {
+        return getConnectionDomainsImpl() | ((canUseFilePathsImpl() || getFilePathOptions()) ? DOM_FILESYSTEM : 0);
+    }
+
+    #! Returns the connection's options that name files that its module code reads
+    /** The options of FilePathOptions that the connection's scheme declares
+    */
+    final private:internal *list<string> getFilePathOptions() {
+        *hash<auto> o = getConnectionSchemeInfoImpl().options;
+        return o ? keys o{FilePathOptions} : NOTHING;
+    }
+
+    #! Returns @ref True if the connection's members can name files that its module code reads otherwise
+    /** For example in options of its URL; the options that name files (see FilePathOptions) need not be given.  This
+        implementation returns @ref False; a connection class whose URL can name such files overrides it to return
+        @ref True, so that code restricted from the \c FILESYSTEM domain that is lent a connection of the class uses it
+        only with the members that its creator set
+
+        @since %ConnectionProvider 3.1
+    */
+    private bool canUseFilePathsImpl() {
+        return False;
+    }
+
+    #! Refuses code that was lent the connection and is restricted from its domains a client for another target
+    /** The clients of a connection are created from its members (its URLs, the parsed URL and its options), which
+        restricted code that was lent the connection can change: a connection whose clients are not bound to its
+        creator's target by a rule of their own (see hasCreatorBoundClients()) is used by code restricted from a
+        functional domain that its clients use (see getConnectionDomainsImpl()) only with the members that the code
+        that created the connection set; a connection whose members were changed since is refused before any client
+        is created, whatever members were changed (qore#7327).  Other code is not checked.
+
+        A connection class creates its clients with the object that getLentTargetSource() returns, which calls this
+        method; a method that does not create a client itself but changes the state of the connection (ping(), for
+        example) calls it first to refuse such code before the state changes.
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain of the connection's clients, and the
+        members that the clients are created from are not the ones that the connection's creator set
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkLentTarget() {
+        if (!SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)) {
+            return;
+        }
+        if (isLentTargetConfined()) {
+            checkLentTargetIntern();
+        } else if (isLentFilePathConfined()) {
+            checkLentFilePaths(FilePathOptions);
+        }
+    }
+
+    #! Refuses a lent connection whose file path options were changed, or options for its clients that name files
+    private:internal checkLentFilePaths(list<string> fpo, *hash<auto> options, *string what) {
+        *hash<auto> creator = creator_target.opts{fpo};
+        foreach string m in (getLentOptionMembers()) {
+            if (!creator_target || (self{m}{fpo} ?? {}) !== (creator ?? {})) {
+                throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s "
+                    "functional domain and may use a connection that unrestricted code created and lent to it only "
+                    "with the files and locations that its creator gave it", name, getLentFileDomainNames());
+            }
+        }
+        if (options && (*hash<auto> named = options{fpo})) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+                "domain and may not give a connection that unrestricted code created and lent to it the %s %y, which "
+                "name files or locations", name, getLentFileDomainNames(), what, keys named);
+        }
+    }
+
+    #! Returns the names of the members that hold the options of the connection's clients
+    private:internal list<string> getLentOptionMembers() {
+        list<string> rv = ("opts",);
+        foreach string m in (getLentOptionMembersImpl()) {
+            if (self{m}.typeCode() == NT_HASH) {
+                push rv, m;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the names of the domains that file and location options are confined for that the caller lacks
+    private:internal string getLentFileDomainNames() {
+        int dom = 0;
+        foreach int d in ((DOM_FILESYSTEM, DOM_NETWORK)) {
+            if (SandboxManager::isLentToRestricted(d)) {
+                dom |= d;
+            }
+        }
+        return getDomainNames(dom);
+    }
+
+    #! Refuses a lent connection whose members were changed (qore#7327)
+    private:internal checkLentTargetIntern() {
+        if (creator_target !== getLentTarget()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+                "domain and may use a connection that unrestricted code created and lent to it only with the target "
+                "that its creator gave it", name, getLentRestrictedDomainNames());
+        }
+    }
+
+    #! Refuses options that the calling code gives a client or a data provider of a lent connection (qore#7327)
+    private:internal checkLentOptions(*hash<auto> options, string what) {
+        if (options && (*hash<auto> other = options - LentRuntimeOptions)) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+                "domain and may not give a connection that unrestricted code created and lent to it the %s %y, which "
+                "can change its target", name, getLentRestrictedDomainNames(), what, keys other);
+        }
+    }
+
+    #! Returns the names of the domains of the connection's clients that the calling code is restricted from
+    private:internal string getLentRestrictedDomainNames() {
+        int dom = 0;
+        int lent = getLentDomains();
+        foreach int d in ((DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE)) {
+            if ((lent & d) && SandboxManager::isLentToRestricted(d)) {
+                dom |= d;
+            }
+        }
+        return getDomainNames(dom);
+    }
+
+    #! Takes the snapshot of the members that the connection's clients are created from (qore#7327)
+    /** The base class takes it when the connection is created and when it is deserialized; a connection class whose
+        constructor changes these members after the base class's constructor (\c url, \c safe_url, \c real_url,
+        \c urlh, \c orig_opts or \c opts; for example to normalize its options) calls this method once it has set
+        them, as restricted code that is lent the connection may use it only with the members of its snapshot (see
+        getLentTargetSource())
+
+        @since %ConnectionProvider 3.1
+    */
+    final private takeLentTargetSnapshot() {
+        creator_target = getLentTarget();
+    }
+
+    #! Returns the members that the connection's clients are created from (qore#7327)
+    private:internal hash<auto> getLentTarget() {
+        return self{"url", "safe_url", "real_url", "urlh", "orig_opts", "opts"};
+    }
+
+    #! Returns the names of the other public members that hold the options that the connection's clients use
+    /** Members of a connection class that hold a copy of its options that its clients are created from (as the
+        \c real_opts of an HTTP-based connection): for code restricted from the \c FILESYSTEM or \c NETWORK domain
+        that is lent the connection, their file and location options (see FilePathOptions) are checked against and
+        reset to the options that the connection's creator gave, as \c opts are.  This implementation returns
+        @ref nothing
+
+        @since %ConnectionProvider 3.1
+    */
+    private *list<string> getLentOptionMembersImpl() {
+    }
+
+    #! Sets the members that the connection's clients are created from; only on a private copy (qore#7327)
+    private:internal setLentTarget(hash<auto> target) {
+        self += target;
+    }
+
+    #! Returns the object that a client of the connection is created from for the calling code (qore#7327)
+    /** The connection itself, unless the calling code was lent the connection and is restricted from a functional
+        domain that the connection's clients use, and the clients are not bound to the creator's target by a rule of
+        their own (see hasCreatorBoundClients()): then the connection's members are checked (see checkLentTarget()),
+        and the object returned is a private copy of the connection whose members are those that its creator set, so
+        that a change of the connection's members that the restricted code makes while the client is created (from
+        another thread) cannot reach the client.
+
+        Every method of a connection class that creates a client or does I/O for the calling code creates it with
+        the object that this method returns, or for a data provider, with getLentDataProviderSource() (the base
+        class's entry points do so themselves); see @ref sandbox_lent_connections.
+
+        For code restricted from the \c FILESYSTEM or \c NETWORK domain that is lent an HTTP-based connection, the
+        object returned is a private copy whose file and location options (see FilePathOptions) are those that the
+        connection's creator gave (qore#7499).  The methods that create the client (getImpl() and getAsyncImpl())
+        then run on the copy: a connection class keeps any state that they record in an object that the copy shares,
+        not in a member of its own.
+
+        @param rtopts the runtime options of the client, which may hold only options that do not change its target for
+        such restricted code (see LentRuntimeOptions)
+
+        @return the object to create the client from
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain of the connection's clients, and the
+        connection's members are not the ones that its creator set, or the runtime options can change the client's
+        target
+
+        @since %ConnectionProvider 3.1
+    */
+    final private AbstractConnection getLentTargetSource(*hash<auto> rtopts) {
+        # the common path is one call: only code restricted from a domain that the connection can use is checked
+        if (!SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)) {
+            return self;
+        }
+        return getLentSource(rtopts, "runtime option(s)");
+    }
+
+    #! Returns the object that a data provider of the connection is created from for the calling code (qore#7327)
+    /** As getLentTargetSource(), for the data provider: for code that was lent the connection and is restricted from a
+        domain of its clients, the data provider's constructor options may hold only options that do not change its
+        target (see LentRuntimeOptions), as the data provider creates its client from them
+
+        @param constructor_options the constructor options of the data provider
+
+        @return the object to take the members that the data provider is created from
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain of the connection's clients, and the
+        connection's members are not the ones that its creator set, or the constructor options can change the target
+
+        @since %ConnectionProvider 3.1
+    */
+    final private AbstractConnection getLentDataProviderSource(*hash<auto> constructor_options) {
+        if (!SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)) {
+            return self;
+        }
+        return getLentSource(constructor_options, "data provider option(s)");
+    }
+
+    #! Returns the object that a client or data provider is created from for code restricted from a domain
+    private:internal AbstractConnection getLentSource(*hash<auto> options, string what) {
+        if (isLentTargetConfined()) {
+            checkLentTargetIntern();
+            checkLentOptions(options, what);
+            return getLentCopy();
+        }
+        if (isLentFilePathConfined()) {
+            checkLentFilePaths(FilePathOptions, options, what);
+            return getLentFilePathCopy(FilePathOptions);
+        }
+        return self;
+    }
+
+    #! Copies the connection: a copy that code restricted from the \c NETWORK domain makes has no creator proof
+    /** The creator proof (see @ref creator_proof) is the proof of the code that created the connection: a copy that
+        code that could not take a proof of its own makes (also of a connection that was lent to it) has none, so the
+        clients that the copy creates are that code's own, which are refused when they create their connection
+        managers, and the copy does not grant the creator's proof to the clients created while its methods run; a copy
+        that unrestricted code makes keeps it, and so do the private copies that the connection makes for restricted
+        code that was lent it, from which its clients are created (qore#7302 with qore#7499)
+
+        @since %ConnectionProvider 3.1
+    */
+    copy() {
+        if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            remove creator_proof;
+        }
+    }
+
+    #! Returns a private copy of the connection with the file path options that its creator set
+    private:internal AbstractConnection getLentFilePathCopy(list<string> fpo) {
+        # test hook (a debug build of the library only; see dbgSetLentTargetHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_lent_target_hook) {
+            dbg_lent_target_hook(self);
+        }
+        AbstractConnection c = copy();
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        c.creator_proof = creator_proof;
+        c.setLentFilePathOptions(fpo, creator_target);
+        return c;
+    }
+
+    #! Sets the file path options of the connection; only on a private copy
+    private:internal setLentFilePathOptions(list<string> fpo, hash<auto> target) {
+        foreach string m in (getLentOptionMembers()) {
+            self{m} = (self{m} - fpo) + target.opts{fpo};
+        }
+    }
+
+    #! Returns a private copy of the connection with the members that its creator set (qore#7327)
+    private:internal AbstractConnection getLentCopy() {
+        # test hook (a debug build of the library only): runs where restricted code in another thread could change the
+        # connection's members after they were checked (see dbgSetLentTargetHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_lent_target_hook) {
+            dbg_lent_target_hook(self);
+        }
+        AbstractConnection c = copy();
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        c.creator_proof = creator_proof;
+        c.setLentTarget(creator_target);
+        return c;
+    }
+
+    #! The runtime options that restricted code that was lent a connection may give its clients (qore#7327)
+    /** Options for the client's logging, threads and timeouts, which do not change the client's target
+    */
+    const LentRuntimeOptions = ("log", "dbglog", "logger", "yield", "start_thread", "reconnect", "connect_timeout",
+        "timeout", "async_io");
+
+    #! The connection options that name files that the module code of a connection reads
+    /** Code restricted from the \c FILESYSTEM domain that is lent a connection whose scheme declares any of them uses
+        it only with the files that its creator gave (see getLentTargetSource())
+
+        @note A sandbox's file-system and network policy also applies to a connection that is lent to the code that
+        it governs, including the paths and locations that the lending host configured it with: a host that wants its
+        sandboxed tenants to use such a connection allows those paths in the sandbox (see @ref sandbox_lent_connections)
+    */
+    const FilePathOptions = ("ssl_cert_path", "ssl_key_path", "ssl_ca_file", "ssl_ca_path", "negotiate_keytab",
+        "negotiate_credential_cache", "gcp_sa_json_path",
+        # the locations of schemas, which can be files
+        "swagger", "openapi3", "asyncapi");
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that getLentTargetSource() calls after it checked a lent connection; a debug build only
+    /** For tests: the hook is process-wide, so only trusted code with process control can set it, and the method
+        exists only in a debug build of the library
+
+        @param hook the hook, called with the connection before its private copy is made, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetLentTargetHook(*code<nothing(AbstractConnection)> hook) [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted from process control
+        SandboxManager::checkProcessWideRegistrationOf("set the lent-target hook of connections", hook);
+        dbg_lent_target_hook = hook;
+    }
+    #! @endcond
+%endif
+
+    #! Refuses code restricted from the NETWORK domain a network connection that the connection's creator proof does not allow
+    /** A connection class calls this method before it connects a client that it created outside @ref get() and
+        @ref getAsync() for the calling code (a synchronous client of a ping, for example), giving the target that the
+        client connects to.  Code that is not restricted from the \c NETWORK domain is not checked.  Restricted code
+        that was lent the connection may connect only to the connection's own target, as with the clients that
+        @ref get() and @ref getAsync() create for it (qore#7262): the origin of \a url (TLS or not, host, port) and the
+        proxy must be the ones that the proof that the connection took from the code that created it is bound to; a
+        connection without a proof, or another target, is refused before any connection is attempted.  A URL whose
+        IPv6 host is not in brackets is ambiguous and refused as well.  A UNIX domain socket target is compared by its
+        socket path.
+
+        @param url the URL that the client connects to (an \c http or \c https URL)
+        @param proxy_url the URL of the client's proxy, if any
+
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK domain, and the connection's creator
+        proof does not allow the target or the proxy
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkLentNetworkTarget(string url, *string proxy_url) {
+        if (!SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return;
+        }
+        checkBorrowerTarget(url, proxy_url);
+    }
+
+    #! Raises an exception if the target or the proxy is not the one that the connection's creator gave (qore#7862)
+    /** For the code that checks the target that a client is created for for a restricted borrower of the connection
+        (see isRestrictedBorrower() and checkLentAsyncTarget()); checkLentNetworkTarget() does it for code restricted
+        from the \c NETWORK domain
+
+        @param url the URL that the client connects to (an \c http or \c https URL)
+        @param proxy_url the URL of the client's proxy, if any
+
+        @throw PERMISSION-DENIED the connection's creator proof does not allow the target or the proxy
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkBorrowerTarget(string url, *string proxy_url) {
+        # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
+        # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
+        if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
+                "functional domain and may connect only to the target of a connection that unrestricted code created "
+                "and lent to it", name);
+        }
+    }
+
+    #! Returns the target of a configured URL (its scheme, host and port), without its user information and path
+    /** For a check with checkLentNetworkTarget() of a URL or proxy URL that the connection's client parses as it is (a
+        configured URL, which can hold credentials): the target is rebuilt from what parse_url() gives, which is what
+        the client connects to: an IPv6 address in brackets, and a UNIX domain socket path as \c "socket=" followed by
+        the path with every reserved character encoded
+
+        @param url the configured URL
+
+        @return the URL of its target
+
+        @throw PERMISSION-DENIED the URL cannot be parsed or has no host, so its target cannot be checked
+
+        @since %ConnectionProvider 3.1
+    */
+    final private string getLentTargetUrl(string url) {
+        try {
+            hash<UrlInfo> u = parse_url(url);
+            # a host (not a socket path) with "?", "#", "/" or white space is not rebuilt: a client can read the host of
+            # such a URL otherwise than parse_url() reads the URL (qore#7236)
+            if (u.host.val() && (u.host =~ /^\// || u.host !~ /[?#\/\s]/)) {
+                string rv = (u.protocol ?? "http") + "://";
+                if (u.host =~ /^\//) {
+                    if (!u.port) {
+                        return rv + "socket=" + encode_url(u.host, True);
+                    }
+                } else {
+                    rv += u.host =~ /:/ ? "[" + u.host + "]" : u.host;
+                    if (u.port) {
+                        rv += ":" + u.port;
+                    }
+                    return rv;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # refused below
+        }
+        throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK functional "
+            "domain, and the target of a URL of the connection cannot be checked", name);
+    }
+
+    #! Marks the connection up after a connection was made successfully with get(), unless a failed ping marked it down
+    /** Sets @ref up to @ref True "True" and @ref status to \c "OK", as a successful ping does, but without calling
+        @ref handlePingSuccess(), which handles pings only.  A connection that the last ping found down is left down:
+        the transition to up is the business of the pings, which a monitor handles (only a ping changes the status of
+        a connection that was checked by a ping, as for issue #4852)
+
+        @since %ConnectionProvider 3.1
+    */
+    private:internal handleConnected() {
+        AutoLock al(state_lock);
+        if (!down_by_ping) {
+            up = True;
+            status = "OK";
+        }
+    }
+
+    #! Sets the state of the connection atomically
+    /** @param up the new value of @ref up
+        @param status the new value of @ref status
+        @param down_by_ping if the state is set by a failed ping
+
+        @since %ConnectionProvider 3.1
+    */
+    private:internal setState(bool up, string status, bool down_by_ping) {
+        AutoLock al(state_lock);
+        self.up = up;
+        self.status = status;
+        self.down_by_ping = down_by_ping;
+    }
+
+    #! Sets the status of the connection after an error, without changing @ref up
+    private:internal setErrorStatus(hash<ExceptionInfo> ex) {
+        AutoLock al(state_lock);
+        status = sprintf("%s: %s", ex.err, ex.desc);
     }
 
     #! Starts customization for the object
@@ -1284,6 +2202,8 @@ scheme://user:pass@hostname:port/path
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
     */
     private:internal constructorInit(hash<auto> config, *hash<auto> attr) {
+        # code restricted from the domains of the connection cannot create it (qore#7052)
+        checkCreation(config.name);
         # string name, string description, string url, hash<auto> attributes, hash<auto> options) {
         # metadata
         name = getString(config, "name", True);
@@ -1329,6 +2249,11 @@ scheme://user:pass@hostname:port/path
 
         setChildCapabilities();
         setRealUrl(url);
+        # the proof of the code that creates the connection, bound to the URL that its clients use (its real URL: the
+        # HTTP URL of an HTTP-based connection, whatever its scheme) and its proxy (qore#7262)
+        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(real_url ?? url, {"proxy": opts.proxy});
+        # the target that restricted code that is lent the connection is confined to (qore#7327)
+        creator_target = getLentTarget();
     }
 
     #! Called by the constructor to set the real URL
@@ -1405,6 +2330,93 @@ scheme://user:pass@hostname:port/path
     */
     private abstract object getImpl(bool connect = True, *hash<auto> rtopts);
 
+    #! Returns the functional domains that the connection's clients use (qore#6981)
+    /** Code restricted from any of them cannot create the connection; the connections to a network host return
+        @ref Qore::DOM_NETWORK "DOM_NETWORK", those of the file system @ref Qore::DOM_FILESYSTEM "DOM_FILESYSTEM",
+        those of a database @ref Qore::DOM_DATABASE "DOM_DATABASE", and a connection whose clients use no functional
+        domain returns 0.
+
+        The default implementation returns all of the domains that a connection's clients can use (\c NETWORK,
+        \c FILESYSTEM and \c DATABASE), so code restricted from any of them cannot create a connection of a class
+        that does not declare its domains; unrestricted code is not affected.  Every connection class should override
+        this method, declared \c final, to return the domains that its clients use.
+
+        @since %ConnectionProvider 3.1
+    */
+    private int getConnectionDomainsImpl() {
+        return DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE;
+    }
+
+    #! Refuses a connection that code restricted from the connection's domains creates or deserializes (qore#7052)
+    /** A connection is a capability of the code that creates it: code restricted from the domains that the
+        connection's clients use cannot create one, by any constructor, also of a subclass, nor by deserialization,
+        so no client of it can be obtained; a connection that unrestricted code created and lends is not refused
+    */
+    private:internal checkCreation(auto conn_name) {
+        int dom = creator_restrictions & getConnectionDomainsImpl();
+        if (dom) {
+            throw "PERMISSION-DENIED", sprintf("code restricted from the %s functional domain cannot create connection "
+                "%y; use a connection that the host provides", AbstractConnection::getDomainNames(dom), conn_name);
+        }
+    }
+
+    #! Assigns the members of the class after deserialization (qore#7052)
+    /** Deserialization creates a connection too, so it is refused to code restricted from the connection's domains;
+        the transient members are assigned here, as no automatic member initialization is performed when this method
+        is defined
+    */
+    private:internal deserializeMembers(hash<auto> members) {
+        transient_info = {};
+        sandbox_check = new DataProvider::DataProviderSandboxCheck();
+        state_lock = new Mutex();
+        creator_restrictions = AbstractConnection::getCreatorRestrictions();
+        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
+            {"proxy": members.opts.proxy});
+        checkCreation(members.name);
+        # the transient and internal members are the deserializing process's own, never the serialized data's
+        self += members - TransientMembers;
+        # the target of the deserialized connection, which the deserializing code creates (qore#7327)
+        creator_target = getLentTarget();
+        # issue #7236: a connection that was never checked is not up; a connection serialized before
+        # ConnectionProvider 3.1 has up True with the status "not checked"
+        if (status == "not checked") {
+            up = False;
+        }
+    }
+
+    #! The members that deserializeMembers() assigns itself
+    const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
+        "creator_proof", "creator_target");
+
+    #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
+    const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
+
+    #! Returns the names of the given connection domains, for messages
+    private:internal static string getDomainNames(int dom) {
+        list<string> rv = ();
+        if (dom & DOM_NETWORK) {
+            push rv, "NETWORK";
+        }
+        if (dom & DOM_FILESYSTEM) {
+            push rv, "FILESYSTEM";
+        }
+        if (dom & DOM_DATABASE) {
+            push rv, "DATABASE";
+        }
+        return rv.join(" and ");
+    }
+
+    #! Returns the functional domains of a connection that the calling code is restricted from (qore#6981)
+    private:internal static int getCreatorRestrictions() {
+        int rv = 0;
+        foreach int dom in (ConnectionDomains) {
+            if (SandboxManager::isCallerRestricted(dom)) {
+                rv |= dom;
+            }
+        }
+        return rv;
+    }
+
     #! returns an async-I/O-capable connection object
     /** The default implementation throws \c CONNECTION-ASYNC-UNSUPPORTED.
         Subclasses that support async I/O (e.g., REST connections) override this
@@ -1424,6 +2436,17 @@ scheme://user:pass@hostname:port/path
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
         throw "CONNECTION-ASYNC-UNSUPPORTED",
             sprintf("connection type %y does not support async I/O", getType());
+    }
+}
+
+#! The default post-processing code of connections (not public: only the module's own code uses it)
+/** Set by trusted code with AbstractConnection::setPostProcessing(); AbstractConnection::getPostProcessing() does not
+    hand it to sandboxed code (qore#6749)
+*/
+class ConnectionPostProcessing {
+    public {
+        #! the code, if any
+        static *code callback;
     }
 }
 } # ConnectionProvider namespace

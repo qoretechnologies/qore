@@ -74,6 +74,70 @@
     @since %Qore 3.0
 */
 #define DBI_CAP_LOCAL_ONLY               (1 << 22)
+//! the database name of the driver can hold credentials
+/** A driver whose database name can be a connection string or URL that can hold credentials (a password, a key or a
+    token) declares this capability; once the driver is loaded, the database name of its datasources is always masked
+    in the masked forms of a datasource that show a database name (\c show_db in %Qore code), such as the safe URL and
+    the information of a \c db:// connection, whatever its characters.  The capability of a driver that is not loaded
+    is not known: the database name of such a driver is masked only by the character rule of these forms, which masks
+    a database name with \c "=", \c ";", \c "://" or a separator of a datasource string.
+
+    A driver that can be built with an older %Qore library declares it only if
+    @ref QORE_HAVE_DBI_SENSITIVE_DBNAME is defined, for example:
+    @code
+static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
+#ifdef QORE_HAVE_DBI_SENSITIVE_DBNAME
+    | DBI_CAP_SENSITIVE_DBNAME
+#endif
+    ;
+    @endcode
+
+    @since %Qore 3.0 (qore#7275)
+*/
+#define DBI_CAP_SENSITIVE_DBNAME         (1 << 23)
+
+//! defined when DBI drivers can declare a database name that can hold credentials with @ref DBI_CAP_SENSITIVE_DBNAME
+/** %Qore code tests the parse define of the same name.
+
+    @since %Qore 3.0 (qore#7275)
+*/
+#define QORE_HAVE_DBI_SENSITIVE_DBNAME 1
+
+//! DBI option flag: the value of the option is sensitive
+/** Given in qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*, int) for an option
+    whose value can hold a credential (a password, a key, a passphrase or a token) or a connection string or URL that
+    can embed one.  The \c "sensitive" key of the option information (DBIDriver::getOptionHash()) gives the flag to
+    %Qore code, and the value of a sensitive option is masked where %Qore shows the options of a datasource.  An
+    option that a driver does not declare (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU), and an
+    option registered with qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*) without
+    option flags, which makes no decision about its sensitivity, are treated as sensitive there.  Registering an option
+    with option flags and without this flag is how a driver lets the value of the option be shown; the value of an
+    option whose name has \c "pass", \c "pwd", \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url",
+    \c "dsn" or \c "auth" in it, without case, is masked whatever the flags.
+
+    @since %Qore 3.0 (qore#7070)
+*/
+#define QDBI_OPT_SENSITIVE (1 << 0)
+
+//! defined when DBI drivers can declare sensitive options with @ref QDBI_OPT_SENSITIVE
+/** A driver that can be built with an older %Qore library declares its sensitive options only if this macro is
+    defined, for example:
+    @code
+#ifdef QORE_HAVE_DBI_SENSITIVE_OPTIONS
+    methods.registerOption("conn", "the connection string", stringTypeInfo, QDBI_OPT_SENSITIVE);
+    // not sensitive: its value can be shown
+    methods.registerOption("timezone", "the server time zone", stringTypeInfo, 0);
+#else
+    methods.registerOption("conn", "the connection string", stringTypeInfo);
+    methods.registerOption("timezone", "the server time zone", stringTypeInfo);
+#endif
+    @endcode
+
+    %Qore code tests the parse define of the same name.
+
+    @since %Qore 3.0 (qore#7070)
+*/
+#define QORE_HAVE_DBI_SENSITIVE_OPTIONS 1
 
 #define BN_PLACEHOLDER  0
 #define BN_VALUE        1
@@ -513,6 +577,112 @@ DLLEXPORT QoreListNode* qore_dbi_make_typed_select_rows_result(Datasource* ds, c
 */
 DLLEXPORT int qore_dbi_check_connect_path(Datasource* ds, const char* path, int mode, ExceptionSink* xsink);
 
+//! defined if qore_dbi_pin_connect_path() and the qore_dbi_pinned_path_*() functions are available
+/** @since %Qore 3.0
+*/
+#define QORE_HAS_DBI_PIN_CONNECT_PATH 1
+
+//! a local path of a connection pinned with qore_dbi_pin_connect_path(); opaque
+struct QoreDbiPinnedPath;
+
+//! checks a local path that a connection of the datasource opens as qore_dbi_check_connect_path() does, and pins it
+/** The path is checked against the filesystem policy of every sandbox that governed the code that chose the
+    connection values of the datasource, and the directory that holds the file is pinned against a concurrent change
+    of the filesystem: the driver opens the file, and the files that belong to it (such as the journal of a database
+    file), with qore_dbi_pinned_path_open(), relative to the directory checked and without following a link, and keeps
+    the pinned path for as long as the connection opens files with it (freeing it while the connection uses files in
+    the directory releases the directory).  Without a sandbox that restricts the connection, the files are opened by
+    their names.
+
+    The files that belong to the file (its name followed by a suffix, see qore_dbi_pinned_path_open()) are covered by
+    the check of the file: a rule of the policy for the name of such a file is not consulted.  With \c QSEC_CREATE,
+    the directory that holds the file is pinned and the file is not reached through a link (an existing file that is
+    a link is not opened); otherwise the file that the path reaches is pinned.
+
+    @param ds the datasource whose connection is being opened
+    @param path the path of the file that the connection opens
+    @param mode the access mode (\c QSEC_READ, \c QSEC_WRITE, \c QSEC_CREATE, ...); with \c QSEC_CREATE the file can
+    be created
+    @param xsink a denial is raised here (\c FILESYSTEM-ACCESS-DENIED), or the error of a path that cannot be pinned
+
+    @return the pinned path, which the caller frees with qore_dbi_pinned_path_free(), or nullptr if an exception was
+    raised
+
+    @note on Windows the path is checked but not pinned
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, int mode,
+        ExceptionSink* xsink);
+
+//! opens the file of a pinned path, or a file that belongs to it, relative to the directory checked
+/** The file is opened without following a link (a file that was replaced by a link after the check is not opened)
+
+    @param pin the pinned path
+    @param suffix appended to the name of the file to open a file that belongs to it in the same directory (for
+    example \c "-journal"), or nullptr for the file itself
+    @param flags the flags of open(2); \c O_NOFOLLOW and \c O_CLOEXEC are added; the access that they give must be
+    one that the path was checked for (write access, \c O_TRUNC and \c O_CREAT need \c QSEC_WRITE, and \c O_CREAT
+    also \c QSEC_CREATE), otherwise the open fails with \c EACCES
+    @param mode the mode of a file created
+
+    @return the descriptor, or -1 for an error (errno is set; \c EINVAL for a suffix that contains a \c '/')
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, int flags, int mode);
+
+//! removes a file that belongs to the file of a pinned path (or the file itself), relative to the directory checked
+/** @param pin the pinned path, which must have been checked for \c QSEC_DELETE or \c QSEC_WRITE
+    @param suffix appended to the name of the file (see qore_dbi_pinned_path_open()), or nullptr for the file itself
+
+    @return 0 for OK, -1 for an error (errno is set)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_dbi_pinned_path_unlink(const QoreDbiPinnedPath* pin, const char* suffix);
+
+//! checks the access of a file that belongs to the file of a pinned path (or the file itself), without following a link
+/** @param pin the pinned path
+    @param suffix appended to the name of the file (see qore_dbi_pinned_path_open()), or nullptr for the file itself
+    @param amode the access (\c F_OK, \c R_OK, \c W_OK, as for access(2))
+
+    @return 0 for access, -1 otherwise (errno is set)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_dbi_pinned_path_access(const QoreDbiPinnedPath* pin, const char* suffix, int amode);
+
+//! returns the descriptor of the directory that holds the file of a pinned path, or \c AT_FDCWD if it is not pinned
+/** For a driver that opens the files itself (for example through the VFS of its client library): it opens the name
+    that qore_dbi_pinned_path_leaf() returns relative to the descriptor with \c openat() and \c O_NOFOLLOW; the
+    descriptor belongs to the pinned path.  On Linux it is an \c O_PATH descriptor: to synchronize the directory, open
+    \c "." relative to it
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_dbi_pinned_path_dirfd(const QoreDbiPinnedPath* pin);
+
+//! returns the name of the file of a pinned path in the directory that qore_dbi_pinned_path_dirfd() returns
+/** @since %Qore 3.0
+*/
+DLLEXPORT const char* qore_dbi_pinned_path_leaf(const QoreDbiPinnedPath* pin);
+
+//! returns a path of the file of a pinned path for a client library that can only open a file by its name
+/** On Linux, a path through the procfs link of the directory held, which reaches the directory checked; the client
+    library must open it as it is (not canonicalize it, which reaches the name again), and a file replaced by a link
+    after the check is followed: prefer qore_dbi_pinned_path_open(); on other systems the canonical path checked.
+    Without a sandbox that restricts the connection, the path as given
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const char* qore_dbi_pinned_path_get(const QoreDbiPinnedPath* pin);
+
+//! frees a path pinned with qore_dbi_pin_connect_path(); nullptr is accepted
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_dbi_pinned_path_free(QoreDbiPinnedPath* pin);
+
 //! defined if qore_dbi_check_connect_address() is available
 /** @since %Qore 3.0
 */
@@ -639,8 +809,34 @@ public:
     // covers get option
     DLLEXPORT void add(int code, q_dbi_option_get_t method);
 
-    // for registering valid options
+    //! registers a valid option without option flags
+    /** This variant makes no decision about the sensitivity of the option: the value of the option is masked where
+        %Qore shows the options of a datasource (as the value of an option that the driver does not declare); a driver
+        registers an option whose value can be shown with
+        registerOption(const char*, const char*, const QoreTypeInfo*, int) and without @ref QDBI_OPT_SENSITIVE
+    */
     DLLEXPORT void registerOption(const char* name, const char* desc, const QoreTypeInfo* type = 0);
+
+    //! registers a valid option with option flags
+    /** @param name the name of the option
+        @param desc the description of the option
+        @param type the type of the option's value, or nullptr for any type
+        @param flags the option flags: @ref QDBI_OPT_SENSITIVE for an option whose value can hold a credential (a
+        password, a key or a token) or a connection string or URL that can embed one; an option registered with a flag
+        that the library does not know counts as sensitive (fail-closed)
+
+        This variant is a decision about the sensitivity of the option: an option registered with it without
+        @ref QDBI_OPT_SENSITIVE is the only kind whose value %Qore shows in the masked forms of a datasource, and only
+        as a string that a datasource string can show; the value of an option whose name has \c "pass", \c "pwd",
+        \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url", \c "dsn" or \c "auth" in it, without
+        case, is masked whatever the flags.
+
+        A driver that can be built with an older %Qore library uses this variant only if
+        @ref QORE_HAVE_DBI_SENSITIVE_OPTIONS is defined.
+
+        @since %Qore 3.0 (qore#7070)
+    */
+    DLLEXPORT void registerOption(const char* name, const char* desc, const QoreTypeInfo* type, int flags);
 };
 
 //! this class provides the internal link to the database driver for Qore's DBI layer
@@ -675,6 +871,11 @@ public:
     /** @return a hash where the keys are valid option names, and the values are hashes with the following keys:
         - \c "desc": a string description of the option
         - \c "type": a string giving the data type restriction for the option
+        - \c "sensitive": @ref True if the driver declares the option's value sensitive with @ref QDBI_OPT_SENSITIVE
+          (since %Qore 3.0)
+        - \c "showable": @ref True if the value of the option can be shown in the masked forms of a datasource: the
+          option is registered with option flags, not sensitive, and its name names no credential; an option registered
+          without option flags gives \c "sensitive": @ref False and \c "showable": @ref False (since %Qore 3.0)
 
         The caller owns the reference count for the hash returned
     */
@@ -692,11 +893,10 @@ struct qore_dbi_dlist_private;
     @see ModuleManager
 */
 class DBIDriverList {
+    friend class qore_dbi_driver_list_ops;
 private:
     //! private implementation
     struct qore_dbi_dlist_private *priv;
-
-    DLLLOCAL DBIDriver* find_intern(const char* name) const;
 
 public:
     //! registers a new DBI driver
@@ -715,6 +915,10 @@ public:
 
         @return the DBIDriver found or 0 if not found and was not loaded
 
+        @note a name that is not a valid driver name (one that has other characters than ASCII letters, digits,
+        \c '_' and \c '-', such as a datasource string or a path) is not looked up or loaded, and nullptr is returned
+        without an exception (since %Qore 3.0)
+
         @see ModuleManager
     */
     DLLEXPORT DBIDriver* find(const char* name) const;
@@ -726,19 +930,28 @@ public:
 
         @return the DBIDriver found or 0 if not found and was not loaded
 
+        @note a name that is not a valid driver name (one that has other characters than ASCII letters, digits,
+        \c '_' and \c '-', such as a datasource string or a path) is not looked up or loaded, and nullptr is returned
+        without an exception (since %Qore 3.0)
+
         @see ModuleManager
     */
     DLLEXPORT DBIDriver* find(const char* name, ExceptionSink* xsink) const;
 
     DLLLOCAL DBIDriverList();
     DLLLOCAL ~DBIDriverList();
-    DLLLOCAL QoreListNode* getDriverList() const;
 };
 
 //! list of DBI drivers currently reigsted by the Qore library
 DLLEXPORT extern DBIDriverList DBI;
 
 //! parses a datasource string and returns a hash of the component parts
+/** @param ds the datasource string in the default encoding; the strings of the hash returned are in the default
+    encoding, in which a datasource keeps its connection values (ex: Datasource::setPendingDBName())
+
+    @note the exception raised for a string that cannot be parsed does not show the string, which can contain a user
+    name, a password and a database name; only its driver name is shown (since %Qore 3.0)
+*/
 DLLEXPORT QoreHashNode* parseDatasource(const char* ds, ExceptionSink* xsink);
 
 //! builds a datasource connection string from a hash of component parts

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FileDataProvider module definition
 
-/** FileDeleteDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FileDeleteDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -66,14 +66,23 @@ public class FileDeleteDataProvider inherits FileDataProviderBase {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        if (root.val() && lock) {
+        # the paths are the caller's input (qore#7806)
+        checkCallerFileAccess();
+        if (isConfined()) {
             checkPath(\req.path);
         }
         checkReadOnly("delete");
 
-        remove_path(req.path);
+        if (isConfined()) {
+            # what is removed must be under the root directory, also if the path changes after it was checked
+            # (qore#7821)
+            removePathConfined(req.path);
+        } else {
+            remove_path(req.path);
+        }
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
         };
     }
 

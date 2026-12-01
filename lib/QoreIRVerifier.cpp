@@ -270,6 +270,1125 @@ std::string qore_ir_verify_opcode_name(const QoreIRInstruction& inst) {
     const OpcodeInfo* oi = getOpcodeInfo(static_cast<uint16_t>(inst.opcode));
     return oi && oi->name ? oi->name : "<unknown>";
 }
+
+//! The graph of nodes that verifyModuleIR() builds, which the verification of the ownership and of the stacks uses
+struct QoreIRVerifyGraph {
+    const QoreIRFunction& func;
+    const std::unordered_map<const QoreIRBasicBlock*, uint32_t>& block_index;
+    //! whether each block can run
+    const std::vector<uint8_t>& reachable;
+    //! the position of the terminator of each block that can run
+    const std::vector<uint32_t>& block_end;
+    //! the node at which each block that can run is entered
+    const std::vector<uint32_t>& block_entry;
+    //! the node of each instruction, by block
+    const std::vector<std::vector<uint32_t>>& inst_node;
+    uint32_t num_nodes;
+};
+
+//! How an instruction releases a value that it takes (see qore_ir_verify_released_operand())
+enum class QoreIRVerifyRelease : uint8_t {
+    //! no release
+    None,
+    //! a release of what the slot of the value holds, which clears the slot: another such release of the same value
+    //! finds nothing to release, a use of it is refused
+    Slot,
+    //! a release of the object of the value, which the JIT makes through the value that it holds (the interpreter
+    //! clears the slot, qore#6451): no other release or use of the value or of its copies may follow
+    Object,
+};
+
+//! The state of a value at a point of a function, for the ownership checks of verifyModuleIR(): a value that is not
+//! released holds what its definition gave it (0)
+enum QoreIRVerifyValueState : uint8_t {
+    //! the value was released through its own slot (QoreIRVerifyRelease::Slot)
+    QORE_IR_VERIFY_CLEARED = 1,
+    //! the object of the value was released through another value or by a release of the object
+    QORE_IR_VERIFY_FREED = 2,
+};
+
+//! Returns the index of the operand that the instruction releases (the first operand), and how, or -1
+/** Each opcode that releases a value that it takes, or a value that a value of the function holds a reference to, is
+    listed here: the verifier refuses a later use of the value on any path.  An opcode not listed takes its operands
+    as uses only: a new opcode that releases or transfers a value, or that pushes on or pops from a stack of the frame
+    or of the thread (see qore_ir_verify_stack_effect()), must be added to these functions.
+*/
+int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyRelease& kind) {
+    switch (inst.opcode) {
+        // the interpreter releases the value only if its frame holds a cleanup entry for it, and clears its slot; the
+        // JIT releases only the reference in the value's cleanup slot, and clears the slot
+        case QoreIROpcode::ReleaseOwnedTemp:
+        // the interpreter and the JIT release the iterator in the value's slot and clear the slot; a copy of the
+        // handle that a phi made still points to the iterator
+        case QoreIROpcode::IteratorRelease:
+            kind = QoreIRVerifyRelease::Slot;
+            return 0;
+        // the JIT releases the object that the value holds in its register (the interpreter clears the slot, see
+        // qore#6451)
+        case QoreIROpcode::ContextDestroy:
+        case QoreIROpcode::RefForeachCleanup:
+        case QoreIROpcode::RefForeachFinalize:
+        case QoreIROpcode::ExceptionResume:
+        // PopImplicitArg is not a release of its operand: it releases the arguments that the thread holds (those that the
+        // push set) and makes the saved ones (its operand) current again without taking the reference of the operand's
+        // slot (the push borrows them, except a SetImplicitArgv of a list, whose slot a ReleaseOwnedTemp releases after
+        // the pop); a second restore from the same value, which would release the arguments that the first one
+        // restored, is refused by the stack of the implicit arguments (qore_ir_verify_stack_effect())
+        case QoreIROpcode::Decref:
+        case QoreIROpcode::DecrefNoThrow:
+            kind = QoreIRVerifyRelease::Object;
+            return 0;
+        default:
+            kind = QoreIRVerifyRelease::None;
+            return -1;
+    }
+}
+
+//! Returns the opcodes that may define the container that the instruction changes (its first operand), if the
+//! interpreter or the JIT take the value as a container of that type without a check of its type; nullptr otherwise
+/** The lowering creates the list that it appends to, stores to or sets the length of, the list that it sets as the
+    implicit arguments, and the hash that it sets keys of, with the instruction that creates it, in the same function
+    (QoreIRLowering: map, select, hash map and the implicit arguments of a call reference): the value is the result
+    of that instruction, never a phi or a value of another kind.  A SetImplicitArgv with two operands (the implicit
+    arguments of a fold) changes no container of the function (qore#5809).
+*/
+const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(const QoreIRInstruction& inst) {
+    static const std::vector<QoreIROpcode> lists = {QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
+        QoreIROpcode::MakeList};
+    static const std::vector<QoreIROpcode> hashes = {QoreIROpcode::MakeHash};
+    // a SetImplicitArgv with two operands sets the values themselves in a list of its own (qore#5809)
+    if (inst.opcode == QoreIROpcode::SetImplicitArgv && inst.operands.size() == 2) {
+        return nullptr;
+    }
+    switch (inst.opcode) {
+        // QoreValue::get<QoreListNode>() without a check (the interpreter, qore_rt_list_append(),
+        // qore_rt_set_implicit_argv(), qore_rt_list_set_length_unchecked()), and the stores of the JIT to the entries
+        // of a typed list that it created
+        case QoreIROpcode::ListAppend:
+        case QoreIROpcode::SetImplicitArgv:
+        case QoreIROpcode::ListSetInt:
+        case QoreIROpcode::ListSetFloat:
+        case QoreIROpcode::ListSetValue:
+        case QoreIROpcode::ListSetLength:
+            return &lists;
+        // QoreValue::get<QoreHashNode>() without a check (the interpreter, qore_rt_hash_set_key_value())
+        case QoreIROpcode::HashSetKeyValue:
+        case QoreIROpcode::HashSetKeyValueFold:
+            return &hashes;
+        default:
+            return nullptr;
+    }
+}
+
+//! The stacks that verifyModuleIR() follows: their depths are the same on every path into a point of the function
+enum QoreIRVerifyStack : uint8_t {
+    //! the temp scopes of the frame (PushTempMark), by temp scope id
+    QORE_IR_VERIFY_TEMPS = 0,
+    //! the scopes of the frame (ScopeEnter), by scope id
+    QORE_IR_VERIFY_SCOPES,
+    //! the implicit arguments of the thread (PushImplicitArg, SetImplicitArgv), by the value that saves the previous
+    QORE_IR_VERIFY_ARGS,
+    //! the implicit elements of the thread (PushImplicitElement), by the value that saves the previous
+    QORE_IR_VERIFY_ELEMENTS,
+    //! the contexts of the thread (Context), by the value that holds the context
+    QORE_IR_VERIFY_CONTEXTS,
+    //! the catch blocks of the frame (CatchException), by the number of scopes open when the catch block began: an
+    //! exception that leaves scopes closes the catch blocks begun in them (qore_ir_close_catch_scopes(), qore#6658)
+    QORE_IR_VERIFY_CATCHES,
+    QORE_IR_VERIFY_NUM_STACKS,
+};
+
+//! The names of the stacks, for the errors
+const char* const qore_ir_verify_stack_names[QORE_IR_VERIFY_NUM_STACKS] = {
+    "temp scopes", "scopes", "implicit arguments", "implicit elements", "contexts", "catch blocks",
+};
+
+//! The effect of an instruction on a stack (see qore_ir_verify_stack_effect())
+struct QoreIRVerifyStackEffect {
+    //! the stack, or QORE_IR_VERIFY_NUM_STACKS for none
+    QoreIRVerifyStack stack = QORE_IR_VERIFY_NUM_STACKS;
+    //! true for a push, false for a pop
+    bool push = false;
+    //! the id that is pushed, or that the innermost entry must have for a pop
+    uint32_t id = 0;
+    //! a pop that leaves the entry on the stack (a trim of the handlers of a scope)
+    bool keep = false;
+};
+
+//! Returns the effect of the instruction on the stacks that verifyModuleIR() follows
+/** The interpreter and the JIT pair each pop with the innermost entry of its stack: a context and an implicit
+    argument with the thread's innermost one (a context destroyed out of order leaves the thread's stack on a freed
+    context), a temp scope and a scope with the frame's innermost one (the JIT releases the temporaries registered
+    after the mark of a temp scope each time that its end runs, those held in registers without clearing them).  A
+    pop that is not of the innermost entry is refused, and so is a pop that can run twice for one push.
+*/
+QoreIRVerifyStackEffect qore_ir_verify_stack_effect(const QoreIRInstruction& inst) {
+    QoreIRVerifyStackEffect e;
+    switch (inst.opcode) {
+        case QoreIROpcode::PushTempMark:
+            e.stack = QORE_IR_VERIFY_TEMPS;
+            e.push = true;
+            e.id = inst.temp_scope_id;
+            break;
+        case QoreIROpcode::DiscardTemps:
+        case QoreIROpcode::DiscardTempsKeep:
+        case QoreIROpcode::UnwindTemps:
+            e.stack = QORE_IR_VERIFY_TEMPS;
+            e.id = inst.temp_scope_id;
+            break;
+        case QoreIROpcode::ScopeEnter:
+            if (const auto* enter = qore_ir_inst_cast<const QoreIRScopeEnterInstruction*>(&inst)) {
+                e.stack = QORE_IR_VERIFY_SCOPES;
+                e.push = true;
+                e.id = enter->scope_id;
+            }
+            break;
+        case QoreIROpcode::ScopeExit:
+            if (const auto* exit = qore_ir_inst_cast<const QoreIRScopeExitInstruction*>(&inst)) {
+                e.stack = QORE_IR_VERIFY_SCOPES;
+                e.id = exit->scope_id;
+                e.keep = exit->trim;
+            }
+            break;
+        case QoreIROpcode::PushImplicitArg:
+        case QoreIROpcode::SetImplicitArgv:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.push = true;
+            e.id = inst.result.id;
+            break;
+        case QoreIROpcode::PopImplicitArg:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            break;
+        case QoreIROpcode::PushImplicitElement:
+            e.stack = QORE_IR_VERIFY_ELEMENTS;
+            e.push = true;
+            e.id = inst.result.id;
+            break;
+        case QoreIROpcode::PopImplicitElement:
+            e.stack = QORE_IR_VERIFY_ELEMENTS;
+            // with a second operand, the set of the next element of a foreach statement (qore#7379): the push that
+            // saved the enclosing element (the operand) stays open, and must be the innermost element
+            if (inst.operands.size() > 1) {
+                e.id = inst.operands[1].id;
+                e.keep = true;
+            } else {
+                e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            }
+            break;
+        case QoreIROpcode::Context:
+            e.stack = QORE_IR_VERIFY_CONTEXTS;
+            e.push = true;
+            e.id = inst.result.id;
+            break;
+        case QoreIROpcode::ContextDestroy:
+            e.stack = QORE_IR_VERIFY_CONTEXTS;
+            e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            break;
+        default:
+            break;
+    }
+    return e;
+}
+
+//! Returns true if the instruction pops a stack of the thread on its exception edge, which the verifier does not model:
+//! the lowering gives none of them an exception target (see QoreIRVerifyOwnership::apply())
+bool qore_ir_verify_pop_without_exception_edge(const QoreIRInstruction& inst) {
+    switch (inst.opcode) {
+        case QoreIROpcode::PopImplicitArg:
+        case QoreIROpcode::PopImplicitElement:
+        case QoreIROpcode::ContextDestroy:
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! The state of the values and of the stacks at a point of a function (see qore_ir_verify_ownership())
+struct QoreIRVerifyState {
+    //! whether a path reaches the point
+    bool reached = false;
+    //! the values that are released (QoreIRVerifyValueState), sorted by value id; the others are not
+    std::vector<std::pair<uint32_t, uint8_t>> released;
+    //! the entries of each stack, innermost last
+    std::vector<uint32_t> stacks[QORE_IR_VERIFY_NUM_STACKS];
+    //! whether the entries of each stack are known: not on a path from an exception edge until it meets a path of
+    //! the normal control flow (see QoreIRVerifyOwnership::verify())
+    bool known[QORE_IR_VERIFY_NUM_STACKS] = {true, true, true, true, true, true};
+    //! true on the path of an exception (QoreIRVerifyOwnership::verifyExceptionPaths()): the end of a temp scope
+    //! closes the temp scopes opened after it as well, as the IR interpreter's DiscardTemps does: the branch to the
+    //! handler leaves the mark of the first temp scope that the exception left, which the end of the enclosing
+    //! statement removes (see design/ir-exception-branch-temp-scope.md, qore#6742)
+    bool temps_relaxed = false;
+
+    //! closes the catch blocks begun in the scopes that an exception left, with \a scopes scopes left open (the
+    //! interpreter's LandingPad and ScopeExit, qore_ir_close_catch_scopes())
+    void closeCatches(size_t scopes) {
+        if (!known[QORE_IR_VERIFY_CATCHES]) {
+            return;
+        }
+        std::vector<uint32_t>& catches = stacks[QORE_IR_VERIFY_CATCHES];
+        while (!catches.empty() && catches.back() > scopes) {
+            catches.pop_back();
+        }
+    }
+
+    uint8_t get(uint32_t id) const {
+        auto i = std::lower_bound(released.begin(), released.end(), std::make_pair(id, uint8_t(0)));
+        return i != released.end() && i->first == id ? i->second : 0;
+    }
+
+    //! raises the state of the value to the state given
+    void raise(uint32_t id, uint8_t state) {
+        auto i = std::lower_bound(released.begin(), released.end(), std::make_pair(id, uint8_t(0)));
+        if (i != released.end() && i->first == id) {
+            i->second = std::max(i->second, state);
+        } else {
+            released.insert(i, {id, state});
+        }
+    }
+
+    //! the value is defined: it holds what its definition gave it
+    void define(uint32_t id) {
+        auto i = std::lower_bound(released.begin(), released.end(), std::make_pair(id, uint8_t(0)));
+        if (i != released.end() && i->first == id) {
+            released.erase(i);
+        }
+    }
+};
+
+//! Verifies the ownership of the values and the stacks of the frame and of the thread (see
+//! QoreIRVerifier::verifyModuleIR()), as a forward dataflow over the graph of nodes of the function
+class QoreIRVerifyOwnership {
+public:
+    QoreIRVerifyOwnership(const QoreIRVerifyGraph& g, std::string& error) : g(g), error(error) {
+    }
+
+    bool verify();
+
+private:
+    //! how an edge between blocks leaves its node
+    enum EdgeKind : uint8_t {
+        //! from the end of the last node of the block: a successor of its terminator
+        EdgeNormal,
+        //! from the node before an instruction that raises an exception, to its handler
+        EdgeException,
+        //! from the node before a step of an iterator, to its done target
+        EdgeDone,
+    };
+
+    struct Edge {
+        uint32_t to_block;
+        EdgeKind kind;
+        //! the instruction that raises the exception or the step (EdgeException, EdgeDone)
+        const QoreIRInstruction* inst;
+        uint32_t pos;
+    };
+
+    const QoreIRVerifyGraph& g;
+    std::string& error;
+    size_t check_count = 0;
+    //! the block, and the range of instructions, of each node
+    std::vector<uint32_t> node_block, node_begin, node_end;
+    //! the edges between blocks that leave each node
+    std::vector<std::vector<Edge>> edges;
+    //! the handles of objects and their copies by phis: the members of the group of each handle in a group of more
+    //! than one value (see groupOf())
+    std::unordered_map<uint32_t, uint32_t> group_root;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> group_members;
+
+    bool cancelled() {
+        if (!(++check_count % 1000) && qore_check_cancel(nullptr, "AOT IR verification")) {
+            error = "AOT IR verification cancelled";
+            return true;
+        }
+        return false;
+    }
+
+    std::string where(uint32_t b, size_t pos) const {
+        return " (block " + std::to_string(b) + ", instruction " + std::to_string(pos) + ")";
+    }
+
+    void buildNodes();
+    void buildGroups();
+
+    //! releases the value: its own slot (QoreIRVerifyRelease::Slot) or its object, and the object of the other values
+    //! of its group
+    void release(QoreIRVerifyState& s, uint32_t id, QoreIRVerifyRelease kind) const {
+        s.raise(id, kind == QoreIRVerifyRelease::Slot ? QORE_IR_VERIFY_CLEARED : QORE_IR_VERIFY_FREED);
+        auto r = group_root.find(id);
+        if (r == group_root.end()) {
+            return;
+        }
+        for (uint32_t m : group_members.at(r->second)) {
+            if (m != id) {
+                s.raise(m, QORE_IR_VERIFY_FREED);
+            }
+        }
+    }
+
+    //! checks a use of a value (or a release of the given kind) in the state
+    bool checkUse(const QoreIRVerifyState& s, uint32_t id, const QoreIRInstruction& inst, uint32_t b, size_t pos,
+            QoreIRVerifyRelease kind = QoreIRVerifyRelease::None);
+
+    //! applies an instruction to the state on the path that continues after it, or on its exception or done edge
+    bool apply(QoreIRVerifyState& s, const QoreIRInstruction& inst, uint32_t b, size_t pos, EdgeKind mode);
+
+    //! returns the position of the first instruction of the block that is not a phi
+    uint32_t firstNonPhi(uint32_t b) const {
+        const auto& insts = g.func.blocks[b]->instructions;
+        uint32_t pos = 0;
+        while (pos < g.block_end[b] && insts[pos]->opcode == QoreIROpcode::Phi) {
+            ++pos;
+        }
+        return pos;
+    }
+
+    //! applies the stack effect of the instruction
+    bool applyStack(QoreIRVerifyState& s, const QoreIRInstruction& inst, uint32_t b, size_t pos);
+
+    //! merges the state of an edge into the state of the entry of the block
+    bool join(QoreIRVerifyState& to, const QoreIRVerifyState& from, uint32_t from_block, uint32_t to_block,
+            bool& changed);
+    //! follows the paths of the exceptions with the stacks that each raise point has (qore#6658)
+    bool verifyExceptionPaths(const std::vector<QoreIRVerifyState>& in);
+    //! drains the temp scopes of the state of an exception edge as the IR interpreter does before it branches to the
+    //! handler (qore_ir_exception_branch_temp_scope(), qore#6742)
+    bool exceptionTemps(QoreIRVerifyState& es, const QoreIRInstruction& inst, uint32_t b, size_t pos);
+};
+
+void QoreIRVerifyOwnership::buildNodes() {
+    node_block.assign(g.num_nodes, 0);
+    node_begin.assign(g.num_nodes, 0);
+    node_end.assign(g.num_nodes, 0);
+    edges.assign(g.num_nodes, {});
+    const size_t num_blocks = g.func.blocks.size();
+    for (uint32_t b = 0; b < num_blocks; ++b) {
+        if (!g.reachable[b]) {
+            continue;
+        }
+        node_block[g.block_entry[b]] = b;
+        const auto& insts = g.func.blocks[b]->instructions;
+        for (uint32_t pos = 0; pos <= g.block_end[b]; ++pos) {
+            uint32_t n = g.inst_node[b][pos];
+            if (!node_end[n]) {
+                node_block[n] = b;
+                node_begin[n] = pos;
+            }
+            node_end[n] = pos + 1;
+            if (QoreIRBasicBlock* target = qore_ir_verify_exception_target(*insts[pos])) {
+                edges[n - 1].push_back({g.block_index.at(target), EdgeException, insts[pos].get(), pos});
+            }
+        }
+        const QoreIRInstruction& last = *insts[g.block_end[b]];
+        uint32_t last_node = g.inst_node[b][g.block_end[b]];
+        if (const auto* next = qore_ir_verify_is_iterator_step(last)
+                ? qore_ir_inst_cast<const QoreIRIteratorNextInstruction*>(&last) : nullptr) {
+            edges[last_node].push_back({g.block_index.at(next->continue_target), EdgeNormal, &last, g.block_end[b]});
+            edges[last_node - 1].push_back({g.block_index.at(next->done_target), EdgeDone, &last, g.block_end[b]});
+        } else {
+            qore_ir_visit_successors(last, [&](QoreIRBasicBlock* target) {
+                edges[last_node].push_back({g.block_index.at(target), EdgeNormal, &last, g.block_end[b]});
+            });
+        }
+    }
+}
+
+void QoreIRVerifyOwnership::buildGroups() {
+    // the handles of the objects that the interpreter and the JIT release through a value that holds their address
+    // (see qore_aot_ir_handle_definers() in the reader), and the phis that copy them: a group of values that hold the
+    // address of the same object
+    std::unordered_set<uint32_t> handles;
+    std::vector<const QoreIRPhiInstruction*> phis;
+    for (uint32_t b = 0; b < g.func.blocks.size(); ++b) {
+        if (!g.reachable[b]) {
+            continue;
+        }
+        const auto& insts = g.func.blocks[b]->instructions;
+        for (uint32_t pos = 0; pos <= g.block_end[b]; ++pos) {
+            const QoreIRInstruction& inst = *insts[pos];
+            switch (inst.opcode) {
+                case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorCreateIterate:
+                case QoreIROpcode::IteratorCreateSelectors:
+                case QoreIROpcode::IteratorCreateSource:
+                case QoreIROpcode::IteratorCreateReverse:
+                case QoreIROpcode::Context:
+                case QoreIROpcode::RefForeachInit:
+                case QoreIROpcode::ExceptionSuspend:
+                    if (inst.result.isValid()) {
+                        handles.insert(inst.result.id);
+                    }
+                    break;
+                case QoreIROpcode::Phi:
+                    if (inst.result.isValid()) {
+                        phis.push_back(static_cast<const QoreIRPhiInstruction*>(&inst));
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    if (handles.empty() || phis.empty()) {
+        return;
+    }
+    // union-find of the phis with their incoming values that are phis or handles, in one pass: a group holds the
+    // address of an object if it has a handle; a value of another kind (a constant merged with a handle) is not a
+    // member, and does not join two groups
+    std::unordered_set<uint32_t> phi_ids;
+    for (const QoreIRPhiInstruction* phi : phis) {
+        phi_ids.insert(phi->result.id);
+    }
+    std::unordered_map<uint32_t, uint32_t> parent;
+    std::function<uint32_t(uint32_t)> find = [&](uint32_t id) -> uint32_t {
+        auto i = parent.find(id);
+        if (i == parent.end()) {
+            return id;
+        }
+        uint32_t root = id;
+        while (true) {
+            auto j = parent.find(root);
+            if (j == parent.end() || j->second == root) {
+                break;
+            }
+            root = j->second;
+        }
+        // path compression
+        while (id != root) {
+            uint32_t next = parent[id];
+            parent[id] = root;
+            id = next;
+        }
+        return root;
+    };
+    for (const QoreIRPhiInstruction* phi : phis) {
+        if (cancelled()) {
+            return;
+        }
+        parent.emplace(phi->result.id, phi->result.id);
+        for (const QoreIRPhiIncoming& in : phi->incoming) {
+            if (!in.value.isValid() || (!phi_ids.count(in.value.id) && !handles.count(in.value.id))) {
+                continue;
+            }
+            parent.emplace(in.value.id, in.value.id);
+            uint32_t a = find(phi->result.id), c = find(in.value.id);
+            if (a != c) {
+                parent[a] = c;
+            }
+        }
+    }
+    // the groups with a handle
+    std::unordered_set<uint32_t> handle_roots;
+    for (const auto& i : parent) {
+        if (handles.count(i.first)) {
+            handle_roots.insert(find(i.first));
+        }
+    }
+    for (const auto& i : parent) {
+        uint32_t root = find(i.first);
+        if (handle_roots.count(root)) {
+            group_root[i.first] = root;
+            group_members[root].push_back(i.first);
+        }
+    }
+}
+
+bool QoreIRVerifyOwnership::checkUse(const QoreIRVerifyState& s, uint32_t id, const QoreIRInstruction& inst,
+        uint32_t b, size_t pos, QoreIRVerifyRelease kind) {
+    uint8_t state = s.get(id);
+    // a release of a slot that a release of the same slot cleared finds nothing to release
+    if (!state || (kind == QoreIRVerifyRelease::Slot && state == QORE_IR_VERIFY_CLEARED)) {
+        return true;
+    }
+    error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + (kind == QoreIRVerifyRelease::None
+        ? " uses value " : " releases value ") + std::to_string(id)
+        + (state == QORE_IR_VERIFY_CLEARED ? ", which is released" : ", whose object is released")
+        + " on a path to it" + where(b, pos);
+    return false;
+}
+
+bool QoreIRVerifyOwnership::applyStack(QoreIRVerifyState& s, const QoreIRInstruction& inst, uint32_t b, size_t pos) {
+    // the two nested temp scopes of a PushTempMarkPair are opened as by two PushTempMarks, the outer one first (the
+    // AOT debug IR stores it as these two instructions; the IR that qcc verifies before it writes it has the pair)
+    if (inst.opcode == QoreIROpcode::PushTempMarkPair) {
+        if (s.known[QORE_IR_VERIFY_TEMPS]) {
+            s.stacks[QORE_IR_VERIFY_TEMPS].push_back(inst.temp_scope_id);
+            s.stacks[QORE_IR_VERIFY_TEMPS].push_back(inst.unwind_inner_temp_scope_id);
+        }
+        return true;
+    }
+    // a catch block begins with its CatchException, which records the scopes open, and ends with a CatchCleanup, which
+    // closes the catch blocks begun since its try statement began (its catch-exit depth, qore#6733) or the innermost one
+    if (inst.opcode == QoreIROpcode::CatchException || inst.opcode == QoreIROpcode::CatchCleanup) {
+        if (!s.known[QORE_IR_VERIFY_CATCHES]) {
+            return true;
+        }
+        std::vector<uint32_t>& catches = s.stacks[QORE_IR_VERIFY_CATCHES];
+        if (inst.opcode == QoreIROpcode::CatchException) {
+            if (!s.known[QORE_IR_VERIFY_SCOPES]) {
+                // the scopes are not known on this path, so the catch blocks are not either
+                catches.clear();
+                s.known[QORE_IR_VERIFY_CATCHES] = false;
+                return true;
+            }
+            catches.push_back(static_cast<uint32_t>(s.stacks[QORE_IR_VERIFY_SCOPES].size()));
+            return true;
+        }
+        auto depth = g.func.catch_exit_depths.find(&inst);
+        if (depth != g.func.catch_exit_depths.end()) {
+            if (depth->second > catches.size()) {
+                error = "malformed IR: a CatchCleanup closes the catch blocks down to " + std::to_string(depth->second)
+                    + ", but fewer are open on a path to it" + where(b, pos);
+                return false;
+            }
+            catches.resize(depth->second);
+            return true;
+        }
+        if (catches.empty()) {
+            error = "malformed IR: a CatchCleanup closes a catch block, but none is open on a path to it"
+                + where(b, pos);
+            return false;
+        }
+        catches.pop_back();
+        return true;
+    }
+    QoreIRVerifyStackEffect e = qore_ir_verify_stack_effect(inst);
+    if (e.stack == QORE_IR_VERIFY_NUM_STACKS) {
+        return true;
+    }
+    if (!s.known[e.stack]) {
+        return true;
+    }
+    std::vector<uint32_t>& st = s.stacks[e.stack];
+    if (e.push) {
+        st.push_back(e.id);
+        return true;
+    }
+    if (e.stack == QORE_IR_VERIFY_TEMPS && s.temps_relaxed) {
+        auto i = std::find(st.rbegin(), st.rend(), e.id);
+        if (i == st.rend()) {
+            error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " closes a temp scope that is not open on "
+                "the path of an exception to it" + where(b, pos);
+            return false;
+        }
+        size_t idx = st.size() - (i - st.rbegin()) - 1;
+        st.resize(e.keep ? idx + 1 : idx);
+        return true;
+    }
+    // an implicit element is a value of the thread that a push saves and a pop restores: a pop restores the value from
+    // before the push that it names, so it also closes the elements pushed after that one, as a return out of nested
+    // loops that restores only the element of the outer one does; a pop of an element that is not open (closed
+    // already, as by the handler of a loop on the path of a return out of it, qore#6643) restores an older value
+    if (e.stack == QORE_IR_VERIFY_ELEMENTS && !e.keep) {
+        auto i = std::find(st.rbegin(), st.rend(), e.id);
+        if (i == st.rend()) {
+            error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " restores an implicit element that is not "
+                "open on every path to it" + where(b, pos);
+            return false;
+        }
+        st.resize(st.size() - (i - st.rbegin()) - 1);
+        return true;
+    }
+    if (st.empty() || st.back() != e.id) {
+        error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " closes an entry of the "
+            + qore_ir_verify_stack_names[e.stack] + " that is not the innermost one open on every path to it"
+            + where(b, pos);
+        return false;
+    }
+    if (!e.keep) {
+        st.pop_back();
+    }
+    return true;
+}
+
+bool QoreIRVerifyOwnership::apply(QoreIRVerifyState& s, const QoreIRInstruction& inst, uint32_t b, size_t pos,
+        EdgeKind mode) {
+    if (inst.opcode == QoreIROpcode::Phi) {
+        // the incoming values are checked on the edges into the block (see join())
+        s.define(inst.result.id);
+        return true;
+    }
+    QoreIRVerifyRelease kind;
+    int released = qore_ir_verify_released_operand(inst, kind);
+    const auto* next = qore_ir_verify_is_iterator_step(inst)
+        ? qore_ir_inst_cast<const QoreIRIteratorNextInstruction*>(&inst) : nullptr;
+    if (mode == EdgeException && qore_ir_verify_pop_without_exception_edge(inst)) {
+        error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " has an exception target" + where(b, pos);
+        return false;
+    }
+    if (inst.opcode == QoreIROpcode::LandingPad && pos != firstNonPhi(b)) {
+        // a landing pad unwinds the scopes where the paths into its block meet (see verify())
+        error = "malformed IR: a landing pad is not the first instruction of its block" + where(b, pos);
+        return false;
+    }
+    if (mode == EdgeException && !next) {
+        // the effects of the instruction that it has when it raises the exception: a release before the exception,
+        // the end of a temp scope whose temporary's destructor raises it, the end of a scope whose handler raises
+        // it (the interpreter and the JIT close the scope before its handlers run); the uses were checked on its
+        // node, which starts with the state of the edge
+        if (released >= 0 && static_cast<size_t>(released) < inst.operands.size()) {
+            release(s, inst.operands[released].id, kind);
+        }
+        if (inst.opcode == QoreIROpcode::DiscardTemps || inst.opcode == QoreIROpcode::DiscardTempsKeep
+                || inst.opcode == QoreIROpcode::ScopeExit) {
+            if (!applyStack(s, inst, b, pos)) {
+                return false;
+            }
+            // the exception that the handlers of the scope raise closes the catch blocks begun in it
+            if (inst.opcode == QoreIROpcode::ScopeExit && s.known[QORE_IR_VERIFY_SCOPES]) {
+                s.closeCatches(s.stacks[QORE_IR_VERIFY_SCOPES].size());
+            }
+        }
+        return true;
+    }
+    // the uses: the operands and the values in fields of the instruction (qore_ir_visit_value_operands() visits the
+    // operands first), but the released operand, and the ids of an lvalue path
+    size_t index = 0;
+    bool ok = true;
+    qore_ir_visit_value_operands(inst, [&](QoreIRValue v) {
+        size_t i = index++;
+        if (ok && v.isValid() && static_cast<int>(i) != released) {
+            ok = checkUse(s, v.id, inst, b, pos);
+        }
+    });
+    if (!ok) {
+        return false;
+    }
+    if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(&inst)) {
+        for (const LVPathStep& step : path->path) {
+            if (step.operand_idx && step.operand_idx != UINT32_MAX && !checkUse(s, step.operand_idx, inst, b, pos)) {
+                return false;
+            }
+            for (uint32_t id : step.slice_operand_ids) {
+                if (id && id != UINT32_MAX && !checkUse(s, id, inst, b, pos)) {
+                    return false;
+                }
+            }
+        }
+    }
+    if (released >= 0 && static_cast<size_t>(released) < inst.operands.size()) {
+        uint32_t id = inst.operands[released].id;
+        if (!checkUse(s, id, inst, b, pos, kind)) {
+            return false;
+        }
+        release(s, id, kind);
+    }
+    if (next) {
+        // a step releases the values that the loop derived from the previous element, which only clears their slots
+        for (const QoreIRValue& v : next->release_values) {
+            if (v.isValid()) {
+                if (!checkUse(s, v.id, inst, b, pos, QoreIRVerifyRelease::Slot)) {
+                    return false;
+                }
+                release(s, v.id, QoreIRVerifyRelease::Slot);
+            }
+        }
+        if (mode != EdgeNormal) {
+            // the done edge, or an exception: a step of an iterator (other than of a list of selectors, which keeps
+            // its iterator) releases the iterator and clears its slot, which a copy of the handle still points to
+            if (inst.opcode == QoreIROpcode::IteratorNext && next->iterator.isValid()) {
+                release(s, next->iterator.id, QoreIRVerifyRelease::Slot);
+            }
+            return true;
+        }
+    }
+    if (!applyStack(s, inst, b, pos)) {
+        return false;
+    }
+    if (inst.result.isValid()) {
+        s.define(inst.result.id);
+    }
+    return true;
+}
+
+bool QoreIRVerifyOwnership::join(QoreIRVerifyState& to, const QoreIRVerifyState& from, uint32_t from_block,
+        uint32_t to_block, bool& changed) {
+    // the incoming values of the phis of the block for the edge
+    const QoreIRBasicBlock* pred = g.func.blocks[from_block].get();
+    const auto& insts = g.func.blocks[to_block]->instructions;
+    for (size_t pos = 0; pos <= g.block_end[to_block]; ++pos) {
+        const auto* phi = qore_ir_inst_cast<const QoreIRPhiInstruction*>(insts[pos].get());
+        if (!phi) {
+            break;
+        }
+        for (const QoreIRPhiIncoming& in : phi->incoming) {
+            if (in.block == pred && in.value.isValid() && !checkUse(from, in.value.id, *phi, to_block, pos)) {
+                return false;
+            }
+        }
+    }
+    changed = false;
+    if (!to.reached) {
+        to = from;
+        changed = true;
+        return true;
+    }
+    for (unsigned i = 0; i < QORE_IR_VERIFY_NUM_STACKS; ++i) {
+        if (!from.known[i]) {
+            continue;
+        }
+        if (!to.known[i]) {
+            to.stacks[i] = from.stacks[i];
+            to.known[i] = true;
+            changed = true;
+            continue;
+        }
+        if (to.stacks[i] != from.stacks[i]) {
+            error = "malformed IR: the " + std::string(qore_ir_verify_stack_names[i]) + " open differ on the paths "
+                "into block " + std::to_string(to_block) + " (from block " + std::to_string(from_block) + ")";
+            return false;
+        }
+    }
+    for (const auto& r : from.released) {
+        uint8_t old = to.get(r.first);
+        if (r.second > old) {
+            to.raise(r.first, r.second);
+            changed = true;
+        }
+    }
+    return true;
+}
+
+bool QoreIRVerifyOwnership::verify() {
+    buildNodes();
+    buildGroups();
+    const QoreIRFunction& func = g.func;
+    std::vector<QoreIRVerifyState> in(g.num_nodes);
+    std::vector<uint8_t> queued(g.num_nodes, 0);
+    std::vector<uint32_t> work;
+    uint32_t root = g.block_entry[0];
+    in[root].reached = true;
+    work.push_back(root);
+    queued[root] = 1;
+    // the landing pad at the start of a block unwinds the scopes of the frame to its depth (as the interpreter's
+    // LandingPad does) before the paths into the block meet
+    auto landingPadDepth = [&](uint32_t b) -> size_t {
+        for (const auto& inst : func.blocks[b]->instructions) {
+            if (inst->opcode == QoreIROpcode::Phi) {
+                continue;
+            }
+            if (const auto* lp = qore_ir_inst_cast<const QoreIRLandingPadInstruction*>(inst.get())) {
+                return lp->scope_depth;
+            }
+            break;
+        }
+        return SIZE_MAX;
+    };
+    while (!work.empty()) {
+        if (cancelled()) {
+            return false;
+        }
+        uint32_t n = work.back();
+        work.pop_back();
+        queued[n] = 0;
+        uint32_t b = node_block[n];
+        const auto& insts = func.blocks[b]->instructions;
+        QoreIRVerifyState s = in[n];
+        // the nodes of the block after its entry have the previous node as their only predecessor: the block is
+        // walked from its entry, and only the entries of the blocks keep a state
+        // the edges that leave the node before an instruction that raises an exception or before a step take the
+        // state at the end of the node
+        auto follow = [&](const QoreIRVerifyState& state, uint32_t to_block) -> bool {
+            QoreIRVerifyState es = state;
+            size_t depth = landingPadDepth(to_block);
+            if (depth != SIZE_MAX && es.known[QORE_IR_VERIFY_SCOPES]) {
+                std::vector<uint32_t>& scopes = es.stacks[QORE_IR_VERIFY_SCOPES];
+                if (scopes.size() < depth) {
+                    error = "malformed IR: the landing pad of block " + std::to_string(to_block) + " unwinds to "
+                        + std::to_string(depth) + " scopes, but fewer are open on a path into it (from block "
+                        + std::to_string(b) + ")";
+                    return false;
+                }
+                scopes.resize(depth);
+                es.closeCatches(depth);
+            }
+            uint32_t to = g.block_entry[to_block];
+            bool changed;
+            if (!join(in[to], es, b, to_block, changed)) {
+                return false;
+            }
+            if (changed && !queued[to]) {
+                queued[to] = 1;
+                work.push_back(to);
+            }
+            return true;
+        };
+        for (;; ++n) {
+            for (uint32_t pos = node_begin[n]; pos < node_end[n]; ++pos) {
+                if (!apply(s, *insts[pos], b, pos, EdgeNormal)) {
+                    return false;
+                }
+            }
+            for (const Edge& e : edges[n]) {
+                if (e.kind == EdgeNormal) {
+                    if (!follow(s, e.to_block)) {
+                        return false;
+                    }
+                    continue;
+                }
+                QoreIRVerifyState es = s;
+                es.reached = true;
+                if (!apply(es, *e.inst, b, e.pos, e.kind)) {
+                    return false;
+                }
+                if (e.kind == EdgeException) {
+                    // the entries that an exception leaves open are not known from IR read from a module: the
+                    // temp scopes that it leaves are those opened after the temp scope of its handler, which the IR
+                    // does not give (the temp scope ids are not written), and the lowering leaves the instructions
+                    // of a return out of a loop with the handler of the loop's element, which closes again the
+                    // scope and the implicit element that the return closed (qore#6643); the stacks are checked on
+                    // the paths of the normal control flow, and on the paths from an exception edge once they meet
+                    // one.  A landing pad unwinds the scopes to its depth: they are known after it (see follow())
+                    for (unsigned i = 0; i < QORE_IR_VERIFY_NUM_STACKS; ++i) {
+                        if (i != QORE_IR_VERIFY_SCOPES || landingPadDepth(e.to_block) == SIZE_MAX) {
+                            es.stacks[i].clear();
+                            es.known[i] = false;
+                        }
+                    }
+                }
+                if (!follow(es, e.to_block)) {
+                    return false;
+                }
+            }
+            // the next node of the block
+            if (!(n + 1 < g.num_nodes && node_end[n] <= g.block_end[b] && node_block[n + 1] == b
+                    && n + 1 != g.block_entry[b])) {
+                break;
+            }
+        }
+    }
+    return verifyExceptionPaths(in);
+}
+
+//! Follows the paths of the exceptions with the stacks that each raise point has (qore#6658)
+/** The dataflow of verify() leaves the stacks of a path from an exception edge unknown until it meets a path of the
+    normal control flow, as the handler blocks are entered from raise points with different stacks (deeper scopes, an
+    implicit element pushed or not): a state per block cannot hold them.  Each raise point in a block that a normal
+    path reaches (whose stacks are known) is followed here with its own stacks through the blocks that only exceptions
+    reach (their landing pads, their pops and scope exits, the branches between them), up to a block that a normal
+    path reaches, whose stacks must then be those of the path: a handler that closes again a scope or an implicit
+    element that the path has closed (qore#6643) is refused at its instruction, and so is a path that meets the normal
+    control flow with other stacks.  The temp scopes are not followed: an exception drains them to the temp scope of
+    its handler, which IR read from a module does not give.  Each block is walked once for each set of stacks that
+    reaches it, which are few in lowered code (one per nesting of the raise points that share a handler).
+*/
+bool QoreIRVerifyOwnership::exceptionTemps(QoreIRVerifyState& es, const QoreIRInstruction& inst, uint32_t b,
+        size_t pos) {
+    std::vector<uint32_t>& temps = es.stacks[QORE_IR_VERIFY_TEMPS];
+    // the temp scope that the exception drains to: that of the raising instruction, or, if the temp scope of its
+    // handler is outside it, the first one opened after the handler's, as the IR interpreter computes it
+    // (qore_ir_exception_branch_temp_scope()); the end of a temp scope that raises has closed its own already
+    bool scope_closed = inst.opcode == QoreIROpcode::DiscardTemps || inst.opcode == QoreIROpcode::DiscardTempsKeep;
+    uint32_t scope_id = scope_closed ? 0 : inst.temp_scope_id;
+    uint32_t drain_to = scope_id;
+    QoreIRBasicBlock* target = qore_ir_verify_exception_target(inst);
+    if (target && (scope_id || scope_closed)) {
+        uint32_t handler_scope_id = target->getHandlerTempScopeId();
+        if (handler_scope_id && handler_scope_id != scope_id) {
+            size_t i = temps.size();
+            if (!scope_closed) {
+                while (i > 0 && temps[i - 1] != scope_id) {
+                    --i;
+                }
+            }
+            for (; i > 1; --i) {
+                if (temps[i - 2] == handler_scope_id) {
+                    drain_to = temps[i - 1];
+                    break;
+                }
+            }
+        }
+    }
+    if (!drain_to) {
+        return true;
+    }
+    // the temporaries after the mark of that scope are released, and its mark is kept (see temps_relaxed); for a
+    // scope that is not open the branch releases nothing, as the interpreter's (the scope of the element of an
+    // iterator that raises before the element's scope is opened): the end of the enclosing statement releases them
+    auto i = std::find(temps.rbegin(), temps.rend(), drain_to);
+    if (i != temps.rend()) {
+        temps.resize(temps.size() - (i - temps.rbegin()));
+    }
+    (void)b;
+    (void)pos;
+    return true;
+}
+
+bool QoreIRVerifyOwnership::verifyExceptionPaths(const std::vector<QoreIRVerifyState>& in) {
+    const QoreIRFunction& func = g.func;
+    struct Item {
+        uint32_t block;
+        QoreIRVerifyState state;
+        //! the raise point that the path comes from
+        uint32_t from_block;
+        uint32_t from_pos;
+    };
+    std::vector<Item> work;
+    std::unordered_set<std::string> seen;
+    auto key = [](uint32_t b, const QoreIRVerifyState& st) -> std::string {
+        std::string k = std::to_string(b);
+        for (unsigned i = 0; i < QORE_IR_VERIFY_NUM_STACKS; ++i) {
+            k += st.known[i] ? '|' : '?';
+            for (uint32_t id : st.stacks[i]) {
+                k += std::to_string(id);
+                k += ',';
+            }
+        }
+        return k;
+    };
+    auto normalBlock = [&](uint32_t b) -> bool {
+        const QoreIRVerifyState& st = in[g.block_entry[b]];
+        return st.reached && st.known[QORE_IR_VERIFY_SCOPES];
+    };
+    // the state of an exception edge: the stacks are those of the raise point, but the temp scopes, which the
+    // exception drains to its handler's
+    auto exceptionState = [&](const QoreIRVerifyState& at, const QoreIRInstruction& inst, uint32_t b,
+            uint32_t pos, QoreIRVerifyState& es) -> bool {
+        es = at;
+        es.reached = true;
+        if (!apply(es, inst, b, pos, EdgeException)) {
+            return false;
+        }
+        es.temps_relaxed = true;
+        if (func.temp_scope_ids_unknown || !es.known[QORE_IR_VERIFY_TEMPS]) {
+            // IR read from an image that does not carry the temp scopes of its instructions
+            es.stacks[QORE_IR_VERIFY_TEMPS].clear();
+            es.known[QORE_IR_VERIFY_TEMPS] = false;
+            return true;
+        }
+        return exceptionTemps(es, inst, b, pos);
+    };
+    auto prefix = [&](uint32_t from_block, uint32_t from_pos) {
+        error = "on the path of the exception of block " + std::to_string(from_block) + ", instruction "
+            + std::to_string(from_pos) + ": " + error;
+    };
+    // walks the nodes of a block from its entry with the state, calling raise() for each exception edge and edge()
+    // for each other edge
+    auto walk = [&](uint32_t b, QoreIRVerifyState s, auto&& raise, auto&& edge) -> bool {
+        for (uint32_t n = g.block_entry[b];; ++n) {
+            const auto& insts = func.blocks[b]->instructions;
+            for (uint32_t pos = node_begin[n]; pos < node_end[n]; ++pos) {
+                if (!apply(s, *insts[pos], b, pos, EdgeNormal)) {
+                    return false;
+                }
+            }
+            for (const Edge& e : edges[n]) {
+                if (e.kind == EdgeException) {
+                    if (!raise(s, e)) {
+                        return false;
+                    }
+                    continue;
+                }
+                QoreIRVerifyState es = s;
+                if (e.kind == EdgeDone && !apply(es, *e.inst, b, e.pos, EdgeDone)) {
+                    return false;
+                }
+                if (!edge(es, e)) {
+                    return false;
+                }
+            }
+            if (!(n + 1 < g.num_nodes && node_end[n] <= g.block_end[b] && node_block[n + 1] == b
+                    && n + 1 != g.block_entry[b])) {
+                break;
+            }
+        }
+        return true;
+    };
+    // the raise points of the blocks that a normal path reaches
+    for (uint32_t b = 0; b < func.blocks.size(); ++b) {
+        if (!g.reachable[b] || !normalBlock(b)) {
+            continue;
+        }
+        bool ok = walk(b, in[g.block_entry[b]], [&](const QoreIRVerifyState& s, const Edge& e) -> bool {
+            QoreIRVerifyState es;
+            if (!exceptionState(s, *e.inst, b, e.pos, es)) {
+                return false;
+            }
+            work.push_back({e.to_block, std::move(es), b, e.pos});
+            return true;
+        }, [](const QoreIRVerifyState&, const Edge&) -> bool {
+            return true;
+        });
+        if (!ok) {
+            return false;
+        }
+    }
+    while (!work.empty()) {
+        if (cancelled()) {
+            return false;
+        }
+        Item item = std::move(work.back());
+        work.pop_back();
+        uint32_t b = item.block;
+        QoreIRVerifyState s = std::move(item.state);
+        // the landing pad at the start of the block unwinds the scopes to its depth
+        for (const auto& inst : func.blocks[b]->instructions) {
+            if (inst->opcode == QoreIROpcode::Phi) {
+                continue;
+            }
+            if (const auto* lp = qore_ir_inst_cast<const QoreIRLandingPadInstruction*>(inst.get())) {
+                std::vector<uint32_t>& scopes = s.stacks[QORE_IR_VERIFY_SCOPES];
+                if (s.known[QORE_IR_VERIFY_SCOPES] && scopes.size() < lp->scope_depth) {
+                    error = "malformed IR: the landing pad of block " + std::to_string(b) + " unwinds to "
+                        + std::to_string(lp->scope_depth) + " scopes, but fewer are open on the path";
+                    prefix(item.from_block, item.from_pos);
+                    return false;
+                }
+                if (scopes.size() > lp->scope_depth) {
+                    scopes.resize(lp->scope_depth);
+                }
+                s.closeCatches(lp->scope_depth);
+            }
+            break;
+        }
+        if (normalBlock(b)) {
+            // the path meets the normal control flow: its stacks must be those of the block
+            const QoreIRVerifyState& ns = in[g.block_entry[b]];
+            for (unsigned i = 0; i < QORE_IR_VERIFY_NUM_STACKS; ++i) {
+                if (!s.known[i] || !ns.known[i]) {
+                    continue;
+                }
+                // the temp scopes may be followed by marks that the exceptions left, which the end of the enclosing
+                // statement removes (see temps_relaxed)
+                if (i == QORE_IR_VERIFY_TEMPS
+                        ? (s.stacks[i].size() < ns.stacks[i].size()
+                            || !std::equal(ns.stacks[i].begin(), ns.stacks[i].end(), s.stacks[i].begin()))
+                        : s.stacks[i] != ns.stacks[i]) {
+                    error = "malformed IR: the " + std::string(qore_ir_verify_stack_names[i]) + " open differ from "
+                        "those of the normal paths into block " + std::to_string(b);
+                    prefix(item.from_block, item.from_pos);
+                    return false;
+                }
+            }
+            continue;
+        }
+        if (!seen.insert(key(b, s)).second) {
+            continue;
+        }
+        uint32_t from_block = item.from_block, from_pos = item.from_pos;
+        bool ok = walk(b, std::move(s), [&](const QoreIRVerifyState& at, const Edge& e) -> bool {
+            QoreIRVerifyState es;
+            if (!exceptionState(at, *e.inst, b, e.pos, es)) {
+                prefix(from_block, from_pos);
+                return false;
+            }
+            // a raise point of a handler block: its exception continues the path
+            work.push_back({e.to_block, std::move(es), from_block, from_pos});
+            return true;
+        }, [&](const QoreIRVerifyState& at, const Edge& e) -> bool {
+            work.push_back({e.to_block, at, from_block, from_pos});
+            return true;
+        });
+        if (!ok) {
+            if (error.find("on the path of the exception") == std::string::npos) {
+                prefix(from_block, from_pos);
+            }
+            return false;
+        }
+    }
+    return true;
+}
 }
 
 bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& error) {
@@ -558,6 +1677,8 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
         uint32_t pos;
     };
     std::unordered_map<uint32_t, Def> defs;
+    // the containers that the function changes (see qore_ir_verify_container_definers())
+    std::unordered_set<uint32_t> changed_containers;
     for (uint32_t b = 0; b < num_blocks; ++b) {
         if (!reachable[b]) {
             continue;
@@ -566,6 +1687,9 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
         for (size_t pos = 0; pos <= block_end[b]; ++pos) {
             if (insts[pos]->result.isValid()) {
                 defs[insts[pos]->result.id] = {b, static_cast<uint32_t>(pos)};
+            }
+            if (qore_ir_verify_container_definers(*insts[pos]) && !insts[pos]->operands.empty()) {
+                changed_containers.insert(insts[pos]->operands[0].id);
             }
         }
     }
@@ -708,6 +1832,20 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
                         return false;
                     }
                 }
+            } else if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(&inst)) {
+                // the values that the frame's exit releases before the iterator are those of the loop, which it
+                // defines after the iterator: they are released as ReleaseOwnedTemp releases its temporary (qore#7930)
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
+                // and the temporaries of a fold's expression, which the exit releases before them (qore#7976)
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
             } else if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(&inst)) {
                 for (const LVPathStep& step : path->path) {
                     use(step.operand_idx);
@@ -719,9 +1857,57 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
             if (!ok) {
                 return false;
             }
+            // the container that the instruction changes is one that the function creates, of the type that the
+            // interpreter and the JIT take it as without a check
+            // a SetImplicitArgv sets a list (one operand) or the two values of a fold's argument list (qore#5809)
+            if (inst.opcode == QoreIROpcode::SetImplicitArgv && (inst.operands.empty() || inst.operands.size() > 2)) {
+                error = "malformed IR: SetImplicitArgv has " + std::to_string(inst.operands.size())
+                    + " operands, not 1 or 2" + where(b, pos);
+                return false;
+            }
+            if (const std::vector<QoreIROpcode>* definers = qore_ir_verify_container_definers(inst)) {
+                auto it = inst.operands.empty() ? defs.end() : defs.find(inst.operands[0].id);
+                const QoreIRInstruction* def = it == defs.end() ? nullptr
+                    : func.blocks[it->second.block]->instructions[it->second.pos].get();
+                if (!def || std::find(definers->begin(), definers->end(), def->opcode) == definers->end()) {
+                    error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " changes a container that is not "
+                        "created by an instruction that creates its type" + where(b, pos);
+                    return false;
+                }
+            }
+            // the JIT reads the entries of the list of these instructions through the address of its entries, which
+            // it takes once (with the list's size, see QoreIRToLLVM::getDirectListReadBound()): the list is one that
+            // the function does not change, which could move its entries (the lowering reads the source of a map, a
+            // select or a foreach, and changes only the list that it creates for the result)
+            if (!changed_containers.empty()) {
+                QoreIRValue read_list;
+                switch (inst.opcode) {
+                    case QoreIROpcode::ListGetInt:
+                    case QoreIROpcode::ListGetFloat:
+                    case QoreIROpcode::ListGetValueNoRefUnchecked:
+                        read_list = inst.operands.empty() ? QoreIRValue() : inst.operands[0];
+                        break;
+                    case QoreIROpcode::TypedForeachNextInt:
+                    case QoreIROpcode::TypedForeachNextFloat:
+                    case QoreIROpcode::TypedForeachNextBool:
+                    case QoreIROpcode::TypedForeachNextString:
+                        read_list = static_cast<const QoreIRIteratorNextInstruction&>(inst).iterator;
+                        break;
+                    default:
+                        break;
+                }
+                if (read_list.isValid() && changed_containers.count(read_list.id)) {
+                    error = "malformed IR: " + qore_ir_verify_opcode_name(inst) + " reads the entries of a list that "
+                        "the function changes" + where(b, pos);
+                    return false;
+                }
+            }
         }
     }
-    return true;
+
+    // the ownership of the values and the stacks of the frame and of the thread
+    QoreIRVerifyGraph graph{func, block_index, reachable, block_end, block_entry, inst_node, num_nodes};
+    return QoreIRVerifyOwnership(graph, error).verify();
 }
 
 //! Checks the paths of the debugger's flow requests at the step events of a function (QoreIRDebugFlowTargets)
@@ -812,7 +1998,7 @@ bool QoreIRVerifier::verify(const QoreIRFunction& func, std::string& error) {
         const QoreIRInstruction* last = block->instructions.back().get();
         if (!isTerminator(last->opcode)) {
             error = "basic block '" + block->name + "' missing terminator";
-            if (q_env_is_set("QORE_AOT_DEBUG")) {
+            if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                 fprintf(stderr, "VERIFIER: block '%s' has %zu instructions, last opcode=%d\n",
                     block->name.c_str(), block->instructions.size(), static_cast<int>(last->opcode));
                 for (size_t i = 0; i < block->instructions.size(); ++i) {
@@ -870,6 +2056,15 @@ bool QoreIRVerifier::verify(const QoreIRFunction& func, std::string& error) {
                 }
             } else {
                 saw_non_phi = true;
+            }
+            // CallIndirect is reserved: no lowering emits it (call references use CallClosureDirect), and neither the
+            // IR interpreter nor the LLVM lowering executes it
+            const QoreIRInvokeInstruction* reserved_invoke = inst->opcode == QoreIROpcode::Invoke
+                ? qore_ir_inst_cast<const QoreIRInvokeInstruction*>(inst.get()) : nullptr;
+            if (inst->opcode == QoreIROpcode::CallIndirect
+                    || (reserved_invoke && reserved_invoke->invoke_opcode == QoreIROpcode::CallIndirect)) {
+                error = "reserved opcode CallIndirect (297) in block '" + block->name + "'";
+                return false;
             }
             if (inst->opcode == QoreIROpcode::Invoke) {
                 auto* invoke_inst = qore_ir_inst_cast<const QoreIRInvokeInstruction*>(inst.get());
@@ -1342,14 +2537,23 @@ static bool isLValueOp(QoreIROpcode op) {
 //! it sets `unknown_node_found` to true, which causes the caller to treat
 //! ALL locals as AST-visible.  This ensures correctness even if new AST node
 //! types are added to Qore.
+//!
+//! \a seen, if given, holds the expressions found so far by the walks that add to the same \a ast_locals,
+//! \a unknown_node_found and \a ref_created: an expression found again, such as the argument of a call that is the
+//! expression of an instruction of its own and part of the expression of the instruction of the call that takes it,
+//! is not walked again, as what its walk adds is there already, so that the walks of the instructions of nested calls
+//! take time in the number of their expressions and not in its square (issue #6920)
 static void collectLocalsFromExpr(const QoreValue& expr,
         std::unordered_set<const void*>& ast_locals, bool& unknown_node_found,
-        bool* ref_created = nullptr) {
+        bool* ref_created = nullptr, std::unordered_set<const void*>* seen = nullptr) {
     if (!expr.hasNode()) {
         return;
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (!node) {
+        return;
+    }
+    if (seen && !seen->insert(node).second) {
         return;
     }
 
@@ -1367,13 +2571,13 @@ static void collectLocalsFromExpr(const QoreValue& expr,
         if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(node)) {
             if (const QoreParseListNode* pargs = vrn->getParseArgs()) {
                 for (size_t i = 0; i < pargs->size(); ++i) {
-                    collectLocalsFromExpr(pargs->get(i), ast_locals, unknown_node_found, ref_created);
+                    collectLocalsFromExpr(pargs->get(i), ast_locals, unknown_node_found, ref_created, seen);
                 }
             }
             if (const QoreListNode* eargs = vrn->getArgs()) {
                 ConstListIterator li(eargs);
                 while (li.next()) {
-                    collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created);
+                    collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created, seen);
                 }
             }
         }
@@ -1398,42 +2602,42 @@ static void collectLocalsFromExpr(const QoreValue& expr,
 
     // Binary operators: recurse left and right
     if (auto* binop = dynamic_cast<const QoreBinaryOperatorNode<>*>(node)) {
-        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created);
-        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created, seen);
+        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
     // Binary lvalue operators (=, +=, ... in an expression: f(x = g())); a reference that the right side creates is
     // found when it is walked
     if (auto* binop = dynamic_cast<const QoreBinaryOperatorNode<LValueOperatorNode>*>(node)) {
-        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created);
-        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created, seen);
+        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
     // Binary int-specific operators (inherit separately from QoreBinaryOperatorNode<>)
     if (auto* binop = dynamic_cast<const QoreBinaryIntLValueOperatorNode*>(node)) {
-        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created);
-        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(binop->getLeft(), ast_locals, unknown_node_found, ref_created, seen);
+        collectLocalsFromExpr(binop->getRight(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
     // Unary/single expression operators: recurse expression
     if (auto* unop = dynamic_cast<const QoreSingleExpressionOperatorNode<>*>(node)) {
-        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
     // LValue single expression operators
     if (auto* unop = dynamic_cast<const QoreSingleExpressionOperatorNode<LValueOperatorNode>*>(node)) {
-        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
     // Single-value expression operators (e.g., exists, which inherits from
     // QoreSingleValueExpressionOperatorNode<QoreOperatorNode>)
     if (auto* unop = dynamic_cast<const QoreSingleValueExpressionOperatorNode<>*>(node)) {
-        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
@@ -1444,12 +2648,12 @@ static void collectLocalsFromExpr(const QoreValue& expr,
 
     // Dot eval operator (method call on object): left.method()
     if (auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
-        collectLocalsFromExpr(dot->getExpression(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(dot->getExpression(), ast_locals, unknown_node_found, ref_created, seen);
         // Method call node has args that might reference locals
         if (const MethodCallNode* m = dot->getMethodCall()) {
             if (const QoreParseListNode* pargs = m->getParseArgs()) {
                 for (size_t i = 0; i < pargs->size(); ++i) {
-                    collectLocalsFromExpr(pargs->get(i), ast_locals, unknown_node_found, ref_created);
+                    collectLocalsFromExpr(pargs->get(i), ast_locals, unknown_node_found, ref_created, seen);
                 }
             }
             // Also check resolved args — after parse resolution, locals may only
@@ -1457,7 +2661,7 @@ static void collectLocalsFromExpr(const QoreValue& expr,
             if (const QoreListNode* rargs = m->getArgs()) {
                 ConstListIterator li(rargs);
                 while (li.next()) {
-                    collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created);
+                    collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created, seen);
                 }
             }
         }
@@ -1469,13 +2673,13 @@ static void collectLocalsFromExpr(const QoreValue& expr,
     if (auto* call = dynamic_cast<const FunctionCallBase*>(node)) {
         if (const QoreParseListNode* args = call->getParseArgs()) {
             for (size_t i = 0; i < args->size(); ++i) {
-                collectLocalsFromExpr(args->get(i), ast_locals, unknown_node_found, ref_created);
+                collectLocalsFromExpr(args->get(i), ast_locals, unknown_node_found, ref_created, seen);
             }
         }
         if (const QoreListNode* args = call->getArgs()) {
             ConstListIterator li(args);
             while (li.next()) {
-                collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created);
+                collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created, seen);
             }
         }
         return;
@@ -1483,16 +2687,16 @@ static void collectLocalsFromExpr(const QoreValue& expr,
 
     // Call reference calls: adder(32)
     if (auto* crc = dynamic_cast<const CallReferenceCallNode*>(node)) {
-        collectLocalsFromExpr(crc->getExp(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(crc->getExp(), ast_locals, unknown_node_found, ref_created, seen);
         if (const QoreParseListNode* args = crc->getParseArgs()) {
             for (size_t i = 0; i < args->size(); ++i) {
-                collectLocalsFromExpr(args->get(i), ast_locals, unknown_node_found, ref_created);
+                collectLocalsFromExpr(args->get(i), ast_locals, unknown_node_found, ref_created, seen);
             }
         }
         if (const QoreListNode* args = crc->getArgs()) {
             ConstListIterator li(args);
             while (li.next()) {
-                collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created);
+                collectLocalsFromExpr(li.getValue(), ast_locals, unknown_node_found, ref_created, seen);
             }
         }
         return;
@@ -1521,7 +2725,7 @@ static void collectLocalsFromExpr(const QoreValue& expr,
     // Object method reference: \obj.method() — recurse into the object expression
     if (ntype == NT_OBJMETHREF) {
         if (auto* omr = dynamic_cast<const ParseObjectMethodReferenceNode*>(node)) {
-            collectLocalsFromExpr(omr->getExp(), ast_locals, unknown_node_found, ref_created);
+            collectLocalsFromExpr(omr->getExp(), ast_locals, unknown_node_found, ref_created, seen);
         }
         // ParseSelfMethodReferenceNode and ParseScopedSelfMethodReferenceNode have no local variable
         // references (self-based)
@@ -1534,7 +2738,7 @@ static void collectLocalsFromExpr(const QoreValue& expr,
         if (ref_created) {
             *ref_created = true;
         }
-        collectLocalsFromExpr(pref->getLVExp(), ast_locals, unknown_node_found, ref_created);
+        collectLocalsFromExpr(pref->getLVExp(), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 
@@ -1552,7 +2756,7 @@ static void collectLocalsFromExpr(const QoreValue& expr,
     if (ntype == NT_PARSE_LIST) {
         auto* plist = expr.get<const QoreParseListNode>();
         for (size_t i = 0; i < plist->size(); ++i) {
-            collectLocalsFromExpr(plist->get(i), ast_locals, unknown_node_found, ref_created);
+            collectLocalsFromExpr(plist->get(i), ast_locals, unknown_node_found, ref_created, seen);
         }
         return;
     }
@@ -1577,6 +2781,11 @@ static void collectLocalsFromFindInstruction(const QoreIRFindInstruction* find_i
     operator branches below; in a debug build an operator that matches none fails an assertion, and
     examples/test/ir/IRSlotWalkOperatorCoverage.qtest checks that every operator class in include/qore/intern
     derives from one of the classes the walk handles.
+
+    \a seen holds the locals and the expressions found so far: an expression found again, such as the argument of
+    a call that is the expression of an instruction of its own and part of the expression of the instruction of the
+    call that takes it, is not walked again, so that the walks of the instructions of nested calls take time in the
+    number of their expressions and not in its square (issue #6872)
 */
 static void collectLocalSlotsFromExpr(const QoreValue& expr,
         std::vector<const LocalVar*>& locals, std::unordered_set<const void*>& seen) {
@@ -1584,7 +2793,7 @@ static void collectLocalSlotsFromExpr(const QoreValue& expr,
         return;
     }
     const AbstractQoreNode* node = expr.getInternalNode();
-    if (!node) {
+    if (!node || !seen.insert(node).second) {
         return;
     }
 
@@ -1918,9 +3127,17 @@ static void collectLocalsFromStatementBlock(const StatementBlock* block,
 static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
     switch (inst->opcode) {
         // QoreIRExprInstruction (Call, CallIndirect, CallMethod, CallStatic, CallClosureDirect, and other expr-based ops)
+        case QoreIROpcode::CallMethod: {
+            // a call of a method of self, unqualified (m()) or qualified (Base::m()), is made with the arguments in
+            // its operands (its call node is copied with them: qore_rt_call_with_args(), the AOT self call targets and
+            // the IR interpreter; a call without arguments has no operands and evaluates its node, which has none),
+            // never with the argument expressions of its node, so they make no local AST-visible, as for an Invoke of
+            // the call (issue #7267)
+            const QoreValue& expr = static_cast<const QoreIRExprInstruction*>(inst)->expr;
+            return qore_get_self_function_call_node(expr.getInternalNode()) ? nullptr : &expr;
+        }
         case QoreIROpcode::Call:
         case QoreIROpcode::CallIndirect:
-        case QoreIROpcode::CallMethod:
         case QoreIROpcode::CallStatic:
             return &static_cast<const QoreIRExprInstruction*>(inst)->expr;
 
@@ -1981,7 +3198,21 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
                 case QoreIROpcode::RangeSliceFloat:
                     return inv->operands.size() >= 3 ? nullptr : &inv->expr;
 
+                // a unary or binary computation and a hash key access are evaluated from their operands by the IR
+                // interpreter (evalInvoke()) and by the LLVM lowering of an invoke, as outside a try block, where
+                // their instructions have no expression to walk (see the default case of the plain opcodes below):
+                // the expression is metadata, and a local that they read (as the catch variable "ex" in ex.err) does
+                // not become AST-visible because the instruction is in a try block (qore#7798)
+                case QoreIROpcode::HashKeyAccess:
+                case QoreIROpcode::HashKeyAccessInt:
+                    return inv->operands.empty() ? &inv->expr : nullptr;
+
                 default:
+                    if (!isLValueOp(inv->invoke_opcode)
+                            && ((isBinaryInvokeOpcode(inv->invoke_opcode) && inv->operands.size() >= 2)
+                                || (isUnaryInvokeOpcode(inv->invoke_opcode) && !inv->operands.empty()))) {
+                        return nullptr;
+                    }
                     return &inv->expr;
             }
         }
@@ -2126,6 +3357,8 @@ static const QoreValue* getInstructionExpr(const QoreIRInstruction* inst) {
 //! their local references still need slots in serialized nested IR functions.
 static const QoreValue* getSerializationOnlyInstructionExpr(const QoreIRInstruction* inst) {
     switch (inst->opcode) {
+        case QoreIROpcode::CallMethod:
+            return getInstructionExpr(inst) ? nullptr : &static_cast<const QoreIRExprInstruction*>(inst)->expr;
         case QoreIROpcode::CallDirect:
             return &static_cast<const QoreIRCallDirectInstruction*>(inst)->expr;
         case QoreIROpcode::CallMethodDirect: {
@@ -2149,16 +3382,90 @@ static const QoreValue* getSerializationOnlyInstructionExpr(const QoreIRInstruct
 
 static void collectLocalsFromIRFunction(const QoreIRFunction& func,
         std::unordered_set<const void*>& ast_locals,
-        bool& unknown_node_found, std::unordered_set<const QoreIRFunction*>& visited_handlers);
+        bool& unknown_node_found, std::unordered_set<const QoreIRFunction*>& visited_handlers,
+        std::unordered_set<const void*>* ir_locals = nullptr);
+
+
+//! Returns true if the locals of its function that an on_block_exit handler references can be found in its IR (#5951)
+/** A handler that delegates a statement to the AST evaluates locals that its IR does not show
+*/
+//! Returns true if an on_block_exit handler can create a reference (#6990)
+/** As the function's own instructions: an instruction that creates a reference, a statement or a functional operator
+    that the AST evaluates, an expression that creates one, a node that the scan does not know, and a nested handler
+    that can create one, or that has no IR
+*/
+static bool qore_ir_handler_creates_reference(const QoreIRFunction& handler,
+        std::unordered_set<const QoreIRFunction*>& visited) {
+    if (!visited.insert(&handler).second) {
+        return false;
+    }
+    std::unordered_set<const void*> locals;
+    bool unknown_node_found = false;
+    bool created = false;
+    for (const auto& block : handler.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (!inst) {
+                continue;
+            }
+            switch (inst->opcode) {
+                case QoreIROpcode::CreateParseRef:
+                case QoreIROpcode::RefForeachInit:
+                case QoreIROpcode::Find:
+                    return true;
+                default:
+                    break;
+            }
+            if (isDelegateToASTStatement(inst->opcode)) {
+                return true;
+            }
+            if (isLValueOp(inst->opcode)) {
+                collectLocalsFromExpr(static_cast<const QoreIRLValueInstruction*>(inst.get())->lvalue, locals,
+                    unknown_node_found, &created);
+            }
+            if (const QoreValue* expr = getInstructionExpr(inst.get())) {
+                collectLocalsFromExpr(*expr, locals, unknown_node_found, &created);
+            }
+            if (created || unknown_node_found) {
+                return true;
+            }
+            if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                if (!obe->handler_ir || qore_ir_handler_creates_reference(*obe->handler_ir, visited)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static bool qore_ir_handler_locals_from_ir(const QoreIRFunction& handler) {
+    for (const auto& block : handler.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst && isDelegateToASTStatement(inst->opcode)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 //! Collects the locals of \a func and of its handlers, each handler function once (they can be shared, #6087)
+/** With \a ir_locals, the locals that \a func itself reaches through the IR instructions of locals (LoadLocal,
+    StoreLocal, UninstantiateLocal and the fused local instructions) go there instead of to \a ast_locals; those of its
+    handlers always go to \a ast_locals (#5951)
+*/
 static void collectLocalsFromIRFunction(const QoreIRFunction& func,
         std::unordered_set<const void*>& ast_locals,
-        bool& unknown_node_found, std::unordered_set<const QoreIRFunction*>& visited_handlers) {
+        bool& unknown_node_found, std::unordered_set<const QoreIRFunction*>& visited_handlers,
+        std::unordered_set<const void*>* ir_locals) {
+    std::unordered_set<const void*>& local_insts = ir_locals ? *ir_locals : ast_locals;
+    // the expressions found by the walks of the instructions' expressions: each is walked once (issue #6920)
+    std::unordered_set<const void*> seen;
     auto collect_context_exprs = [&](const QoreIRContextInstruction* ctx_inst) {
-        collectLocalsFromExpr(ctx_inst->exp, ast_locals, unknown_node_found);
-        collectLocalsFromExpr(ctx_inst->where_exp, ast_locals, unknown_node_found);
-        collectLocalsFromExpr(ctx_inst->sort_exp, ast_locals, unknown_node_found);
+        collectLocalsFromExpr(ctx_inst->exp, ast_locals, unknown_node_found, nullptr, &seen);
+        collectLocalsFromExpr(ctx_inst->where_exp, ast_locals, unknown_node_found, nullptr, &seen);
+        collectLocalsFromExpr(ctx_inst->sort_exp, ast_locals, unknown_node_found, nullptr, &seen);
     };
 
     for (const auto& block : func.blocks) {
@@ -2168,28 +3475,28 @@ static void collectLocalsFromIRFunction(const QoreIRFunction& func,
                     inst->opcode == QoreIROpcode::UninstantiateLocal) {
                 auto* linst = static_cast<const QoreIRLocalInstruction*>(inst.get());
                 if (linst->local) {
-                    ast_locals.insert(reinterpret_cast<const void*>(linst->local));
+                    local_insts.insert(reinterpret_cast<const void*>(linst->local));
                 }
             } else if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
                 auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst.get());
                 if (fused->target) {
-                    ast_locals.insert(reinterpret_cast<const void*>(fused->target));
+                    local_insts.insert(reinterpret_cast<const void*>(fused->target));
                 }
                 if (fused->source) {
-                    ast_locals.insert(reinterpret_cast<const void*>(fused->source));
+                    local_insts.insert(reinterpret_cast<const void*>(fused->source));
                 }
             } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
                 auto* fused = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst.get());
                 if (fused->local) {
-                    ast_locals.insert(reinterpret_cast<const void*>(fused->local));
+                    local_insts.insert(reinterpret_cast<const void*>(fused->local));
                 }
             } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
                 auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst.get());
                 if (fused->lhs) {
-                    ast_locals.insert(reinterpret_cast<const void*>(fused->lhs));
+                    local_insts.insert(reinterpret_cast<const void*>(fused->lhs));
                 }
                 if (fused->rhs) {
-                    ast_locals.insert(reinterpret_cast<const void*>(fused->rhs));
+                    local_insts.insert(reinterpret_cast<const void*>(fused->rhs));
                 }
             }
 
@@ -2210,10 +3517,10 @@ static void collectLocalsFromIRFunction(const QoreIRFunction& func,
 
             if (isLValueOp(inst->opcode)) {
                 auto* lvinst = static_cast<const QoreIRLValueInstruction*>(inst.get());
-                collectLocalsFromExpr(lvinst->lvalue, ast_locals, unknown_node_found);
+                collectLocalsFromExpr(lvinst->lvalue, ast_locals, unknown_node_found, nullptr, &seen);
             }
             if (const QoreValue* expr = getInstructionExpr(inst.get())) {
-                collectLocalsFromExpr(*expr, ast_locals, unknown_node_found);
+                collectLocalsFromExpr(*expr, ast_locals, unknown_node_found, nullptr, &seen);
             }
 
             if (inst->opcode == QoreIROpcode::Find) {
@@ -2280,6 +3587,8 @@ bool QoreIRFunction::detectCreatesReference() const {
     std::unordered_set<const void*> ignored_locals;
     bool unknown_node_found = false;
     bool ref_created = false;
+    // the expressions found by the walks of the instructions' expressions: each is walked once (issue #6920)
+    std::unordered_set<const void*> seen;
     for (const auto& block : blocks) {
         for (const auto& inst : block->instructions) {
             if (ref_created || unknown_node_found) {
@@ -2297,19 +3606,19 @@ bool QoreIRFunction::detectCreatesReference() const {
             if (isLValueOp(inst->opcode)) {
                 auto* lvinst = static_cast<const QoreIRLValueInstruction*>(inst.get());
                 collectLocalsFromExpr(lvinst->lvalue, ignored_locals, unknown_node_found,
-                        &ref_created);
+                        &ref_created, &seen);
             }
             if (const QoreValue* expr = getInstructionExpr(inst.get())) {
-                collectLocalsFromExpr(*expr, ignored_locals, unknown_node_found, &ref_created);
+                collectLocalsFromExpr(*expr, ignored_locals, unknown_node_found, &ref_created, &seen);
             }
             if (inst->opcode == QoreIROpcode::Context) {
                 auto* ctx_inst = static_cast<const QoreIRContextInstruction*>(inst.get());
                 collectLocalsFromExpr(ctx_inst->exp, ignored_locals, unknown_node_found,
-                        &ref_created);
+                        &ref_created, &seen);
                 collectLocalsFromExpr(ctx_inst->where_exp, ignored_locals, unknown_node_found,
-                        &ref_created);
+                        &ref_created, &seen);
                 collectLocalsFromExpr(ctx_inst->sort_exp, ignored_locals, unknown_node_found,
-                        &ref_created);
+                        &ref_created, &seen);
             }
         }
     }
@@ -2514,6 +3823,7 @@ static int qore_ir_opcode_forwarded_operand(QoreIROpcode op) {
         case QoreIROpcode::GuardType:
         case QoreIROpcode::GuardNotNothing:
         case QoreIROpcode::RefSelf:
+        case QoreIROpcode::CopyCallArg:
             return 0;
         case QoreIROpcode::AddAssignAny:
             return 1;
@@ -2757,7 +4067,22 @@ bool QoreIRFunction::collectHandlerBodyLocals(const StatementBlock* code,
     return !unknown_node_found;
 }
 
-void QoreIRFunction::computeIROnlyLocals() {
+//! Returns true if a body local that a remove expression removes itself can keep its IR storage (qore#7791)
+/** The engines move the value out of the local's IR storage, as the AST interpreter moves it out of the variable
+    (LocalVarValue::remove()), and leave the storage without a value; a local whose type has a native representation
+    in the engines' storage (a plain int, float or bool), which cannot hold NOTHING, keeps the runtime path, as does a
+    local of a reference type, a closure-bound, top-level, read-only local and \c self
+*/
+static bool qore_ir_remove_root_keeps_storage(const LocalVar* lv) {
+    if (!lv || lv->closureUse() || lv->isTopLevel() || lv->isSelf() || lv->isReadOnly()) {
+        return false;
+    }
+    const QoreTypeInfo* ti = lv->getTypeInfo();
+    return !QoreTypeInfo::isReference(ti) && !QoreTypeInfo::isPlainType(ti, NT_INT)
+        && !QoreTypeInfo::isPlainType(ti, NT_FLOAT) && !QoreTypeInfo::isPlainType(ti, NT_BOOLEAN);
+}
+
+void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     // the write inventories are recomputed: the take-over analysis cached from them for the AOT IR is computed again
     // when it is needed (see take_over_params_state)
     take_over_params_state.store(0, std::memory_order_release);
@@ -2769,14 +4094,23 @@ void QoreIRFunction::computeIROnlyLocals() {
     reference_slot_locals.clear();
     real_reference_locals.clear();
     real_reference_ir_only_locals.clear();
+    remove_slot_locals.clear();
     cow_container_locals.clear();
     lvalue_path_locals.clear();
     std::unordered_set<const void*> ensure_unique_roots;
+    // the body locals that a remove expression removes itself, which keep their IR storage if they have one (qore#7791)
+    std::unordered_set<const void*> remove_roots;
     weak_store_locals.clear();
     element_store_locals.clear();
     stored_locals.clear();
     ast_referenced_locals.clear();
     non_structured_ast_referenced_locals.clear();
+    handler_ir_locals.clear();
+    // the body locals, which the handlers' locals can be (#5951)
+    std::unordered_set<const void*> handler_body_local_keys;
+    for (LocalVar* lv : all_body_locals) {
+        handler_body_local_keys.insert(reinterpret_cast<const void*>(lv));
+    }
     // the handler functions walked, each once (they can be shared, #6087)
     std::unordered_set<const QoreIRFunction*> visited_handlers;
     has_opaque_ast_local_access = false;
@@ -2801,13 +4135,16 @@ void QoreIRFunction::computeIROnlyLocals() {
     // land in parameter locals, which are not body locals.  When no reference is created here,
     // untyped body locals cannot alias anything and stay eligible for IR-only classification.
     bool reference_created = false;
+    // the expressions found by the walks of the instructions' expressions that report reference_created: each is
+    // walked once (issue #6920)
+    std::unordered_set<const void*> expr_seen;
     auto collect_context_exprs = [&](const QoreIRContextInstruction* ctx_inst) {
         collectLocalsFromExpr(ctx_inst->exp, ast_referenced_locals, unknown_node_found,
-                &reference_created);
+                &reference_created, &expr_seen);
         collectLocalsFromExpr(ctx_inst->where_exp, ast_referenced_locals, unknown_node_found,
-                &reference_created);
+                &reference_created, &expr_seen);
         collectLocalsFromExpr(ctx_inst->sort_exp, ast_referenced_locals, unknown_node_found,
-                &reference_created);
+                &reference_created, &expr_seen);
     };
 
     for (const auto& block : blocks) {
@@ -2894,6 +4231,18 @@ void QoreIRFunction::computeIROnlyLocals() {
                                 continue;
                             }
                         }
+                        // the remove of a body local itself (qore#7791) does not move the local to the runtime stack
+                        // either: the local keeps its IR storage if it has one, and the engines move the value out of
+                        // that storage (see qore_ir_remove_root_keeps_storage())
+                        if (pi->path.size() == 1 && step.kind == LVPathStepKind::LocalVar
+                                && pi->unary_op == LVUnaryOp::Remove && inst->opcode == QoreIROpcode::LValuePathUnary
+                                && handler_body_local_keys.count(step.ref_ptr)
+                                && qore_ir_remove_root_keeps_storage(static_cast<const LocalVar*>(step.ref_ptr))) {
+                            remove_roots.insert(step.ref_ptr);
+                            // the remove writes the local
+                            stored_locals.insert(step.ref_ptr);
+                            continue;
+                        }
                         lvalue_path_locals.insert(step.ref_ptr);
                     }
                 }
@@ -2938,13 +4287,34 @@ void QoreIRFunction::computeIROnlyLocals() {
             if (isLValueOp(inst->opcode)) {
                 auto* lvinst = static_cast<const QoreIRLValueInstruction*>(inst.get());
                 collectLocalsFromExpr(lvinst->lvalue, ast_referenced_locals,
-                        unknown_node_found, &reference_created);
+                        unknown_node_found, &reference_created, &expr_seen);
             }
 
             // Walk the expr AST tree for any instruction type that stores one
             if (const QoreValue* expr = getInstructionExpr(inst.get())) {
                 collectLocalsFromExpr(*expr, ast_referenced_locals,
-                        unknown_node_found, &reference_created);
+                        unknown_node_found, &reference_created, &expr_seen);
+            }
+
+            // the parameters given to a call of a method of self (m(p), Base::m(p)), whose argument expressions are
+            // not evaluated (see getInstructionExpr()), keep their storage on the runtime local stack: every call path
+            // that enters a method instantiates its parameters there (UserVariantBase::setupCall(),
+            // instantiateFastCallParams()), and an IR-only parameter would be read from it as a native value only to
+            // be boxed again for the argument array of the call; only the body locals that the call takes become
+            // IR-only (issue #7267). An AOT method can instead receive native parameters at a checked fast
+            // entry: the ordinary AST visibility checks above still protect captured or otherwise visible locals.
+            if (!aot_method && inst->opcode == QoreIROpcode::CallMethod) {
+                const QoreValue& call_expr = static_cast<const QoreIRExprInstruction*>(inst.get())->expr;
+                if (qore_get_self_function_call_node(call_expr.getInternalNode())) {
+                    std::unordered_set<const void*> arg_locals;
+                    bool arg_unknown_node = false;
+                    collectLocalsFromExpr(call_expr, arg_locals, arg_unknown_node);
+                    for (const void* key : arg_locals) {
+                        if (!handler_body_local_keys.count(key)) {
+                            ast_referenced_locals.insert(key);
+                        }
+                    }
+                }
             }
 
             // Reference-creating instructions, plus instructions whose AST bodies are walked by
@@ -2952,9 +4322,16 @@ void QoreIRFunction::computeIROnlyLocals() {
             // creating a reference so untyped locals in the function stay AST-visible.
             if (inst->opcode == QoreIROpcode::CreateParseRef
                     || inst->opcode == QoreIROpcode::RefForeachInit
-                    || inst->opcode == QoreIROpcode::Find
-                    || inst->opcode == QoreIROpcode::OnBlockExit) {
+                    || inst->opcode == QoreIROpcode::Find) {
                 reference_created = true;
+            }
+            // a handler creates a reference only if its IR does; one without IR is taken to create one (#6990)
+            if (inst->opcode == QoreIROpcode::OnBlockExit && !reference_created) {
+                const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                std::unordered_set<const QoreIRFunction*> scanned;
+                if (!obe->handler_ir || qore_ir_handler_creates_reference(*obe->handler_ir, scanned)) {
+                    reference_created = true;
+                }
             }
 
             if (inst->opcode == QoreIROpcode::Find) {
@@ -2976,17 +4353,40 @@ void QoreIRFunction::computeIROnlyLocals() {
                 reference_created = true;
             }
 
-            // OnBlockExit: walk handler body AST to find referenced locals.
-            // Only those locals must remain AST-visible — others can be IR-only.
+            // OnBlockExit: the locals that the handler references.  A local of this function that the handler's IR
+            // reaches only through the IR instructions of locals can be IR-only (handler_ir_locals, #5951); one that
+            // it reaches otherwise, or that a handler without IR or delegating a statement to the AST references,
+            // must remain AST-visible
             if (inst->opcode == QoreIROpcode::OnBlockExit) {
                 auto* obe_inst = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
-                if (obe_inst->stmt) {
-                    collectLocalsFromStatementBlock(obe_inst->stmt->getCode(),
-                            ast_referenced_locals, unknown_node_found);
-                }
-                if (obe_inst->handler_ir && visited_handlers.insert(obe_inst->handler_ir.get()).second) {
-                    collectLocalsFromIRFunction(*obe_inst->handler_ir,
-                            ast_referenced_locals, unknown_node_found, visited_handlers);
+                const QoreIRFunction* handler = obe_inst->handler_ir.get();
+                if (handler && qore_ir_handler_locals_from_ir(*handler)) {
+                    if (visited_handlers.insert(handler).second) {
+                        std::unordered_set<const void*> handler_locals;
+                        collectLocalsFromIRFunction(*handler, ast_referenced_locals, unknown_node_found,
+                                visited_handlers, &handler_locals);
+                        for (const void* key : handler_locals) {
+                            // a body local of the function, which is pre-instantiated in its handler (one that the
+                            // handler declares is not); a parameter, whose native storage can be bound without a
+                            // reference of its own, and a local that a reference can reach stay on the runtime stack
+                            if (handler->pre_instantiated_locals.count(key)
+                                    && handler_body_local_keys.count(key)
+                                    && !reference_store_locals.count(key)) {
+                                handler_ir_locals.insert(key);
+                            } else {
+                                ast_referenced_locals.insert(key);
+                            }
+                        }
+                    }
+                } else {
+                    if (obe_inst->stmt) {
+                        collectLocalsFromStatementBlock(obe_inst->stmt->getCode(),
+                                ast_referenced_locals, unknown_node_found);
+                    }
+                    if (handler && visited_handlers.insert(handler).second) {
+                        collectLocalsFromIRFunction(*handler,
+                                ast_referenced_locals, unknown_node_found, visited_handlers);
+                    }
                 }
             }
         }
@@ -3076,6 +4476,12 @@ void QoreIRFunction::computeIROnlyLocals() {
             printd(5, "  local '%s' (%p): lvalue path (non-IR-only)\n", lv->getName(), key);
             continue;
         }
+        // the variable of a foreach loop is assigned each element as it is, also a reference, which a remove of the
+        // variable removes the referenced lvalue of: the root of a remove keeps the runtime path then (qore#7791)
+        if (remove_roots.count(key) && element_store_locals.count(key)) {
+            printd(5, "  local '%s' (%p): removed foreach variable (non-IR-only)\n", lv->getName(), key);
+            continue;
+        }
         // Weak (":=") store targets are assigned through LValueHelper, which
         // resolves the variable on the runtime local stack; LocalVar::getLValue()
         // fails for a local that was never instantiated there.
@@ -3115,9 +4521,11 @@ void QoreIRFunction::computeIROnlyLocals() {
             // writes through (see reference_slot_locals); no variable of the function can be the referenced
             // lvalue, as a reference to one is created only by \var in the function.  The variable of a foreach
             // loop, assigned each element as it is, keeps the runtime path.
+            // the root of a remove keeps the runtime path: its storage would hold a reference, whose referenced
+            // lvalue the remove removes (qore#7791)
             if (!reference_created && !QoreTypeInfo::isReference(lv->getTypeInfo()) && !lv->isTopLevel()
                     && body_local_keys.count(key) && reference_store_locals.count(key)
-                    && !element_store_locals.count(key)) {
+                    && !element_store_locals.count(key) && !remove_roots.count(key)) {
                 printd(5, "  local '%s' (%p): reference slot (IR storage)\n", lv->getName(), key);
                 reference_slot_locals.insert(key);
                 continue;
@@ -3137,8 +4545,14 @@ void QoreIRFunction::computeIROnlyLocals() {
             }
             continue;
         }
-        printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
-        ir_only_locals.insert(key);
+        if (remove_roots.count(key)) {
+            // removed itself: IR storage, outside the IR-only set (see remove_slot_locals, qore#7791)
+            printd(5, "  local '%s' (%p): removed local (IR storage)\n", lv->getName(), key);
+            remove_slot_locals.insert(key);
+        } else {
+            printd(5, "  local '%s' (%p): IR-ONLY\n", lv->getName(), key);
+            ir_only_locals.insert(key);
+        }
         // a body local of no type can hold an object, which then has a real reference from its storage, as on the
         // runtime stack (see real_reference_ir_only_locals)
         const QoreTypeInfo* lti = lv->getTypeInfo();
@@ -3153,6 +4567,25 @@ void QoreIRFunction::computeIROnlyLocals() {
         if (!hasIRStorage(key)) {
             lvalue_path_locals.insert(key);
             ast_referenced_locals.insert(key);
+        }
+    }
+    // the same for the root of a remove (qore#7791); a root with IR storage never holds a reference there: it is not a
+    // reference slot local, nor the variable of a foreach loop
+    for (const void* key : remove_roots) {
+        if (!hasIRStorage(key)) {
+            lvalue_path_locals.insert(key);
+            ast_referenced_locals.insert(key);
+        }
+        assert(!reference_slot_locals.count(key));
+    }
+
+    // the handlers' locals that keep their value in IR storage: those that are on the runtime stack are found there by
+    // the handlers already (#5951)
+    for (auto i = handler_ir_locals.begin(); i != handler_ir_locals.end();) {
+        if (hasIRStorage(*i)) {
+            ++i;
+        } else {
+            i = handler_ir_locals.erase(i);
         }
     }
 
@@ -3407,10 +4840,13 @@ void QoreIRFunction::computeSlotIdsAndEmbed() {
     // first appears, but a later run of this pass keeps the slots of an earlier one (next_local_slot then starts
     // after all of them)
     uint32_t seen_slots = 0;
+    // the locals and the expressions found by the walks of the instructions' expressions (assign_expr_slots)
+    std::unordered_set<const void*> expr_slots_seen;
     has_generic_add_assign = false;
     for (const auto& block : blocks) {
         for (const auto& inst : block->instructions) {
             inst->auto_local_string_append = false;
+            inst->paired_auto_add_store = false;
             if (inst->opcode == QoreIROpcode::AddAssignAny || (inst->opcode == QoreIROpcode::Invoke
                     && static_cast<const QoreIRInvokeInstruction&>(*inst).invoke_opcode == QoreIROpcode::AddAssignAny)) {
                 has_generic_add_assign = true;
@@ -3442,8 +4878,8 @@ void QoreIRFunction::computeSlotIdsAndEmbed() {
             };
             auto assign_expr_slots = [&](const QoreValue& expr) {
                 std::vector<const LocalVar*> expr_locals;
-                std::unordered_set<const void*> seen;
-                collectLocalSlotsFromExpr(expr, expr_locals, seen);
+                // the locals found by an earlier walk have their slots already
+                collectLocalSlotsFromExpr(expr, expr_locals, expr_slots_seen);
                 // Embedded closures contribute a pointer-ordered capture set. Slot allocation
                 // must use lexical names rather than allocator-dependent collection order.
                 std::stable_sort(expr_locals.begin(), expr_locals.end(),
@@ -3787,7 +5223,7 @@ struct QoreIRUnrecordedWrites {
             std::unordered_set<const QoreIRFunction*> visited;
             addHandlerWrites(ir_func, false, visited);
         }
-        if (handler_scans && q_env_is_set("QORE_IR_OPT_STATS")) {
+        if (handler_scans && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
             fprintf(stderr, "IR-OPT-HANDLER-WRITES: %s: scans=%zu\n", ir_func.getDisplayName().c_str(), handler_scans);
         }
     }
@@ -3886,7 +5322,11 @@ bool qore_ir_collect_take_over_params(const QoreIRFunction& ir_func, const Local
     std::optional<QoreIRUnrecordedWrites> unrecorded;
     for (unsigned i = 0; i < num_params; ++i) {
         const LocalVar* param = params[i];
-        if (!param || !qore_ir_take_over_type_may_hold_object(param->getTypeInfo())) {
+        // a parameter of a reference type holds the reference that the call gives it until it is released when the
+        // call returns: a write to it writes the referenced lvalue and never releases the reference, whose release
+        // runs no destructor either (issue #7271)
+        if (!param || QoreTypeInfo::isReference(param->getTypeInfo())
+                || !qore_ir_take_over_type_may_hold_object(param->getTypeInfo())) {
             continue;
         }
         const void* key = reinterpret_cast<const void*>(param);
@@ -3955,24 +5395,26 @@ bool qore_ir_function_may_deopt(const QoreIRFunction& ir_func) {
 static bool qore_ir_add_handler_ast_locals(const QoreIRFunction& ir_func, std::unordered_set<const void*>& locals,
         bool handler, std::unordered_set<const QoreIRFunction*>& visited) {
     bool unknown_node_found = false;
+    // the expressions found by the walks of the instructions' expressions: each is walked once (issue #6920)
+    std::unordered_set<const void*> seen;
     for (const auto& block : ir_func.blocks) {
         for (const auto& inst : block->instructions) {
             if (handler) {
                 if (isLValueOp(inst->opcode)) {
                     collectLocalsFromExpr(static_cast<const QoreIRLValueInstruction*>(inst.get())->lvalue, locals,
-                        unknown_node_found);
+                        unknown_node_found, nullptr, &seen);
                 }
                 if (const QoreValue* expr = getInstructionExpr(inst.get())) {
-                    collectLocalsFromExpr(*expr, locals, unknown_node_found);
+                    collectLocalsFromExpr(*expr, locals, unknown_node_found, nullptr, &seen);
                 }
                 if (inst->opcode == QoreIROpcode::Find) {
                     collectLocalsFromFindInstruction(static_cast<const QoreIRFindInstruction*>(inst.get()), locals,
                         unknown_node_found);
                 } else if (inst->opcode == QoreIROpcode::Context) {
                     const auto* ctx = static_cast<const QoreIRContextInstruction*>(inst.get());
-                    collectLocalsFromExpr(ctx->exp, locals, unknown_node_found);
-                    collectLocalsFromExpr(ctx->where_exp, locals, unknown_node_found);
-                    collectLocalsFromExpr(ctx->sort_exp, locals, unknown_node_found);
+                    collectLocalsFromExpr(ctx->exp, locals, unknown_node_found, nullptr, &seen);
+                    collectLocalsFromExpr(ctx->where_exp, locals, unknown_node_found, nullptr, &seen);
+                    collectLocalsFromExpr(ctx->sort_exp, locals, unknown_node_found, nullptr, &seen);
                 }
             }
             if (inst->opcode == QoreIROpcode::OnBlockExit) {

@@ -107,22 +107,13 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
         LoggerWrapper::setLogger(logger);
+        rest.setLogger(logger);
     }
 
-    #! Wait for a given period of time
+    #! Sleeps on the calling thread for the given interval
     static threadWait(date wait_period) {
-%ifdef PO_NO_PROCESS_CONTROL
-        # workaround to wait in a context without process control
-        Mutex m();
-        Condition c();
-        m.lock();
-        on_exit m.unlock();
-        c.wait(m, wait_period);
-%else
         usleep(wait_period);
-%endif
     }
 
     #! Retrieves info for the given guild; must be accessible to the calling user
@@ -157,7 +148,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getUrl(), path, body);
+                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
                 return rest.restDoRequest(method, path, body);
             } catch (hash<ExceptionInfo> ex) {
                 # the status code and headers of an error response

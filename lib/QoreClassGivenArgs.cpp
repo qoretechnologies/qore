@@ -50,6 +50,11 @@ bool qore_class_eval_member_code_given_args(const qore_class_private& qcp, QoreO
     }
     const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
     qore_object_private* obj_priv = qore_object_private::get(*self);
+    // the sandboxed read rule (qore#7033)
+    if (obj_priv->checkSandboxedMemberRead(nme, class_ctx, class_ctx, xsink)) {
+        rv = QoreValue();
+        return true;
+    }
     QoreValue mv{};
     bool exists = false;
     {
@@ -90,6 +95,12 @@ QoreValue qore_invoke_call_ref_given_args(const ResolvedCallReferenceNode* ref, 
     // not, so it is applied here for that branch only
     if (ref->getType() == NT_RUNTIME_CLOSURE) {
         return static_cast<const QoreClosureBase*>(ref)->execValueTmpArgs(args, xsink);
+    }
+    // a reference to a function, the most frequent target, is recognized by its exact type, which is a comparison of
+    // the type's identity, without the walk of the class hierarchy of the dynamic cast below; its execValueTmpArgs()
+    // applies the reference's sandbox provenance itself (qore#6052)
+    if (typeid(*ref) == typeid(FunctionCallReferenceNode)) {
+        return static_cast<const FunctionCallReferenceNode*>(ref)->execValueTmpArgs(args, xsink);
     }
     if (auto* rcr = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(ref)) {
         QoreSandboxProvenanceHelper provenance(ref);

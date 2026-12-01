@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -40,8 +40,15 @@
 #include "qore/intern/QoreNullCoalescingOperatorNode.h"
 #include "qore/intern/QoreValueCoalescingOperatorNode.h"
 #include "qore/intern/Variable.h"
+#include "qore/intern/WeakHashReferenceNode.h"
+#include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/StaticClassVarRefNode.h"
+#include "qore/intern/SelfVarrefNode.h"
+#include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+
+#include <optional>
 
 QoreString QoreAssignmentOperatorNode::op_str("assignment (=) operator expression");
 QoreString QoreWeakAssignmentOperatorNode::op_str("weak assignment (:=) operator expression");
@@ -112,13 +119,15 @@ QoreDiagnosticMetadata qore_make_lvalue_type_diagnostic(const QoreValue& left,
         const QoreTypeInfo* expected, const QoreTypeInfo* actual, bool narrowed, const char* base_id,
         const char* operation) {
     QoreDiagnosticMetadata metadata(narrowed ? "NARROWED-CONTAINER-TYPE-MISMATCH" : base_id);
-    metadata.addFact("expectedType", get_type_name(expected));
-    metadata.addFact("actualType", get_type_name(actual));
+    bool qualify = QoreTypeInfo::diagnosticNamesCollide(expected, actual);
+    std::string expected_name = qualify ? QoreTypeInfo::diagnosticTypePath(expected) : get_type_name(expected);
+    metadata.addFact("expectedType", expected_name.c_str());
+    metadata.addFact("actualType", qualify ? QoreTypeInfo::diagnosticTypePath(actual).c_str() : get_type_name(actual));
     metadata.addFact("operation", operation);
 
     if (!narrowed) {
         QoreStringMaker hint("use a value compatible with '%s' or change the explicitly declared type",
-            get_type_name(expected));
+            expected_name.c_str());
         metadata.hint = hint.c_str();
         return metadata;
     }
@@ -221,6 +230,158 @@ static void qore_mark_weak_assignment_sources(const QoreValue& expr) {
         qore_mark_weak_assignment_sources(v->getLeft());
         qore_mark_weak_assignment_sources(v->getRight());
     }
+}
+
+//! returns true if a weak or opaque assignment of a value of type \a value_ti to an lvalue of type \a target_ti is
+//! known at parse time to convert the value to a copy (qore#7572)
+/** The value has a definite complex container type (a hashdecl, hash<T> or list<T> with T other than auto) and the
+    lvalue's type strips it (hash, *hash, list, *list, softlist, *softlist, auto! and the auto! containers); in other
+    cases the run-time check of LValueHelper::assign() refuses a conversion that makes a copy; an any lvalue is left to
+    it, as it can hold a reference, through which the value is stored in the referenced lvalue
+*/
+static bool qore_parse_weak_store_converts(const QoreTypeInfo* target_ti, const QoreTypeInfo* value_ti) {
+    if (!QoreTypeInfo::hasType(value_ti)) {
+        return false;
+    }
+    if (!QoreTypeInfo::getTypedHash(value_ti)) {
+        const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexHash(value_ti);
+        if (!vti) {
+            vti = QoreTypeInfo::getUniqueReturnComplexList(value_ti);
+        }
+        // a container of auto! elements (ex: a hash<auto!> member) holds a plain container, which nothing strips
+        if (!vti || vti == autoTypeInfo || vti == autoNoNarrowTypeInfo) {
+            return false;
+        }
+    }
+    return target_ti == hashTypeInfo || target_ti == hashOrNothingTypeInfo
+        || target_ti == listTypeInfo || target_ti == listOrNothingTypeInfo || target_ti == softListTypeInfo
+        || target_ti == softListOrNothingTypeInfo || target_ti == autoNoNarrowTypeInfo
+        || QoreTypeInfo::isNoNarrowContainer(target_ti);
+}
+
+//! Returns true if the value of \a right is read through the reference that it gives (qore#6662)
+/** A member or an element access whose parse type is a reference type (a container element that holds a reference,
+    read as the reference itself) assigned to a target with a type that does not accept a reference (any type but
+    \c auto, \c any or a reference type) is assigned the referenced value (QoreReadReferenceOperatorNode).
+
+    @param ti the type of the target
+    @param right the parse-initialized right-hand side
+    @param right_ti the parse type of \a right
+*/
+static bool qore_assignment_reads_through_reference(const QoreTypeInfo* ti, const QoreValue& right,
+        const QoreTypeInfo* right_ti) {
+    if (!QoreTypeInfo::hasType(ti) || ti == autoTypeInfo || QoreTypeInfo::isReference(ti)
+            || QoreTypeInfo::parseAcceptsBaseType(ti, NT_REFERENCE)) {
+        return false;
+    }
+    if (!QoreReadReferenceOperatorNode::isReferenceType(right_ti)) {
+        return false;
+    }
+    const AbstractQoreNode* node = right.hasNode() ? right.getInternalNode() : nullptr;
+    return qore_exact_node_cast<QoreHashObjectDereferenceOperatorNode>(node)
+        || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node);
+}
+
+//! returns true if a weak or opaque assignment of a value of type \a value_ti to an lvalue of type \a target_ti is
+//! known at parse time to wrap the value in a new list, or to convert no value to a new empty list (qore#7619)
+/** The lvalue's type is a softlist type (softlist, *softlist, softlist<T>), which wraps a value that is not a list in
+    a new list, and converts NOTHING and NULL to a new empty list unless it takes NOTHING (*softlist, *softlist<T>);
+    the value's type cannot be a list, nor, for a type that takes NOTHING, NOTHING or NULL.  A value that can be a
+    list is checked by qore_parse_weak_store_converts() and at run time; any other case is refused by the run-time
+    check of LValueHelper::assign()
+
+    @param kind set to what the lvalue makes of the value: no value only (the value's type is NOTHING or NULL), a
+    value that is not a list only, or either (ex: a \c *int value)
+*/
+static bool qore_parse_weak_store_wraps_type(const QoreTypeInfo* target_ti, const QoreTypeInfo* value_ti,
+        QoreWeakWrapKind& kind) {
+    if (!QoreTypeInfo::hasType(value_ti) || !QoreTypeInfo::isSoftListType(target_ti)
+            || QoreTypeInfo::isReference(value_ti)) {
+        return false;
+    }
+    if (QoreTypeInfo::parseReturns(value_ti, NT_LIST) != QTI_NOT_EQUAL) {
+        return false;
+    }
+    bool maybe_nothing = QoreTypeInfo::parseReturns(value_ti, NT_NOTHING) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(value_ti, NT_NULL) != QTI_NOT_EQUAL;
+    // a *softlist lvalue keeps NOTHING, and converts NULL to it: a value that can be either is left to run time
+    if (maybe_nothing && QoreTypeInfo::parseReturns(target_ti, NT_NOTHING) != QTI_NOT_EQUAL) {
+        return false;
+    }
+    if (!maybe_nothing) {
+        kind = QoreWeakWrapKind::Value;
+    } else if (QoreTypeInfo::parseReturns(value_ti, NT_NOTHING) == QTI_IDENT) {
+        kind = QoreWeakWrapKind::NoValue;
+    } else if (QoreTypeInfo::parseReturns(value_ti, NT_NULL) == QTI_IDENT) {
+        // NULL is wrapped in a list by a softlist<T> whose element type takes it (ex: softlist<*int> gives [NULL]);
+        // the other softlist types convert it to an empty list
+        const QoreTypeInfo* eti = QoreTypeInfo::getReturnComplexSoftListOrNothing(target_ti);
+        kind = QoreTypeInfo::hasType(eti) && eti != autoTypeInfo
+                && QoreTypeInfo::parseAccepts(eti, nullTypeInfo) != QTI_NOT_EQUAL
+            ? QoreWeakWrapKind::Value
+            : QoreWeakWrapKind::NoValue;
+    } else {
+        kind = QoreWeakWrapKind::Either;
+    }
+    return true;
+}
+
+//! as qore_parse_weak_store_wraps_type(), also for a union type with softlist members (qore#7619)
+/** A union wraps the value if each of its members that can accept the value wraps it (and one can); a member that
+    can accept it as it is, or a union that takes NOTHING for a value that can be NOTHING or NULL, leaves the store to
+    the run-time check, which refuses the conversion that runs
+*/
+static bool qore_parse_weak_store_wraps(const QoreTypeInfo* target_ti, const QoreTypeInfo* value_ti,
+        QoreWeakWrapKind& kind) {
+    const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(target_ti);
+    if (!u) {
+        return qore_parse_weak_store_wraps_type(target_ti, value_ti, kind);
+    }
+    if (!QoreTypeInfo::hasType(value_ti) || QoreTypeInfo::isReference(value_ti)) {
+        return false;
+    }
+    if (u->isOrNothing() && (QoreTypeInfo::parseReturns(value_ti, NT_NOTHING) != QTI_NOT_EQUAL
+            || QoreTypeInfo::parseReturns(value_ti, NT_NULL) != QTI_NOT_EQUAL)) {
+        return false;
+    }
+    bool wraps = false;
+    for (const QoreTypeInfo* member : u->getMemberTypes()) {
+        if (QoreTypeInfo::parseAccepts(member, value_ti) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        QoreWeakWrapKind member_kind = QoreWeakWrapKind::Value;
+        if (!qore_parse_weak_store_wraps_type(member, value_ti, member_kind)) {
+            return false;
+        }
+        kind = wraps && kind != member_kind ? QoreWeakWrapKind::Either : member_kind;
+        wraps = true;
+    }
+    return wraps;
+}
+
+//! returns the type that a weak or opaque assignment to \a left assigns the value with, for its parse-time checks
+//! (qore#7619)
+/** A key of a hash<string, T> or an element of a list<T> is assigned with T, which the type of the lvalue, \a ti,
+    gives as *T, as the key or the element can be missing; any other lvalue with \a ti
+*/
+static const QoreTypeInfo* qore_parse_weak_store_lvalue_type(const QoreValue& left, const QoreTypeInfo* ti) {
+    const AbstractQoreNode* node = left.getInternalNode();
+    if (!node) {
+        return ti;
+    }
+    const QoreTypeInfo* eti = nullptr;
+    if (const QoreHashObjectDereferenceOperatorNode* h
+            = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+        if (!h->isSlice()) {
+            eti = QoreTypeInfo::getReturnComplexHashOrNothing(h->getOwnerTypeInfo());
+        }
+    } else if (const QoreSquareBracketsOperatorNode* sb = dynamic_cast<const QoreSquareBracketsOperatorNode*>(node)) {
+        const ParseNode* container = dynamic_cast<const ParseNode*>(sb->getLeft().getInternalNode());
+        if (container) {
+            eti = QoreTypeInfo::getReturnComplexListOrNothing(container->getParseTypeInfo());
+        }
+    }
+    return QoreTypeInfo::hasType(eti) ? eti : ti;
 }
 
 int QoreAssignmentOperatorNode::parseInitMode(QoreValue& val, QoreParseContext& parse_context,
@@ -356,6 +517,30 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
     // a local variable that a weak reference is taken of must be changed in place (qore#5846)
     if (mode == AssignmentMode::Weak) {
         qore_mark_weak_assignment_sources(right);
+    }
+
+    // a member or an element that holds a reference is read as the reference itself, which a typed target that does
+    // not accept a reference cannot take: its referenced value is assigned, read before the target is locked
+    // (qore#6662)
+    if (!err && mode == AssignmentMode::Normal && qore_assignment_reads_through_reference(ti, right,
+            parse_context.typeInfo)) {
+        const QoreTypeInfo* target_ti = QoreReadReferenceOperatorNode::getTargetType(parse_context.typeInfo);
+        // the node has the location of its operand, a parse node (see qore_assignment_reads_through_reference())
+        const QoreProgramLocation* read_loc = static_cast<const ParseNode*>(right.getInternalNode())->loc;
+        QoreReadReferenceOperatorNode* read = new QoreReadReferenceOperatorNode(read_loc, right, target_ti);
+        QoreParseAnalysis read_analysis;
+        // the referenced lvalue can have no value whatever its type (a missing hash key, for one), so the value is
+        // known only to be of the or-nothing type of the target, and never known to be assigned
+        if (target_ti) {
+            read_analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
+            read_analysis.known_type = get_or_nothing_type_check(target_ti);
+        }
+        // the operand is parse-initialized: the node is not parse-initialized again
+        read->setParseAnalysis(read_analysis);
+        right = read;
+        parse_context.typeInfo = target_ti;
+        parse_context.analysis = read_analysis;
+        right_analysis = read_analysis;
     }
 
     // check for illegal assignment to $self
@@ -633,9 +818,7 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
         QoreStringNode* edesc = new QoreStringNodeMaker("lvalue for %sassignment operator '%s' expects ",
             mode == AssignmentMode::Weak ? "weak " : (mode == AssignmentMode::Opaque ? "opaque " : ""),
             op_name);
-        QoreTypeInfo::getThisType(error_ti, *edesc);
-        edesc->concat(", but right-hand side is ");
-        QoreTypeInfo::getThisType(error_rhs_ti, *edesc);
+        QoreTypeInfo::describeTypeComparison(*edesc, error_ti, ", but right-hand side is ", error_rhs_ti);
 
         // Add context about type narrowing if applicable
         if (has_narrowed_type && !is_direct_auto_assignment) {
@@ -650,6 +833,47 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
             op_name);
         qore_program_private::makeParseException(parse_context.pgm, *loc, "PARSE-TYPE-ERROR", edesc, metadata);
         if (!err) {
+            err = -1;
+        }
+    }
+
+    // a weak or opaque assignment whose value the lvalue's type is known to convert to a copy is refused: the reference
+    // would designate the copy, a temporary, instead of the value assigned (qore#7572); the cases known only at run
+    // time are refused by LValueHelper::assign()
+    // a reference lvalue stores the value in the referenced lvalue, whose type parse does not know: the run-time check
+    // decides
+    if (!err && !lvalue_err && (mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque)
+            && !QoreTypeInfo::isReference(ti)) {
+        const QoreTypeInfo* target_ti = ti;
+        // the type that a variable stores its value with, which the type of the lvalue does not give for the auto!
+        // types (LocalVar::getTypeInfoForLValue())
+        if (left.getType() == NT_VARREF) {
+            const VarRefNode* vrn = left.get<const VarRefNode>();
+            qore_var_t vtype = vrn->getType();
+            const QoreTypeInfo* decl_ti = nullptr;
+            if ((vtype == VT_LOCAL || vtype == VT_CLOSURE || vtype == VT_LOCAL_TS) && vrn->ref.id) {
+                decl_ti = vrn->ref.id->getTypeInfoForLValue();
+            } else if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var) {
+                decl_ti = vrn->ref.var->getTypeInfo();
+            }
+            if (decl_ti && qore_parse_weak_store_converts(decl_ti, parse_context.typeInfo)) {
+                target_ti = decl_ti;
+            }
+        }
+        // a softlist lvalue that is known to wrap the value in a new list, or to convert no value to a new empty list,
+        // is refused likewise (qore#7619)
+        // the declared type of a key or an element, which the error names as the run-time error names it
+        const QoreTypeInfo* wrap_ti = qore_parse_weak_store_lvalue_type(left, ti);
+        QoreWeakWrapKind kind = QoreWeakWrapKind::Value;
+        if (qore_parse_weak_store_wraps(wrap_ti, parse_context.typeInfo, kind)) {
+            qore_program_private::makeParseException(parse_context.pgm, *loc, "PARSE-TYPE-ERROR",
+                qore_weak_store_wrap_desc(mode == AssignmentMode::Weak, QoreTypeInfo::getName(parse_context.typeInfo),
+                    QoreTypeInfo::getName(wrap_ti), kind));
+            err = -1;
+        } else if (qore_parse_weak_store_converts(target_ti, parse_context.typeInfo)) {
+            qore_program_private::makeParseException(parse_context.pgm, *loc, "PARSE-TYPE-ERROR",
+                qore_weak_store_conversion_desc(mode == AssignmentMode::Weak,
+                    QoreTypeInfo::getName(parse_context.typeInfo), QoreTypeInfo::getName(target_ti)));
             err = -1;
         }
     }
@@ -731,6 +955,138 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
     return err;
 }
 
+//! returns true if \a node is the root of an lvalue path whose container a weak assignment makes unique: a variable,
+//! a member of the object (self) or a class static variable
+static bool qore_weak_assignment_path_root(const AbstractQoreNode* node) {
+    if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
+        return var->getType() != VT_IMMEDIATE;
+    }
+    return dynamic_cast<const SelfVarrefNode*>(node) != nullptr
+        || dynamic_cast<const StaticClassVarRefNode*>(node) != nullptr
+        || dynamic_cast<const DeferredStaticClassMemberRefNode*>(node) != nullptr;
+}
+
+//! returns the parse type of an operand of an lvalue path (nullptr if it has none: no type)
+static const QoreTypeInfo* qore_weak_path_operand_type(const QoreValue& v) {
+    if (const AbstractQoreNode* n = v.getInternalNode()) {
+        if (auto* var = dynamic_cast<const VarRefNode*>(n)) {
+            return var->getTypeInfo();
+        }
+        if (auto* pn = dynamic_cast<const ParseNode*>(n)) {
+            return pn->getParseTypeInfo();
+        }
+    }
+    return v.getFullTypeInfo();
+}
+
+//! returns true if the key or index of a step of an lvalue path is not a list at parse time, which makes the step a
+//! slice, which is not an lvalue that a weak assignment's source can be made unique through (qore#7242); a selector
+//! that gives a list when it runs makes the step read as the operator reads it (LValueHelper::weakSourceReadStep(),
+//! qore#7351)
+static bool qore_weak_path_selector_not_list(const QoreValue& sel) {
+    // a list selector, also one that the parse made a constant list
+    if (sel.getType() == NT_LIST || dynamic_cast<const QoreParseListNode*>(sel.getInternalNode())) {
+        return false;
+    }
+    const QoreTypeInfo* ti = qore_weak_path_operand_type(sel);
+    return QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_IDENT;
+}
+
+//! returns true if a member or key step of an lvalue path can be made unique as the AST evaluates it (qore#7242): a
+//! hash key that is not a list, or a public member declared in the known class of an object whose class has no
+//! memberGate() method, which the read of the member calls for a member that the lvalue cannot access; a step whose
+//! value has no known class, or whose key is not a constant, is checked when it runs, and a member that the lvalue
+//! cannot read as the operator does is read as the operator reads it (LValueHelper::weakSourceReadStep(), qore#7351)
+static bool qore_weak_path_member_step(const QoreHashObjectDereferenceOperatorNode* hd) {
+    QoreValue key = hd->getRight();
+    if (!qore_weak_path_selector_not_list(key)) {
+        return false;
+    }
+    const QoreTypeInfo* lti = qore_weak_path_operand_type(hd->getLeft());
+    if (QoreTypeInfo::hasType(lti) && QoreTypeInfo::parseReturns(lti, NT_OBJECT) == QTI_NOT_EQUAL) {
+        // a hash
+        return true;
+    }
+    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(lti);
+    if (!qc || key.getType() != NT_STRING || key.needsEval()) {
+        return true;
+    }
+    char buf[8];
+    const char* mem;
+    if (key.isShortString()) {
+        key.getShortString(buf);
+        mem = buf;
+    } else {
+        mem = key.get<const QoreStringNode>()->c_str();
+    }
+    const qore_class_private* cls = qore_class_private::get(*qc);
+    // a class with memberGate(): the read takes a member that the object holds and that is accessible without it,
+    // which the step checks when it runs (LValueHelper::weakSourceMemberIsLValue(), qore#7351)
+    if (cls->parseHasMemberGate()) {
+        return true;
+    }
+    // the class was initialized by the parse of the member access that gives the step its type; a class that is not
+    // initialized has no members yet, and the step is then not made unique.  No initialization is started here: the
+    // check also runs when the code is first evaluated or lowered to IR, in any thread
+    const qore_class_private* member_class = nullptr;
+    ClassAccess access = Public;
+    const QoreMemberInfo* mi = cls->parseFindMemberNoInit(mem, member_class, access, true);
+    return mi && access == Public;
+}
+
+//! returns true if an index step of an lvalue path can be made unique as the AST evaluates it (qore#7242): an index
+//! that is not a list, of a value that is not a string, a binary or a buffer at parse time, which an lvalue cannot be
+//! indexed in; the read of a character, a byte or a buffer element, of a value whose type is not known at parse time,
+//! is read as the operator reads it when it runs (LValueHelper::weakSourceReadStep(), qore#7351)
+static bool qore_weak_path_index_step(const QoreSquareBracketsOperatorNode* sb) {
+    if (!qore_weak_path_selector_not_list(sb->getRight())) {
+        return false;
+    }
+    const QoreTypeInfo* lti = qore_weak_path_operand_type(sb->getLeft());
+    return QoreTypeInfo::parseReturns(lti, NT_STRING) != QTI_IDENT
+        && QoreTypeInfo::parseReturns(lti, NT_BINARY) != QTI_IDENT
+        && QoreTypeInfo::parseReturns(lti, NT_BUFFER) != QTI_IDENT;
+}
+
+//! returns true if \a node is an lvalue path whose container a weak assignment makes unique (qore#7242): a member of
+//! the object, or an object member, a hash key or a list element reached from a variable, the object or a class
+//! static variable; out of the path of a variable source
+static QORE_INTERN_NOINLINE bool qore_weak_assignment_path_source_made_unique(const AbstractQoreNode* node) {
+    // a weak reference designates the container of the path as it does that of a variable
+    if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
+        return qore_weak_source_type_may_hold_container(self_ref->getParseTypeInfo());
+    }
+    if (!dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)
+            && !dynamic_cast<const QoreSquareBracketsOperatorNode*>(node)) {
+        return false;
+    }
+    if (!qore_weak_source_type_may_hold_container(static_cast<const ParseNode*>(node)->getParseTypeInfo())) {
+        return false;
+    }
+    // the root of the path; a step that is a slice, or a member that the lvalue could not access, leaves the path as
+    // it was, which is read as an rvalue
+    const AbstractQoreNode* root = node;
+    while (true) {
+        if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(root)) {
+            if (!qore_weak_path_member_step(hd)) {
+                return false;
+            }
+            root = hd->getLeft().getInternalNode();
+        } else if (auto* sb = dynamic_cast<const QoreSquareBracketsOperatorNode*>(root)) {
+            if (!qore_weak_path_index_step(sb)) {
+                return false;
+            }
+            root = sb->getLeft().getInternalNode();
+        } else {
+            break;
+        }
+        if (!root) {
+            return false;
+        }
+    }
+    return qore_weak_assignment_path_root(root);
+}
+
 bool qore_weak_assignment_source_made_unique(const QoreValue& right) {
     const AbstractQoreNode* node = right.getInternalNode();
     if (!node) {
@@ -741,21 +1097,406 @@ bool qore_weak_assignment_source_made_unique(const QoreValue& right) {
     }
     // a class static variable, or a static or global variable that AOT source parsing has not resolved: the value is
     // checked when the step runs
-    return dynamic_cast<const StaticClassVarRefNode*>(node) != nullptr
-        || dynamic_cast<const DeferredStaticClassMemberRefNode*>(node) != nullptr;
+    if (dynamic_cast<const StaticClassVarRefNode*>(node) != nullptr
+            || dynamic_cast<const DeferredStaticClassMemberRefNode*>(node) != nullptr) {
+        return true;
+    }
+    return qore_weak_assignment_path_source_made_unique(node);
+}
+
+bool qore_weak_assignment_source_chooses(const QoreValue& right) {
+    const AbstractQoreNode* node = right.getInternalNode();
+    auto operand = [](const QoreValue& v) {
+        return qore_weak_assignment_source_made_unique(v) || qore_weak_assignment_source_chooses(v);
+    };
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        return operand(q->get(1)) || operand(q->get(2));
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        return operand(nc->getLeft()) || operand(nc->getRight());
+    }
+    return false;
+}
+
+signed char QoreAssignmentOperatorNode::weakSourceState() const {
+    signed char v = weak_source_unique.load(std::memory_order_relaxed);
+    if (!v) {
+        v = qore_weak_assignment_source_made_unique(right) ? 2 : (qore_weak_assignment_source_chooses(right) ? 3 : 1);
+        weak_source_unique.store(v, std::memory_order_relaxed);
+    }
+    return v;
+}
+
+//! returns the value of a source of a weak assignment that is made unique (qore_weak_assignment_source_made_unique()),
+//! read by the step that makes its container unique and pins it, with a reference (qore#7242, qore#7318)
+static QoreValue qore_weak_source_value(const QoreValue& src, QoreProgram* pgm, ExceptionSink* xsink) {
+    // the steps of the path from the first one that an lvalue cannot take, which are read as the operators read them
+    // once the lvalue is released (qore#7351)
+    std::unique_ptr<WeakSourceRead> read_rest;
+    QoreValue rv;
+    {
+        LValueHelper source(src, xsink, LValueHelper::WeakSourceAccess());
+        if (*xsink) {
+            return QoreValue();
+        }
+        // a path that leads to no value (a missing key, an index beyond the end of a list, a step through NOTHING)
+        // gives NOTHING, as an rvalue read of it does, without being evaluated again
+        if (source) {
+            // a weak reference to a list or a hash held by the source and a value of another type are left as they
+            // are, and a weak reference to an object reads as its target (qore_weak_assignment_source())
+            if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
+                source.ensureUnique();
+                // the weak reference designates it: it is pinned, and the helper writes the change of its state up
+                // the path (qore#7318)
+                qore_weak_target_pin(source.getValue());
+            }
+            // a list or a hash is held weakly while the target is resolved: a strong reference of the assignment would
+            // make it shared, so that a copy-on-write step of the target's path, which can pass through it, copied it
+            // (qore#7405)
+            rv = qore_weak_assignment_source(source.getReferencedValue(), xsink);
+        } else {
+            read_rest = source.takeWeakSourceRead();
+        }
+    }
+    if (read_rest) {
+        rv = read_rest->read(pgm, xsink);
+        // a list or a hash that the path holds is held weakly as well; one that the read made, which only the
+        // assignment holds, is the statement's own (qore#7405)
+        qore_type_t t = rv.getType();
+        if ((t == NT_HASH || t == NT_LIST) && !rv.getInternalNode()->is_unique()) {
+            rv = qore_weak_assignment_source(rv, xsink);
+        }
+    }
+    return rv;
+}
+
+//! returns the value of the source of a weak assignment, with a reference: a ?: or ?? operator chooses its operand
+//! when it runs, which is made unique if it is a variable or a path, and read as an expression otherwise (qore#7342)
+static QoreValue qore_weak_resolve_source(const QoreValue& src, QoreProgram* pgm, ExceptionSink* xsink) {
+    const AbstractQoreNode* node = src.getInternalNode();
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        RuntimeConfig& rc = rc_get_current_ref();
+        bool cond;
+        {
+            ValueEvalRefHolder b(rc, q->get(0), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            // a temporary condition lives until the end of the statement, as the operator keeps it (qore#5712)
+            if (b.isTemp() && b->needsRef()) {
+                QoreStatementTempScope::holdReceiver(q->get(0), b, xsink);
+            }
+            cond = q->strictBoolean() ? LexicalSemanticPolicy::getAsBoolFor<true>(*b)
+                : LexicalSemanticPolicy::getAsBoolFor<false>(*b);
+        }
+        return qore_weak_resolve_source(cond ? q->get(1) : q->get(2), pgm, xsink);
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        ValueHolder left(qore_weak_resolve_source(nc->getLeft(), pgm, xsink), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (!left->isNullOrNothing()) {
+            return left.release();
+        }
+        return qore_weak_resolve_source(nc->getRight(), pgm, xsink);
+    }
+    if (qore_weak_assignment_source_made_unique(src)) {
+        return qore_weak_source_value(src, pgm, xsink);
+    }
+    // an expression
+    ValueEvalRefHolder v(src, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return v.takeReferencedValue();
 }
 
 QoreValue QoreAssignmentOperatorNode::evalIntern(ExceptionSink* xsink, bool& needs_deref,
         AssignmentMode mode) const {
-    return evalInternImpl<false>(xsink, needs_deref, mode);
+    return evalInternImpl<false, false>(xsink, needs_deref, mode);
 }
 
 QoreValue QoreAssignmentOperatorNode::evalLexical(ExceptionSink* xsink, bool& needs_deref,
         AssignmentMode mode) const {
-    return evalInternImpl<true>(xsink, needs_deref, mode);
+    return evalInternImpl<true, false>(xsink, needs_deref, mode);
+}
+
+QoreValue QoreAssignmentOperatorNode::evalInternWeak(ExceptionSink* xsink, bool& needs_deref) const {
+    return evalInternImpl<false, true>(xsink, needs_deref, AssignmentMode::Weak);
+}
+
+QoreValue QoreAssignmentOperatorNode::evalLexicalWeak(ExceptionSink* xsink, bool& needs_deref) const {
+    return evalInternImpl<true, true>(xsink, needs_deref, AssignmentMode::Weak);
+}
+
+//! Takes the copy that the conversion of a weak assignment made and the value of the assignment after its store
+/** The target is compared by its address; a copy is kept with a reference of its own, taken through the weak reference,
+    or is a new empty container if it was freed (qore#7198)
+*/
+static QORE_INTERN_ALWAYS_INLINE void qore_weak_assign_stored(LValueHelper& v, const AbstractQoreNode* assigned_node,
+        bool ref_rv, QoreValue& copy, QoreValue& rv) {
+    switch (v.getType()) {
+        case NT_WEAKREF_HASH: {
+            const WeakHashReferenceNode* w = reinterpret_cast<const WeakHashReferenceNode*>(v.getInternalNode());
+            if (w->borrow() != assigned_node) {
+                copy = w->lock();
+            }
+            break;
+        }
+        case NT_WEAKREF_LIST: {
+            const WeakListReferenceNode* w = reinterpret_cast<const WeakListReferenceNode*>(v.getInternalNode());
+            if (w->borrow() != assigned_node) {
+                copy = w->lock();
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+    // reference return value if necessary
+    if (ref_rv) {
+        rv = v.getReferencedValue();
+    }
+}
+
+//! Makes the retries of a weak assignment whose first round left its helper \a v pending (qore#7391)
+/** Out of line and cold: the reference elements that the check recorded are bound with no lvalue lock held, and the
+    target is resolved again in \a v for each round, with \a keys if the assignment evaluated the keys of its path
+    first; the store assigns the value that the last round converted
+
+    @return 0 if the store was made (\a copy and \a rv are set then), -1 if not
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_weak_assign_bind_retry(LValueHelper& v, const QoreValue& left,
+        bool ident, bool ref_rv, const LexicalSemanticPolicy* policy, const QoreStorePathKeys* keys,
+        const AbstractQoreNode* assigned_node, QoreValue& copy, QoreValue& rv) {
+    auto resolve = [&left, keys](LValueHelper& lvh) -> int {
+        return qore_store_resolve_lvalue(lvh, left, keys);
+    };
+    auto assign = [&](LValueHelper& lvh, QoreValue value) -> int {
+        int rc = policy
+            ? lvh.assign(value, "<lvalue>", *policy, !ident, AssignmentMode::Weak)
+            : lvh.assign(value, "<lvalue>", !ident, AssignmentMode::Weak);
+        if (!rc) {
+            qore_weak_assign_stored(lvh, assigned_node, ref_rv, copy, rv);
+        }
+        return rc;
+    };
+    return qore_store_bind_retry_continue(v, resolve, assign);
+}
+
+//! Makes a weak assignment of the value of \a new_value to \a left and returns the value of the assignment
+/** The value assigned, if it is a temporary, and a container that the type of the lvalue makes of it (ex: the list
+    that a softlist variable makes of a value that is not a list), a temporary of the statement that only the weak
+    reference designates, live until the end of the statement (qore#7085); the container is held after the lvalue is
+    unlocked, as releasing a value that the statement held before can run a destructor.  A list or hash assigned is
+    never replaced by a copy: the weak reference designates it (qore#7237).  Out of line, so that the other
+    assignments keep their code.
+
+    A store whose check records reference elements is made again out of line after they have been bound with no lvalue
+    lock held (qore#7391).
+
+    @tparam KeysFirst true if the keys of the path are evaluated first, after the operand is held, and the path is
+    resolved with them (qore#7391)
+    @param policy the lexical semantic policy of the assignment, or nullptr for an assignment without one
+    @param site the expression, which the copy held is keyed by
+*/
+template <bool KeysFirst>
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_weak_assign_hold_copy_impl(const QoreValue& left,
+        QoreMutationOperandHolder& new_value, bool ident, bool ref_rv, const LexicalSemanticPolicy* policy,
+        const void* site, ExceptionSink* xsink) {
+    // a weak reference does not keep the value assigned: a temporary lives until the end of the statement, as in the
+    // other execution modes, so that the weak reference and the value of the assignment designate it until then
+    // (qore#7085)
+    QoreStatementTempScope::hold(site, new_value, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the keys of a path that a retry of the store cannot evaluate again are evaluated after the operand is held, where
+    // the helper evaluates them, so that a key that raises an exception leaves the operand held until the end of the
+    // statement; they are released after the helper (qore#7391)
+    std::optional<QoreStorePathKeys> path_keys;
+    if constexpr (KeysFirst) {
+        path_keys.emplace(xsink);
+        if (path_keys->eval(left)) {
+            return QoreValue();
+        }
+    }
+    const QoreStorePathKeys* keys = path_keys ? &*path_keys : nullptr;
+    // the copy made by the conversion, owned by this function until it is held
+    QoreValue copy;
+    QoreValue rv;
+    {
+        // get ptr to current value (lvalue is locked for the scope of the LValueHelper object); a path whose keys
+        // were evaluated first is resolved with them (qore#7391)
+        LValueHelper v(KeysFirst ? qore_store_no_lvalue : left, xsink, false, true);
+        if constexpr (KeysFirst) {
+            if (v.resolveWithKeys(left, *keys)) {
+                return QoreValue();
+            }
+        }
+        if (!v) {
+            return QoreValue();
+        }
+        assert(!*xsink);
+
+        // the container assigned, to recognize a copy made by the conversion; a source held weakly is assigned as
+        // its container (qore#7405); a retry of the store assigns the value that the first round converted, which is
+        // compared with the operand, which the statement holds
+        const AbstractQoreNode* assigned_node = new_value->hasNode() ? new_value->getInternalNode() : nullptr;
+        switch (get_node_type(assigned_node)) {
+            case NT_WEAKREF_HASH:
+                assigned_node = static_cast<const WeakHashReferenceNode*>(assigned_node)->borrow();
+                break;
+            case NT_WEAKREF_LIST:
+                assigned_node = static_cast<const WeakListReferenceNode*>(assigned_node)->borrow();
+                break;
+            default:
+                break;
+        }
+
+        int rc;
+        if (policy) {
+            rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", *policy, !ident, AssignmentMode::Weak);
+        } else {
+            rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", !ident, AssignmentMode::Weak);
+        }
+        if (rc) {
+            if (!v.isBindPending()) [[likely]] {
+                return QoreValue();
+            }
+            if (qore_weak_assign_bind_retry(v, left, ident, ref_rv, policy, keys, assigned_node, copy, rv)) {
+                return QoreValue();
+            }
+        } else {
+            qore_weak_assign_stored(v, assigned_node, ref_rv, copy, rv);
+        }
+    }
+    // the site differs from that of the operand held by the caller
+    if (copy.hasNode() && !QoreStatementTempScope::hold(reinterpret_cast<const char*>(site) + 1, copy, xsink)) {
+        // there is no scope: the copy is released here, as before
+        copy.discard(xsink);
+    }
+    return rv;
+}
+
+//! the operand of an assignment whose value is given to the holder (see evalInternImpl()): an lvalue, as the
+//! expression of the assignment is, so that the holder takes a reference to the operand and copies nothing
+static const QoreValue qore_no_operand;
+
+//! Makes a weak assignment whose path is resolved as any helper resolves it; see qore_weak_assign_hold_copy_impl()
+static QORE_INTERN_NOINLINE QoreValue qore_weak_assign_hold_copy(const QoreValue& left,
+        QoreMutationOperandHolder& new_value, bool ident, bool ref_rv, const LexicalSemanticPolicy* policy,
+        const void* site, ExceptionSink* xsink) {
+    return qore_weak_assign_hold_copy_impl<false>(left, new_value, ident, ref_rv, policy, site, xsink);
+}
+
+//! Makes a weak assignment whose path is resolved with its keys evaluated first, after the operand is held; see
+//! qore_weak_assign_hold_copy_impl() (qore#7391)
+static QORE_INTERN_NOINLINE QoreValue qore_weak_assign_hold_copy_keys(const QoreValue& left,
+        QoreMutationOperandHolder& new_value, bool ident, bool ref_rv, const LexicalSemanticPolicy* policy,
+        const void* site, ExceptionSink* xsink) {
+    return qore_weak_assign_hold_copy_impl<true>(left, new_value, ident, ref_rv, policy, site, xsink);
 }
 
 template <bool Lexical>
+QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue QoreAssignmentOperatorNode::evalBindRetry(LValueHelper& v,
+        AssignmentMode mode, const QoreStorePathKeys* keys) const {
+    LexicalSemanticPolicy policy;
+    if constexpr (Lexical) {
+        policy = getSemanticPolicy();
+    }
+    QoreValue rv;
+    // the path is resolved again in the helper for each round: with the keys evaluated first, or with key expressions
+    // that give the same keys with no side effect when they are evaluated again (qore_lvalue_store_keys_first())
+    auto resolve = [this, keys](LValueHelper& lvh) -> int {
+        return qore_store_resolve_lvalue(lvh, left, keys);
+    };
+    auto assign = [&](LValueHelper& lvh, QoreValue value) -> int {
+        int rc = Lexical
+            ? lvh.assign(value, "<lvalue>", policy, !ident, mode)
+            : lvh.assign(value, "<lvalue>", !ident, mode);
+        if (!rc && ref_rv) {
+            rv = lvh.getReferencedValue();
+        }
+        return rc;
+    };
+    qore_store_bind_retry_continue(v, resolve, assign);
+    return rv;
+}
+
+template <bool Lexical, bool Weak>
+QORE_INTERN_NOINLINE QoreValue QoreAssignmentOperatorNode::evalStoreSlow(QoreMutationOperandHolder& new_value,
+        AssignmentMode mode, ExceptionSink* xsink) const {
+    uint8_t m = store_mode.get();
+    if (!m) {
+        // the first run of the assignment decides how its path is resolved (qore#7391)
+        m = store_mode.set(left, broken_int ? StoreBrokenInt : 0);
+    }
+
+    if (m & StoreBrokenInt) {
+        // convert the value to an int unconditionally
+        new_value.setValue(new_value->getAsBigInt());
+        if (*xsink)
+            return QoreValue();
+    } else {
+        // we have to ensure that the value is referenced before the assignment in case the lvalue
+        // is the same value, so it can be copied in the LValueHelper constructor
+        new_value.ensureReferencedValue();
+    }
+
+    if constexpr (Weak) {
+        assert(mode == AssignmentMode::Weak);
+        LexicalSemanticPolicy policy;
+        const LexicalSemanticPolicy* policy_ptr = nullptr;
+        if constexpr (Lexical) {
+            policy = getSemanticPolicy();
+            policy_ptr = &policy;
+        }
+        // a weak assignment holds the operand before it evaluates the keys of its path (qore#7391)
+        return (m & QoreStorePathMode::KeysFirst)
+            ? qore_weak_assign_hold_copy_keys(left, new_value, ident, ref_rv, policy_ptr, this, xsink)
+            : qore_weak_assign_hold_copy(left, new_value, ident, ref_rv, policy_ptr, this, xsink);
+    } else {
+        // the keys of a path that has key expressions which a retry of the store cannot evaluate again are evaluated
+        // first, after the operand, where the helper evaluates them; they are released after the helper (qore#7391)
+        std::optional<QoreStorePathKeys> path_keys;
+        if (m & QoreStorePathMode::KeysFirst) {
+            path_keys.emplace(xsink);
+            if (path_keys->eval(left)) {
+                return QoreValue();
+            }
+        }
+        const QoreStorePathKeys* keys = path_keys ? &*path_keys : nullptr;
+
+        // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)
+        LValueHelper v(xsink, true);
+        if (qore_store_resolve_lvalue(v, left, keys)) {
+            return QoreValue();
+        }
+        assert(!*xsink);
+
+        // assign new value
+        int rc;
+        if constexpr (Lexical) {
+            rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", getSemanticPolicy(), !ident, mode);
+        } else {
+            rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", !ident, mode);
+        }
+        if (rc) {
+            if (v.isBindPending()) [[unlikely]] {
+                return evalBindRetry<Lexical>(v, mode, keys);
+            }
+            return QoreValue();
+        }
+
+        // reference return value if necessary
+        return ref_rv ? v.getReferencedValue() : QoreValue();
+    }
+}
+
+template <bool Lexical, bool Weak>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreAssignmentOperatorNode::evalInternImpl(ExceptionSink* xsink,
         bool& needs_deref, AssignmentMode mode) const {
     /* assign new value, this value gets referenced with the
@@ -769,42 +1510,70 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreAssignmentOperatorNode::evalInternImpl(E
     // The container made unique is the value assigned: the variable is not read again, as another thread can assign
     // a variable that is shared (a global, a variable that a closure captures) between the two reads, and the
     // weak reference would then designate a container that the step did not make unique (qore#5847).
-    QoreValue unique_source;
-    if (mode == AssignmentMode::Weak) {
-        if (qore_weak_assignment_source_made_unique(right)) {
-            LValueHelper source(right, xsink, true);
+    // the value of the source, read by the step, which is the value assigned whatever its type: the source is not
+    // evaluated again, which would run the side effects of the keys or indexes of a path a second time (qore#7242); it
+    // is held until the operand holds a reference of its own, as the operand can borrow it and another thread can
+    // assign the source meanwhile
+    ValueHolder unique_source(xsink);
+    bool source_read = false;
+    // only the weak assignment operator makes a weak assignment (evalInternWeak(), evalLexicalWeak()): the code is not
+    // part of the other assignments
+    if constexpr (Weak) {
+        assert(mode == AssignmentMode::Weak);
+        signed char state = weakSourceState();
+        if (state == 2) {
+            // a list or a hash that the source holds is held weakly while the target is resolved (qore#7405)
+            unique_source = qore_weak_source_value(right, getProgram(), xsink);
             if (*xsink) {
                 return QoreValue();
             }
-            // a weak reference held by the variable and a value of another type are left as they are
-            if (source && (source.getType() == NT_HASH || source.getType() == NT_LIST)) {
-                source.ensureUnique();
-                unique_source = source.getReferencedValue();
+            source_read = true;
+        } else if (state == 3) [[unlikely]] {
+            // a ?: or ?? operator: the operand that it chooses (qore#7342)
+            unique_source = qore_weak_resolve_source(right, getProgram(), xsink);
+            if (*xsink) {
+                return QoreValue();
             }
+            source_read = true;
         }
     }
 
     // the operand is a statement of its own where the other execution modes evaluate it so
-    QoreMutationOperandHolder new_value(left, unique_source.hasNode() ? unique_source : right, true, xsink);
-    // the operand holds a reference of its own
-    if (unique_source.hasNode()) {
-        unique_source.discard(xsink);
-    }
+    // the value read from the source is the operand as it is: it is not evaluated, which would read a weak reference
+    // to a container that the assignment holds of its source (qore#7405) as its container
+    QoreMutationOperandHolder new_value(left, (Weak && source_read) ? qore_no_operand : right, true, xsink);
     if (*xsink)
         return QoreValue();
-
-    if (broken_int) {
-        // convert the value to an int unconditionally
-        new_value.setValue(new_value->getAsBigInt());
-        if (*xsink)
-            return QoreValue();
-    } else {
-        // we have to ensure that the value is referenced before the assignment in case the lvalue
-        // is the same value, so it can be copied in the LValueHelper constructor
-        new_value.ensureReferencedValue();
+    if constexpr (Weak) {
+        if (source_read) {
+            new_value.setValue(unique_source.release(), true);
+        }
     }
 
-    // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)
+    // the first run of the assignment, an assignment with broken_int, and an assignment whose path has key expressions
+    // that are evaluated first are made out of line; the one test of the byte replaces that of broken_int (qore#7391)
+    if (store_mode.get() != QoreStorePathMode::Known) [[unlikely]] {
+        return evalStoreSlow<Lexical, Weak>(new_value, mode, xsink);
+    }
+    // we have to ensure that the value is referenced before the assignment in case the lvalue
+    // is the same value, so it can be copied in the LValueHelper constructor
+    new_value.ensureReferencedValue();
+
+    // a weak assignment holds the value assigned and the copy that the variable's type makes of a container until the
+    // end of the statement (out of line: see qore_weak_assign_hold_copy())
+    if constexpr (Weak) {
+        assert(mode == AssignmentMode::Weak);
+        if constexpr (Lexical) {
+            LexicalSemanticPolicy policy = getSemanticPolicy();
+            return qore_weak_assign_hold_copy(left, new_value, ident, ref_rv, &policy, this, xsink);
+        } else {
+            return qore_weak_assign_hold_copy(left, new_value, ident, ref_rv, nullptr, this, xsink);
+        }
+    }
+
+    // get ptr to current value (lvalue is locked for the scope of the LValueHelper object); the helper of an assignment
+    // has a retry: a store whose check records reference elements is made again out of line after they have been bound
+    // with no lvalue lock held, and the path is resolved again, as its keys give the same keys (qore#7391)
     LValueHelper v(left, xsink, false, true);
     if (!v)
         return QoreValue();
@@ -812,11 +1581,16 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreAssignmentOperatorNode::evalInternImpl(E
     assert(!*xsink);
 
     // assign new value
+    int rc;
     if constexpr (Lexical) {
-        if (v.assign(new_value.takeReferencedValue(), "<lvalue>", getSemanticPolicy(), !ident, mode)) {
-            return QoreValue();
+        rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", getSemanticPolicy(), !ident, mode);
+    } else {
+        rc = v.assign(new_value.takeReferencedValue(), "<lvalue>", !ident, mode);
+    }
+    if (rc) {
+        if (v.isBindPending()) [[unlikely]] {
+            return evalBindRetry<Lexical>(v, mode, nullptr);
         }
-    } else if (v.assign(new_value.takeReferencedValue(), "<lvalue>", !ident, mode)) {
         return QoreValue();
     }
 

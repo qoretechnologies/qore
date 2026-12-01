@@ -101,6 +101,7 @@ struct ScanAcctSlot {
     std::atomic<uint64_t> restarts{0};
     std::atomic<uint64_t> exclusive{0};
     std::atomic<uint64_t> nodes{0};
+    std::atomic<uint64_t> unsealed{0};
     std::atomic<uint64_t> total_ns{0};
     std::atomic<uint64_t> wait_ns{0};
     std::atomic<uint64_t> max_ns{0};
@@ -171,14 +172,14 @@ void scan_acct_dump() {
     if (!f) {
         return;
     }
-    fprintf(f, "%-52s %10s %10s %10s %9s %9s %12s %14s %12s %10s\n", "scan_root", "scans", "deferred", "already",
-        "restarts", "exclusive", "nodes", "total_ms", "wait_ms", "max_us");
+    fprintf(f, "%-52s %10s %10s %10s %9s %9s %12s %14s %12s %10s %12s\n", "scan_root", "scans", "deferred",
+        "already", "restarts", "exclusive", "nodes", "total_ms", "wait_ms", "max_us", "unsealed");
     for (const QoreScanAccountingRecord& r : qore_scan_accounting_snapshot()) {
-        fprintf(f, "%-52s %10llu %10llu %10llu %9llu %9llu %12llu %14.1f %12.1f %10.1f\n", r.root.c_str(),
+        fprintf(f, "%-52s %10llu %10llu %10llu %9llu %9llu %12llu %14.1f %12.1f %10.1f %12llu\n", r.root.c_str(),
             static_cast<unsigned long long>(r.scans), static_cast<unsigned long long>(r.deferred),
             static_cast<unsigned long long>(r.already), static_cast<unsigned long long>(r.restarts),
             static_cast<unsigned long long>(r.exclusive), static_cast<unsigned long long>(r.nodes),
-            r.total_ns / 1e6, r.wait_ns / 1e6, r.max_ns / 1e3);
+            r.total_ns / 1e6, r.wait_ns / 1e6, r.max_ns / 1e3, static_cast<unsigned long long>(r.unsealed));
     }
     fclose(f);
 }
@@ -202,7 +203,8 @@ enum class ScanOutcome {
 //! accounts one scan when accounting is enabled; the counters are written once, when the scan ends
 class ScanAcctHelper {
 public:
-    ScanAcctHelper(bool& acct, const uint64_t& nodes, const RObject& obj) : nodes(nodes) {
+    ScanAcctHelper(bool& acct, const uint64_t& nodes, const uint64_t& unsealed, const RObject& obj) : nodes(nodes),
+            unsealed(unsealed) {
         if (!scan_acct_on) {
             return;
         }
@@ -227,6 +229,7 @@ public:
         slot.restarts.fetch_add(restarts, std::memory_order_relaxed);
         slot.exclusive.fetch_add(exclusive, std::memory_order_relaxed);
         slot.nodes.fetch_add(nodes, std::memory_order_relaxed);
+        slot.unsealed.fetch_add(unsealed, std::memory_order_relaxed);
         slot.total_ns.fetch_add(elapsed, std::memory_order_relaxed);
         slot.wait_ns.fetch_add(wait_ns, std::memory_order_relaxed);
         uint64_t max = slot.max_ns.load(std::memory_order_relaxed);
@@ -256,6 +259,8 @@ public:
 
 private:
     const uint64_t& nodes;
+    //! set when the scan commits; see RSetHelper::acct_unsealed
+    const uint64_t& unsealed;
     const char* name = nullptr;
     uint64_t start = 0;
     uint64_t wait_ns = 0;
@@ -559,6 +564,7 @@ std::vector<QoreScanAccountingRecord> qore_scan_accounting_snapshot() {
         r.restarts = slot.restarts.load(std::memory_order_relaxed);
         r.exclusive = slot.exclusive.load(std::memory_order_relaxed);
         r.nodes = slot.nodes.load(std::memory_order_relaxed);
+        r.unsealed = slot.unsealed.load(std::memory_order_relaxed);
         r.total_ns = slot.total_ns.load(std::memory_order_relaxed);
         r.wait_ns = slot.wait_ns.load(std::memory_order_relaxed);
         r.max_ns = slot.max_ns.load(std::memory_order_relaxed);
@@ -740,6 +746,12 @@ void RObject::setRegion(RRegion* r, int comp) {
     }
 }
 
+namespace {
+// take and release the weak reference of a list, hash, closure or reference of a recursive set; defined below
+void qore_dgc_node_weak_ref(AbstractQoreNode* n);
+void qore_dgc_node_weak_deref(AbstractQoreNode* n);
+}
+
 RSetDerefHelper::~RSetDerefHelper() {
     // Releasing a shared container does not necessarily release its objects. Dereferencing every retained
     // member gives any surviving subcycle its own collection opportunity after the initiator is destroyed.
@@ -747,6 +759,110 @@ RSetDerefHelper::~RSetDerefHelper() {
     for (RObject* obj : objects) {
         obj->releaseCycleReference(xsink);
     }
+    releaseDecision();
+}
+
+bool RSetDerefHelper::recordDecision(RSet& rs, RObject& initiator) {
+    assert(!decided);
+    bool retain = rs.nodeCount() > 0;
+    // value-initialized: the entry after the last one recorded has neither a member nor a node
+    decided = new DecidedValue[rs.size() + rs.nodeCount() + 1]();
+    size_t n = 0;
+    for (RObject* member : rs) {
+        if (member == &initiator) {
+            continue;
+        }
+        bool changed;
+        {
+            AutoLocker al(member->rlck);
+            int r = member->references.load(std::memory_order_acquire);
+            // a reference taken or released since the decision read the count: the scan finds the graph as it is
+            changed = r != member->rcount;
+            if (!changed) {
+                // the member's rset is the set, which is valid: its releases are made in the locking path, which
+                // counts them, and from now on also once a scan has replaced its set
+                member->collect_pending.fetch_add(1, std::memory_order_relaxed);
+                // kept allocated until releaseDecision(): the set's weak reference is released when it is
+                // invalidated
+                member->tRef();
+                decided[n++] = DecidedValue{member, nullptr, r, member->locked_releases, true};
+            }
+        }
+        if (changed) {
+            // the set holds weak references to the members and nodes recorded: none is freed here
+            releaseDecision();
+            return false;
+        }
+    }
+    for (std::vector<RSet::SetNode>::const_iterator i = rs.nodeBegin(), e = rs.nodeEnd(); i != e; ++i) {
+        // a reference taken or released since the decision read the count
+        if (i->node->reference_count() != i->internal) {
+            releaseDecision();
+            return false;
+        }
+        // the set's weak reference is released when it is invalidated
+        qore_dgc_node_weak_ref(i->node);
+        decided[n++] = DecidedValue{nullptr, i->node, i->internal, 0, false};
+    }
+    if (retain) {
+        // the other members are retained until the initiator has been deleted (see RSet::canDelete()); the retention
+        // is part of the count with which the collection is decided.  A dereference that decides again after
+        // abandoning a collection still retains the members of the first decision, whose retention is a reference
+        // from outside the set, so no second decision can reach this point while they are retained
+        assert(objects.empty());
+        objects.reserve(rs.size());
+        for (DecidedValue* d = decided; d->obj || d->node; ++d) {
+            if (d->obj) {
+                add(d->obj);
+                ++d->decided;
+            }
+        }
+    }
+    return true;
+}
+
+bool RSetDerefHelper::referencedSinceDecision() {
+    // a decided collection is always recorded (RSet::canDelete())
+    assert(decided);
+    bool rv = false;
+    for (DecidedValue* d = decided; d->obj || d->node; ++d) {
+        if (d->obj) {
+            if (!d->pending) {
+                continue;
+            }
+            AutoLocker al(d->obj->rlck);
+            d->obj->collect_pending.fetch_sub(1, std::memory_order_relaxed);
+            d->pending = false;
+            int since = static_cast<int>(d->obj->locked_releases - d->releases);
+            if (d->obj->references.load(std::memory_order_acquire) + since > d->decided) {
+                printd(QRO_LVL, "RSetDerefHelper::referencedSinceDecision() member %p '%s' referenced since the "
+                    "decision\n", d->obj, d->obj->getName());
+                rv = true;
+            }
+        } else if (d->node->reference_count() > d->decided) {
+            printd(QRO_LVL, "RSetDerefHelper::referencedSinceDecision() node %p (%s) referenced since the "
+                "decision\n", d->node, get_type_name(d->node));
+            rv = true;
+        }
+    }
+    return rv;
+}
+
+void RSetDerefHelper::releaseDecisionIntern() {
+    assert(decided);
+    for (DecidedValue* d = decided; d->obj || d->node; ++d) {
+        if (d->obj) {
+            if (d->pending) {
+                AutoLocker al(d->obj->rlck);
+                d->obj->collect_pending.fetch_sub(1, std::memory_order_relaxed);
+            }
+            d->obj->tDeref();
+        } else {
+            qore_dgc_node_weak_deref(d->node);
+        }
+    }
+    delete[] decided;
+    decided = nullptr;
 }
 
 namespace {
@@ -754,11 +870,20 @@ namespace {
 // deletion is deferred
 constexpr unsigned QORE_OBJECT_DELETE_RECURSION_DEPTH = 16;
 
-// the nesting depth of the deletions in progress in this thread since the innermost deletion loop, if any
-thread_local unsigned object_delete_depth = 0;
+//! The deletion state of a thread, in one thread-local object, so that a function that reads several of its members
+//! computes the address of the thread's data once
+struct ObjectDeleteState {
+    //! the nesting depth of the deletions in progress in this thread since the innermost deletion loop, if any
+    unsigned delete_depth = 0;
+    //! the number of destructors running in this thread; see RObject::DestructorRunHelper
+    unsigned destructor_depth = 0;
+    //! the number of destructors running in this thread when a stack check that failed in a destructor moved the
+    //! stack limit to the floor of the slice of the stack guard, or 0 (destructor_stack_floor, qore#6861)
+    unsigned floor_depth = 0;
+};
 
-// the number of destructors running in this thread; see RObject::DestructorRunHelper
-thread_local unsigned object_destructor_depth = 0;
+// constant-initialized, so that its reads need no TLS initialization guard
+constinit thread_local ObjectDeleteState object_delete_state;
 
 //! An object or closure-bound variable whose deletion is deferred to a deletion loop
 struct DeferredObjectDelete {
@@ -789,26 +914,40 @@ thread_local ObjectDeleteLoop* object_delete_loop = nullptr;
 
 class ObjectDeleteDepthHelper {
 public:
-    ObjectDeleteDepthHelper() {
-        ++object_delete_depth;
+    ObjectDeleteDepthHelper() : state(object_delete_state) {
+        ++state.delete_depth;
+    }
+
+    //! for a caller that has the thread's state already
+    explicit ObjectDeleteDepthHelper(ObjectDeleteState& state) : state(state) {
+        ++state.delete_depth;
     }
 
     ~ObjectDeleteDepthHelper() {
-        --object_delete_depth;
+        --state.delete_depth;
     }
+
+private:
+    ObjectDeleteState& state;
 };
 
 class ObjectDeleteLoopHelper {
 public:
+    // while a destructor runs on the slice of the stack guard, the depth has an offset that makes every deletion
+    // deferred (see set_destructor_floor_depth()); the depth is saved without it and restored with the offset in force
+    // then, as the floor can be set while the loop runs (by a stack check of the loop's own code) and remain set after
+    // it, and the loop's own deletions are not recursive either while it is set
     explicit ObjectDeleteLoopHelper(ObjectDeleteLoop* loop) : old_loop(object_delete_loop),
-            old_depth(object_delete_depth) {
+            old_depth(object_delete_state.delete_depth
+                - (object_delete_state.floor_depth ? QORE_OBJECT_DELETE_RECURSION_DEPTH : 0)) {
         object_delete_loop = loop;
-        object_delete_depth = 0;
+        object_delete_state.delete_depth = object_delete_state.floor_depth ? QORE_OBJECT_DELETE_RECURSION_DEPTH : 0;
     }
 
     ~ObjectDeleteLoopHelper() {
         object_delete_loop = old_loop;
-        object_delete_depth = old_depth;
+        object_delete_state.delete_depth = old_depth
+            + (object_delete_state.floor_depth ? QORE_OBJECT_DELETE_RECURSION_DEPTH : 0);
     }
 
 private:
@@ -817,18 +956,62 @@ private:
 };
 }
 
-RObject::DestructorRunHelper::DestructorRunHelper() {
-    ++object_destructor_depth;
+unsigned q_object_destructor_depth() {
+    return object_delete_state.destructor_depth;
+}
+
+unsigned q_destructor_floor_depth() {
+    return object_delete_state.floor_depth;
+}
+
+// sets the number of destructors running when the floor was set (0: not set)
+static void set_destructor_floor_depth(ObjectDeleteState& state, unsigned depth) {
+    // while a destructor runs on the slice of the stack guard (destructor_stack_floor, qore#6861), no object is
+    // deleted recursively: the deletions that its release makes could recurse into the rest of the guard, which is
+    // kept for raising STACK-LIMIT-EXCEEDED and the native frames of the functions called, and exhaust it; the
+    // deletions are deferred to a deletion loop, which makes them one after the other
+    if (depth && !state.floor_depth) {
+        state.delete_depth += QORE_OBJECT_DELETE_RECURSION_DEPTH;
+    } else if (!depth && state.floor_depth) {
+        assert(state.delete_depth >= QORE_OBJECT_DELETE_RECURSION_DEPTH);
+        state.delete_depth -= QORE_OBJECT_DELETE_RECURSION_DEPTH;
+    }
+    state.floor_depth = depth;
+}
+
+void q_set_destructor_floor_depth(unsigned depth) {
+    set_destructor_floor_depth(object_delete_state, depth);
+}
+
+RObject::DestructorRunHelper::DestructorRunHelper() : state(&object_delete_state) {
+    ++static_cast<ObjectDeleteState*>(state)->destructor_depth;
+}
+
+// restores the stack limit that the floor replaced (qore#6861); out of line, so that the end of a destructor computes
+// the address of the thread's deletion state once
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void destructor_floor_leave(ObjectDeleteState& state) {
+    q_destructor_stack_floor_leave();
+    set_destructor_floor_depth(state, 0);
 }
 
 RObject::DestructorRunHelper::~DestructorRunHelper() {
-    assert(object_destructor_depth);
-    --object_destructor_depth;
+    ObjectDeleteState& s = *static_cast<ObjectDeleteState*>(state);
+    assert(s.destructor_depth);
+    unsigned depth = s.destructor_depth--;
+    // the destructor that was running when the floor was set returns: the stack limit is restored (qore#6861)
+    if (__builtin_expect(s.floor_depth == depth, 0)) {
+        destructor_floor_leave(s);
+    }
 }
 
+
 void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
-    if (object_delete_depth < QORE_OBJECT_DELETE_RECURSION_DEPTH) {
-        ObjectDeleteDepthHelper dh;
+    // while a destructor runs on the slice of the stack guard, the depth is beyond the maximum: see
+    // q_set_destructor_floor_depth()
+    ObjectDeleteState& state = object_delete_state;
+    if (state.delete_depth < QORE_OBJECT_DELETE_RECURSION_DEPTH) {
+        // the depth of the thread's state, which is not looked up again
+        ObjectDeleteDepthHelper dh(state);
         deleteNow(xsink);
         return;
     }
@@ -839,7 +1022,7 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         // which the stack bounds: the stack it uses is accounted for.  Otherwise it releases data, which is what the
         // deferral makes iterative: the object is deleted as deep as the one the loop is deleting
         size_t elided = object_delete_loop->elided;
-        if (object_destructor_depth > object_delete_loop->destructor_depth) {
+        if (object_delete_state.destructor_depth > object_delete_loop->destructor_depth) {
             elided += QoreElidedStackHelper::getStackUsedSince(object_delete_loop->pos);
         }
         object_delete_loop->stack.back().push_back(DeferredObjectDelete{this, elided, {}});
@@ -874,7 +1057,7 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         QoreElidedStackHelper esh(d.elided);
         loop.elided = d.elided;
         loop.pos = QoreElidedStackHelper::getStackPos();
-        loop.destructor_depth = object_destructor_depth;
+        loop.destructor_depth = object_delete_state.destructor_depth;
         {
             ObjectDeleteDepthHelper dh;
             d.obj->deleteNow(xsink);
@@ -1124,8 +1307,10 @@ int RObject::tryFastDeref(bool real) {
             return -1;
         }
         hazard_publish(slot, this);
-        // a set committed before the publication is seen here; one committed after it waits for this release
-        if (rset.load(std::memory_order_relaxed)) {
+        // a set committed before the publication is seen here; one committed after it waits for this release; a
+        // collection decided with the object in a set is seen as well, and its releases are counted (collect_pending):
+        // acquire, so that a set removed after the decision is read with the raised collect_pending
+        if (rset.load(std::memory_order_acquire) || collect_pending.load(std::memory_order_relaxed)) {
             hazard_clear(slot);
             return -1;
         }
@@ -1159,8 +1344,10 @@ int RObject::tryFastDeref(bool real) {
         return -1;
     }
     hazard_publish(slot, this);
-    // a set committed before the publication is seen here; one committed after it waits for this release
-    if (rset.load(std::memory_order_relaxed)) {
+    // a set committed before the publication is seen here; one committed after it waits for this release; a
+    // collection decided with the object in a set is seen as well, and its releases are counted (collect_pending):
+    // acquire, so that a set removed after the decision is read with the raised collect_pending
+    if (rset.load(std::memory_order_acquire) || collect_pending.load(std::memory_order_relaxed)) {
         hazard_clear(slot);
         return -1;
     }
@@ -1239,6 +1426,7 @@ int RObject::deref(bool real, bool& do_scan, bool& rescan) {
 
     // dereference the object and save the resulting value as the return value
     int rv_refs = --references;
+    ++locked_releases;
 
     do_scan = !rrefs;
 
@@ -1273,7 +1461,8 @@ void RObject::derefDone(bool del, bool wait_only) {
         rcond.broadcast();
         // a deleting dereference never completes while another deleting dereference waits for it; a dereference
         // that handed the deletion off and waits before releasing a weak reference (wait_only) can wait for the
-        // deleting one, which holds its own reference to the object (qore_object_private::takeDeleteReference())
+        // deleting one, which holds its own reference to the object (qore_object_private::takeLastDeleteReference(),
+        // takeCollectDeleteReference())
         assert(ref_inprogress || !del || !dbg_del_waiting);
     }
     if (del || wait_only) {
@@ -1419,6 +1608,14 @@ bool RObject::deferScanToPinnedMember() {
     bool deferred = pin->checkDeferScan() != 0;
     pin->tDeref();
     return deferred;
+}
+
+bool RObject::hasInValidSet(const RObject& o) {
+    // the rsection keeps this object's set in place, and so alive, while it is read (#6792)
+    QoreSafeRSectionReadLocker sl(rml);
+    sl.acquireRSection();
+    RSet* rs = rset.load(std::memory_order_relaxed);
+    return rs && rs == o.rset.load(std::memory_order_acquire) && rs->active() && !rs->isStale();
 }
 
 RObject* RSet::findPinnedMember(RObject* exclude) {
@@ -1718,7 +1915,8 @@ bool RSet::edgesUnchangedSinceScan() const {
 }
 
 // if we return 1, the rset has been invalidated already
-int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator, RSetDerefHelper& cleanup) {
+int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator, RSetDerefHelper& cleanup,
+        int* decided, unsigned* releases) {
     printd(QRO_LVL, "RSet::canDelete() this: %p valid: %d\n", this, (int)valid);
 
     if (q_disable_gc)
@@ -1726,7 +1924,17 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
 
     // Another reference operation superseded this dereference's snapshot. A rescan records the current
     // reference count, so comparing it with the old ref_copy would request the same rescan forever.
-    int refs = initiator.refs();
+    int refs;
+    if (releases) {
+        // the count and the releases of the locking path are read together, as RObject::deref() writes them: the
+        // dereference that deletes the set compares the count when it marks the object with this one, plus the
+        // releases made since, which are all made in the locking path from now on (RObject::collect_pending)
+        AutoLocker al(initiator.rlck);
+        refs = initiator.refs();
+        *releases = initiator.locked_releases;
+    } else {
+        refs = initiator.refs();
+    }
     if (ref_copy != refs) {
         // A reference taken since the snapshot is still held, and its release finds this set and decides then; with
         // no reference left, the dereference that released the last one deletes the object.
@@ -1740,6 +1948,9 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
         // that claims its collection (RObject::claimCollection()).  See design/dgc.md, "A count superseded by a
         // release that decided nothing".
         ref_copy = refs;
+    }
+    if (decided) {
+        *decided = ref_copy;
     }
 
     if (!valid)
@@ -1856,15 +2067,13 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
     if (!valid)
         return -1;
 
-    // Retain members before dropping the set's weak references. The initiating object is already protected
-    // by its dereference helper. Cleanup runs outside the r-section and rset locks, after its destructor.
-    if (!nodes.empty()) {
-        cleanup.reserve(set.size());
-        for (RObject* member : set) {
-            if (member != &initiator) {
-                cleanup.add(member);
-            }
-        }
+    // The other members and the nodes are recorded with their counts, so that a reference that another thread takes
+    // to one of them since the decision (through a weak reference) keeps the set: the dereference checks them before
+    // it makes the collection (RSetDerefHelper::referencedSinceDecision(), qore#7556).  With nodes, the members are
+    // also retained before the set's weak references are dropped; the initiating object is already protected by its
+    // dereference helper.  Cleanup runs outside the r-section and rset locks, after its destructor.
+    if (!cleanup.recordDecision(*this, initiator)) {
+        return -1;
     }
     invalidateIntern();
 
@@ -2595,7 +2804,7 @@ RSetHelper::RSetHelper(RObject& obj, ExceptionSink* xsink, const QoreRemovedValu
     }
 
     // accounts this scan when QORE_SCAN_STATS is set; see design/dgc.md "Diagnosing scan contention"
-    ScanAcctHelper sah(acct, acct_nodes, obj);
+    ScanAcctHelper sah(acct, acct_nodes, acct_unsealed, obj);
 
     // if the scan should be deferred
     if (obj.checkDeferScan()) {
@@ -2880,6 +3089,14 @@ void RSetHelper::assignRegions() {
         }
         if (sealed[c]) {
             any = true;
+        }
+    }
+    if (acct) {
+        // the part of this graph that a later scan enters whatever regions are current
+        for (const ScanNode& n : nodes) {
+            if (!sealed[n.component]) {
+                ++acct_unsealed;
+            }
         }
     }
 

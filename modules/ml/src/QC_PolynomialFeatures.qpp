@@ -37,18 +37,20 @@ qclass PolynomialFeatures [arg=QorePolynomialFeatures* pf; ns=Qore::ML; vparent=
 
 //! Creates a PolynomialFeatures transformer
 /** @param options optional hash with:
-    - \c degree (int): maximum polynomial degree (default 2)
+    - \c degree (int): maximum polynomial degree (default 2); 1 to 2147483647
     - \c include_bias (bool): include a bias column of ones (default False)
     - \c interaction_only (bool): only produce interaction features, no powers (default False)
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR the degree is not in 1 to 2147483647
 */
 PolynomialFeatures::constructor(*hash<auto> options) {
-    int degree = 2;
+    int64 degree = 2;
     bool include_bias = false;
     bool interaction_only = false;
     if (options) {
         QoreValue v = options->getKeyValue("degree");
         if (!v.isNullOrNothing()) {
-            degree = (int)v.getAsBigInt();
+            degree = v.getAsBigInt();
         }
         v = options->getKeyValue("include_bias");
         if (!v.isNullOrNothing()) {
@@ -59,12 +61,13 @@ PolynomialFeatures::constructor(*hash<auto> options) {
             interaction_only = v.getAsBool();
         }
     }
-    if (degree < 1) {
+    if (degree < 1 || degree > INT32_MAX) {
         xsink->raiseException("ML-POLYNOMIAL-FEATURES-ERROR",
-            "degree must be >= 1, got %d", degree);
+            "degree must be in 1 to %d, got " QLLD, INT32_MAX, degree);
         return;
     }
-    self->setPrivate(CID_POLYNOMIALFEATURES, new QorePolynomialFeatures(degree, include_bias, interaction_only));
+    self->setPrivate(CID_POLYNOMIALFEATURES, new QorePolynomialFeatures((int)degree, include_bias,
+        interaction_only));
 }
 
 //! PolynomialFeatures objects cannot be copied
@@ -76,6 +79,9 @@ PolynomialFeatures::copy() {
 
 //! Fits on a numeric matrix (learns feature count)
 /** @param matrix list of row lists
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR the data is empty, or the polynomial terms of the degree over the columns
+    of the data exceed the limit of 16777216 terms with 67108864 feature indices in all
 */
 nothing PolynomialFeatures::fitMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -86,6 +92,9 @@ nothing PolynomialFeatures::fitMatrix(list<list<float>> matrix) {
 //! Transforms input features to polynomial features
 /** @param matrix list of row lists
     @return list of row lists with polynomial features
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR not fitted, the number of columns differs from the number of features, or
+    not enough memory for the output
 */
 list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -106,6 +115,9 @@ list<auto> PolynomialFeatures::transformMatrix(list<list<float>> matrix) {
 //! Fits and transforms in one step
 /** @param matrix list of row lists
     @return list of row lists with polynomial features
+
+    @throw ML-POLYNOMIAL-FEATURES-ERROR the data is empty, the polynomial terms exceed the limits of fitMatrix(),
+    or not enough memory for the output
 */
 list<auto> PolynomialFeatures::fitTransformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);

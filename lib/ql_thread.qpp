@@ -91,6 +91,19 @@ struct CallAsyncParams {
     }
 };
 
+// the call stacks of all threads as the calling code may see them: code restricted from external information is
+// given the file names of the sources only, as their directories are the host's layout (qore#7507)
+static QoreHashNode* q_get_all_call_stacks_for_caller() {
+    QoreHashNode* rv = getAllCallStacks();
+    if (runtime_no_external_info()) {
+        HashIterator i(rv);
+        while (i.next()) {
+            qore_restrict_call_stack_paths_in_place(*i.get().get<QoreListNode>());
+        }
+    }
+    return rv;
+}
+
 // thread function for call_async
 static void call_async_thread(ExceptionSink* xsink, void* arg) {
     CallAsyncParams* params = static_cast<CallAsyncParams*>(arg);
@@ -132,6 +145,11 @@ extern QoreClass* QC_TIMEZONE;
 // keeps the hash valid if the family's root frees the family's data meanwhile, so the hash is changed through
 // qore_hash_private, as QoreHashNode's own changing methods require a unique reference
 static QoreHashNode* get_thread_data_ref(bool create) {
+    // the data that a destructor saves while the thread's data is released for the last time would survive into the
+    // next task of the thread (qore#7398): it is not saved
+    if (create && thread_data_saves_refused()) {
+        return nullptr;
+    }
     return qore_program_private::get(*getProgram())->getThreadDataRef(create);
 }
 
@@ -200,14 +218,19 @@ static QoreHashNode* remove_thread_data_intern(const QoreListNode* args, Excepti
     call expression in the calling code, such as <tt>g(2)</tt> in <tt>r = f(1) + g(2);</tt>, with its lines and
     columns, in every @ref exec_mode_overview "execution mode"; the location of the innermost frame is where the
     current code is.  A frame of code that is called without a call expression, such as a destructor or a
-    \c memberGate() method, is located where the code that runs it is: at its statement in the AST interpreter, and
-    at a location of its line in the other execution modes
+    \c memberGate() method, is located at the statement that runs it, with the same lines in every execution mode;
+    its columns can differ between the modes (see @ref exception_location), and AOT-compiled code gives none
     (<a href="https://github.com/qoretechnologies/qore/issues/5746">issue 5746</a>).
+
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" is given the \c file and \c source of
+    each frame with the file names of the sources only, as their directories are external information; see
+    @ref no-external-info "%no-external-info"
 
     @since %Qore 0.8.13
 
     @since %Qore 3.0 a frame of a call is located at the call expression; before, at the statement that makes the call
-    in the AST interpreter, and at a location of its line in other execution modes
+    in the AST interpreter, and at a location of its line in other execution modes; the files are named without their
+    directories for code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"
 */
 hashdecl CallStackInfo {
     //! function or method name
@@ -243,7 +266,13 @@ hashdecl CallStackInfo {
     //! the language of the source code; normally \c "Qore"
     string lang;
 
-    //! related program id (since 0.8.13.7)
+    //! the ID of the Program of the code that made the call (since 0.8.13.7)
+    /** The code of a function, a closure or a method runs with its own Program as the Program of the calls that it
+        makes, in every execution mode: the body of a plain function or of a closure created outside a class with the
+        Program that defined it (the Program of the closure), a method with the source Program of its class (since
+        %Qore 3.0; issue #7394).  For a call that the initialization of a module makes (also the init closure of its
+        module declaration), the module's Program, however the module is loaded (since %Qore 3.0; issue #7289)
+    */
     *int programid;
 
     //! related statement id (since 0.8.13.7)
@@ -335,7 +364,12 @@ assert(!thread_list().find(tid));
 */
 bool thread_join(int tid, *timeout limit) [dom=THREAD_CONTROL] {
     int64 ms = limit == 0 ? -1 : (limit < 0 ? 0 : limit);
-    int rc = thread_list.joinThread(tid, ms, xsink);
+    int rc;
+    {
+        // a quiescent wait: no type read through a derived type is held across it (issue #6419)
+        QoreTypeQuiescentWaitHelper qwh;
+        rc = thread_list.joinThread(tid, ms, xsink);
+    }
     if (*xsink) {
         return false;
     }
@@ -375,13 +409,31 @@ list<int> thread_list() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
 save_thread_data(h);
     @endcode
 
-    @note This function does not throw any exceptions, however if a value is removed from the thread-local data hash
-    by being overwritten with a new value, and the value is an object that goes out of scope, then such an object
-    could throw an exception in its destructor
+    @note If a value is removed from the thread-local data hash by being overwritten with a new value, and the value
+    is an object that goes out of scope, then such an object could throw an exception in its destructor
+
+    @note When thread-local data is released (by delete_all_thread_data() and at the end of a task of a thread pool),
+    the destructors of its values read the values not freed yet (the keys of the values freed before are gone) and
+    can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
+    function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
+    release is repeated while data is left, and data saved during its last repetition is not saved (without an
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
+
+    @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
+    are freed
 */
 nothing save_thread_data(hash<auto> data) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     ReferenceHolder<QoreHashNode> thread_data(get_thread_data_ref(true), xsink);
-    qore_hash_private::get(**thread_data)->merge(*qore_hash_private::get(*data), xsink);
+    if (!*thread_data) {
+        return QoreValue();
+    }
+    qore_hash_private* hp = qore_hash_private::get(**thread_data);
+    // nothing can be saved while the values saved during the release of the data are freed (qore#7265)
+    if (hp->checkClearingSave(xsink)) {
+        return QoreValue();
+    }
+    hp->merge(*qore_hash_private::get(*data), xsink);
 }
 
 //! Saves the data passed against the key passed as an argument in thread-local storage
@@ -393,11 +445,20 @@ nothing save_thread_data(hash<auto> data) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;do
 save_thread_data("key1", value);
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if a value is removed
-    from the thread-local data hash by being overwritten with a new value, and the value is an object that goes out
-    of scope, then such an object could throw an exception in its destructor
+    @note If a value is removed from the thread-local data hash by being overwritten with a new value, and the value
+    is an object that goes out of scope, then such an object could throw an exception in its destructor
+
+    @note When thread-local data is released (by delete_all_thread_data() and at the end of a task of a thread pool),
+    the destructors of its values read the values not freed yet (the keys of the values freed before are gone) and
+    can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
+    function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
+    release is repeated while data is left, and data saved during its last repetition is not saved (without an
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
+    are freed
 */
 nothing save_thread_data(string key, auto value) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     // the key in the default encoding; a key with a NUL character raises HASH-KEY-ERROR
@@ -406,7 +467,15 @@ nothing save_thread_data(string key, auto value) [flags=NAMED_ARGS,OWN_PROGRAM_S
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> data(get_thread_data_ref(true), xsink);
-    qore_hash_private::get(**data)->setKeyValue(tmp.c_str(), value.refSelf(), xsink);
+    if (!*data) {
+        return QoreValue();
+    }
+    qore_hash_private* hp = qore_hash_private::get(**data);
+    // nothing can be saved while the values saved during the release of the data are freed (qore#7265)
+    if (hp->checkClearingSave(xsink)) {
+        return QoreValue();
+    }
+    hp->setKeyValue(tmp.c_str(), value.refSelf(), xsink);
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -425,13 +494,18 @@ nothing save_thread_data() [dom=THREAD_CONTROL;flags=RUNTIME_NOOP,OWN_PROGRAM_ST
 delete_thread_data("key1", "key2");
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     if (num_args(args))
@@ -448,13 +522,18 @@ nothing delete_thread_data(...) [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
 delete_thread_data(list_of_keys);
     @endcode
 
-    @note Apart from \c HASH-KEY-ERROR, this function does not throw any exceptions, however if an object is deleted
-    from the thread-local data hash, then it could throw an exception in its destructor
+    @note Apart from \c HASH-KEY-ERROR, \c SYSTEM-OBJECT-ERROR and \c SANDBOX-OBJECT-ACCESS-ERROR, this function does
+    not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an
+    exception in its destructor
 
     @see remove_thread_data() for a similar function that does not explicitly destroy objects in the thread-local data
     hash
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
+    @throw SYSTEM-OBJECT-ERROR a system constant object, such as @ref Qore::stdout "stdout", is never deleted, as with
+    the @ref delete "delete operator" (the key and the keys after it are left as they are)
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot delete an object that its sandbox did not create (the key
+    and the keys after it are left as they are); see @ref sandbox_object_ownership
 */
 nothing delete_thread_data(list<softstring> key_list) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;dom=THREAD_CONTROL] {
     delete_thread_data_intern(key_list, xsink);
@@ -508,6 +587,13 @@ delete_all_thread_data();
     @endcode
 
     @note This function does not throw any exceptions, however if an object is deleted from the thread-local data hash, then it could throw an exception in its destructor
+
+    @note The destructors of the values can use the thread-local data: they read the values not freed yet (the keys
+    of the values freed before are gone), and they can save values, which are freed after the values that the data
+    had; while those are freed, nothing can be saved (save_thread_data() raises \c DESTRUCTOR-ERROR), so that the
+    release ends also when destructors save values again and again; the same holds at the end of a task of a
+    thread pool, where the release is repeated while data is left, and data saved during its last repetition is not
+    saved (without an exception)
 */
 nothing delete_all_thread_data() [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     qore_program_private::get(*getProgram())->clearThreadData(xsink);
@@ -643,7 +729,7 @@ hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THR
     @deprecated use get_all_thread_call_stacks(); camel-case function names were deprecated in %Qore 0.8.12
 */
 hash<string, list<hash<CallStackInfo>>> getAllThreadCallStacks() [dom=THREAD_CONTROL,THREAD_INFO;flags=DEPRECATED] {
-    return getAllCallStacks();
+    return q_get_all_call_stacks_for_caller();
 }
 
 //! Returns a hash of lists of @ref CallStackInfo hashes keyed by TID (thread ID)
@@ -669,7 +755,7 @@ foreach string tid in (cs.keyIterator()) {
     @since %Qore 0.8.12 as a replacement for deprecated camel-case getAllThreadCallStacks()
 */
 hash<string, list<hash<CallStackInfo>>> get_all_thread_call_stacks() [dom=THREAD_CONTROL,THREAD_INFO] {
-    return getAllCallStacks();
+    return q_get_all_call_stacks_for_caller();
 }
 
 //! Returns a list of @ref CallStackInfo hashes for the current TID (thread ID)
@@ -695,17 +781,68 @@ foreach hash<CallStackInfo> l in (cs) {
     @since %Qore 0.8.13
 */
 list<hash<CallStackInfo>> get_thread_call_stack() [dom=THREAD_CONTROL,THREAD_INFO] {
-    return qore_get_thread_call_stack();
+    ReferenceHolder<QoreListNode> rv(qore_get_thread_call_stack(), xsink);
+    if (runtime_no_external_info()) {
+        // the directories of the sources are external information (qore#7507)
+        qore_restrict_call_stack_paths_in_place(**rv);
+    }
+    return rv.release();
 }
 
 //! Returns information about the code in the callstack according to the offset argument
-/** @param offset the offset in the call stack to retrieve
+/** @param offset the offset in the call stack to retrieve, from the innermost frame, as
+    @ref Qore::get_thread_call_stack() "get_thread_call_stack()" lists them: \c 0 is the frame of the call of this
+    function, \c 1 the frame of the call of the code that called it, and so on
 
     @return information about the code in the callstack according to the offset argument; if the call stack does not
-    have an entry at the given offset, @ref NOTHING is returned
+    have an entry at the given offset, or the offset is negative, @ref NOTHING is returned
+
+    @note before %Qore 3.0, @ref NOTHING was returned for any offset other than \c 0 (issue #7564)
 */
 *hash<CallStackInfo> get_parent_caller_location(int offset = 1) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=THREAD_CONTROL,THREAD_INFO] {
-    return qore_get_parent_caller_location(offset);
+    if (offset < 0) {
+        return QoreValue();
+    }
+    QoreHashNode* rv = qore_get_parent_caller_location(offset);
+    if (rv && runtime_no_external_info()) {
+        // the directories of the sources are external information (qore#7507)
+        qore_restrict_location_paths(*rv);
+    }
+    return rv;
+}
+
+//! Returns the ID of the Program of the frame at the given offset of the call stack
+/** Gives only the \c programid of the frame that @ref Qore::get_thread_call_stack() "get_thread_call_stack()" lists at
+    the offset, without building a @ref CallStackInfo hash: code that only needs the Program of a frame, and calls it
+    frequently, uses it instead of @ref Qore::get_parent_caller_location() "get_parent_caller_location()"
+
+    @param offset the offset in the call stack, from the innermost frame, as
+    @ref Qore::get_thread_call_stack() "get_thread_call_stack()" lists them: \c 0 is the frame of the call of this
+    function, \c 1 the frame of the call of the code that called it, and so on
+
+    @return the ID of the Program of the frame at the given offset (see @ref Qore::Program::getProgramId()
+    "Program::getProgramId()"); @ref NOTHING if the call stack has no frame at the offset, the offset is negative, or
+    the frame has no Program
+
+    @par Example:
+    @code{.py}
+# the Program of the code that called the current function
+*int pgm_id = get_caller_program_id();
+    @endcode
+
+    @see get_parent_caller_location()
+
+    @since %Qore 3.0
+*/
+*int get_caller_program_id(int offset = 1) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=THREAD_CONTROL,THREAD_INFO] {
+    if (offset < 0) {
+        return QoreValue();
+    }
+    uint64_t id;
+    if (!qore_get_caller_program_id(offset, id)) {
+        return QoreValue();
+    }
+    return static_cast<int64>(id);
 }
 
 //! Immediately runs all thread resource cleanup routines for the current thread and throws all associated exceptions
@@ -952,6 +1089,11 @@ set_thread_resource(obj);
     @since %Qore 0.8.12
  */
 nothing set_thread_resource(AbstractThreadResource[AbstractQoreThreadResource] resource) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
+    // the expression of the background operator does not give the new thread code of a Program that may not control
+    // threads, which it would run when it ends (qore#7087)
+    if (qore_check_background_direct_callable(get_param_value(args, 0), xsink)) {
+        return QoreValue();
+    }
     set_thread_resource(*resource);
 }
 
@@ -999,6 +1141,11 @@ set_thread_resource(\func(), code);
     @since %Qore 0.8.12
  */
 nothing set_thread_resource(code resource, auto argument) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
+    // the expression of the background operator does not give the new thread code of a Program that may not control
+    // threads, which it would run when it ends (qore#7087)
+    if (qore_check_background_direct_callable(get_param_value(args, 0), xsink)) {
+        return QoreValue();
+    }
     set_thread_resource(resource, argument);
 }
 
@@ -1083,12 +1230,30 @@ int stack_size = set_default_thread_stack_size(2 * 1024 * 1024);
     @throw SET-DEFAULT-THREAD-STACK-SIZE-ERROR an error occurred setting the default thread stack size, or the size
     is not larger than the stack that is reserved at the end of each thread's stack for the stack guard (80KB on
     x86_64 and aarch64), which would leave no stack for the thread to run code
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the default
+    thread stack size, which is process-wide and applies to the new threads of every caller (see
+    @ref sandbox_process_wide_registries)
+
+    @note any code can read the setting with get_default_thread_stack_size(): only trusted code can change it, and it
+    holds no data of any caller
 
     @since %Qore 0.9.0
+    @since %Qore 3.0 code that is sandboxed or acts for sandboxed code cannot change the setting
 */
 int set_default_thread_stack_size(int stack_size) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
+    // the setting is process-wide and applies to the new threads of every caller: refused to sandboxed code (issue
+    // #6746)
+    if (qore_check_process_wide_registration_of("change the default thread stack size", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
 #ifdef QORE_MANAGE_STACK
-    return q_thread_set_stack_size((size_t)stack_size, xsink);
+    int rv = q_thread_set_stack_size((size_t)stack_size, xsink);
+    if (!*xsink) {
+        // a callback worker of the async I/O controller that could not be started with the old size may be now
+        // (qore#7834)
+        qore_async_io_worker_start_possible();
+    }
+    return rv;
 #else
     return xsink->raiseException("MISSING-FEATURE-ERROR", "this version of the Qore library was built without "
         "support for stack management; check Qore::Option::HAVE_MANAGE_STACK before calling");
@@ -1107,10 +1272,19 @@ int size = get_stack_size();
 
     @return the current thread's stack size in bytes
 
-    @note on Linux, this always returns 8MB for TID 1 (the initial thread) even if the actual stack
-    size is smaller, as Linux automatically extends the initial thread's stack when there is a stack
-    overflow; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
-    returns the stack size that the runtime lets the thread use
+    @note for TID 1 (the initial thread) on Linux and macOS, this returns the stack size limit of the process
+    (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit, even if less of the stack is mapped
+    so far, as the initial thread's stack is extended automatically up to that limit; it is less if the stack cannot
+    grow that far (a mapping lies below it, or the system reports a smaller stack); once a runtime that enforces
+    the initial thread's stack size, such as a JVM, has been started, this returns the stack size that the runtime
+    lets the thread use
+
+    @note the arguments, the environment and the auxiliary vector of the process are at the top of the initial
+    thread's stack and count against its size limit, so the initial thread's stack limit, at which
+    \c STACK-LIMIT-EXCEEDED is raised, lies the stack size (less the stack guard) below the top of the stack: a large
+    environment leaves less stack to the thread's code (on Linux and macOS; elsewhere, where the top of the stack
+    cannot be determined, the stack limit leaves room for the largest arguments and environment that the system
+    accepts, \c ARG_MAX)
 
     @since %Qore 0.9.0
  */
@@ -1284,6 +1458,10 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     return value of @ref True means the request was delivered, not that it was necessarily
     honored; an out-of-scope request is dropped by the target thread and has no effect.
 
+    Requests are kept per requester: a request never changes or removes the pending request of another requester,
+    so every pending request is honored at the next cancellation check point of code it applies to, whatever the
+    order of the requests.  A repeat request of the same requester replaces its reason if it gives one.
+
     A thread can be cancelled with the TID returned by the \c background operator as soon as it is returned, also
     if the new thread has not begun running yet: the request is kept and takes effect at the thread's first
     cancellation check point.
@@ -1398,6 +1576,12 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
     cancel_thread(). The flag can be set and cleared multiple times during a
     thread's lifetime.
 
+    @note Called by code of a sandboxed @ref Qore::Program "Program" (one whose cancellation requests are scoped to
+    it; see @ref Qore::cancel_thread() "cancel_thread()"), this function discards only the pending request of that
+    \c Program: a request of unrestricted code and the requests of other programs stay pending and are raised at
+    the next cancellation check point of code they apply to.  Called by unrestricted code, it discards every
+    pending request.
+
     @par Security Note
     This function requires the \c THREAD_CONTROL functional domain. Without it
     (e.g., in programs created with @ref Qore::PO_NO_THREAD_CONTROL), the cancellation
@@ -1458,10 +1642,12 @@ release() {
 
     The deferral is released when \a cleanup returns, including when it throws, and calls nest.
 
-    Sandboxed code is never deferred (see @ref cancel_security): called by code of a sandboxed %Program, this
-    function only calls \a cleanup; called by trusted code, the sandboxed code that \a cleanup calls (a callback, a
-    method of a sandboxed class, the destructor of an object of a sandboxed class) runs with cancellation, program
-    interrupts and sandbox limits not deferred.
+    Restricted code is never deferred (see @ref cancel_security and @ref sandbox_manager_classes): called by code of a
+    restricted %Program, this function only calls \a cleanup; called by trusted code, the restricted code that
+    \a cleanup calls (a callback, a method of a restricted class, the destructor of an object of a restricted class)
+    runs with cancellation, program interrupts and sandbox limits not deferred.  The code of a %Program that a trusted
+    (governed) sandbox governs keeps the deferral, as trusted code does: an interrupt or a limit of its sandbox is
+    delivered at its next cancellation point after \a cleanup returns.
 
     @param cleanup the @ref call_reference "call reference" or @ref closure "closure" to call with
     cancellation deferred
@@ -1519,12 +1705,15 @@ auto defer_thread_cancel(code cleanup, ...) [dom=THREAD_CONTROL;flags=MODULE_OWN
     }
     // declared first so that it is destroyed last: the deferral covers the argument list's own
     // teardown, which can run destructors.  The helper's destructor releases it on every path,
-    // including when the call throws.  Sandboxed code never runs with cancellation deferred (see
-    // "Sandboxed code never runs deferred" in design/cooperative-cancellation.md): called by a sandboxed
-    // Program, the function only calls the code; called by trusted code, the deferral is suspended again
-    // while sandboxed code that the cleanup calls runs (ProgramThreadCountContextHelper)
+    // including when the call throws.  Restricted code never runs with cancellation deferred (see
+    // "Restricted code never runs deferred" in design/cooperative-cancellation.md): called by a restricted
+    // Program, the function only calls the code; called by trusted code, also the code of a trusted (governed)
+    // sandbox (qore#7737), the deferral is suspended again while restricted code that the cleanup calls runs
+    // (ProgramThreadCountContextHelper)
     std::optional<QoreCancelDeferralHelper> cdh;
-    if (!qore_program_is_sandboxed(getProgram())) {
+    // (code compiled in another Program than the one it runs in is that Program's code, qore#7202; and the code of a
+    // class of restricted code, qore#7737)
+    if (!qore_calling_code_is_restricted()) {
         cdh.emplace();
     }
     ReferenceHolder<QoreListNode> vargs(xsink);
@@ -1534,6 +1723,58 @@ auto defer_thread_cancel(code cleanup, ...) [dom=THREAD_CONTROL;flags=MODULE_OWN
         vargs = args->copyListFrom(1);
     }
     return cleanup->invoke(*vargs, xsink);
+}
+
+//! Raises \c PERMISSION-DENIED if the given code was created by code that may not control threads
+/** For module code that runs code that it is given in another thread through a queue of its own, as the
+    @ref background "background" operator, @ref Qore::Thread::ThreadPool "ThreadPool" and the other builtins that run
+    code in another thread check the code that they are given: code that a %Program that may not control threads
+    (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") authored cannot be run in another thread, whichever code
+    passes it on.  Code that the host creates, also for an object that it lends to restricted code, passes, and so
+    does a closure that module code creates for a restricted caller (see @ref sandbox_thread_callables).
+
+    @par Example:
+    @code{.py}
+submitToWorker(code<nothing()> body) {
+    check_thread_callable(body, "MyScheduler::submitToWorker()");
+    queue.push(body);
+}
+    @endcode
+
+    @param c the code to check
+    @param api the name of the API that runs the code, for the exception
+
+    @throw PERMISSION-DENIED \a c was authored by code that may not control threads
+
+    @since %Qore 3.0
+*/
+nothing check_thread_callable(code c, string api) {
+    qore_check_thread_callable(c, QDOM_THREAD_CONTROL, api->c_str(), xsink);
+}
+
+//! Raises \c PERMISSION-DENIED if the class of the given object was authored by code that may not control threads
+/** For module code that runs methods of an object that it is given in another thread: the object of a class of such
+    a %Program runs its code; an object of a class of a module, of a builtin class or of a class of the host passes,
+    whichever code creates it (see @ref sandbox_thread_callables)
+
+    @par Example:
+    @code{.py}
+submitToWorker(Target target, code<nothing()> body) {
+    check_thread_callable(target, "MyScheduler::submitToWorker()");
+    check_thread_callable(body, "MyScheduler::submitToWorker()");
+    queue.push({"target": target, "body": body});
+}
+    @endcode
+
+    @param o the object to check
+    @param api the name of the API that runs the methods of the object, for the exception
+
+    @throw PERMISSION-DENIED the class of \a o was authored by code that may not control threads
+
+    @since %Qore 3.0
+*/
+nothing check_thread_callable(object o, string api) {
+    qore_check_thread_callable(QoreValue(const_cast<QoreObject*>(o)), QDOM_THREAD_CONTROL, api->c_str(), xsink);
 }
 
 //! Calls the given code in a background thread and returns a Future for the result
@@ -1605,7 +1846,9 @@ list<auto> results = map $1.get(), futures;
 */
 Future call_async(code callable, ...) [dom=THREAD_CLASS,THREAD_CONTROL;flags=MODULE_OWNED] {
     if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "call_async()",
-            "schedule", xsink)) {
+                "schedule", xsink)
+            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "call_async()",
+                xsink)) {
         return QoreValue();
     }
     // Get the code reference (callable is const ResolvedCallReferenceNode* from QPP)
@@ -1666,6 +1909,11 @@ struct ParallelExecState {
     int total;
     std::atomic<bool> has_error{false};
     QoreHashNode* error_info{nullptr};       // exception info from first failing worker
+    //! true if code that is sandboxed or acts for sandboxed code raised the exception of error_info: it is re-raised
+    //! marked (qore#7139)
+    bool error_sandboxed = false;
+    //! the ID of the sandboxed Program of that exception, or 0 if it is not known
+    qore_program_id_t error_pgm_id = 0;
     QoreCounter counter;
     bool collect_results;
 
@@ -1691,6 +1939,7 @@ static void parallel_capture_exception(ParallelExecState* state, ExceptionSink* 
     AutoLocker al(&state->lock);
     if (!state->has_error.load(std::memory_order_acquire)) {
         state->has_error.store(true, std::memory_order_release);
+        state->error_sandboxed = qore_exception_sandboxed_origin(*xsink, state->error_pgm_id);
         state->error_info = xsink->getExceptionInfo();
     } else {
         xsink->clear();
@@ -1844,7 +2093,9 @@ list<auto> hashes = parallel_map(auto sub(auto pw) {
 */
 list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
     if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_map()",
-            "schedule", xsink)) {
+                "schedule", xsink)
+            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_map()",
+                xsink)) {
         return QoreValue();
     }
     const QoreListNode* l = items;
@@ -1926,6 +2177,10 @@ list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [
                 "%s",
                 desc.getType() == NT_STRING ? desc_str->c_str()
                     : "unknown error in parallel execution");
+            // the text that sandboxed code chose is reported marked in the calling thread (qore#7139)
+            if (state.error_sandboxed) {
+                qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
+            }
         } else {
             xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
         }
@@ -2000,7 +2255,9 @@ try {
 */
 nothing parallel_foreach(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
     if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_foreach()",
-            "schedule", xsink)) {
+                "schedule", xsink)
+            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_foreach()",
+                xsink)) {
         return QoreValue();
     }
     const QoreListNode* l = items;
@@ -2075,6 +2332,10 @@ nothing parallel_foreach(code callable, list<auto> items, int thread_count = 0) 
                 "%s",
                 desc.getType() == NT_STRING ? desc_str->c_str()
                     : "unknown error in parallel execution");
+            // the text that sandboxed code chose is reported marked in the calling thread (qore#7139)
+            if (state.error_sandboxed) {
+                qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
+            }
         } else {
             xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
         }
@@ -2489,6 +2750,68 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #endif
 }
 
+//! Test support (not documented as API): makes the worker starts of a thread pool fail
+/** In a debug build, the next \a count worker starts of the pool fail (\c THREAD-CREATION-FAILURE), as a thread or
+    stack limit does, so that the handling of a failed start can be tested (qore#8063); 0 ends the failures
+
+    Making the starts of a pool's workers fail controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_fail_worker_starts(ThreadPool[ThreadPool] pool, int count) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgFailWorkerStarts((int)count);
+    return true;
+#else
+    // only a debug build makes the starts fail
+    static_cast<void>(count);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for worker starts of a thread pool to fail
+/** In a debug build, the call waits until \a count worker starts of the pool have failed since
+    qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been
+    reported (qore#8063)
+
+    Waiting for the worker starts of a pool controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build if they failed, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_worker_start_failures(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitWorkerStartFailures((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
+/** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
+    (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
+    or until \a ms has passed (qore#7784)
+
+    Waiting for the stops of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build if they wait, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_stop_waiters(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitForStopWaiters((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
 // Test support for the HTTP fast routes (design/http-server-fast-routes.md); not documented as API.
 
 //! Runs an action inside a fast route scope and returns the number of times the debug-build guard reported it
@@ -2510,8 +2833,18 @@ int qore_test_local_var_stack_size() {
 
 //! Moves the clock that FastCell and FastResponseSlot ages are measured by forward, so that a test need not wait
 /** @param ms the time to move the clock forward by, in milliseconds
+
+    @throw PERMISSION-DENIED the calling code is sandboxed: the clock is process-wide, and moving it expires the cached
+    data of every caller (qore#6750)
 */
 nothing qore_test_advance_fast_clock(softint ms) {
+    {
+        QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+        if (governing) {
+            xsink->raiseException("PERMISSION-DENIED", "sandboxed code cannot move the process-wide fast clock");
+            return QoreValue();
+        }
+    }
     if (ms < 0) {
         xsink->raiseException("FASTCELL-ERROR", "the clock cannot move backward (" QLLD " ms)", (int64)ms);
         return QoreValue();

@@ -95,14 +95,15 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         *code notification_handler;
 
         #! Connection manager delivering notifications to subscriber callback URLs
-        /** Connections are reused across deliveries to the same host; cookies are not kept
+        /** Connections are reused across deliveries to the same host; cookies are not kept.  It is created when a
+            subscription with a callback URL is first created (@ref getNotificationConnectionManager()), or set by the
+            host (@ref setNotificationConnectionManager()), never by the constructor: code restricted from the
+            @ref Qore::Functional-Domains "NETWORK" functional domain may not create a connection manager.
         */
-        HttpClientIo::HttpClientConnectionManager notification_mgr(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
-                "connect_timeout": NotificationDeliveryTimeout,
-                "request_timeout": NotificationDeliveryTimeout,
-                "enable_cookies": False,
-            });
+        *HttpClientIo::HttpClientConnectionManager notification_mgr;
+
+        #! Serializes the creation and setting of @ref notification_mgr
+        Mutex notification_mgr_lock();
     }
 
     #! Creates the ONE Record server handler
@@ -215,6 +216,20 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         worker_mutex.lock();
         on_exit worker_mutex.unlock();
         notification_handler = handler;
+    }
+
+    #! Returns the identity of the requestor from the authorizer
+    /** The authorizer of a restricted %Program gets the request without its credentials (see
+        @ref onerecordserverhandler_credentials; qore#7303): its \c Authorization field only when trusted code opted in
+        to it with
+        @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()"
+    */
+    private:internal string getAuthorizerIdentity(hash<auto> cx, hash<auto> hdr) {
+        if (AbstractHttpRequestHandler::objectIsRestricted(authorizer)) {
+            hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, hdr);
+            return authorizer.getIdentity(filtered.cx, filtered.hdr);
+        }
+        return authorizer.getIdentity(cx, hdr);
     }
 
     # ========================================================================
@@ -396,7 +411,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! POST /logistics-objects — create logistics object
     private hash<HttpResponseInfo> handleCreateLogisticsObject(hash<auto> cx,
             hash<auto> hdr, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
         hash<auto> data = parseJsonLdBody(body);
 
         # Extract type from @type
@@ -445,7 +460,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! GET /logistics-objects/{id} — retrieve logistics object
     private hash<HttpResponseInfo> handleGetLogisticsObject(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRead(identity, id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized to read this logistics object",
@@ -494,7 +509,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! HEAD /logistics-objects/{id} — metadata only
     private hash<HttpResponseInfo> handleHeadLogisticsObject(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRead(identity, id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized",
@@ -519,7 +534,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! PATCH /logistics-objects/{id} — submit change request
     private hash<HttpResponseInfo> handleSubmitChangeRequest(hash<auto> cx,
             hash<auto> hdr, string id, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRequestChange(identity, id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized to submit change requests",
@@ -569,7 +584,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! POST /logistics-objects/{id} — submit verification request
     private hash<HttpResponseInfo> handleSubmitVerificationRequest(hash<auto> cx,
             hash<auto> hdr, string id, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!storage.logisticsObjectExists(id)) {
             throw "ONE-RECORD-NOT-FOUND",
@@ -612,7 +627,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! GET /action-requests/{id}
     private hash<HttpResponseInfo> handleGetActionRequest(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         *hash<OneRecordActionRequest> request = storage.getActionRequest(id);
         if (!exists request) {
@@ -638,7 +653,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! HEAD /action-requests/{id}
     private hash<HttpResponseInfo> handleHeadActionRequest(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         *hash<OneRecordActionRequest> request = storage.getActionRequest(id);
         if (!exists request) {
@@ -654,7 +669,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! PATCH /action-requests/{id}?status= — accept/reject
     private hash<HttpResponseInfo> handleUpdateActionRequestStatus(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         *string status_param = cx.url.params.status;
         if (!exists status_param) {
@@ -745,7 +760,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! DELETE /action-requests/{id} — revoke
     private hash<HttpResponseInfo> handleRevokeActionRequest(hash<auto> cx,
             hash<auto> hdr, string id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         *hash<OneRecordActionRequest> request = storage.getActionRequest(id);
         if (!exists request) {
@@ -782,7 +797,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! GET /logistics-objects/{id}/logistics-events
     private hash<HttpResponseInfo> handleListLogisticsEvents(hash<auto> cx,
             hash<auto> hdr, string object_id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRead(identity, object_id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized",
@@ -816,7 +831,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! POST /logistics-objects/{id}/logistics-events
     private hash<HttpResponseInfo> handleCreateLogisticsEvent(hash<auto> cx,
             hash<auto> hdr, string object_id, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canCreateEvent(identity, object_id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized to create events",
@@ -849,7 +864,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! GET /logistics-objects/{id}/logistics-events/{eid}
     private hash<HttpResponseInfo> handleGetLogisticsEvent(hash<auto> cx,
             hash<auto> hdr, string object_id, string event_id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRead(identity, object_id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized",
@@ -874,7 +889,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! GET /logistics-objects/{id}/audit-trail
     private hash<HttpResponseInfo> handleGetAuditTrail(hash<auto> cx,
             hash<auto> hdr, string object_id) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         if (!authorizer.canRead(identity, object_id)) {
             throw "ONE-RECORD-FORBIDDEN", "not authorized",
@@ -933,7 +948,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! POST /subscriptions
     private hash<HttpResponseInfo> handleCreateSubscription(hash<auto> cx,
             hash<auto> hdr, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         hash<auto> sub_data = parseJsonLdBody(body);
 
@@ -964,6 +979,18 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 ?? True,
         };
 
+        # a subscription is accepted only when its notifications can be delivered: the manager is created now, so a
+        # handler whose code may not create one, and that the host gave none, refuses it instead of failing each
+        # delivery later
+        if (new_sub.callbackUrl.val()) {
+            try {
+                getNotificationConnectionManager();
+            } catch (hash<ExceptionInfo> ex) {
+                throw "ONE-RECORD-NOT-SUPPORTED", sprintf("notifications cannot be delivered by this server: %s: %s",
+                    ex.err, ex.desc), {"status_code": 501};
+            }
+        }
+
         string sub_id = storage.createSubscription(new_sub);
         string sub_uri = base_url + "/subscriptions/" + sub_id;
 
@@ -987,7 +1014,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
 
     #! GET /subscriptions
     private hash<HttpResponseInfo> handleListSubscriptions(hash<auto> cx, hash<auto> hdr) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
 
         *string topic_type = cx.url.params.topicType;
         *string topic = cx.url.params.topic;
@@ -1038,7 +1065,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     #! POST /access-delegations
     private hash<HttpResponseInfo> handleCreateAccessDelegation(hash<auto> cx,
             hash<auto> hdr, *data body) {
-        string identity = authorizer.getIdentity(cx, hdr);
+        string identity = getAuthorizerIdentity(cx, hdr);
         hash<auto> deleg_data = parseJsonLdBody(body);
 
         # Extract logistics objects and permissions from the delegation data
@@ -1333,6 +1360,50 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         return notification_pool;
     }
 
+    #! Returns the options of the connection manager that delivers notifications to subscribers
+    /** A host that builds the manager itself (@ref setNotificationConnectionManager()) uses these options, so that its
+        deliveries behave as the handler's own: the notification delivery timeout and no cookies.
+
+        @return the options of the notification connection manager
+    */
+    static hash<HttpClientIo::HttpClientConnectionManagerOptions> getNotificationConnectionManagerOptions() {
+        return <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "connect_timeout": NotificationDeliveryTimeout,
+            "request_timeout": NotificationDeliveryTimeout,
+            "enable_cookies": False,
+        };
+    }
+
+    #! Sets the connection manager that delivers notifications to subscribers
+    /** For a handler constructed by code that may not create a connection manager (code restricted from the
+        @ref Qore::Functional-Domains "NETWORK" functional domain): the host creates the manager in its own context
+        (with @ref getNotificationConnectionManagerOptions()) and gives it to the handler.  The callback URLs come from
+        the subscribers, so the sandbox that governs the delivering code still applies to every connection the manager
+        makes.
+
+        @param mgr the connection manager
+
+        @throw ONE-RECORD-ERROR the handler already has a connection manager
+    */
+    setNotificationConnectionManager(HttpClientIo::HttpClientConnectionManager mgr) {
+        AutoLock al(notification_mgr_lock);
+        if (notification_mgr) {
+            throw "ONE-RECORD-ERROR", "the handler already has a notification connection manager";
+        }
+        notification_mgr = mgr;
+    }
+
+    #! Returns the connection manager that delivers notifications, creating it if the host set none
+    /** @throw PERMISSION-DENIED the calling code may not create a connection manager and the host set none
+    */
+    private HttpClientIo::HttpClientConnectionManager getNotificationConnectionManager() {
+        AutoLock al(notification_mgr_lock);
+        if (!notification_mgr) {
+            notification_mgr = new HttpClientIo::HttpClientConnectionManager(getNotificationConnectionManagerOptions());
+        }
+        return notification_mgr;
+    }
+
     #! Delivers notifications to all matching subscribers for a single event
     private deliverNotifications(string object_uri, *string object_type,
             string event_type, *hash<auto> object_data) {
@@ -1379,7 +1450,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                     hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
                         url_info.password ?? ""));
                 }
-                hash<auto> resp = notification_mgr.request(s.callbackUrl, "POST",
+                hash<auto> resp = getNotificationConnectionManager().request(s.callbackUrl, "POST",
                     get_http_request_target(s.callbackUrl), hdr, make_json(notification));
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     log(Logger::LoggerLevel::ERROR,

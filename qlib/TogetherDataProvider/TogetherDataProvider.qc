@@ -35,10 +35,13 @@ public class TogetherDataProvider inherits TogetherDataProviderCommon {
         };
     }
 
-    private {
+    private:internal {
+        #! the process-wide registry of child data providers; private:internal, so that only this class
+        #! changes it (qore#6744)
         static hash<string, Reflection::Class> childMap = DefaultChildMap;
-        static Mutex child_lock();
+    }
 
+    private {
         const DefaultChildMap = {
             "chat-completion":
                 Class::forName("TogetherDataProvider::TogetherChatCompletionDataProvider"),
@@ -47,6 +50,10 @@ public class TogetherDataProvider inherits TogetherDataProviderCommon {
             "generate-image":
                 Class::forName("TogetherDataProvider::TogetherImageGenerationDataProvider"),
         };
+    }
+
+    private:internal {
+        static Mutex child_lock();
     }
 
     constructor(RestClientIo::RestClientIo rest) : TogetherDataProviderCommon(rest) {
@@ -63,8 +70,15 @@ public class TogetherDataProvider inherits TogetherDataProviderCommon {
     /** @param pathname the new child identifier
         @param cls the provider class, accepting a REST client in its constructor
         @throw TOGETHER-CHILD-ERROR the identifier is already registered
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
-    static registerChild(string pathname, Reflection::Class cls) {
+    static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", cls);
         AutoLock al(child_lock);
         if (childMap{pathname} || TogetherSchema::findActionSet(pathname)) {
             throw "TOGETHER-CHILD-ERROR", sprintf("child %y already registered", pathname);

@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClassHierarchyStackLimitStepsTest
+
+#! A parse of a deep class hierarchy that reaches the parse stack limit takes no more work than one that succeeds (qore#7964)
+/** When the stack of the parsing thread ran out while the hierarchy was initialized from its top (the parse of a call of
+    a method of a parent class by name), the classes above the point where it ran out had no complete list of their
+    ancestors, and linking each of them to its ancestors walked the hierarchy again for each ancestor and added the
+    lists of all of them again: the failing parse was cubic in the depth of the hierarchy (830 times the work of the
+    successful parse of 1500 classes in a thread with a stack of 384KB, 408 seconds for 3000 classes with 512KB in a
+    release build).  The parse is made in threads with a range of stack sizes, so that it runs out of stack at
+    different points of the hierarchy, and the steps taken walking class hierarchies, which a debug build counts
+    (dbg_class_hierarchy_steps()), are compared with those of the parse that succeeds; the test is skipped in a build
+    without the counter.
+*/
+class ClassHierarchyStackLimitStepsTest inherits QUnit::Test {
+    public {
+        #! the number of classes in the hierarchy
+        const Depth = 1500;
+
+        #! the stack sizes of the threads in KB, in steps of StepKb
+        const MinStackKb = 192;
+        const MaxStackKb = 1024;
+        const StepKb = 64;
+
+        #! a failing parse may take at most this many times the steps of the parse that succeeds
+        const MaxRatio = 4.0;
+    }
+
+    constructor() : QUnit::Test("ClassHierarchyStackLimitStepsTest", "1.0", \ARGV) {
+        addTestCase("a parse that reaches the stack limit takes no more work than one that succeeds",
+            \stackLimitTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+        if (!exists steps()) {
+            testSkip("a debug build is required for dbg_class_hierarchy_steps()");
+        }
+    }
+
+    #! returns the number of steps counted so far, or nothing if the build does not count them
+    private static *int steps() {
+        try {
+            return call_function("dbg_class_hierarchy_steps");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                return;
+            }
+            rethrow;
+        }
+    }
+
+    #! returns the source of the hierarchy: a call of a method of a parent class by a name that two classes have
+    private static string getSource() {
+        string code = "namespace A { class Base {} }
+namespace Y { class Base { string foo() { return \"parent\"; } } }
+class C0 inherits Y::Base {}\n";
+        for (int i = 1; i < Depth; ++i) {
+            code += sprintf("class C%d inherits C%d {}\n", i, i - 1);
+        }
+        code += sprintf("class X inherits C%d { string t() { return Base::foo(); } }
+string sub f() { X x(); return x.t(); }", Depth - 1);
+        return code;
+    }
+
+    #! parses the source in a thread with the given stack size; returns the error, if any, and the steps taken
+    private static hash<auto> parseInThread(string src, int kb) {
+        int old_size = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(old_size);
+        set_default_thread_stack_size(kb * 1024);
+        Queue q();
+        background sub () {
+            int start = steps();
+            *string err;
+            try {
+                Program p(PO_NEW_STYLE);
+                p.parse(src, "chain");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            q.push({"err": err, "steps": steps() - start});
+        }();
+        return q.get();
+    }
+
+    stackLimitTest() {
+        string src = getSource();
+        # the parse that succeeds, in a thread with a large stack
+        hash<auto> ok = parseInThread(src, 8192);
+        assertNothing(ok.err, "the parse succeeds with a large stack");
+        int failed = 0;
+        for (int kb = MinStackKb; kb <= MaxStackKb; kb += StepKb) {
+            hash<auto> r = parseInThread(src, kb);
+            string label = sprintf("%dK", kb);
+            if (!r.err) {
+                continue;
+            }
+            assertEq("PARSE-STACK-LIMIT-EXCEEDED", r.err, label);
+            ++failed;
+            float ratio = r.steps.toFloat() / ok.steps;
+            if (m_options.verbose) {
+                printf("%s: %d steps, %.1f times the steps of the parse that succeeds (%d)\n", label, r.steps, ratio,
+                    ok.steps);
+            }
+            assertTrue(ratio <= MaxRatio, sprintf("%s: the parse that reached the stack limit took %.1f times the "
+                "steps of the parse that succeeds (%d and %d); the bound is %.1f", label, ratio, r.steps, ok.steps,
+                MaxRatio));
+        }
+        # the range of stack sizes reaches the limit at points of the hierarchy whose classes are linked after it
+        assertGt(0, failed, "the parse reaches the stack limit in a thread with a small stack");
+    }
+}

@@ -37,6 +37,7 @@ class PgsqlArrayColumnsTest inherits QUnit::Test {
     }
 
     constructor() : Test("PgsqlArrayColumns", "1.0", \ARGV) {
+        addTestCase("array values in single rows (issue 6706)", \arrayValuesTest());
         addTestCase("insert", \insertTest());
         addTestCase("array key", \arrayKeyTest());
         addTestCase("character array key", \charArrayKeyTest());
@@ -166,6 +167,59 @@ class PgsqlArrayColumnsTest inherits QUnit::Test {
                         break;
                 }
                 assertEq(expected, getRows(t), st.key);
+            }
+        });
+    }
+
+    arrayValuesTest() {
+        Datasource d = getDs();
+        withTable(d, "pac_values", "id integer primary key, tags integer[], flags boolean[]", sub (AbstractTable t) {
+            hash<auto> first = {"id": 1, "tags": (1, 2), "flags": (True,)};
+            hash<auto> next = {"id": 1, "tags": (), "flags": (False, True)};
+            t.insert(first);
+            assertEq(first, t.selectRow());
+            t.update(next{("tags", "flags")}, {"id": 1});
+            assertEq(next, t.selectRow());
+            t.update({"tags": NULL, "flags": ()}, {"id": 1});
+            assertEq({"id": 1, "tags": NULL, "flags": ()}, t.selectRow());
+            t.del();
+            t.insert({"id": (1, 2), "tags": ((), (3, 4)), "flags": ((True,), ())});
+            assertEq(({"id": 1, "tags": (), "flags": (True,)}, {"id": 2, "tags": (3, 4), "flags": ()}), getRows(t));
+            foreach hash<auto> st in (Strategies.pairIterator()) {
+                t.del();
+                if (st.value == AbstractTable::UpsertUpdateOnly) {
+                    t.insert(first);
+                } else {
+                    t.upsert(first, st.value);
+                }
+                assertEq(first, t.selectRow(), st.key);
+                t.upsert(next, st.value);
+                assertEq(st.value == AbstractTable::UpsertInsertOnly ? first : next, t.selectRow(), st.key);
+            }
+            # PostgreSQL converts double[] to integer[] on assignment. Compare the input as it would be stored.
+            t.del();
+            t.insert(first);
+            assertEq(AbstractTable::UR_Unchanged, t.upsert(first + {"tags": (1.2, 1.8)},
+                AbstractTable::UpsertSelectFirst));
+        });
+        withTable(d, "pac_precision", "id integer primary key, amounts numeric(7,2)[]", sub (AbstractTable t) {
+            hash<auto> row = {"id": 1, "amounts": (1.234n,)};
+            t.insert(row);
+            assertEq((1.23n,), t.selectRow().amounts);
+            assertEq(AbstractTable::UR_Unchanged, t.upsert(row, AbstractTable::UpsertSelectFirst));
+            assertEq(AbstractTable::UR_Updated, t.upsert({"id": 1, "amounts": NULL}, AbstractTable::UpsertSelectFirst));
+            assertEq(AbstractTable::UR_Updated, t.upsert({"id": 1, "amounts": ()}, AbstractTable::UpsertSelectFirst));
+            assertEq((), t.selectRow().amounts);
+        });
+        withTable(d, "pac_array_key", "k integer[] primary key, tags integer[]", sub (AbstractTable t) {
+            t.insert({"k": (), "tags": (2, 3)});
+            t.insert({"k": (1,), "tags": ()});
+            t.update({"tags": (4, 5)}, {"k": ()});
+            assertEq((4, 5), t.selectRow({"where": {"k": ()}}).tags);
+            foreach hash<auto> st in (Strategies.pairIterator()) {
+                t.upsert({"k": (), "tags": (7,)}, st.value);
+                assertEq((7,), t.selectRow({"where": {"k": ()}}).tags, st.key);
+                assertEq((), t.selectRow({"where": {"k": (1,)}}).tags, st.key);
             }
         });
     }

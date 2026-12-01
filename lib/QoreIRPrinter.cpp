@@ -447,6 +447,8 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::HandlerReturn: return "handler.return";
         case QoreIROpcode::IteratorRelease: return "iterator.release";
         case QoreIROpcode::ReleasePlainLocalRead: return "release.plain.local.read";
+        case QoreIROpcode::ReadReferenceThrough: return "read.reference.through";
+        case QoreIROpcode::HandlerAbandonReturn: return "handler.abandon.return";
         case QoreIROpcode::ReleaseOwnedTemp: return "release.owned.temp";
         case QoreIROpcode::PushTempMark: return "push.temp.mark";
         case QoreIROpcode::PushTempMarkPair: return "push.temp.mark.pair";
@@ -479,6 +481,8 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::MakeHashConstKeys: return "make.hash.const.keys";
         case QoreIROpcode::ToString: return "to.string";
         case QoreIROpcode::Sprintf: return "sprintf";
+        case QoreIROpcode::CopyCallArg: return "copy.call.arg";
+        case QoreIROpcode::ReleaseCallArgSource: return "release.call.arg.source";
         case QoreIROpcode::RefSelf: return "ref.self";
         case QoreIROpcode::DebugBlock: return "debug.block";
         case QoreIROpcode::DebugStatement: return "debug.statement";
@@ -891,6 +895,23 @@ void QoreIRPrinter::print(const QoreIRFunction& func, std::ostream& out) {
                     out << " %" << iter->iterable.id;
                     if (iter->iterator_func) {
                         out << " <functional>";
+                    }
+                    if (!iter->exit_release_temps.empty()) {
+                        out << " exit.release.temps";
+                        // an invalid value separates their temp scopes
+                        for (const QoreIRValue& rv : iter->exit_release_temps) {
+                            if (rv.isValid()) {
+                                out << " %" << rv.id;
+                            } else {
+                                out << " |";
+                            }
+                        }
+                    }
+                    if (!iter->exit_release_values.empty()) {
+                        out << " exit.release";
+                        for (const QoreIRValue& rv : iter->exit_release_values) {
+                            out << " %" << rv.id;
+                        }
                     }
                 }
             } else if (inst->opcode == QoreIROpcode::IteratorNext

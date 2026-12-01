@@ -158,7 +158,7 @@ class StalledH2 inherits StalledClient {
         string p = "/" + path;
         # :method GET (static index 2), :scheme http (static index 6), :path and :authority as literals with
         # indexed names (static indexes 4 and 1), and accept as a literal with a literal name; no Huffman coding
-        binary block = <8286> + <04> + b1(p.size()) + binary(p) + <01> + b1(9) + binary("localhost")
+        binary block = <8286> + <04> + b1(p.size()) + binary(p) + <01> + b1(9) + binary("127.0.0.1")
             + <00> + b1(6) + binary("accept") + b1(17) + binary("text/event-stream");
         # HEADERS with END_STREAM | END_HEADERS on stream 1
         s.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + settings + h2_frame(1, 0x5, 1, block));
@@ -270,6 +270,10 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
         #! the IDs of the deregistered connections, and the thread that deregistered each of them
         hash<string, int> gone = {};
 
+        #! the bound of the data held for the client of each registered connection when it was registered, keyed like
+        #! @ref conns
+        hash<string, int> reg_bound = {};
+
         #! while set, a deregistration made on another thread than @ref allowed_tid waits until it reaches zero
         *Counter gate;
 
@@ -285,13 +289,18 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
         AutoLock al(rm);
         conns = {};
         gone = {};
+        reg_bound = {};
     }
 
     connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
         string key = conn.hdr.path;
         key =~ s/^\///;
+        # the bound applies to every event of the stream, also to those sent by the hooks of its registration
+        *HttpServerAsyncIo::HttpSseStreamPollOperation poll_op = conn.getAsyncPollOp();
+        int bound = poll_op ? poll_op.getMaxBufferSize() : conn.getAsyncSseConnection().getMaxBufferSize();
         AutoLock al(rm);
         conns{key} = conn;
+        reg_bound{key} = bound;
         rc.broadcast();
     }
 
@@ -303,15 +312,22 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
 
     #! Returns the connection of the request with the given path, once it has been registered
     ServerSentEventHandler::ServerSentEventConnection waitConn(string path) {
-        date deadline = now_us() + HangGuard;
+        date deadline = microseconds(clock_get_monotonic_us()) + HangGuard;
         AutoLock al(rm);
         while (!conns{path}) {
-            if (now_us() >= deadline) {
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
                 throw "SSE-TEST-ERROR", sprintf("connection %y was not registered", path);
             }
-            rc.wait(rm, deadline - now_us());
+            rc.wait(rm, deadline - microseconds(clock_get_monotonic_us()));
         }
         return conns{path};
+    }
+
+    #! Returns the bound of the connection of the request with the given path when it was registered
+    int boundAtRegistration(string path) {
+        waitConn(path);
+        AutoLock al(rm);
+        return reg_bound{path};
     }
 
     #! Returns True if the connection has been deregistered
@@ -399,13 +415,13 @@ class CountingObservable inherits Observable {
 
     #! Waits until the Observable has @p n observers; returns True if it has
     bool waitLive(int n) {
-        date deadline = now_us() + HangGuard;
+        date deadline = microseconds(clock_get_monotonic_us()) + HangGuard;
         AutoLock al(m);
         while (live != n) {
-            if (now_us() >= deadline) {
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
                 return False;
             }
-            c.wait(m, deadline - now_us());
+            c.wait(m, deadline - microseconds(clock_get_monotonic_us()));
         }
         return True;
     }
@@ -418,6 +434,8 @@ class ObsHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # debug-builtin-guard: only a StalledH3 client requests a stall path over HTTP/3, which getStalled() creates only
+        # with library debugging
         if (hdr.path =~ /stall/ && cx."header-info".http3) {
             call_function("dbg_quic_hold_stream_data", cx."header-info".session_id, cx."header-info".stream_id);
         }
@@ -695,6 +713,11 @@ class SseBufferBoundTest inherits QUnit::Test {
         assertEq(12345, override_handler.waitConn("override").getAsyncPollOp().getMaxBufferSize());
         assertEq(LargeBound, handler.waitConn("read2").getAsyncSseConnection().getMaxBufferSize());
         assertEq(SmallBound, handler.waitConn("read3").getAsyncSseConnection().getMaxBufferSize());
+        # the bound is applied by the handler's setup, before the connection is registered
+        assertEq(SmallBound, handler.boundAtRegistration("read"));
+        assertEq(12345, override_handler.boundAtRegistration("override"));
+        assertEq(LargeBound, handler.boundAtRegistration("read2"));
+        assertEq(SmallBound, handler.boundAtRegistration("read3"));
 
         # an error in the message itself is raised by a send to all connections
         assertThrows("SSE-EVENT-ERROR", \handler.sendAll(), <SseMessageInfo>{"event": "a\nb", "data": "x"});
@@ -862,6 +885,7 @@ class SseBufferBoundTest inherits QUnit::Test {
         switch (proto) {
             case "h1": return new StalledH1(h1_small, path);
             case "h2": return new StalledH2(h2c_small, path);
+            # debug-builtin-guard: HTTP/3 is skipped above without library debugging
             case "h3": return new StalledH3(tls_small, path);
         }
         throw "SSE-TEST-ERROR", proto;

@@ -181,6 +181,11 @@ module OpenSearchLoggerAppender {
     }
     @endcode
 
+    The \c host field is not written by an appender that code restricted from external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") created, as the hostname is information about the host
+    that such code may not read; it is decided when the appender is created, so an appender of the host writes it
+    whatever code logs through it (see @ref sandbox_ambient_host_data).
+
     @section opensearchloggerappenderfields Constant Document Fields
 
     The \c fields option adds the same fields to every document the appender writes, so the documents can be
@@ -240,6 +245,10 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     }
 
     private:internal {
+        #! if the documents contain the hostname: not if code restricted from external information created the
+        #! appender (qore#7586)
+        bool add_host = True;
+
         #! REST client for OpenSearch communication
         RestClientIo::RestClientIo rest;
 
@@ -327,6 +336,8 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         pipeline = options.pipeline;
         allowSearchIndexOverride = options.allow_search_index_override ?? False;
         setDocumentFields(options);
+        # the hostname is external information: it is decided when the appender is created (qore#7586)
+        add_host = SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Creates the OpenSearch logger appender with an existing REST client
@@ -357,6 +368,8 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         pipeline = options.pipeline;
         allowSearchIndexOverride = options.allow_search_index_override ?? False;
         setDocumentFields(options);
+        # the hostname is external information: it is decided when the appender is created (qore#7586)
+        add_host = SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Destructor - ensures cleanup
@@ -366,7 +379,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
                 closeImpl();
             } catch (hash<ExceptionInfo> ex) {
                 # Log to stderr; exceptions must not propagate from a destructor
-                if (!(get_parse_options() & PO_NO_TERMINAL_IO)) {
+                if (SandboxManager::isTerminalIoAllowed()) {
                     stderr.printf("OpenSearchLoggerAppender: error during cleanup (some log events may be lost): "
                         "%s: %s\n", ex.err, ex.desc);
                 }
@@ -658,13 +671,22 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         # (or its Program) alive; if the appender is deleted first, the call throws OBJECT-ALREADY-DELETED
         OpenSearchLoggerAppender wself;
         wself := self;
-        flushTimerId = AsyncIoController::addTimerDelay(milliseconds(flushIntervalMs), sub () {
-            try {
-                wself.flushTimerCallback(generation);
-            } catch (hash<ExceptionInfo> ex) {
-                # OBJECT-ALREADY-DELETED: the appender was deleted before the callback ran; nothing to flush
+        try {
+            flushTimerId = AsyncIoController::addTimerDelay(milliseconds(flushIntervalMs), sub () {
+                try {
+                    wself.flushTimerCallback(generation);
+                } catch (hash<ExceptionInfo> ex) {
+                    # OBJECT-ALREADY-DELETED: the appender was deleted before the callback ran; nothing to flush
+                }
+            }, timerOwner);
+        } catch (hash<ExceptionInfo> ex) {
+            # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
+            # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the events are flushed when the
+            # appender is closed, not periodically (qore#7027)
+            if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
+                rethrow;
             }
-        }, timerOwner);
+        }
     }
 
     #! Periodic flush timer callback; runs on an async I/O controller worker thread
@@ -743,7 +765,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
 
         if (failCount) {
             # Log to stderr to avoid recursion
-            if (!(get_parse_options() & PO_NO_TERMINAL_IO)) {
+            if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("OpenSearchLoggerAppender: %d of %d documents failed to index\n",
                     failCount, batchSize);
             }
@@ -753,7 +775,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     #! Handles errors during bulk operations
     private handleError(hash<ExceptionInfo> ex, list<hash<auto>> batch) {
         # Log to stderr to avoid recursion
-        if (!(get_parse_options() & PO_NO_TERMINAL_IO)) {
+        if (SandboxManager::isTerminalIoAllowed()) {
             stderr.printf("OpenSearchLoggerAppender error: %s: %s (%d events lost)\n",
                 ex.err, ex.desc, batch.size());
         }
@@ -1089,7 +1111,9 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         }
 
         # Add host info
-        doc.host = {"name": gethostname()};
+        if (add_host) {
+            doc.host = {"name": gethostname()};
+        }
 
         return doc;
     }

@@ -60,6 +60,17 @@ module ConvertApiDataProvider {
                 "**Actions**: `convert-file` runs any converter by its source and destination formats; the other "
                 "actions are shortcuts for common conversions.",
             "scheme": "convertapi",
+            # the files are converted by ConvertAPI; plans include conversions, and further ones are billed each
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "convertapi.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "metered",
+                "unit": "conversion",
+                "source": "https://www.convertapi.com/prices",
+                "effective_date": 2026-11-20,
+            },
             "logo": ConvertApiDataProvider::ConvertApiLogo,
             "logo_file_name": "convertapi-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -75,7 +86,7 @@ module ConvertApiDataProvider {
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-file",
             "action": "convert-file",
-            "display_name": "Convert a File",
+            "display_name": "Convert a file",
             "short_desc": "Convert files with any ConvertAPI converter",
             "desc": "Converts files with any ConvertAPI converter, given by its source and destination formats.\n\n"
                 "**Formats**: select the `from` format first; the `to` list then shows the destination formats of "
@@ -124,13 +135,14 @@ module ConvertApiDataProvider {
             "app": ConvertApiDataProvider::AppName,
             "path": "/get-converter-info",
             "action": "get-converter-info",
-            "display_name": "Get Converter Information",
+            "display_name": "Get converter information",
             "short_desc": "Get the description and parameters of a converter",
             "desc": "Returns the description and the parameters of a ConvertAPI converter, given by its source and "
                 "destination formats.\n\n"
                 "Use it to find the parameter names and allowed values for the `parameters` field of the "
                 "`convert-file` action.",
             "action_code": DPAT_API,
+            "mutates_state": False,
 
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ConvertApiGetConverterInfoRequestDataType::Fields),
@@ -247,7 +259,7 @@ module ConvertApiDataProvider {
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-pdf-to-image",
             "action": "convert-pdf-to-image",
-            "display_name": "Convert PDF to Images",
+            "display_name": "Convert PDF to images",
             "short_desc": "Convert the pages of a PDF to JPG, PNG, TIFF or WebP images",
             "desc": "Converts the pages of a PDF to images: one image file for each page, or one multi-page TIFF "
                 "file.\n\n"
@@ -280,7 +292,7 @@ module ConvertApiDataProvider {
             "app": ConvertApiDataProvider::AppName,
             "path": "/merge-pdf",
             "action": "merge-pdf",
-            "display_name": "Merge PDF Files",
+            "display_name": "Merge PDF files",
             "short_desc": "Merge several PDF files into one PDF",
             "desc": "Merges several PDF files into one PDF, in the order given.\n\n"
                 "Give the PDF files in `files` or their URLs in `urls`; optionally add a bookmark for each "

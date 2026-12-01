@@ -1,0 +1,628 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - acquire/release publication of class ancestor lists (arm64)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the fault-injection test of an injected import copy (qore#7708) makes Programs with PO_ALLOW_INJECTION
+%allow-injection
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinAncestryTest
+
+#! Tests the ancestry of builtin subclasses created while their parent classes get base classes (qore#7614)
+/** The ancestryprobe module creates builtin classes at run time with the C++ API as the jni module does: class A is
+    created; while its base classes are added, B is created with A as a parent class, initialized and registered;
+    then A gets more base classes and is initialized and registered.  B (and C, a subclass of B created in the gap)
+    must then have the ancestors that A got afterwards, in the order of a build from scratch: before qore#7614 was
+    fixed, B had only the ancestors that A had when B inherited it, so an object of B was not an instance of the later
+    ones, and setting the private data of a later ancestor failed an assertion of a debug build
+    (qore_object_private::addVirtualPrivateData()).
+*/
+class BuiltinAncestryTest inherits QUnit::Test {
+    #! the maximum number of fault points tested by the fault-injection tests of the import copy (qore#7708): the
+    #! copies have fewer
+    const MaxCopySteps = 1000;
+
+    constructor() : QUnit::Test("builtin class ancestry", "1.0", \ARGV) {
+        addTestCase("virtual inheritance", \virtualTest());
+        addTestCase("non-virtual inheritance", \nonVirtualTest());
+        addTestCase("order of the ancestors, destructors and copy methods", \orderTest());
+        addTestCase("a class inheriting two classes that get base classes", \twoOpenParentsTest());
+        addTestCase("rescanning the parent classes", \rescanTest());
+        addTestCase("subclasses deleted before the parent class is complete", \deletedSubclassTest());
+        addTestCase("a parent class that is never complete", \neverClosedTest());
+        addTestCase("concurrent readers", \concurrentReadersTest());
+        addTestCase("rescanning the parent classes while another thread reads", \rescanReadersTest());
+        addTestCase("rescanning without the registry lock while another thread reads", \rescanPlainReadersTest());
+        addTestCase("rescanning that reaches a registered class through out-of-date lists", \rescanDeepTest());
+        addTestCase("import and subclass in another Program in the gap", \gapProgramTest());
+        addTestCase("a failed import copy of a user class", \copyFaultTest());
+        addTestCase("a failed injected import copy of a user class", \copyFaultInjectTest());
+        addTestCase("a failed import copy of a builtin class in the gap", \copyFaultGapTest());
+        addTestCase("a failed import copy of an abstract user class with constants", \copyFaultAbstractTest());
+        addTestCase("a failed import copy of a class with an object in a cycle in a static variable",
+            \copyFaultCycleTest());
+        addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
+        addTestCase("a failed import into a Program whose class data is released", \importReleasedFaultTest());
+        addTestCase("a failed copy of the classes of a namespace", \copyListFaultTest());
+        set_return_value(main());
+    }
+
+    virtualTest() {
+        hash<auto> h = AncestryProbe::gap(True);
+        # B is used while A gets base classes: it has only the ones A had
+        assertFalse(h.b_late_before);
+        assertTrue(h.b_early);
+        assertTrue(h.b_late);
+        assertTrue(h.b_late_parent);
+        assertTrue(h.b_plain);
+        assertTrue(h.c_a);
+        assertTrue(h.c_late);
+        assertTrue(h.c_late_parent);
+        assertTrue(h.c_plain);
+        assertEq(3, h.b_iterated_late);
+        assertTrue(h.obj_instanceof_late);
+        assertTrue(h.obj_instanceof_plain);
+        assertEq(42, h.obj_late_data);
+        assertEq(42, h.obj_late_parent_data);
+        assertEq(42, h.obj_late_value);
+    }
+
+    nonVirtualTest() {
+        hash<auto> h = AncestryProbe::gap(False);
+        assertFalse(h.b_late_before);
+        assertTrue(h.b_early);
+        assertTrue(h.b_late);
+        assertTrue(h.b_late_parent);
+        assertTrue(h.b_plain);
+        assertTrue(h.c_late);
+        assertTrue(h.c_plain);
+        assertEq(3, h.b_iterated_late);
+        assertTrue(h.obj_instanceof_late);
+        assertEq(42, h.obj_late_data);
+        assertEq(42, h.obj_late_value);
+        # the destructor of the later ancestor runs for the object of B (BCSMList::execDestructors())
+        assertEq(1, h.late_destructors);
+    }
+
+    orderTest() {
+        # B created after A is complete: the reference
+        hash<auto> ref = AncestryProbe::order(False);
+        assertEq(("E0", "E1", "L0", "L1", "L2", "A", "B"), ref.ancestors);
+        assertEq(("A", "L2", "L1", "L0", "E1", "E0"), ref.destructors);
+        assertEq(("E0", "E1", "L0", "L1", "L2", "A"), ref.copies);
+        # B created in the gap has the same order
+        hash<auto> h = AncestryProbe::order(True);
+        assertEq(ref.ancestors, h.ancestors);
+        assertEq(ref.destructors, h.destructors);
+        assertEq(ref.copies, h.copies);
+    }
+
+    twoOpenParentsTest() {
+        hash<auto> h = AncestryProbe::twoOpenParents();
+        # A1 is complete: B has what A1 got; A2 is not complete yet
+        assertEq(("L1", "A1", "A2", "B"), h.after_a1);
+        assertEq(("L1", "A1", "L2", "A2", "B"), h.after_a2);
+    }
+
+    rescanTest() {
+        hash<auto> h = AncestryProbe::rescan();
+        assertTrue(h.b_early);
+        assertTrue(h.b_late);
+    }
+
+    deletedSubclassTest() {
+        hash<auto> h = AncestryProbe::deletedSubclass();
+        assertTrue(h.a_late);
+        assertTrue(h.e_late);
+    }
+
+    neverClosedTest() {
+        hash<auto> h = AncestryProbe::neverClosed();
+        assertTrue(h.b_early);
+        assertTrue(h.c_early);
+        assertTrue(h.d_early);
+        # A is never complete: its later base class is never added to the subclasses made before it
+        assertFalse(h.b_late);
+        assertFalse(h.c_late);
+        # a subclass of B made afterwards walks the hierarchy of B through the current base classes of A (the list of
+        # B is not complete), so it has the later base class of A, which B does not have
+        assertTrue(h.d_late);
+        if (!h.hasKey("b_final")) {
+            testSkip("the libqore test query is only available in debug builds");
+        }
+        # releasing the reference to A does not destroy it (B references it): B stays registered with A and is not
+        # final, and so are its subclasses, also one made afterwards
+        assertFalse(h.b_final);
+        assertFalse(h.c_final);
+        assertFalse(h.d_final);
+        assertTrue(h.early_final);
+        assertTrue(h.b_linked_a);
+        assertTrue(h.c_linked_b);
+        assertTrue(h.d_linked_b);
+        assertFalse(h.b_linked_early);
+    }
+
+    concurrentReadersTest() {
+        # enough later ancestors for blocks that need more room
+        int n = 200;
+        hash<auto> h = AncestryProbe::concurrentReaders(n);
+        assertEq(n, h.found);
+        if (!h.hook) {
+            # a release build has no test hook: the reader is not made to read while the list is replaced
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        # the reader read the snapshot taken before A was complete (B and A) while the completion held the new list
+        # published, and the new list (B, A and the later ancestors)
+        assertEq(2, h.old_seen);
+        assertEq(n + 2, h.new_seen);
+        assertEq(n, h.found_in_hook);
+        # the completion holds the lock of the registry while the hook waits
+        assertEq(1, h.registry_locked);
+    }
+
+    rescanReadersTest() {
+        # enough added ancestors for blocks that need more room
+        int n = 20;
+        hash<auto> h = AncestryProbe::rescanReaders(n);
+        assertEq(0, h.before);
+        assertEq(n, h.found);
+        if (!h.hook) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        # the snapshot taken before the rescan (Early, A and B) was read after the list grew, and a new one has the
+        # added ancestors
+        assertEq(3, h.old_seen);
+        assertEq(n + 3, h.new_seen);
+        assertEq(n, h.found_in_hook);
+        # B is registered with A: the rescan holds the lock of the registry
+        assertEq(1, h.registry_locked);
+    }
+
+    rescanPlainReadersTest() {
+        int n = 20;
+        hash<auto> h = AncestryProbe::rescanPlainReaders(n);
+        assertEq(0, h.before);
+        assertEq(n, h.found);
+        if (!h.hook) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        # X is not registered with any class: the rescan does not lock the registry of ancestries
+        assertFalse(h.x_linked_e);
+        # the snapshot taken before the rescan (Early, E and X) was read after the list grew, and a new one has the
+        # added ancestors
+        assertEq(3, h.old_seen);
+        assertEq(n + 3, h.new_seen);
+        assertEq(n, h.found_in_hook);
+        # no class is registered: the rescan does not take the lock of the registry
+        assertEq(0, h.registry_locked);
+    }
+
+    rescanDeepTest() {
+        hash<auto> h = AncestryProbe::rescanDeep();
+        # the lists of C, A and X are out of date until they are rescanned
+        assertFalse(h.c_y_before);
+        assertTrue(h.c_y);
+        assertTrue(h.c_p);
+        assertTrue(h.y_p);
+        if (!h.hook) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertTrue(h.y_linked_p);
+        assertFalse(h.c_linked_a);
+        # Y, three levels down, is registered with P: the rescan of C holds the lock of the registry
+        assertEq(1, h.registry_locked);
+    }
+
+    #! returns the source Program of the fault-injection tests of the import copy of a class (qore#7708)
+    Program makeCopySource() {
+        Program src(PO_NEW_STYLE);
+        src.parse("class CopyBase {
+    public {
+        int b = 1;
+        static int sb = 2;
+    }
+    m() {}
+    static sm() {}
+}
+class CopyRepl inherits CopyBase {
+}
+class CopyImpl inherits CopyBase {
+    const C1 = 1;
+    const C2 = \"c2\";
+    public {
+        int x = 3;
+        string s = \"s\";
+        static int sv = 4;
+        static string ss = \"ss\";
+    }
+    constructor() {}
+    destructor() {}
+    copy() {}
+    auto memberGate(string k) { return k; }
+    m() {}
+    m2() {}
+    static sm() {}
+    static sm2() {}
+}
+class CopyAbstract inherits CopyBase {
+    const A1 = 1;
+    const A2 = \"a2\";
+    abstract a1();
+    abstract a2(int i);
+    abstract a2(string s);
+    abstract a3(string s);
+    m3() {}
+}
+# the methods of CopyAbstract without the abstract methods and the constants, for the count of the fault points
+class CopyAbstractShape inherits CopyBase {
+    a1() {}
+    a2(int i) {}
+    a2(string s) {}
+    a3(string s) {}
+    m3() {}
+}
+class CopyCycleNode {
+    public {
+        *CopyCycleNode next;
+    }
+}
+class CopyCycle inherits CopyBase {
+    public {
+        # two objects that reference each other: a recursive set of the cycle collector
+        static CopyCycleNode cyc = CopyCycle::makeCycle();
+    }
+    static CopyCycleNode makeCycle() {
+        CopyCycleNode a();
+        CopyCycleNode b();
+        a.next = b;
+        b.next = a;
+        return a;
+    }
+}
+bool sub cycle_intact() {
+    return CopyCycle::cyc.next.next == CopyCycle::cyc && CopyCycle::cyc.next != CopyCycle::cyc;
+}", "copy-source");
+        return src;
+    }
+
+    #! checks that a failed import copy left its source class as it was (qore#7708)
+    checkFailedCopy(hash<auto> h, string label) {
+        # the source class keeps the reference count, the new_copy pointers (its own and those of its methods) and
+        # the registry links that it had, and the references to its source Program and to the class that the copy is
+        # injected in place of are released
+        assertEq(h.refs_before, h.refs_after, label + " refs");
+        assertTrue(h.copies_restored, label + " new_copy");
+        assertEq(h.links_before, h.links_after, label + " links");
+        assertEq(h.pgm_refs_before, h.pgm_refs_after, label + " Program refs");
+        assertEq(h.injected_refs_before, h.injected_refs_after, label + " injected refs");
+        # the references to the classes of the list of ancestors that the copy of the list took are released
+        assertEq(h.base_refs_before, h.base_refs_after, label + " base class refs");
+    }
+
+    #! returns True if the import copy of a step of a fault sweep was published, which it is at its last fault point
+    /** The last fault point of an import copy is after the copy is published (qore#7840): the copy is complete then,
+        and the sweep ends there
+    */
+    bool copyPublished(hash<auto> h, int step) {
+        assertTrue(h.fault, sprintf("step %d fault", step));
+        assertEq(step, h.points);
+        return h.published;
+    }
+
+    #! checks that a successful import copy references the classes of the list of ancestors of its source class
+    checkCopyBaseRefs(hash<auto> h) {
+        assertGt(0, h.base_refs_before.size());
+        assertEq((map $1 + 1, h.base_refs_before), h.base_refs_after);
+    }
+
+    copyFaultTest() {
+        Program src = makeCopySource();
+        Program target(PO_NEW_STYLE);
+        # a successful copy first: the failed copies must restore the new_copy pointers that it set
+        *hash<auto> pre = AncestryProbe::copyFault(target, src, "CopyImpl", "PreCopyImpl", False, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        # the copy references its source class and the source Program
+        assertEq(pre.refs_before + 1, pre.refs_after);
+        assertEq(pre.pgm_refs_before + 1, pre.pgm_refs_after);
+        # CopyImpl inherits CopyBase
+        assertEq(1, pre.base_refs_before.size());
+        checkCopyBaseRefs(pre);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyImpl", False, step);
+            if (copyPublished(h, step)) {
+                assertEq(h.refs_before + 1, h.refs_after);
+                assertEq(h.pgm_refs_before + 1, h.pgm_refs_after);
+                checkCopyBaseRefs(h);
+                break;
+            }
+            checkFailedCopy(h, sprintf("step %d", step));
+        }
+        assertLt(MaxCopySteps, step);
+        # the class, its methods, static methods, members and static variables each have fault points
+        assertGt(15, step);
+        # the copy made last works
+        target.parse("object sub make_copy() { return new CopyImpl(); }
+string sub copy_const() { return CopyImpl::C2; }", "copy-target");
+        object o = target.callFunction("make_copy");
+        assertEq(3, o.x);
+        assertEq("y", o.y);
+        # the constants of the class are copied
+        assertEq("c2", target.callFunction("copy_const"));
+    }
+
+    copyFaultInjectTest() {
+        Program src = makeCopySource();
+        # a successful copy first, in a Program of its own: the injected copy takes the name of the class that it
+        # replaces
+        Program pre_target(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+        *hash<auto> pre = AncestryProbe::copyFault(pre_target, src, "CopyImpl", "CopyRepl", True, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        # the injected copy references the class that it replaces (qore#7664)
+        assertEq(pre.injected_refs_before + 1, pre.injected_refs_after);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            Program target(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+            hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyRepl", True, step);
+            if (copyPublished(h, step)) {
+                assertEq(h.refs_before + 1, h.refs_after);
+                assertEq(h.injected_refs_before + 1, h.injected_refs_after);
+                break;
+            }
+            checkFailedCopy(h, sprintf("step %d", step));
+        }
+        assertLt(MaxCopySteps, step);
+        assertGt(15, step);
+    }
+
+    copyFaultGapTest() {
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            Program target(PO_NEW_STYLE);
+            *hash<auto> h = AncestryProbe::copyFaultGap(target, step);
+            if (!h) {
+                testSkip("the libqore fault injection is only available in debug builds");
+            }
+            # A gets its later base class after the import in any case
+            assertTrue(h.b_late);
+            # B has a system constructor, whose function points to the copy made by the first import (PreB)
+            assertTrue(h.has_system_constructor);
+            assertTrue(h.pre_system_constructor_copy_found);
+            assertNeq(0, h.pre_system_constructor_copy);
+            # B inherits A and its ancestors
+            assertGt(1, h.base_refs_before.size());
+            if (copyPublished(h, step)) {
+                # the copy is registered with A, whose ancestry was not complete, and has a copy of the managed user
+                # data
+                assertEq(h.links_before + 1, h.links_after);
+                assertEq(h.user_data_before + 1, h.user_data_after);
+                checkCopyBaseRefs(h);
+                # the function of the system constructor of B points to the copy made by this import
+                assertTrue(h.system_constructor_copy_found);
+                assertNeq(h.pre_system_constructor_copy, h.system_constructor_copy);
+                break;
+            }
+            checkFailedCopy(h, sprintf("step %d", step));
+            # the copy of the managed user data is released
+            assertEq(h.user_data_before, h.user_data_after, sprintf("step %d user data", step));
+            # the function of the system constructor of B points to the copy made by the first import again
+            assertEq(h.pre_system_constructor_copy, h.system_constructor_copy, sprintf("step %d system constructor",
+                step));
+        }
+        assertLt(MaxCopySteps, step);
+        assertGt(10, step);
+    }
+
+    copyFaultAbstractTest() {
+        Program src = makeCopySource();
+        Program target(PO_NEW_STYLE);
+        *hash<auto> pre = AncestryProbe::copyFault(target, src, "CopyAbstract", "PreCopyAbstract", False, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        checkCopyBaseRefs(pre);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::copyFault(target, src, "CopyAbstract", "CopyAbstract", False, step);
+            if (copyPublished(h, step)) {
+                assertEq(h.refs_before + 1, h.refs_after);
+                checkCopyBaseRefs(h);
+                break;
+            }
+            checkFailedCopy(h, sprintf("step %d", step));
+        }
+        assertLt(MaxCopySteps, step);
+        # the copy has the fault points of a class with the same methods (CopyAbstractShape), and one more for each
+        # abstract method (3), for each of their variants (4: a2() has two, so that a copy fails with a variant of
+        # the method copied and referenced) and for each constant (2)
+        # (the points are counted when a fault is armed: one that the copy does not reach)
+        *hash<auto> shape = AncestryProbe::copyFault(target, src, "CopyAbstractShape", "CopyAbstractShape", False,
+            MaxCopySteps);
+        assertFalse(shape.fault);
+        assertEq(shape.points + 3 + 4 + 2, step);
+        # the copy made last is abstract and has the constants
+        target.parse("class CopyConcrete inherits CopyAbstract { a1() {} a2(int i) {} a2(string s) {} a3(string s) {} }
+int sub copy_const() { return CopyAbstract::A1; }
+object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-target");
+        assertEq(1, target.callFunction("copy_const"));
+        assertEq("CopyConcrete", target.callFunction("make_concrete").className());
+        # the abstract methods are copied: the copy cannot be instantiated
+        Program abstract_target(PO_NEW_STYLE);
+        assertFalse(AncestryProbe::copyFault(abstract_target, src, "CopyAbstract", "CopyAbstract", False, 0).fault);
+        assertThrows("ABSTRACT-CLASS-ERROR", \abstract_target.parse(), ("sub make_abstract() { new CopyAbstract(); }",
+            "copy-abstract-new"));
+    }
+
+    copyFaultCycleTest() {
+        Program src = makeCopySource();
+        assertTrue(src.callFunction("cycle_intact"));
+        Program target(PO_NEW_STYLE);
+        *hash<auto> pre = AncestryProbe::copyFault(target, src, "CopyCycle", "PreCopyCycle", False, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::copyFault(target, src, "CopyCycle", "CopyCycle", False, step);
+            if (copyPublished(h, step)) {
+                assertEq(h.refs_before + 1, h.refs_after);
+                break;
+            }
+            checkFailedCopy(h, sprintf("step %d", step));
+            # the release of the copy of the static variable leaves the object of the source class as it was
+            assertTrue(src.callFunction("cycle_intact"), sprintf("step %d cycle", step));
+        }
+        assertLt(MaxCopySteps, step);
+        assertTrue(src.callFunction("cycle_intact"));
+        # the copy shares the object
+        target.parse("bool sub copy_cycle_intact() { return CopyCycle::cyc.next.next == CopyCycle::cyc; }",
+            "copy-cycle-target");
+        assertTrue(target.callFunction("copy_cycle_intact"));
+    }
+
+    #! an import into a Program whose constants and static variable values are released releases the references of
+    #! the copy that its class list does not hold; at each fault point, the entry records each reference that is not
+    #! released (qore#7840)
+    importReleasedFaultTest() {
+        Program src = makeCopySource();
+        *hash<auto> pre = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        assertTrue(pre.published);
+        # the list released the constants and the values of the copy at once
+        assertFalse(pre.consts);
+        assertFalse(pre.vars);
+        assertFalse(pre.has_consts);
+        int step;
+        int released_points = 0;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", step);
+            string label = sprintf("step %d", step);
+            if (!h.fault) {
+                assertEq(step - 1, h.points, label);
+                break;
+            }
+            assertEq(step, h.points, label);
+            if (h.published) {
+                # the entry holds the constants exactly when the copy still has them
+                assertEq(h.has_consts, h.consts, label + " consts");
+                if (h.has_consts) {
+                    assertTrue(h.vars, label + " vars");
+                }
+                ++released_points;
+            }
+        }
+        assertLt(MaxCopySteps, step);
+        # the point after the copy is published, and one before each release
+        assertEq(3, released_points);
+    }
+
+    #! the copy of the classes of a namespace (the copy of a Program's namespaces) that fails at each of its fault
+    #! points releases the copies made (qore#7841): the copy of a list, the merge of the public user classes and the
+    #! import of the system classes into a list whose constants and static variable values were released, and the
+    #! copy of a list whose values were released
+    copyListFaultTest() {
+        Program src(PO_NEW_STYLE);
+        src.parse("public class ListBase { public { int x = 1; static int s = 1; } const C = 1; }
+public class ListImpl inherits ListBase { public { static string t = \"t\"; } const D = 2; }
+public class ListPlain { int m() { return 1; } }", "list-copy-source");
+        *hash<auto> pre = AncestryProbe::copyListFault(src, NOTHING, 0, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        # mode: [namespace, the number of classes copied, the minimum number of fault points]
+        hash<string, list<auto>> modes = {
+            # the sink, and for each class: the two entries of the copy of the wrapper and the entry in the list
+            "0": (NOTHING, 3, 1 + 3 * 3),
+            # and the release of the values of the copy (which the list does not share) and of its constants
+            "1": (NOTHING, 3, 1 + 3 * 5),
+            # the system classes of a namespace, with the same points
+            "2": ("Qore::Thread", NOTHING, 1 + 5 * 5),
+            # and the release of the values of a copy of a list whose values were released
+            "3": (NOTHING, 3, 1 + 3 * 4),
+        };
+        foreach string m in (keys modes) {
+            int mode = m.toInt();
+            *string ns = modes{m}[0];
+            *hash<auto> h0 = AncestryProbe::copyListFault(src, ns, mode, 0);
+            string label = sprintf("mode %d", mode);
+            assertFalse(h0.fault, label);
+            assertEq(h0.state_before, h0.state_after, label);
+            if (exists modes{m}[1]) {
+                assertEq(modes{m}[1], h0.classes, label);
+            } else {
+                assertGt(4, h0.classes, label);
+            }
+            int step;
+            for (step = 1; step < MaxCopySteps; ++step) {
+                hash<auto> h = AncestryProbe::copyListFault(src, ns, mode, step);
+                string sl = sprintf("%s step %d", label, step);
+                assertEq(h.state_before, h.state_after, sl);
+                if (!h.fault) {
+                    assertEq(step - 1, h.points, sl);
+                    assertEq(h0.classes, h.classes, sl);
+                    break;
+                }
+                assertEq(step, h.points, sl);
+            }
+            assertLt(MaxCopySteps, step, label);
+            assertGt(modes{m}[2], step, label);
+        }
+    }
+
+    copyResolveTest() {
+        *hash<auto> h = AncestryProbe::copyResolve();
+        if (!h) {
+            testSkip("the libqore debug function is only available in debug builds");
+        }
+        # the copies are refused while A is open: the copy of A would never get the later base classes of A, nor
+        # the copy of B, which is resolved to it (qore#7704)
+        assertEq("CLASS-COPY-ERROR", h.open_error);
+        assertFalse(h.open_b_late);
+        assertTrue(h.b_late);
+        # once A is complete, the copies are resolved and the copy of B has the later ancestors of A
+        assertEq("", h.complete_error);
+        assertTrue(h.complete_b_late);
+        assertTrue(h.complete_b_late_parent);
+    }
+
+    gapProgramTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::gapProgram(sub (string path) {
+            # in the gap: B is imported into another Program, and a subclass of it is parsed there
+            p.importClass(path, "GapB");
+            p.parse("class GapSub inherits GapB {}
+object sub make_b() { return new GapB(); }
+object sub make_sub() { return new GapSub(); }", "gap-program");
+        });
+        assertTrue(h.b_late);
+        foreach string f in ("make_b", "make_sub") {
+            object o = p.callFunction(f);
+            hash<auto> c = AncestryProbe::checkObject(o);
+            assertTrue(c.class_late, f);
+            assertTrue(c.class_late_parent, f);
+            assertTrue(c.instanceof_late, f);
+            assertEq(42, c.late_data, f);
+            assertEq(42, c.late_parent_data, f);
+            assertEq(42, c.late_value, f);
+        }
+    }
+}

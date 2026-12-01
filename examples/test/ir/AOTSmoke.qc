@@ -389,6 +389,8 @@ class AOTSmokeBase inherits QUnit::Test {
         addPartCase(3, "AOT closure strip source date literal",
             \testClosureStripSourceDateLiteral());
         addPartCase(3, "AOT UTC date literal zone", \testUTCDateLiteralZone());
+        addPartCase(3, "date literals with a zone file path", \testPathDateLiteralZone());
+        addPartCase(3, "module date literals with a zone file path", \testPathDateLiteralZoneModule());
         addPartCase(3, "AOT fixed-offset date literal zone", \testFixedOffsetDateLiteralZone());
         addPartCase(3, "AOT strip source class cast lvalue",
             \testStripSourceClassCastLValue());
@@ -440,7 +442,7 @@ class AOTSmokeBase inherits QUnit::Test {
     #! Write code to a temp .qr file and return {src_path, out_path}
     private hash<auto> writeTempScript(string code) {
         # .qr implies %modern for standalone scripts.
-        string base = sprintf("/tmp/aot_test_%d_%d", getpid(), rand());
+        string base = sprintf("%s/aot_test_%d_%d", tmp_location(), getpid(), rand());
         string src_path = base + ".qr";
         string out_path = base;
 
@@ -504,8 +506,7 @@ class AOTSmokeBase inherits QUnit::Test {
                     run_cmd += " " + run_args[i];
                 }
             }
-            run_cmd += " 2>&1";
-            run_out = backquote(run_cmd);
+            run_out = run_executable(run_cmd);
         } else {
             run_out = "";
         }
@@ -563,8 +564,7 @@ class AOTSmokeBase inherits QUnit::Test {
                 run_cmd += " " + run_args[i];
             }
         }
-        run_cmd += " 2>&1";
-        return backquote(run_cmd);
+        return run_executable(run_cmd);
     }
 
     private bool compileOutputHasCompleteAot(string compile_out) {
@@ -603,8 +603,7 @@ class AOTSmokeBase inherits QUnit::Test {
                     run_cmd += " " + run_args[i];
                 }
             }
-            run_cmd += " 2>&1";
-            run_out = backquote(run_cmd);
+            run_out = run_executable(run_cmd);
         } else {
             run_out = "COMPILE_FAILED: " + compile_out;
         }
@@ -616,7 +615,42 @@ class AOTSmokeBase inherits QUnit::Test {
         };
     }
 
-    #! Run a script with the interpreter and return stdout
+    #! runs a qcc executable and checks its exit status (0) and its output
+    /** @param cmd the command that runs the executable; it must not redirect stderr
+        @param expected the output expected on stdout; stderr must be empty apart from the module loader's warnings and
+        the native compilation trace, which are not output of the program (see ExecModeHarness::run_command())
+        @param label the label of the assertions
+    */
+    private checkExecutable(string cmd, string expected, string label) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(cmd);
+        assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", label, res.out));
+        assertEq(expected, res.stdout, label);
+        assertEq("", res.stderr, label + ": stderr");
+    }
+
+    #! runs a qcc executable and returns its output (qore#7805)
+    /** @return the output on stdout followed by the output on stderr, apart from the module loader's
+        warnings and the native compilation trace, which are not output of the program (see
+        ExecModeHarness::run_command()); the executable runs in its default environment, which only
+        traces native compilation
+    */
+    private string run_executable(string cmd) {
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a qcc executable and returns its output followed by its exit status, as "; echo EXIT=$?" did (qore#7805)
+    /** @return the output of run_executable() followed by a line \c EXIT=<i>status</i>
+    */
+    private string run_executable_status(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return sprintf("%sEXIT=%d\n", res.out, res.rc);
+    }
+
+    #! runs a script with the interpreter and returns its output, the reference of the executables' output
+    /** @return the output on stdout followed by the output on stderr, apart from the module loader's warnings and the
+        native compilation trace, as of run_executable(), in the default environment of the interpreter, which only
+        traces native compilation (see ExecModeHarness::run_command())
+    */
     private string runInterpreted(string code, *list<string> run_args) {
         hash<auto> paths = writeTempScript(code);
         on_exit {
@@ -629,8 +663,7 @@ class AOTSmokeBase inherits QUnit::Test {
                 cmd += " " + run_args[i];
             }
         }
-        cmd += " 2>&1";
-        return backquote(cmd);
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
     }
 
     private string runExecMode(string code, string mode) {
@@ -4203,7 +4236,7 @@ switch (s) {
         no-flag control, so neither "the flag is accepted" nor "the flag does anything" can regress alone.
     */
     testQoBatchParseOptionEnableDebug() {
-        string tmp_dir = sprintf("/tmp/aot_enable_debug_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_enable_debug_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -4278,7 +4311,7 @@ sub enable_debug_other() {
     }
 
     testQoDebuggerRegexExtractGlobal() {
-        string tmp_dir = sprintf("/tmp/aot_regex_global_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_regex_global_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -4317,7 +4350,7 @@ sub main() {
         assertTrue(link_out.regex("EXIT=0"),
             "qcc links debugger-enabled .qo regex global probe: " + link_out);
 
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, app_path));
         assertEq("[\"$local:a\", \"$local:b\"]\nEXIT=0\n", run_out,
             "source-stripped debugger IR preserves regex extract /g");
@@ -4440,8 +4473,8 @@ c.run();
         backquote(compile_cmd);
 
         assertTrue(is_file(paths.out), "AOT default output file was created");
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -b 2>&1", libqore_dir, paths.out));
-        assertEq("default\n", out, "default output binary runs correctly");
+        checkExecutable(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, paths.out), "default\n",
+            "default output binary runs correctly");
     }
 
     # ---- Phase 7b: Pointer Indirection Tests ----
@@ -4777,7 +4810,7 @@ exit(0);
         # slots must not resolve a static overload from a nullable parse-time
         # argument type such as *hash<auto>.  Runtime dispatch must see the
         # actual hash value and select the hash overload, not the auto fallback.
-        string tmp_dir = sprintf("/tmp/aot_qmod_nullable_static_overload_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_qmod_nullable_static_overload_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -5523,10 +5556,9 @@ printf(\"sum: %d\\n\", sum);
             jsig =~ s/\n$//;
             extra_ld = ":" + dirname(jsig);
         }
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s%s %s -b 2>&1",
-            libqore_dir, extra_ld, paths.out));
         string interp_out = runInterpreted(code);
-        assertEq(interp_out, run_out, "static binary output matches interpreter");
+        checkExecutable(sprintf("LD_LIBRARY_PATH=%s%s %s -b", libqore_dir, extra_ld, paths.out), interp_out,
+            "static binary output matches interpreter");
 
         # Verify the binary does not dynamically link libqore.so
         string ldd_out = backquote(sprintf("ldd %s 2>&1", paths.out));
@@ -5552,7 +5584,7 @@ printf(\"sum: %d\\n\", sum);
 
     #! Write a .qm module file to temp and return the path
     private string writeTempModule(string code) {
-        string path = sprintf("/tmp/aot_test_mod_%d_%d.qm", getpid(), rand());
+        string path = sprintf("%s/aot_test_mod_%d_%d.qm", tmp_location(), getpid(), rand());
         File f();
         f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
         f.write(code);
@@ -5596,7 +5628,7 @@ printf(\"sum: %d\\n\", sum);
     }
 
     testAOTModuleBuiltinFeaturesNotDependencies() {
-        string tmp_dir = sprintf("/tmp/aot_builtin_feature_deps_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_builtin_feature_deps_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -5689,7 +5721,7 @@ public namespace ExplicitDebugFeatureDepTest {
     }
 
     testAOTModuleNestedNamespacePaths() {
-        string tmp_dir = sprintf("/tmp/aot_nested_ns_path_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_nested_ns_path_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -5755,7 +5787,7 @@ foreach auto c in (Reflection::Class::forName(\"Outer::Inner::Derived\").getClas
     }
 
     testAOTModuleSsoAvoidsNumericFastPaths() {
-        string tmp_dir = sprintf("/tmp/aot_sso_fastpath_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_sso_fastpath_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -5858,7 +5890,7 @@ printf(\"%y\\n\", (w.direct(), w.mapped((\"a\\\"b\",)), w.emptyTruthy(), w.quote
     }
 
     testAOTModuleIrOnlyLocalOwnsInvokeResult() {
-        string tmp_dir = sprintf("/tmp/aot_ir_only_local_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_ir_only_local_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -5906,7 +5938,7 @@ public class AOTLocalTempCleanup {
     }
 
     testAOTModuleWeakDiagnosticHashesReleaseObjects() {
-        string tmp_dir = sprintf("/tmp/aot_weak_diag_mod_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_weak_diag_mod_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6064,7 +6096,7 @@ printf(\"after=%d action=%y context=%y\\n\", AOTWeakDiagnosticLeak::getDestroyed
         # The AOT function-table entry's `name` field stays unqualified
         # so the runtime register path's variant-key reconstruction
         # keeps working.
-        string tmp_dir = sprintf("/tmp/aot_xmod_name_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_xmod_name_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6152,7 +6184,7 @@ printf(\"%s\\n\", ModB::shared_fn(\"y\"));
     }
 
     testQccStubExternalConstants() {
-        string tmp_dir = sprintf("/tmp/aot_stub_const_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_stub_const_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6222,7 +6254,7 @@ sub main() {
         assertTrue(link_ok.regex("EXIT=0"),
             "qcc links provider before stub-compiled main: " + link_ok);
 
-        string run_ok = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_ok = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, app_path));
         assertEq("build real\nEXIT=0\n", run_ok,
             "stub constants resolve to host-injected runtime constants, not placeholder values");
@@ -6234,7 +6266,7 @@ sub main() {
             "qcc can link a host-missing binary so runtime diagnostics can name the missing constant: "
             + link_missing);
 
-        string run_missing = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_missing = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, missing_app_path));
         assertTrue(run_missing.regex("cannot resolve runtime constant reference 'Host::Banner'"),
             "missing host constant reports the unresolved stub-derived constant path: " + run_missing);
@@ -6245,7 +6277,7 @@ sub main() {
     }
 
     testQccScriptDefineExcludesInactiveBranches() {
-        string tmp_dir = sprintf("/tmp/aot_qcc_define_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_qcc_define_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6289,7 +6321,7 @@ sub main() {
             libqore_dir, qore_bin));
         bool jni_available = jni_check.regex("EXIT=0");
 
-        string tmp_dir = sprintf("/tmp/aot_module_cmd_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_module_cmd_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -6351,7 +6383,7 @@ sub main() {
         string suffix = sprintf("%d_%d", getpid(), rand());
         string dep_name = "AOTDepPath" + suffix;
         string consumer_name = "AOTConsumerPath" + suffix;
-        string tmp_dir = sprintf("/tmp/aot_mod_path_%s", suffix);
+        string tmp_dir = sprintf("%s/aot_mod_path_%s", tmp_location(), suffix);
         string preferred_dir = tmp_dir + "/preferred";
         string fallback_dir = tmp_dir + "/fallback";
         mkdir(tmp_dir);
@@ -6438,7 +6470,7 @@ printf(\"dep=%%s\\n\", mh.%s.filename);
 
     testAOTModuleTryModuleDependencyMetadata() {
         string suffix = sprintf("%d_%d", getpid(), rand());
-        string tmp_dir = sprintf("/tmp/aot_try_dep_%s", suffix);
+        string tmp_dir = sprintf("%s/aot_try_dep_%s", tmp_location(), suffix);
         string missing_dir = tmp_dir + "/MissingTry" + suffix;
         string loaded_dir = tmp_dir + "/LoadedTry" + suffix;
         string qlib_dir = get_script_dir() + "/../../../qlib";
@@ -6520,7 +6552,7 @@ public int sub ok() {
 
     testAOTModuleCompile() {
         # Use a temp directory so we can control module naming
-        string tmp_dir = sprintf("/tmp/aot_mod_test_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_mod_test_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             # Clean up the entire temp directory
@@ -6603,7 +6635,7 @@ printf(\"%d\\n\", AOTTestMod::factorial(10));
     }
 
     testAOTModuleVariantParseOptions() {
-        string tmp_dir = sprintf("/tmp/aot_variant_po_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_variant_po_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6686,7 +6718,7 @@ printf(\"%%s\\n\", AOTVariantParseOptionsMod::Loader::test(\"%s\"));
     }
 
     testAOTModuleNoNarrowMemberTypes() {
-        string tmp_dir = sprintf("/tmp/aot_no_narrow_member_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_no_narrow_member_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6760,7 +6792,7 @@ printf(\"%s\", AOTNoNarrowMember::run());
     }
 
     testAOTModuleNoNarrowReferenceSignatures() {
-        string tmp_dir = sprintf("/tmp/aot_no_narrow_ref_sig_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_no_narrow_ref_sig_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6830,7 +6862,7 @@ public namespace AOTNoNarrowRefSig {
     # params that are mutated while shared (e.g. constructor-initializer calls
     # like QorusSystemRestHelperIo::resolveClientOpts()).
     testAOTModuleNoNarrowParamCowStore() {
-        string tmp_dir = sprintf("/tmp/aot_no_narrow_cow_store_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_no_narrow_cow_store_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -6948,7 +6980,7 @@ printf(\"list: %y\\n\", AOTNoNarrowCowStore::putSharedList(cast<list<auto!>>((1,
     }
 
     testAOTModuleScalarLocalCoercion() {
-        string tmp_dir = sprintf("/tmp/aot_scalar_local_coerce_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_scalar_local_coerce_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7004,7 +7036,7 @@ printf(\"value=%d\\n\", AOTScalarLocalCoerce::runCase());
     }
 
     testAOTModulePointerNullCoalescing() {
-        string tmp_dir = sprintf("/tmp/aot_pointer_null_coalesce_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_pointer_null_coalesce_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7060,7 +7092,7 @@ printf(\"value=%y\\n\", AOTPointerNullCoalesce::runCase(row));
     }
 
     testAOTModuleHashdeclMemberCompoundLValue() {
-        string tmp_dir = sprintf("/tmp/aot_hashdecl_member_compound_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_hashdecl_member_compound_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7131,7 +7163,7 @@ printf(\"%s\", AOTHashdeclMemberCompound::run());
     }
 
     testAOTModuleHashdeclClassConstants() {
-        string tmp_dir = sprintf("/tmp/aot_hashdecl_class_const_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_hashdecl_class_const_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7205,7 +7237,7 @@ printf(\"%s\", read_schema());
     }
 
     testAOTModuleNestedClassConstantRefs() {
-        string tmp_dir = sprintf("/tmp/aot_nested_class_const_ref_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_nested_class_const_ref_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7289,7 +7321,7 @@ printf(\"%s:%s:%s:%s:%s\\n\", h.Accept, a.prompt, s[0], s[1], l.\"X-Later\");
     }
 
     testAOTModuleNamespaceConstantRefs() {
-        string tmp_dir = sprintf("/tmp/aot_namespace_const_ref_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_namespace_const_ref_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7349,7 +7381,7 @@ printf(\"%s:%s:%s\\n\", h.base.alpha, h.merged.alpha, h.merged.beta);
     }
 
     testAOTModuleBcaHashdeclClassConstants() {
-        string tmp_dir = sprintf("/tmp/aot_bca_hashdecl_const_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_bca_hashdecl_const_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7432,7 +7464,7 @@ printf(\"%s\", AOTBcaHashdeclConst::run());
     }
 
     testAOTModuleComputedMemberDefaults() {
-        string tmp_dir = sprintf("/tmp/aot_member_default_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_member_default_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7491,7 +7523,7 @@ printf(\"%s\\n\", AOTComputedMemberDefault::run());
     }
 
     testAOTModuleUnaryMinusHashdeclInit() {
-        string tmp_dir = sprintf("/tmp/aot_unary_minus_hashdecl_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_unary_minus_hashdecl_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7586,7 +7618,7 @@ printf(\"%s\\n\", AOTUnaryMinusHashdecl::run());
     }
 
     testAOTModuleClosureCapturedLoopCondition() {
-        string tmp_dir = sprintf("/tmp/aot_closure_loop_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_closure_loop_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7658,7 +7690,7 @@ printf(\"%y\\n\", AOTClosureLoop::run());
     }
 
     testAOTModuleRecursiveClosureLocalFrameIsolation() {
-        string tmp_dir = sprintf("/tmp/aot_recursive_closure_frame_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_recursive_closure_frame_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7773,7 +7805,7 @@ public namespace AOTTestOut {
 }
 ";
         string qm_path = writeTempModule(mod_code);
-        string custom_path = sprintf("/tmp/aot_custom_out_%d.qmod", getpid());
+        string custom_path = sprintf("%s/aot_custom_out_%d.qmod", tmp_location(), getpid());
         on_exit {
             unlink(qm_path);
             unlink(custom_path);
@@ -7812,7 +7844,7 @@ public namespace AOTOptMod {
 
         # Test each optimization level
         for (int level = 0; level <= 3; ++level) {
-            string qmod_path = sprintf("/tmp/aot_opt%d_%d.qmod", level, getpid());
+            string qmod_path = sprintf("%s/aot_opt%d_%d.qmod", tmp_location(), level, getpid());
             on_exit {
                 unlink(qmod_path);
             }
@@ -7845,7 +7877,7 @@ printf(\"not a module\\n\");
     }
 
     testAOTModuleDefaultObjectArgs() {
-        string tmp_dir = sprintf("/tmp/aot_default_object_arg_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_default_object_arg_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -7937,7 +7969,7 @@ printf(\"%d\\n\", h.getValue());
     #! The directory name must match the module name for split module compilation
     private hash<auto> createSplitModuleDir(string mod_name, string qm_code, *hash<string, string> component_files) {
         # Create a unique parent dir, then create the module dir inside it with the correct name
-        string parent_dir = sprintf("/tmp/aot_split_test_%d_%d", getpid(), rand());
+        string parent_dir = sprintf("%s/aot_split_test_%d_%d", tmp_location(), getpid(), rand());
         mkdir(parent_dir);
         string mod_dir = parent_dir + "/" + mod_name;
         mkdir(mod_dir);
@@ -8259,7 +8291,7 @@ printf(\"%d\\n\", AOTSplitQmOnly::get_value());
 
     testAOTSplitModuleMissingQm() {
         # Test error case: directory without matching .qm file
-        string tmp_dir = sprintf("/tmp/aot_split_missing_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_split_missing_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -8391,8 +8423,7 @@ printf(\"%d\\n\", AOTSplitSlash::slash_val());
                     run_cmd += " " + run_args[i];
                 }
             }
-            run_cmd += " 2>&1";
-            run_out = backquote(run_cmd);
+            run_out = run_executable(run_cmd);
         } else {
             run_out = "COMPILE_FAILED: " + compile_out;
         }
@@ -8579,7 +8610,7 @@ exit(0);
 
     #! Compile a module with --strip-source and return info
     private hash<auto> compileStripSourceModule(string mod_code, string mod_name) {
-        string tmp_dir = sprintf("/tmp/aot_strip_mod_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_strip_mod_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
 
         string qm_path = tmp_dir + "/" + mod_name + ".qm";
@@ -9810,8 +9841,8 @@ printf(\"%d %d\\n\", h.x, h.y);
         assertFalse(info =~ /source-size:/, "AOT build info records no source size: " + info);
         assertFalse(info =~ /source-mtime-ns:/, "AOT build info records no source mtime: " + info);
 
-        string run_cmd = sprintf("LD_LIBRARY_PATH=%s %s -b 2>&1", libqore_dir, paths.out);
-        assertEq("hello\n", backquote(run_cmd), "The binary runs");
+        string run_cmd = sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, paths.out);
+        checkExecutable(run_cmd, "hello\n", "The binary runs");
 
         # Changing or removing the source does not change what the binary runs
         {
@@ -9819,16 +9850,16 @@ printf(\"%d %d\\n\", h.x, h.y);
             f.open(paths.src, O_WRONLY | O_TRUNC);
             f.write("printf(\"modified\\n\");\n");
         }
-        assertEq("hello\n", backquote(run_cmd), "The binary runs after its source changed");
+        checkExecutable(run_cmd, "hello\n", "The binary runs after its source changed");
         unlink(paths.src);
-        assertEq("hello\n", backquote(run_cmd), "The binary runs without its source");
+        checkExecutable(run_cmd, "hello\n", "The binary runs without its source");
     }
 
     testModuleBytesIndependentOfSourceMtime() {
         # A checkout or a rebase rewrites a source file with unchanged content and a new modification time, and a
         # build compiles it again; the module it produces must be byte for byte the one it replaces, so that
         # anything that identifies a module by its content (an installer, a cache, a provider index) sees no change.
-        string tmp_dir = sprintf("/tmp/aot_mtime_test_%d", getpid());
+        string tmp_dir = sprintf("%s/aot_mtime_test_%d", tmp_location(), getpid());
         mkdir(tmp_dir);
         on_exit {
             system(sprintf("rm -rf %s", tmp_dir));
@@ -10167,7 +10198,7 @@ exit(0);
     }
 
     testQccOneShotMultiSourceExecutable() {
-        string tmp_dir = sprintf("/tmp/aot_qcc_one_shot_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_qcc_one_shot_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -10212,7 +10243,7 @@ exit(0);
                 "qcc one-shot cleans temporary directory by default: " + temp_match[0]);
         }
 
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, app_path));
         assertEq("one-shot-qcc-ok\nEXIT=0\n", run_out,
             "qcc one-shot executable runs cross-file call: " + run_out);
@@ -10261,7 +10292,7 @@ printf(\"%d\\n\", FastEntryProbe::add(20, 22));
                 "call i64 @FastEntryProbe___static_add[^\\n]*_fast_h[0-9a-f]{16}\\("),
             "top-level static call uses the native fast entry: " + compile_out);
 
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, tmp.out));
         assertEq("42\nEXIT=0\n", run_out,
             "standalone static fast-entry executable result");
@@ -10271,7 +10302,7 @@ printf(\"%d\\n\", FastEntryProbe::add(20, 22));
         # qcc batch mode parses all sources in one program, but emits one `.qo`
         # per source. A fragment must not serialize an earlier constant's value
         # through a later sibling fragment's constant path.
-        string tmp_dir = sprintf("/tmp/aot_batch_const_order_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_batch_const_order_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -10347,7 +10378,7 @@ sub main() {
         assertTrue(link_out.regex("EXIT=0"),
             "qcc links sibling fragments: " + link_out);
 
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, app_path));
         assertEq("common\ncommon\njob\nEXIT=0\n", run_out,
             "batch fragment constants do not depend on later sibling const refs: " + run_out);
@@ -10358,7 +10389,7 @@ sub main() {
         # necessarily source parse order.  Member defaults and class constants
         # must therefore defer nested const-ref materialization until all
         # sibling-fragment constant shells are registered.
-        string tmp_dir = sprintf("/tmp/aot_batch_deferred_consts_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_batch_deferred_consts_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -10470,7 +10501,7 @@ sub main() {
         assertTrue(link_out.regex("EXIT=0"),
             "qcc links deferred const-ref fragments: " + link_out);
 
-        string run_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1; echo EXIT=$?",
+        string run_out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s",
             libqore_dir, app_path));
         assertEq("QorusServer\nint\nEXIT=0\n", run_out,
             "batch fragment member/class const refs resolve after shell phase: " + run_out);
@@ -10481,7 +10512,7 @@ sub main() {
         # `.qo` per source.  Each fragment must serialize only its own
         # statement-location metadata; otherwise small fragments grow with the
         # whole context and spend seconds registering irrelevant slot maps.
-        string tmp_dir = sprintf("/tmp/aot_batch_stmt_locs_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_batch_stmt_locs_%d_%d", tmp_location(), getpid(), rand());
         string qo_dir = tmp_dir + "/qo";
         mkdir(tmp_dir);
         mkdir(qo_dir);
@@ -10673,8 +10704,10 @@ printf(\"%d\\n\", probe(3));
         }
 
         # the compiled program gives the result of the interpreted one
-        string expected = backquote(sprintf("%s %s 2>&1", qore_bin, paths.src));
-        string actual = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1", libqore_dir, paths.out));
+        # the interpreter's output, as of the executable: apart from the module loader's warnings and the trace
+        string expected = ExecModeHarness::run_command(sprintf("%s %s", qore_bin, paths.src), NOTHING,
+            "QORE_JIT_TIMING=1").out;
+        string actual = run_executable(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, paths.out));
         assertEq(expected, actual);
         assertEq("9\n", actual);
     }
@@ -11391,6 +11424,166 @@ exit(0);
             "UTC date literal preserves the explicit UTC zone");
     }
 
+    #! date literals in the zone of a zoneinfo file given as a path keep the zone's DST offsets (qore#7496)
+    /** The zone file is a copy, so that the compiled program is also run without it: then the zone cannot be loaded
+        in the fresh process, and the program fails instead of running in UTC.
+    */
+    testPathDateLiteralZone() {
+        TmpDir tmp("aot_tz_");
+        string dir = tmp.path;
+        {
+            File src();
+            src.open2(get_script_dir() + "/../qore/vars/fixtures/tzif/rfc9636/b4-jerusalem.tzif");
+            File dst();
+            dst.open2(dir + "/zone.tzif", O_WRONLY | O_CREAT | O_TRUNC);
+            dst.write(src.readBinary(-1));
+        }
+        string path = realpath(dir + "/zone.tzif");
+        # literals on both sides of the DST transitions: a constant, a parameter default, a function's literal, a
+        # closure's literal, a list and a hash constant and a class member default
+        string code = "%modern\n%set-time-zone " + path + "
+const Winter = 2038-01-15T12:00:00;
+const L = (2038-01-15T12:00:00, 2038-07-15T12:00:00);
+const H = {\"w\": 2038-01-15T12:00:00, \"s\": 2038-07-15T12:00:00};
+class C { public { date d = 2038-07-15T12:00:00; } }
+date sub summer(date d = 2038-07-15T12:00:00) { return d; }
+date sub winter() { return 2038-01-15T12:00:00; }
+code c = date sub () { return 2038-07-15T12:00:00; };
+printf(\"%s %s %s %s\\n\", Winter.format(\"IF\"), summer().format(\"IF\"), winter().format(\"IF\"), c().format(\"IF\"));
+printf(\"%s %s %s %s %s\\n\", L[0].format(\"IF\"), L[1].format(\"IF\"), H.w.format(\"IF\"), H.s.format(\"IF\"),
+    (new C()).d.format(\"IF\"));
+";
+        string expected = "2038-01-15T12:00:00+02:00 2038-07-15T12:00:00+03:00 2038-01-15T12:00:00+02:00 "
+            "2038-07-15T12:00:00+03:00\n"
+            "2038-01-15T12:00:00+02:00 2038-07-15T12:00:00+03:00 2038-01-15T12:00:00+02:00 2038-07-15T12:00:00+03:00 "
+            "2038-07-15T12:00:00+03:00\n";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, runExecMode(code, mode), mode);
+        }
+        hash<auto> result = compileStripSourceAndRun(code);
+        assertTrue(result.all_precompiled, result.compile_out);
+        assertEq(expected, result.run_out);
+
+        hash<auto> paths = writeTempScript(code);
+        on_exit {
+            unlink(paths.src);
+            unlink(paths.out);
+        }
+        foreach int opt in ((0, 3)) {
+            string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d -o %s %s 2>&1; "
+                "echo EXIT=$?", libqore_dir, libqore_dir, qcc_bin, opt, paths.out, paths.src));
+            assertRegex("EXIT=0\n$", compile_out, "qcc -O" + opt);
+            # each run is a fresh process, which loads the zone from its file
+            checkExecutable(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, paths.out), expected, "qcc -O" + opt);
+            # without the zone file, the program fails; it does not run in UTC
+            rename(path, path + ".moved");
+            on_exit {
+                rename(path + ".moved", path);
+            }
+            string out = run_executable_status(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir,
+                paths.out));
+            assertRegex("EXIT=[1-9]", out, "qcc -O" + opt + " without the zone file");
+            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out,
+                "qcc -O" + opt + " without the zone file");
+        }
+    }
+
+    #! a module compiled with qcc whose zone is a zoneinfo file path (qore#7496)
+    /** Its date literals keep the zone's DST offsets in every execution mode of the program that loads it; a
+        restricted Program cannot load it (restricted code loads time zone regions only) and gets an error, not
+        dates in UTC.
+    */
+    testPathDateLiteralZoneModule() {
+        TmpDir tmp("aot_tzmod_");
+        string dir = realpath(tmp.path);
+        {
+            File src();
+            src.open2(get_script_dir() + "/../qore/vars/fixtures/tzif/rfc9636/b4-jerusalem.tzif");
+            File dst();
+            dst.open2(dir + "/zone.tzif", O_WRONLY | O_CREAT | O_TRUNC);
+            dst.write(src.readBinary(-1));
+        }
+        string path = dir + "/zone.tzif";
+        File f();
+        f.open2(dir + "/TzPathMod.qm", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("%modern\n%set-time-zone " + path + "
+module TzPathMod {
+    version = \"1.0\";
+    desc = \"a module whose zone is a zoneinfo file path\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace TzPathMod {
+    public const Winter = 2038-01-15T12:00:00;
+    public string sub summer() { return 2038-07-15T12:00:00.format(\"IF\"); }
+}
+");
+        f.close();
+        f.open2(dir + "/plain.q", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("%modern\n%requires TzPathMod\nprintf(\"%s %s\\n\", TzPathMod::Winter.format(\"IF\"), "
+            "TzPathMod::summer());\n");
+        f.close();
+        # a restricted Program loads the module; with PRELOAD set, the host has loaded the module's zone before; with
+        # NLC set, the Program has PO_NO_LOCALE_CONTROL, so it ignores the module's %set-time-zone directive, and only
+        # the module's date literals name the zone
+        f.open2(dir + "/restricted.q", O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("%modern\n%no-child-restrictions\n"
+            "if (ENV.PRELOAD) {\n    TimeZone tz(ENV.PRELOAD);\n}\n"
+            "Program p((ENV.SB ? 0 : PO_NO_FILESYSTEM) | (ENV.NLC ? PO_NO_LOCALE_CONTROL : 0));\n"
+            # with SB set, a sandbox that allows reading the directory governs the Program, with a time zone path budget
+            # if BUDGET is set (qore#7566)
+            "if (ENV.SB) {\n    SandboxManager sm();\n    sm.setFilesystemDefaultPolicy(False);\n"
+            "    sm.addFilesystemAllowedPath(ENV.SB, QSEC_READ);\n"
+            "    if (ENV.BUDGET) {\n        sm.setTimeZonePathLimits(10, 50000000);\n    }\n"
+            "    p.setSandboxManager(sm);\n}\ntry {\n"
+            "    p.parse(\"%requires TzPathMod\\nstring sub t() { return TzPathMod::Winter.format(\\\"IF\\\") + \\\" \\\" "
+            "+ TzPathMod::summer(); }\", \"r\");\n"
+            "    printf(\"%s\\n\", p.callFunction(\"t\"));\n"
+            "} catch (hash<ExceptionInfo> ex) {\n    printf(\"%s: %s\\n\", ex.err, ex.desc);\n}\n");
+        f.close();
+
+        string compile_out = backquote(sprintf("cd %s && LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O3 -o TzPathMod.qmod "
+            "TzPathMod.qm 2>&1; echo EXIT=$?", dir, libqore_dir, libqore_dir, qcc_bin));
+        assertRegex("EXIT=0\n$", compile_out, "qcc module");
+        # the source is removed so that only the compiled module can be loaded
+        unlink(dir + "/TzPathMod.qm");
+        string env = sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s", libqore_dir, prependModulePath(dir));
+        string expected = "2038-01-15T12:00:00+02:00 2038-07-15T12:00:00+03:00\n";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, backquote(sprintf("%s %s -b --exec-mode=%s %s/plain.q 2>&1", env, qore_bin, mode,
+                dir)), mode);
+        }
+        # each case: the variables of the run, and the error expected: the directive's or the date literal's
+        list<list<string>> cases = (
+            ("", "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
+            ("PRELOAD=" + path, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
+            ("NLC=1", "the time zone of a date literal is the zoneinfo file path '" + path + "', which cannot be "
+                "loaded in a restricted Program"),
+            # the zone is loaded already, but the restricted Program cannot use it, as in a fresh process
+            ("NLC=1 PRELOAD=" + path, "the time zone of a date literal is the zoneinfo file path '" + path + "', which "
+                "cannot be loaded in a restricted Program"),
+            # a sandbox without a time zone path budget (qore#7566)
+            ("SB=" + dir, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
+            # with a budget, a Program that ignores the module's directive still cannot use the path of its literals,
+            # which is not its own zone
+            ("SB=" + dir + " BUDGET=1 NLC=1", "the time zone of a date literal is the zoneinfo file path '" + path
+                + "', which cannot be loaded in a restricted Program"),
+        );
+        # a sandbox with a time zone path budget that allows the directory: the module's directive loads the zone,
+        # and its compiled date literals are in it (qore#7566)
+        assertEq(expected, backquote(sprintf("%s SB=%s BUDGET=1 %s -b %s/restricted.q 2>&1", env, dir, qore_bin,
+            dir)), "a sandbox with a time zone path budget");
+        foreach list<string> c in (cases) {
+            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c[0], qore_bin, dir));
+            string name = "restricted Program [" + c[0] + "]";
+            assertRegex("^MODULE-LOAD-ERROR: ", out, name);
+            assertTrue(out.find(c[1]) >= 0, name + ": " + out);
+            # no date at all, in the zone's offsets or in UTC
+            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
+        }
+    }
+
     testFixedOffsetDateLiteralZone() {
         string code = "%modern
 string sub fixed_offset_date() {
@@ -11954,7 +12147,7 @@ exit(0);
         the ordinary way, which is the same assertion.
     */
     testCorruptQmodSignatureCheck() {
-        string tmp_dir = sprintf("/tmp/aot_sigcheck_qmod_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_sigcheck_qmod_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));
@@ -12037,7 +12230,7 @@ public namespace SigCheckQmodTest {
     }
 
     testCorruptQmodLoadNoDeadlock() {
-        string tmp_dir = sprintf("/tmp/aot_corrupt_qmod_%d_%d", getpid(), rand());
+        string tmp_dir = sprintf("%s/aot_corrupt_qmod_%d_%d", tmp_location(), getpid(), rand());
         mkdir(tmp_dir);
         on_exit {
             backquote(sprintf("rm -rf %s", tmp_dir));

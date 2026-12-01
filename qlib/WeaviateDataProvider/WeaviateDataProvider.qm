@@ -48,10 +48,9 @@ module WeaviateDataProvider {
             "desc": "Provides access to [Weaviate](https://weaviate.io) — an open-source "
                 "vector database supporting hybrid search (vector + keyword), "
                 "multi-tenancy, and a wide range of vectorizer modules.\n\n"
-                "Use the @ref QoreRagUtils::WeaviateVectorStore \"WeaviateVectorStore\" "
-                "backend in @ref qoreragutilsintro \"QoreRagUtils\" for the supported "
-                "ingest/retrieve path through @ref QoreRagUtils::RagPipeline "
-                "\"RagPipeline\".",
+                "Use the `WeaviateVectorStore` "
+                "backend in `QoreRagUtils` for the supported "
+                "ingest/retrieve path through `RagPipeline`.",
             "scheme": "weaviate",
             "logo": WeaviateLogo,
             "logo_file_name": "weaviate-logo.svg",
@@ -63,11 +62,12 @@ module WeaviateDataProvider {
             "app": WeaviateDataProvider::AppName,
             "path": "/list-classes",
             "action": "list-classes",
-            "display_name": "List Schema Classes",
+            "display_name": "List schema classes",
             "short_desc": "List Weaviate schema classes",
             "desc": "Calls `GET /v1/schema` to enumerate the configured Weaviate classes "
                 "(name, properties, vectorizer, sharding config).",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Admin",),
             "options": {},
             "output_type": WeaviateListClassesDataProvider::ResponseType,

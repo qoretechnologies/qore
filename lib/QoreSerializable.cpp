@@ -32,6 +32,8 @@
 #include "qore/Qore.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QC_Serializable.h"
+#include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -42,6 +44,7 @@
 #include "qore/intern/QorePluginRegistry.h"
 #include "qore/intern/qore_encoding_private.h"
 #include <qore/QoreEnumDecl.h>
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <string>
 #include <set>
@@ -49,6 +52,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <vector>
+#include <algorithm>
 #include <memory>
 
 // a type, class, enum or module name in serialized data is resolved as a C string, which would be cut at a NUL
@@ -57,8 +61,12 @@ static int qore_check_deserialized_name(const QoreString& name, const char* what
     return q_check_no_nul(name.c_str(), name.size(), what, "names in serialized data", "DESERIALIZATION-ERROR", xsink);
 }
 
-static QoreString QoreSerializationTypeString("QS");
-static QoreString QoreSerializationVersionString("1.2");
+// the header is raw bytes, compared as bytes: a static QoreString took the default encoding of the time of its
+// initialization, which depends on the order of the initialization of the translation units and is not the default
+// encoding of the process when it is set with --charset or QORE_CHARSET, so the header of a stream could not match it
+// (qore#6722)
+static constexpr char QoreSerializationTypeString[] = "QS";
+static constexpr char QoreSerializationVersionString[] = "1.2";
 
 static std::vector<std::string> serialization_versions = {
     "1.0",
@@ -142,15 +150,15 @@ static bool has_bin(const QoreString& str) {
     return false;
 }
 
-static int binary_string_deserialization_error(const char* type, const QoreString& expected, ExceptionSink* xsink) {
+static int binary_string_deserialization_error(const char* type, const char* expected, ExceptionSink* xsink) {
     xsink->raiseException("DESERIALIZATION-ERROR", "stream data does not match expected %s string value '%s'; read " \
-        "binary (non-string) data instead", type, expected.c_str());
+        "binary (non-string) data instead", type, expected);
     return -1;
 }
 
-static int check_deserialization_string(const QoreString& str, const QoreString& expected, const char* type,
+static int check_deserialization_string(const QoreString& str, const char* expected, const char* type,
     ExceptionSink* xsink) {
-    if (str != expected) {
+    if (!(str == expected)) {
         bool bin = has_bin(str);
 
         if (bin) {
@@ -166,10 +174,10 @@ static int check_deserialization_string(const QoreString& str, const QoreString&
                 }
                 xsink->raiseException("DESERIALIZATION-ERROR", "expecting %s string value '%s' from " \
                     "stream; got '%s...' (string length %ld truncated to %d characters for display) instead", type,
-                    expected.c_str(), tmp->c_str(), str.size(), QORE_SERIALIZATION_STRING_ERROR_MAX_LEN);
+                    expected, tmp->c_str(), str.size(), QORE_SERIALIZATION_STRING_ERROR_MAX_LEN);
             } else {
                 xsink->raiseException("DESERIALIZATION-ERROR", "expecting %s string value '%s' from " \
-                    "stream; got '%s' instead", type, expected.c_str(), str.c_str());
+                    "stream; got '%s' instead", type, expected, str.c_str());
             }
         }
         return -1;
@@ -222,6 +230,136 @@ static int check_deserialization_string(const QoreString& str, const std::vector
     return -1;
 }
 
+const qore_class_private* qore_serialization_caller_class() {
+    // in the frame of a builtin function, whose own frame has no class, or of a method of a builtin class (such as
+    // Serializable), the class context of the code that called it; the same for every form of the call
+    const qore_class_private* class_ctx = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    return class_ctx && !class_ctx->sys && !class_ctx->isSandboxDeclared(true) ? class_ctx : nullptr;
+}
+
+bool qore_serialization_calling_code_trusted() {
+    // the code that invokes the builtin, also through a call reference or a closure that other code created: not the
+    // code of a restricted Program (the code of a trusted, governed, sandbox is trusted; qore#7737)
+    // (each Program that takes part in the builtin call: a builtin that another builtin called in another Program,
+    // through Program::callFunction() or call_function() through it, records that Program, which is not the code that
+    // made the call, so the Programs of the builtins that called it and of the code that called them count as well;
+    // a builtin call whose calling code is not known is not trusted, qore#7907; code that is not a builtin's caller is
+    // judged below)
+    if (qore_innermost_frame_is_builtin() && qore_builtin_call_has_restricted_program()) {
+        return false;
+    }
+    const qore_class_private* class_ctx = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    if (class_ctx && !class_ctx->sys) {
+        // the code of a class that trusted code declared acts for itself
+        return !class_ctx->isSandboxDeclared(true);
+    }
+    // the code of a trusted Program outside a class acts for itself; library code acts for its caller; the code of a
+    // trusted (governed) sandbox is trusted, as for the private access of reflection (qore#7737)
+    const QoreProgram* pgm = getProgram();
+    if (pgm && !qore_program_is_restricted(pgm) && !qore_program_is_library_module(pgm)) {
+        return true;
+    }
+    return !qore_caller_is_restricted();
+}
+
+bool qore_serializable_receiver_function(const QoreFunction* func) {
+    // by the class ID and the name, not by the identity of the function: nothing guarantees that the copies of a class
+    // in other Programs (the classes that a Program declares or imports) share the builtin method functions of the
+    // root namespace's class; a sandbox cannot declare a class with the ID of Serializable or add a method to it, so
+    // the match cannot be spoofed, and a call that does not match keeps its frame, which counts (fails closed)
+    const QoreClass* cls = func ? func->getClass() : nullptr;
+    if (!cls || cls->getID() != CID_SERIALIZABLE || static_cast<const MethodFunctionBase*>(func)->isStatic()) {
+        return false;
+    }
+    const char* name = func->getName();
+    return !strcmp(name, "serialize") || !strcmp(name, "serializeToData");
+}
+
+bool QoreSerializationCaller::restricts(const qore_class_private& decl, bool internal, const QoreObject* obj) {
+    // a trusted API gives all state, except the lent state below, as code restricted from a lent domain only is not
+    // sandboxed and so can call the trusted APIs
+    if (!unrestricted) {
+#ifdef DEBUG
+        assertFrame();
+#endif
+        if (!class_ctx_known) {
+            class_ctx = qore_serialization_caller_class();
+            class_ctx_known = true;
+        }
+        // the code of a class that trusted code declared, for the declarations that it has private access to: all of
+        // its own, and the private declarations of its parent and child classes, not those of other classes of an
+        // object's hierarchy (such as a sibling base class)
+        if (class_ctx && (decl.isClassContext(class_ctx)
+            || (!internal && decl.runtimeCheckPrivateClassAccess(class_ctx)))) {
+            return false;
+        }
+        // any other code: withheld if restricted code is in the chain of callers (qore#7737)
+        if (chainSandboxed()) {
+            return true;
+        }
+    }
+    // and the lent state of an object (an object that trusted code lent, qore#7052, what its methods create and copies
+    // of them) from code restricted from a domain that it is lent for, also by parse options only: the object's state
+    // holds what the host lent it, such as its credentials (qore#7983)
+    return obj && qore_object_private::get(*obj)->lent_state && lentRestricted();
+}
+
+bool QoreSerializationCaller::lentRestricted() {
+    if (lent_restricted < 0) {
+        lent_restricted = qore_caller_restricts_lent_domain() ? 1 : 0;
+    }
+    return lent_restricted;
+}
+
+void QoreSerializationCaller::decideReceiverCaller() {
+    receiver_caller_trusted = receiver && !qore_receiver_caller_is_sandboxed(receiver);
+}
+
+bool QoreSerializationCaller::chainSandboxed() {
+    if (chain_sandboxed < 0) {
+        chain_sandboxed = qore_receiver_caller_is_restricted(receiver) ? 1 : 0;
+    }
+    return chain_sandboxed;
+}
+
+#ifdef DEBUG
+void QoreSerializationCaller::recordFrame() {
+    dbg_stack_loc = get_runtime_stack_location();
+    dbg_class = runtime_get_class();
+    dbg_caller_class = runtime_get_caller_class();
+    dbg_pgm = getProgram();
+}
+
+void QoreSerializationCaller::assertFrame() const {
+    assert(get_runtime_stack_location() == dbg_stack_loc);
+    assert(runtime_get_class() == dbg_class);
+    assert(runtime_get_caller_class() == dbg_caller_class);
+    assert(getProgram() == dbg_pgm);
+}
+#endif
+
+bool QoreSerializationCaller::withholds(const qore_class_private& decl, bool internal, const QoreObject* obj) {
+    return decl.sandboxSerializationProtected() && restricts(decl, internal, obj);
+}
+
+void QoreSerializable::raiseWithheldError(const QoreClass& cls, const char* kind, const char* name, bool lent,
+        ExceptionSink* xsink) {
+    if (lent) {
+        xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize non-public %s '%s::%s' of an object that "
+            "trusted code lent: class '%s' was declared by trusted code and does not inherit 'SandboxSerializable', "
+            "so its non-public state is not serialized for code restricted from a functional domain that the object "
+            "is lent for (file system, network, external information); a trusted host serializes it with "
+            "Program::serialize() or Program::serializeToData()", kind, cls.getName(), name, cls.getName());
+        return;
+    }
+    xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize non-public %s '%s::%s': class '%s' was declared by "
+        "trusted code and does not inherit 'SandboxSerializable', so its non-public state is not serialized for "
+        "sandboxed code or for code that sandboxed code calls; a trusted host serializes it with "
+        "Program::serialize() or Program::serializeToData()", kind, cls.getName(), name, cls.getName());
+}
+
 int QoreInternalSerializationContext::serializeObject(const QoreObject& obj, std::string& index_str,
         ExceptionSink* xsink) {
     imap_t::iterator i = QoreSerializable::serializeObjectToIndex(obj, *this, xsink);
@@ -238,6 +376,7 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
         return 0;
     }
     cset.insert(i, &cls);
+    const qore_class_private* qc = qore_class_private::get(cls);
     ReferenceHolder<QoreHashNode> h(xsink);
     QoreClassStaticMemberIterator mi(cls);
     while (mi.next()) {
@@ -245,6 +384,12 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
         ValueHolder v(m.getValue(), xsink);
         if (!v) {
             continue;
+        }
+        // a non-public static variable of a class that trusted code declared that is withheld from the calling code
+        // (qore#7146)
+        if (m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr)) {
+            QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
+            return -1;
         }
         if (!h) {
             h = new QoreHashNode(autoTypeInfo);
@@ -425,20 +570,16 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
         }
 
         case NT_WEAKREF_HASH: {
-            const QoreHashNode* h = val.get<WeakHashReferenceNode>()->get();
-            if (!h) {
-                return QoreValue();
-            }
-            ValueHolder rv(serializeHashToData(*h, true, context, xsink), xsink);
+            // serialized with a reference of its own, or as a new empty hash if it was freed (qore#7198)
+            ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
+            ValueHolder rv(serializeHashToData(**h, true, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
 
         case NT_WEAKREF_LIST: {
-            const QoreListNode* l = val.get<WeakListReferenceNode>()->get();
-            if (!l) {
-                return QoreValue();
-            }
-            ValueHolder rv(serializeListToData(*l, true, context, xsink), xsink);
+            // serialized with a reference of its own, or as a new empty list if it was freed (qore#7198)
+            ReferenceHolder<QoreListNode> l(val.get<WeakListReferenceNode>()->lock(), xsink);
+            ValueHolder rv(serializeListToData(**l, true, context, xsink), xsink);
             return *xsink ? QoreValue() : rv.release();
         }
 
@@ -462,8 +603,53 @@ QoreValue QoreSerializable::serializeValue(const QoreValue val, QoreInternalSeri
 }
 
 QoreHashNode* QoreSerializable::serializeToData(const QoreValue val, int64 flags, ExceptionSink* xsink) {
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSerializationInfo, xsink), xsink);
     QoreInternalSerializationContext context(xsink, flags);
+    return serializeToDataIntern(val, context, xsink);
+}
+
+QoreHashNode* QoreSerializable::serializeToDataTrusted(const QoreValue val, int64 flags, ExceptionSink* xsink) {
+    QoreInternalSerializationContext context(xsink, flags, true);
+    // the owner rule of the non-public members of objects with the provenance of a sandbox (qore#7033) is lifted only
+    // for calling code whose own Program no sandbox with tenant isolation governs, such as trusted code that serves a
+    // tenant; not for a governed tenant, which may use the trusted forms (or for a call reference that it invokes,
+    // whose calling Program is its own); decided once, at the start, from the Program of the calling code that the
+    // trust check resolves; fails closed (qore#7146)
+    {
+        QoreProgram* calling_pgm = qore_builtin_caller_program();
+        if (!calling_pgm) {
+            calling_pgm = getProgram();
+        }
+        context.caller.setOwnerRuleLifted(calling_pgm && !qore_program_tenant_isolated_state(calling_pgm));
+    }
+    return serializeToDataIntern(val, context, xsink);
+}
+
+QoreHashNode* QoreSerializable::serializeReceiverToData(const QoreObject& self, int64 flags, ExceptionSink* xsink) {
+    QoreInternalSerializationContext context(xsink, flags);
+    context.caller.setReceiver(&self);
+    // the exemption of the receiver's provenance frame is decided once, at the start of the call; the code that the
+    // call runs afterwards (the serialization hooks of the object's classes, the methods of an output stream that the
+    // call writes to) sees the frame unmarked for the rest of the call, so that it counts for that code, as for the
+    // static form (qore#7146)
+    context.caller.chainSandboxed();
+    context.caller.lentRestricted();
+    context.caller.decideReceiverCaller();
+    qore_clear_serializing_receiver_frame(&self);
+    return serializeToDataIntern(&self, context, xsink);
+}
+
+void QoreSerializable::serializeTrusted(const QoreValue val, OutputStream& stream, int64 flags,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(serializeToDataTrusted(val, flags, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    serializeToStream(**h, stream, xsink);
+}
+
+QoreHashNode* QoreSerializable::serializeToDataIntern(const QoreValue val, QoreInternalSerializationContext& context,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSerializationInfo, xsink), xsink);
 
     ValueHolder data(serializeValue(val, context, xsink), xsink);
     if (*xsink) {
@@ -493,6 +679,14 @@ QoreHashNode* QoreSerializable::serializeToData(const QoreValue val, int64 flags
 
 imap_t::iterator QoreSerializable::serializeObjectToIndex(const QoreObject& obj,
         QoreInternalSerializationContext& context, ExceptionSink* xsink) {
+    // with QSF_DATA_ONLY, an object is rejected before any code of its class runs and before it is indexed
+    // (qore#7973); every path to an object (values, weak references, serialization contexts) comes here first
+    if (context.flags & QSF_DATA_ONLY) [[unlikely]] {
+        xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize an object of class '%s' with "
+            "QSF_DATA_ONLY: the flag serializes only data and rejects objects", obj.getClassName());
+        return context.imap.end();
+    }
+
     // see if object is in index
     QoreString str;
     qore_get_ptr_hash(str, &obj);
@@ -513,6 +707,17 @@ QoreValue QoreSerializable::serializeObjectToData(const QoreObject& obj, bool we
 imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject& self,
         QoreInternalSerializationContext& context, const QoreString& str, imap_t::iterator hint,
         ExceptionSink* xsink) {
+    // code that is restricted or acts for restricted code cannot serialize a shared object (qore#7673, qore#7737);
+    // checked before the object is added to the index, so that a refused object aborts the serialization
+    {
+        const qore_object_private* opriv = qore_object_private::get(self);
+        if (opriv->isShared()) [[unlikely]] {
+            if (opriv->checkSharedSerialize(xsink, context.caller.chainSandboxed())) {
+                return context.imap.end();
+            }
+        }
+    }
+
     const QoreClass& cls = *self.getClass();
 
     if (context.flags & QSF_INCLUDE_STATIC_CLASS_VARS) {
@@ -527,6 +732,14 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
             return i0;
         }
     }
+
+    // the non-public members only for code that may read them as a whole: trusted code, or sandboxed code whose sandbox
+    // created the object (qore#7033); a trusted API gives all state to calling code that the owner rules do not apply
+    // to, as its output is never given to sandboxed code (Program::serialize(), Serializable::serializeTrusted(),
+    // qore#7146); the code that called a builtin method that serializes its receiver is judged without the receiver's
+    // provenance frame, as the caller of the static form is (qore#7146)
+    bool non_public = context.caller.ownerRuleLifted() || context.caller.receiverCallerTrusted()
+        || qore_object_private::get(self)->callerReadsNonPublicMembers();
 
     // first write object to index
     imap_t::iterator i = serialization_add_index(context, str, hint, self);
@@ -598,8 +811,18 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
                 return context.imap.end();
             }
         } else {
-            // see if the local class has a serializeMembers() method defined
-            const QoreMethod* serializeMembers = current_cls.findLocalMethod("serializeMembers");
+            const qore_class_private* current_priv = qore_class_private::get(current_cls);
+            // the non-public declarations of a class that trusted code declared that are withheld from the calling
+            // code: a member with a value raises an exception (qore#7146)
+            bool protect = current_priv->sandboxSerializationProtected();
+
+            // see if the local class has a serializeMembers() method defined; the method of a protected class is not
+            // called for code that does not get all of its state, as its output cannot be filtered (qore#7146), nor
+            // for code that may not read the non-public members of the object as a whole (qore#7033): the automatic
+            // members are serialized then, with the rule of each
+            const QoreMethod* serializeMembers = !non_public
+                || (protect && context.caller.restricts(*current_priv, true, &self))
+                ? nullptr : current_cls.findLocalMethod("serializeMembers");
 
             // iterate all nornal members in the class
             QoreClassMemberIterator mi(ci.get());
@@ -619,6 +842,21 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
                 // skip members with no value
                 if (!val) {
                     continue;
+                }
+
+                // a non-public member that is withheld from the calling code (qore#7146)
+                if (protect && m.getAccess() != Public
+                    && context.caller.restricts(*current_priv, m.getAccess() == Internal, &self)) {
+                    raiseWithheldError(current_cls, "member", mname, !context.caller.chainSandboxed(), xsink);
+                    return context.imap.end();
+                }
+                // a non-public member of an object whose non-public members the calling code may not read as a
+                // whole: the code is sandboxed and its sandbox did not create the object (qore#7033)
+                if (!non_public && m.getAccess() != Public) {
+                    xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize non-public member '%s::%s' of an "
+                        "object of class '%s' that the sandbox of the calling code did not create",
+                        current_cls.getName(), mname, cls.getName());
+                    return context.imap.end();
                 }
 
                 ValueHolder new_val(serializeValue(*val, context, xsink), xsink);
@@ -908,12 +1146,116 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
 }
 
 QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags) {
+    QoreInternalDeserializationContext context(xsink, flags);
+    return deserializeIntern(xsink, h, context);
+}
+
+QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProgram* pgm, const QoreHashNode& h,
+        int64 flags) {
+    // the data is deserialized for the trusted calling code in the context of the target Program; the names of the
+    // data are checked against the classes of the calling code's Programs: the Program of the calling code's class (a
+    // library module's, for the code of its class) and the Programs of the thread's stack (the application's that
+    // library code runs for)
+    std::vector<QoreProgram*> caller_pgms;
+    {
+        const qore_class_private* caller_cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class();
+        if (caller_cls && !caller_cls->sys && caller_cls->cls->getProgram()) {
+            caller_pgms.push_back(caller_cls->cls->getProgram());
+        }
+        qore_thread_program_stack(caller_pgms);
+        caller_pgms.erase(std::remove(caller_pgms.begin(), caller_pgms.end(), pgm), caller_pgms.end());
+    }
+    ProgramThreadCountContextHelper tch(xsink, pgm, true);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreInternalDeserializationContext context(xsink, flags, std::move(caller_pgms));
+    return deserializeIntern(xsink, h, context);
+}
+
+QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProgram* pgm, InputStream& stream,
+        int64 flags) {
+    ReferenceHolder<QoreHashNode> h(deserializeToData(xsink, stream, flags), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return deserializeForProgram(xsink, pgm, **h, flags);
+}
+
+int QoreSerializable::checkProgramDeserializeClass(QoreInternalDeserializationContext& context, const char* cname,
+        ExceptionSink* xsink) {
+    bool found = false;
+    for (QoreProgram* caller_pgm : context.caller_pgms) {
+        if (!caller_pgm) {
+            continue;
+        }
+        const QoreClass* ccls = caller_pgm->findClass(cname, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (!ccls) {
+            continue;
+        }
+        // a class that trusted code declared with non-public members or static variables
+        const qore_class_private* cc = qore_class_private::get(*ccls);
+        if (!cc->isSandboxDeclared(false) && cc->hasNonPublicState()) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return 0;
+    }
+    xsink->raiseException("DESERIALIZATION-ERROR", "class '%s' of the data names a class declared by sandboxed code in "
+        "the target Program, but a class with non-public state declared by trusted code in the Program of the calling "
+        "code; the data cannot be deserialized in the target Program", cname);
+    return -1;
+}
+
+int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationContext& context, const QoreClass& cls,
+        const QoreObject* obj, ExceptionSink* xsink) {
+    QoreClassHierarchyIterator ci(cls);
+    while (ci.next()) {
+        if (ci.isVirtual()) {
+            continue;
+        }
+        const qore_class_private* qc = qore_class_private::get(ci.get());
+        if (qc->sys || !qc->sandboxSerializationProtected()) {
+            continue;
+        }
+        QoreClassMemberIterator mi(ci.get());
+        while (mi.next()) {
+            const QoreExternalNormalMember& m = mi.getMember();
+            if (m.getAccess() == Public || m.isTransient()) {
+                continue;
+            }
+            if (context.caller.restricts(*qc, m.getAccess() == Internal, obj)) {
+                if (!context.caller.chainSandboxed()) {
+                    // an object that trusted code lends, created in a method of a lent object (qore#7983)
+                    xsink->raiseException("DESERIALIZATION-ERROR", "code restricted from a functional domain that a "
+                        "lent object is lent for cannot deserialize an object of class '%s' that trusted code lends: "
+                        "class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and has "
+                        "non-public members", cls.getName(), ci.get().getName());
+                    return -1;
+                }
+                xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot deserialize an object of "
+                    "class '%s': class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and "
+                    "has non-public members", cls.getName(), ci.get().getName());
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHashNode& h,
+        QoreInternalDeserializationContext& context) {
     assert(hashdeclSerializationInfo->equal(h.getHashDecl()));
     if (qore_check_cancel(xsink, "object deserialization")) {
         return QoreValue();
     }
-
-    QoreInternalDeserializationContext context(xsink, flags);
+    int64 flags = context.flags;
 
     QoreProgram* pgm = getProgram();
 
@@ -974,7 +1316,30 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode
                     }
                     return QoreValue();
                 }
-                QoreObject* obj = new QoreObject(cls, pgm);
+                // code that does not get the state of a class cannot create an object of a class whose hierarchy has
+                // non-public state that the class declares, without the object's constructor (qore#7146)
+                if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
+                    && checkDeserializationRefused(context, *cls, nullptr, xsink)) {
+                    return QoreValue();
+                }
+                // for Program::deserialize(): a name that names a class of the caller with protected state must not
+                // name a class of sandboxed code in the target Program, which would get that state (qore#7146)
+                if (context.checksCallerClasses() && qore_class_private::get(*cls)->isSandboxDeclared(true)
+                    && checkProgramDeserializeClass(context, cname, xsink)) {
+                    return QoreValue();
+                }
+                // the object has the Program of its class, as a constructed or copied object does; the deserializing
+                // Program only for a class without one
+                QoreProgram* obj_pgm = cls->getProgram();
+                QoreObject* obj = new QoreObject(cls, obj_pgm ? obj_pgm : pgm);
+                // an object with lent state, as a method of a lent object creates it, is refused as well to code
+                // restricted from a domain that it is lent for (qore#7983)
+                if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
+                    && qore_object_private::get(*obj)->lent_state
+                    && checkDeserializationRefused(context, *cls, obj, xsink)) {
+                    obj->deref(xsink);
+                    return QoreValue();
+                }
                 v = oh->getKeyValue("_object_type");
                 if (v) {
                     if (v.getType() != NT_STRING) {
@@ -1006,6 +1371,9 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode
                 if (qore_set_indexed_hash_type(**holder, *oh, xsink)) {
                     return QoreValue();
                 }
+                // a weak reference in the data can designate it: it is pinned before any container holds it, so that
+                // its holders count it as needing a scan from the start (qore#7318)
+                qore_weak_target_pin(QoreValue(*holder));
                 assert(context.oimap.find(key) == context.oimap.end());
                 context.oimap.insert(oimap_t::value_type(key, holder.release()));
             } else if (hashdeclListSerializationInfo->equal(oh->getHashDecl())) {
@@ -1013,6 +1381,9 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode
                 if (qore_set_indexed_list_type(**holder, *oh, xsink)) {
                     return QoreValue();
                 }
+                // a weak reference in the data can designate it: it is pinned before any container holds it, so that
+                // its holders count it as needing a scan from the start (qore#7318)
+                qore_weak_target_pin(QoreValue(*holder));
                 assert(context.oimap.find(key) == context.oimap.end());
                 context.oimap.insert(oimap_t::value_type(key, holder.release()));
             } else {
@@ -1137,8 +1508,19 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode
                         return QoreValue();
                     }
                 } else {
+                    const qore_class_private* mcls_priv = qore_class_private::get(mcls);
                     // see if the local class has a deserializeMembers() method defined
                     const QoreMethod* deserializeMembers = mcls.findLocalMethod("deserializeMembers");
+                    // the method of a class that trusted code declared is not called for code that does not get its
+                    // state, as it can set any state from the data (qore#7146)
+                    if (deserializeMembers && context.caller.withholds(*mcls_priv, true, obj)) {
+                        xsink->raiseException("DESERIALIZATION-ERROR", "%s cannot deserialize an object of class "
+                            "'%s': class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and "
+                            "has a deserializeMembers() method", context.caller.chainSandboxed() ? "sandboxed code"
+                            : "code restricted from a functional domain that a lent object is lent for",
+                            cls.getName(), mcls.getName());
+                        return QoreValue();
+                    }
 
                     // build deserialized meember hash for deserializeMembers() method if it exists
                     ReferenceHolder<QoreHashNode> dmh(deserializeMembers ? new QoreHashNode(autoTypeInfo) : nullptr,
@@ -1148,6 +1530,19 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode
                         // deserialize members
                         ConstHashIterator cmhi(cmh);
                         while (cmhi.next()) {
+                            // no member that a class declared by trusted code declares non-public, transient or not
+                            // (qore#7146)
+                            bool internal = false;
+                            const qore_class_private* decl = mcls_priv->sandboxSerialProtectedDecl(cmhi.getKey(),
+                                internal);
+                            if (decl && context.caller.restricts(*decl, internal, obj)) {
+                                xsink->raiseException("DESERIALIZATION-ERROR", "%s cannot set non-public member '%s' "
+                                    "of class '%s' by deserialization: it was declared by trusted code that does not "
+                                    "inherit 'SandboxSerializable'", context.caller.chainSandboxed() ? "sandboxed code"
+                                    : "code restricted from a functional domain that a lent object is lent for",
+                                    cmhi.getKey(), mcls.getName());
+                                return QoreValue();
+                            }
                             ValueHolder vh(deserializeData(cmhi.get(), context, xsink), xsink);
                             if (*xsink) {
                                 return QoreValue();
@@ -1275,6 +1670,11 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
                 "to deserialize data", cname);
             return -1;
         }
+        // for Program::deserialize(): as for the classes of objects (qore#7146)
+        if (context.checksCallerClasses() && qore_class_private::get(*cls)->isSandboxDeclared(true)
+            && checkProgramDeserializeClass(context, cname, xsink)) {
+            return -1;
+        }
         QoreValue v = i.get();
         if (v.getType() != NT_HASH) {
             xsink->raiseException("DESERIALIZATION-ERROR", "Class '%s' static var value expected with type 'hash'; "
@@ -1290,20 +1690,32 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
                     ci.getKey());
                 return -1;
             }
+            // sandboxed code cannot set the non-public static variables of a class that trusted code declared
+            // (qore#7146)
+            if (m->getAccess() != Public
+                && context.caller.withholds(*qore_class_private::get(*cls), m->getAccess() == Internal, nullptr)) {
+                xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot set non-public static var "
+                    "'%s::%s': the class was declared by trusted code and does not inherit 'SandboxSerializable'",
+                    cname, ci.getKey());
+                return -1;
+            }
             ValueHolder v(deserializeData(ci.get(), context, xsink), xsink);
             if (*xsink) {
                 return -1;
             }
-            ReferenceHolder<QoreHashNode> h(xsink);
-            ValueHolder vh(m->getValue(), xsink);
-            if (context.flags & QDF_MERGE_STATIC_CLASS_VARS && (vh->getType() == NT_HASH)
-                && (v->getType() == NT_HASH)) {
-                h = vh->get<const QoreHashNode>()->realCopy();
-                h->merge(v->get<const QoreHashNode>(), xsink);
-                if (*xsink) {
-                    return -1;
+            // QDF_MERGE_STATIC_CLASS_VARS includes the QDF_STATIC_CLASS_VARS bit, so all its bits must be set
+            if ((context.flags & QDF_MERGE_STATIC_CLASS_VARS) == QDF_MERGE_STATIC_CLASS_VARS
+                && v->getType() == NT_HASH) {
+                ValueHolder vh(m->getValue(), xsink);
+                if (vh->getType() == NT_HASH) {
+                    ReferenceHolder<QoreHashNode> h(vh->get<const QoreHashNode>()->realCopy(), xsink);
+                    h->merge(v->get<const QoreHashNode>(), xsink);
+                    if (*xsink) {
+                        return -1;
+                    }
+                    // the merged hash replaces the deserialized value; its reference passes to "v"
+                    v = h.release();
                 }
-                v = *h;
             }
             if (m->setValue(*v, xsink)) {
                 xsink->appendLastDescription(" (while setting static var '%s::%s')", cname, ci.getKey());
@@ -1644,7 +2056,7 @@ void QoreSerializable::serialize(const QoreValue val, OutputStream& stream, int6
 
 
 void QoreSerializable::serialize(const QoreObject& self, OutputStream& stream, int64 flags, ExceptionSink* xsink) {
-    ReferenceHolder<QoreHashNode> h(serializeToData(&self, flags, xsink), xsink);
+    ReferenceHolder<QoreHashNode> h(serializeReceiverToData(self, flags, xsink), xsink);
     if (*xsink) {
         return;
     }
@@ -1665,11 +2077,11 @@ int QoreSerializable::serializeValueToStream(const QoreValue val, OutputStream& 
     }
 
     // write header to output stream
-    stream.write(QoreSerializationTypeString.c_str(), QoreSerializationTypeString.size() + 1, xsink);
+    stream.write(QoreSerializationTypeString, sizeof(QoreSerializationTypeString), xsink);
     if (*xsink) {
         return -1;
     }
-    stream.write(QoreSerializationVersionString.c_str(), QoreSerializationVersionString.size() + 1, xsink);
+    stream.write(QoreSerializationVersionString, sizeof(QoreSerializationVersionString), xsink);
     if (*xsink) {
         return -1;
     }
@@ -2584,20 +2996,9 @@ DateTimeNode* QoreSerializable::deserializeAbsDateFromStream(StreamReader& reade
             return nullptr;
         }
 
-        bool is_path = (!region.empty() && region.c_str()[0] == '.') || q_absolute_path(region.c_str());
-        if (QoreTimeZoneManager::checkRegion(region, is_path, xsink)) {
-            return nullptr;
-        }
-        if (is_path && runtime_check_parse_option(PO_NO_FILESYSTEM)) {
-            xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot create a TimeZone object from absolute path "
-                "'%s' when sandboxing restriction PO_NO_FILESYSTEM is set", region.c_str());
-            return nullptr;
-        }
-
-        zone = is_path
-            ? QTZM.findLoadRegionFromPath(region.c_str(), xsink)
-            : QTZM.findLoadRegion(region.c_str(), xsink);
-
+        // a zone named in data is a region or the local zone, never a path: a path raises the error of an unknown
+        // region
+        zone = QTZM.findDataRegion(region, xsink);
         if (*xsink) {
             return nullptr;
         }

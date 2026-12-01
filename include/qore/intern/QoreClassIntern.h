@@ -36,7 +36,9 @@
 #include <functional>
 #include <mutex>
 #include "qore/safe_dslist"
+#include "qore/intern/DeclSeq.h"
 #include "qore/intern/QoreTypeOwner.h"
+#include "qore/intern/QoreKeyCompare.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreLValue.h"
 #include "qore/intern/qore_var_rwlock_priv.h"
@@ -109,6 +111,27 @@ typedef std::map<std::string, QoreMethod*> hm_method_t;
 
 // forward reference to private class implementation
 class qore_class_private;
+
+//! returns the methods of a method map in the order in which they were declared (issue #7169)
+/** The iteration order of the map itself is not defined: see qore_method_private::decl_seq
+*/
+DLLLOCAL std::vector<QoreMethod*> qore_methods_in_declaration_order(const hm_method_t& m);
+
+//! the class context given for a method call that has none, unlike nullptr, with which the call takes the class context
+//! of the code that makes it (see CodeEvaluationHelper::findVariantImpl())
+/** A call reference created with no class context passes it, so that a call of it selects only the public variants of
+    its method wherever it is called.  It is never dereferenced: the functions that take a class context for a method
+    call convert it to nullptr with qore_given_class_ctx() where they use the class context
+*/
+DLLLOCAL inline const qore_class_private* qore_no_class_ctx() {
+    return reinterpret_cast<const qore_class_private*>(static_cast<uintptr_t>(1));
+}
+
+//! returns the class context given for a method call, or nullptr for qore_no_class_ctx()
+DLLLOCAL inline const qore_class_private* qore_given_class_ctx(const qore_class_private* cctx) {
+    return cctx == qore_no_class_ctx() ? nullptr : cctx;
+}
+
 // the source Program of a class taken for a frame; see CodeContextHelperBase
 struct QoreClassSourceProgramInfo;
 
@@ -122,6 +145,23 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 #else
 #define QORE_PARAM_CLASS_CHECK_STEP()
 #endif
+
+//! True once the code of a Program in the process is sandboxed (qore_program_private::sandboxed was set); never
+//! cleared
+/** Read without ordering by the writes of non-public object members (qore_object_private::checkMemberAccessGetTypeInfo())
+    before anything else of the sandboxed write rule is looked at (qore#6842): a process in which no code is sandboxed
+    pays a load and a branch for a write of a non-public member of another object than self, and nothing for one of
+    self.  Set before the Program's flag, so that code that finds the flag finds this set too.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
+
+//! Returns true once code in the process is sandboxed (qore_sandboxed_code_present): the gate of the owner rules
+/** A plain load (relaxed) and a test that is predicted not taken, for the hot paths that the owner rules hook
+    (qore#6842, qore#7033, qore#7102): the code of the rules is in functions of its own (out of line and cold)
+*/
+static inline bool qore_sandboxed_code_active() {
+    return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
+}
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
@@ -164,15 +204,19 @@ struct AbstractMethod {
 
     DLLLOCAL ~AbstractMethod();
 
-    // merge changes from parent class method of the same name during parse initialization
-    DLLLOCAL void parseMergeBase(AbstractMethod& m, bool committed = false);
-
-    // merge changes from parent class method of the same name during parse initialization
+    //! merges the abstract variants of the parent class's method \a m of the same name during parse initialization
+    /** A concrete variant of the class's own method \a f (if any) implements the parent class's variant with its
+        signature, whether the class has the abstract method already or not (qore#7330)
+    */
     DLLLOCAL void parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed = false);
 
     DLLLOCAL void parseAdd(MethodVariantBase* v);
 
     DLLLOCAL void parseOverride(MethodVariantBase* v);
+
+    //! keys again the variants whose keys are not their current abstract signatures, making those of the class
+    //! \a qc's own variants from their resolved types (qore#7331)
+    DLLLOCAL void parseResolveSignatures(const qore_class_private& qc);
 
     // delete/purge all saved variants in the pending_save list, returns 0 if the AbstractMethod still has abstract
     // variants, -1 if not and therefore can be removed from the map
@@ -201,9 +245,21 @@ typedef std::map<std::string, AbstractMethod*> amap_t;
 
 struct AbstractMethodMap : amap_t {
     DLLLOCAL AbstractMethodMap(const AbstractMethodMap& old) : relaxed_match(old.relaxed_match) {
-        for (auto& i : old) {
-            assert(!i.second->vlist.empty());
-            insert(amap_t::value_type(i.first, new AbstractMethod(*(i.second))));
+        // the destructor does not run if the constructor fails: the methods copied are freed here (qore#7708)
+        try {
+            for (auto& i : old) {
+                assert(!i.second->vlist.empty());
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<AbstractMethod> m(new AbstractMethod(*(i.second)));
+                insert(amap_t::value_type(i.first, m.get()));
+                m.release();
+            }
+        } catch (...) {
+            for (auto& i : *this) {
+                delete i.second;
+            }
+            clear();
+            throw;
         }
     }
 
@@ -225,6 +281,14 @@ struct AbstractMethodMap : amap_t {
     DLLLOCAL void parseAddAbstractVariant(const char* name, MethodVariantBase* f);
 
     DLLLOCAL void parseOverrideAbstractVariant(const char* name, MethodVariantBase* f);
+
+    //! makes the keys of the class \a qc's own abstract variants from their resolved types (qore#7331)
+    /** Called when the class is initialized, after its signatures have been resolved and before the abstract
+        variants of its parent classes are merged, so that a declaration has the same key as one with the same
+        signature of a class that was loaded from an AOT image, whose signatures are resolved; the variants that the
+        class was given by a parent class before the parent class made their keys again are keyed again as well
+    */
+    DLLLOCAL void parseResolveSignatures(const qore_class_private& qc);
 
     // adds a committed abstract variant if it doesn't already exist
     DLLLOCAL void addAbstractVariant(const char* name, MethodVariantBase* f);
@@ -249,7 +313,21 @@ struct AbstractMethodMap : amap_t {
             i.second->parseRollback();
     }
 
-    DLLLOCAL void parseInit(qore_class_private& qc, BCList* scl);
+    //! installs the concrete variants of the parent classes for the class's abstract variants
+    /** Sets qore_class_private::abstract_method_created if it creates a method in the class (qore#7307).
+
+        @return true if concrete variants were installed on a method of the class, created or existing (qore#7425)
+    */
+    DLLLOCAL bool parseInit(qore_class_private& qc, BCList* scl);
+
+    //! drops the abstract variants inherited from the parent classes that none of them has pending any more
+    /** Called when the abstract variants of the parent classes have been resolved (qore_class_private::
+        parseResolveAbstract()): the variants of the parent classes are merged to the class before that
+        (qore_class_private::parseInitPartialIntern()), so that a variant that a parent class implements itself, with
+        a variant of one of its own parent classes, would stay pending in the class and be implemented again there, by
+        the first concrete variant of its whole hierarchy (qore#7206)
+    */
+    DLLLOCAL void parseDropResolvedInParents(const qore_class_private& qc, const BCList& scl);
 
     // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
     DLLLOCAL void runtimeInit(qore_class_private& qc, BCList* scl);
@@ -290,7 +368,14 @@ protected:
     bool final;                             // is the variant final or not
     bool abstract;                          // is the variant abstract or not
     bool const_method;                      // true for const-qualified instance methods
-    std::string asig;                       // abstract signature, only set for abstract method variants
+    // the abstract signature, only set for abstract method variants; the abstract variant maps keep pointers to it
+    // as their keys, so neither string is changed once it is set (qore#7331)
+    std::string asig;
+    // the abstract signature made again from the resolved types if asig was made from the parse types
+    std::string resolved_asig;
+    bool asig_set = false;                  // asig has been made
+    bool asig_resolved = false;             // the abstract signature is made from the resolved types (qore#7331)
+    bool asig_remade = false;               // resolved_asig has been made
 
 public:
     // if %broken-varargs is set, add QCF_USES_EXTRA_ARGS to abstract methods by default as derived methods could use
@@ -319,6 +404,16 @@ public:
 
     DLLLOCAL bool isFinal() const {
         return final;
+    }
+
+    //! returns true if no other variant can be called in place of this one by a call that resolved it at parse time
+    /** A final variant cannot be overridden; a \c private:internal variant that is not abstract is called by its own
+        class only and always as it is, also on an object of a subclass that declares a method of the same name (an
+        unqualified self call and a call on another object alike), so a call of it can be made directly (qore#7798);
+        an abstract one is implemented by subclasses
+    */
+    DLLLOCAL bool isNonOverridable() const {
+        return final || (access == Internal && !abstract);
     }
 
     DLLLOCAL bool isConstMethod() const {
@@ -372,7 +467,22 @@ public:
         return qmethod->getClass();
     }
 
+    //! returns the abstract signature of the variant, the key of the abstract variants of its signature
+    /** see AbstractFunctionSignature::addAbstractSignatureKey(); the abstract variant maps (vmap_t) keep the returned
+        pointer as the key of the variant
+    */
     DLLLOCAL const char* getAbstractSignature();
+
+    //! returns true if the abstract signature was made from the parse types of a signature not yet resolved
+    DLLLOCAL bool hasParseAbstractSignature() const {
+        return asig_set && !asig_resolved;
+    }
+
+    //! resolves the signature and makes the abstract signature again from its resolved types (qore#7331)
+    /** The abstract signature made from the parse types stays valid, as the abstract variant maps of subclasses
+        initialized meanwhile can have it as a key; they are keyed again (AbstractMethod::parseResolveSignatures())
+    */
+    DLLLOCAL void parseResolveAbstractSignature();
 
     DLLLOCAL const qore_class_private* getClassPriv() const;
 
@@ -411,6 +521,9 @@ public:
 #define METHV(f) (reinterpret_cast<MethodVariant*>(f))
 #define METHV_const(f) (reinterpret_cast<const MethodVariant*>(f))
 
+class BuiltinConstructorValueVariant;
+class UserConstructorVariant;
+
 class ConstructorMethodVariant : public MethodVariantBase {
 protected:
     // evaluates base class constructors and initializes members
@@ -419,7 +532,13 @@ protected:
     DLLLOCAL int constructorPrelude(LexicalSemanticPolicy policy, const QoreClass &thisclass, CodeEvaluationHelper& ceh, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
     template <bool Lexical>
-    DLLLOCAL int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, CodeEvaluationHelper& ceh, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, CodeEvaluationHelper& ceh, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+        return constructorPreludeImpl<Lexical>(policy, thisclass, ceh.getRuntimeConfig(), self, bcl, bceal, xsink);
+    }
+
+    //! as above, with the runtime configuration of the call
+    template <bool Lexical>
+    DLLLOCAL int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, RuntimeConfig& rc, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
 public:
     DLLLOCAL ConstructorMethodVariant(ClassAccess n_access, int64 n_flags, bool n_is_user = false) : MethodVariantBase(n_access, false, n_flags, n_is_user) {
@@ -432,6 +551,18 @@ public:
     DLLLOCAL virtual bool evalConstructor(const QoreClass &thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const = 0;
     DLLLOCAL virtual bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const = 0;
+
+    //! returns the variant if it is a builtin constructor that ConstructorMethodFunction::evalConstructor() can call
+    //! without a CodeEvaluationHelper when it is called without arguments (qore#7336), otherwise nullptr
+    DLLLOCAL virtual const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const {
+        return nullptr;
+    }
+
+    //! returns the variant if it is a user constructor that ConstructorMethodFunction::evalConstructor() can call
+    //! without a CodeEvaluationHelper (qore#7336), otherwise nullptr
+    DLLLOCAL virtual const UserConstructorVariant* getDirectUserConstructor() const {
+        return nullptr;
+    }
 };
 
 #define CONMV(f) (reinterpret_cast<ConstructorMethodVariant*>(f))
@@ -500,8 +631,8 @@ public:
         MethodFunctionBase* mf = static_cast<MethodFunctionBase*>(f);
 
         signature.resolve();
-        // parseResolve and push current return type on stack
-        ParseCodeInfoHelper rtih(mf->getName(), signature.getReturnTypeInfo());
+        // parseResolve and push current return type on stack; the variant is the code being parsed (qore#6843)
+        ParseCodeInfoHelper rtih(mf->getName(), signature.getReturnTypeInfo(), this);
 
         // the implicit arguments of the body are those of its own call; a read of them outside any operator that sets
         // them is noted (qore#5805)
@@ -537,6 +668,13 @@ private:
     */
     DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalSynchronizedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
             ExceptionSink* xsink) const;
+
+    //! evaluates a method while code in the process is sandboxed: checks the sandboxed rule of non-public method
+    //! calls first (qore#7102)
+    /** Outlined from evalMethod(), so that its frame is as before the rule
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue evalCheckedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+            ExceptionSink* xsink) const;
 };
 
 #define UMV(f) (reinterpret_cast<UserMethodVariant*>(f))
@@ -546,6 +684,9 @@ class UserConstructorVariant : public ConstructorMethodVariant, public UserVaria
 protected:
     // base class argument list for constructors
     BCAList* bcal;
+
+    //! the cached result of getDirectUserConstructor(): -1 if not computed yet, 1 if the variant is eligible, else 0
+    mutable std::atomic<int8_t> direct_call{-1};
 
     DLLLOCAL virtual ~UserConstructorVariant();
 
@@ -579,6 +720,27 @@ public:
     template <bool Lexical>
     DLLLOCAL bool evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
+    //! see ConstructorMethodVariant::getDirectUserConstructor()
+    /** Only a variant that the fast call paths take (UserVariantBase::isStaticallyFastCallEligible(): not
+        synchronized, no read of the implicit arguments, no declared functional domain, no type parameters, no default
+        arguments, no parameter of a no-narrow container type), without QCF_NO_DOMAIN_THROW (which a debug build's
+        CodeEvaluationHelper verifies); the arguments are checked by the caller (see
+        ConstructorMethodFunction::evalConstructor())
+    */
+    DLLLOCAL const UserConstructorVariant* getDirectUserConstructor() const override;
+
+    //! runs the constructor as evalConstructor() does, with the call set up by the caller (qore#7336)
+    /** Makes what UserVariantExecHelper makes (the entry of the Program the call runs in, \a exec_pgm, or the
+        variant's, the frame boundary, the parameters, which take the arguments, which need no conversion: see
+        qore_eval_direct_user_constructor()) and what evalConstructorImpl() makes
+
+        @param take_args true if \a args is a temporary list whose values the parameters take over, as
+        UserVariantBase::setupCall() takes them over from a list it can edit
+    */
+    DLLLOCAL bool evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, QoreListNode* args,
+            bool take_args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, QoreProgram* exec_pgm,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL virtual int parseInit(QoreFunction* f) override;
 
     //! Set the BCAList for AOT deserialization (takes ownership)
@@ -593,6 +755,12 @@ public:
     DLLLOCAL bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
             BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override {
         return evalLexicalConstructor(thisclass, self, ceh, bcl, bceal, xsink);
+    }
+
+    //! the base class constructors of the variant are invoked with its declaration's policy (evalConstructor()): it
+    //! is called through CodeEvaluationHelper (qore#7336)
+    DLLLOCAL const UserConstructorVariant* getDirectUserConstructor() const override {
+        return nullptr;
     }
 };
 
@@ -841,6 +1009,20 @@ public:
 
     template <bool Lexical>
     DLLLOCAL bool evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+
+    //! see ConstructorMethodVariant::getDirectBuiltinConstructor()
+    /** Only a variant without parameters (so no argument conversion and no default argument), with no flag that
+        the variant search tests at run time (QCF_NOOP, QCF_RUNTIME_NOOP), without QCF_NO_DOMAIN_THROW (which a debug
+        build's CodeEvaluationHelper verifies), without the uncontrolled API domain (which
+        CodeEvaluationHelper checks against the sandbox), and public (so the access check of the variant search
+        cannot refuse it); the functional domains are checked by the caller (see
+        ConstructorMethodFunction::evalConstructor())
+    */
+    DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override;
+
+    //! runs the constructor as evalConstructor() does, with the call frame set up by the caller (qore#7336)
+    DLLLOCAL bool evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, BCList* bcl,
+            BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 };
 
 class BuiltinExternalConstructorValueVariant : public BuiltinConstructorVariantBase {
@@ -1292,11 +1474,12 @@ protected:
     LexicalSemanticPolicy initializer_policy;
     bool instance_initializer = false;
 
-    DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old) : typeInfo(old.typeInfo),
+    DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old, bool copy_initializer = true) : typeInfo(old.typeInfo),
             initializer_type_info(old.initializer_type_info), initializer_filter(old.initializer_filter),
             initializer_policy(old.initializer_policy), instance_initializer(old.instance_initializer),
-            exp(old.exp.refSelf()),
-            loc(old.loc), parseTypeInfo(old.parseTypeInfo ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
+            exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
+            loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
+                ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
             decl_pwo(old.decl_pwo), has_decl_po(old.has_decl_po) {
     }
 
@@ -1377,6 +1560,14 @@ public:
         return typeInfo;
     }
 
+    //! resolves the declared type, if it is not resolved yet, without initializing the initializer
+    /** Called by qore_class_private::initializeIntern() before the class signature is made, which includes the
+        resolved type (qore#7457); parseInit() resolves the type itself if this was not called
+
+        @return 0 for OK, -1 if the type could not be resolved (a parse exception has been raised)
+    */
+    DLLLOCAL int parseResolveDeclaredType();
+
     DLLLOCAL const QoreTypeInfo* parseGetTypeInfo() const {
         // we cannot tell if the member has been initialized, so we return anyTypeInfo here for potential references
         return QoreTypeInfo::isReference(typeInfo) ? anyTypeInfo : typeInfo;
@@ -1418,8 +1609,10 @@ public:
     }
 
 protected:
-    DLLLOCAL QoreMemberInfoBaseAccess(const QoreMemberInfoBaseAccess& old, ClassAccess n_access)
-            : QoreMemberInfoBase(old), access(old.access >= n_access ? old.access : n_access), init(old.init) {
+    DLLLOCAL QoreMemberInfoBaseAccess(const QoreMemberInfoBaseAccess& old, ClassAccess n_access,
+            bool copy_initializer = true)
+            : QoreMemberInfoBase(old, copy_initializer), access(old.access >= n_access ? old.access : n_access),
+            init(old.init) {
     }
 
     bool init = false;
@@ -1502,10 +1695,10 @@ public:
     // copy to a new class - same member, new class
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls);
 
-    DLLLOCAL ~QoreMemberInfo() {
-        delete cls_context_map;
-        delete member_info_list;
-    }
+    QoreMemberInfo(const QoreMemberInfo&) = delete;
+    QoreMemberInfo& operator=(const QoreMemberInfo&) = delete;
+
+    DLLLOCAL ~QoreMemberInfo();
 
     DLLLOCAL void setDeclaringClass(const qore_class_private* qc) {
         assert(!decl_cls);
@@ -1523,9 +1716,23 @@ public:
         return is_local;
     }
 
+    //! returns true if the class that declares the member declares it private or private:internal (qore#6843)
+    /** The access of a member imported from a base class is the maximum of its declared access and the access of the
+        inheritance; this is the declared access alone, which decides whether code of a class that sandboxed code
+        declared can use the member (see qore_class_private::sandboxDeniesPrivateAccess())
+    */
+    DLLLOCAL bool declaredNonPublic() const {
+        return is_local ? access > Public : decl_non_public;
+    }
+
     // returns the class where the member was declared
     DLLLOCAL const qore_class_private* getClass() const {
         return decl_cls;
+    }
+
+    //! returns the number that gives the order in which the member was declared
+    DLLLOCAL uint64_t getDeclSeq() const {
+        return decl_seq;
     }
 
     // returns the last class where the member is accessible
@@ -1554,6 +1761,25 @@ public:
     DLLLOCAL size_t getContextSize() const {
         return cls_context_map ? cls_context_map->size() : 0;
     }
+
+    //! returns the type of the member that an access in a class context uses (issue #6670)
+    /** @param mem the name of the member
+        @param member_class_ctx the storage of the access, as returned by getClassContext()
+
+        A member held in the storage of another class (\a member_class_ctx) is that class's own declaration, which
+        this member hides in the object's class: its type is the type of that declaration, not of this one
+    */
+    DLLLOCAL const QoreTypeInfo* getStorageTypeInfo(const char* mem,
+            const qore_class_private* member_class_ctx) const {
+        if (member_class_ctx && member_class_ctx != getClass()) {
+            return getStorageTypeInfoIntern(mem, member_class_ctx);
+        }
+        return getTypeInfo();
+    }
+
+    //! returns the type of the declaration of the member in \a storage_cls; see getStorageTypeInfo()
+    DLLLOCAL const QoreTypeInfo* getStorageTypeInfoIntern(const char* mem,
+            const qore_class_private* storage_cls) const;
 
     // issue #2970: marks the member to be accessed with the classes in the argument when
     // accessing the object's data
@@ -1649,11 +1875,23 @@ private:
     cls_context_map_t* cls_context_map = nullptr;
     // list of inherited members for initialization
     member_info_list_t* member_info_list = nullptr;
+    // the order in which the member was declared: a class lists the members that it inherits before its own, so the
+    // list does not give the order; a copy has the number of the member that it is a copy of (issue #7180)
+    uint64_t decl_seq = qore_next_decl_seq();
+
+    // During parseInit(), the declaration and copies waiting for its initializer form a circular list.
+    // A member removed during inheritance resolution can unlink itself without extending its lifetime.
+    mutable QoreMemberInfo* pending_init_next = nullptr;
+    DLLLOCAL void deferInitializerCopy(const QoreMemberInfo& old);
+    DLLLOCAL void finishInitializer(bool resolved);
 
     // local flag
     bool is_local,
         // transient flag
-        is_transient = false;
+        is_transient = false,
+        // the member is not public in the class that declares it, for a member imported from a base class (see
+        // declaredNonPublic())
+        decl_non_public = false;
 
     /**
         @param old the old object
@@ -1668,13 +1906,47 @@ private:
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access);
 };
 
+#ifdef DEBUG
+//! the test hook that the copy of a static variable calls with the read lock of the source variable held (qore#7843)
+/** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+
+//! the test hook that the first-run initialization of a static variable calls (qore#7876)
+/** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
+    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
+#endif
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;
     QoreLValueGeneric val;
     bool finalized;
-    // flag telling if the static var has been evaluated
-    bool eval_init = false;
+    //! set once the variable has been initialized: its initial value is stored (qore#7876)
+    /** Set under the write lock of the variable together with the value (see assignInitFiltered()), so that a copy
+        made under the read lock (the import copy of the class) sees either an uninitialized variable or its initial
+        value; read without the lock by the fast path of an access, which then reads the value under the lock
+    */
+    std::atomic<bool> eval_init{false};
+    //! the gate of the first-run initialization (qore#7880)
+    /** Held by the thread that runs the initializer; a concurrent first access waits for it instead of running the
+        initializer itself, as for a C++ function-local static.  A recursive lock with deadlock detection: an
+        initializer that reads its own variable does not reach it (see evalInit()), and a cycle of initializers in
+        different threads raises THREAD-DEADLOCK instead of hanging
+    */
+    mutable VRMutex init_gate;
+    //! the number of runs of the initializer that ended, guarded by init_gate (qore#7880)
+    std::atomic<uint64_t> init_runs{0};
+    //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
+    //! guarded by init_gate (qore#7880)
+    /** Kept, with the values of the exceptions (their descriptions and arguments), until a later run succeeds or the
+        variable is destroyed
+    */
+    QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1712,18 +1984,36 @@ public:
         QoreMemberInfoBaseAccess(loc, n_typeinfo, n_parseTypeInfo, e, n_access), finalized(false) {
     }
 
+    //! Copies the variable, its value read under the read lock of \a old (qore#7843)
+    /** The copy of a class imported into another Program copies its static variables while the code of the source
+        Program can assign them; the value is read and referenced with the lock held, as getReferencedValue() does.
+    */
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access = Public)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
-            builtin_value(old.builtin_value),
-            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
-            // not copied, since the module data belongs to the variable the module registered
-            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+            : QoreVarInfo(old, n_access, CopyReadLock(old)) {
+    }
+
+    //! Makes the parse initialization of the static variable of a builtin class (parseInit()), when it is added
+    /** The type of the variable is resolved and its initial value is a value, not code to parse, so nothing is left
+        for a parse to initialize: the value is assigned when the class is finalized (qore_class_private::
+        finalizeBuiltin()), and parseInit(), which the first reference to the variable in parsed code calls, must not
+        reset it afterwards (qore#7541)
+    */
+    DLLLOCAL void initBuiltin() {
+        assert(!QoreMemberInfoBaseAccess::init);
+        assert(!parseTypeInfo);
+        refreshInitializationFilter();
+        val.set(typeInfo);
+        QoreMemberInfoBaseAccess::init = true;
     }
 
     DLLLOCAL ~QoreVarInfo() {
         assert(!val.hasValue());
+        setInitFailure(nullptr);
         delete trusted_module.load(std::memory_order_relaxed);
     }
+
+    //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
+    DLLLOCAL void setInitFailure(QoreException* e);
 
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program
@@ -1757,7 +2047,37 @@ public:
     */
     DLLLOCAL int checkTrustedModuleWriter(const QoreProgram* writer, ExceptionSink* xsink) const;
 
+#ifdef DEBUG
+    //! Replaces the value of the variable with \a v if its write lock is free; for tests (qore#7843)
+    /** @return true if the value was replaced; false if the lock is held, in which case \a v is released
+    */
+    DLLLOCAL bool dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink);
+#endif
+
 private:
+    //! Holds the read lock of the variable copied for the whole copy (qore#7843)
+    struct CopyReadLock {
+        QoreAutoVarRWReadLocker al;
+
+        DLLLOCAL explicit CopyReadLock(const QoreVarInfo& old) : al(old.rwl) {
+#ifdef DEBUG
+            if (void (*hook)(const void*) = qore_static_var_copy_hook.load(std::memory_order_acquire)) {
+                hook(&old);
+            }
+#endif
+        }
+    };
+
+    //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
+    DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
+            eval_init(old.eval_init.load(std::memory_order_relaxed)),
+            builtin_value(old.builtin_value),
+            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
+            // not copied, since the module data belongs to the variable the module registered
+            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+    }
+
     DLLLOCAL int checkTrustedModuleWriteIntern(const TrustedModuleStatic& tm, LValueHelper& lvh) const;
     //! Returns true if the current code may not write the variable of a class of a trusted module
     DLLLOCAL bool trustedModuleWriteRestricted(const TrustedModuleStatic& tm) const;
@@ -1785,7 +2105,11 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink);
+    /** @param from_initializer true when called by evalInit() with the value of the initializer: the value is then
+        stored only if the variable is not initialized and its value has not been released, and the variable is
+        marked initialized with it (qore#7876)
+    */
+    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer = false);
 
 #ifdef DEBUG
     DLLLOCAL void del() {
@@ -1875,7 +2199,7 @@ public:
             // back through the accessor when the lvalue is released
             return lvh.setStaticVarAccessorLValue(*this);
         }
-        if (!eval_init && evalInit(name, lvh.vl.xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, lvh.vl.xsink)) {
             return -1;
         }
         lvh.setAndLock(rwl);
@@ -1907,7 +2231,7 @@ public:
         if (get_cb) {
             return getAccessorValue(xsink);
         }
-        if (!eval_init && evalInit(name, xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, xsink)) {
             return QoreValue();
         }
         QoreAutoVarRWReadLocker al(rwl);
@@ -2017,10 +2341,24 @@ protected:
     }
 };
 
+//! A member of a QoreMemberMapBase: its name, its info and the length of its name (qore#7194)
+template <typename T>
+struct QoreMemberListElement {
+    //! the name, owned by the map
+    char* first;
+    //! the info, owned by the map
+    T* second;
+    //! the length of the name, so that a lookup compares the names without strcmp() (qore#7194)
+    size_t len;
+
+    DLLLOCAL QoreMemberListElement(char* first, T* second) : first(first), second(second), len(strlen(first)) {
+    }
+};
+
 template <typename T>
 class QoreMemberMapBase {
 public:
-    typedef std::pair<char*, T*> member_list_element_t;
+    typedef QoreMemberListElement<T> member_list_element_t;
     //typedef std::deque<member_list_element_t> member_list_t;
     typedef std::list<member_list_element_t> member_list_t;
     typedef typename member_list_t::iterator iterator;
@@ -2041,17 +2379,28 @@ public:
         return (bool)find(name);
     }
 
-    DLLLOCAL T* find(const char* name) const {
+    //! returns the member with the name \a name, or nullptr
+    /** Not inline: the paths of a member access, which are inlined, use find(const char*, size_t); the other callers
+        share this copy, so that the inline comparison of the names is not copied into each of them (qore#7194)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE T* find(const char* name) const {
+        return find(name, strlen(name));
+    }
+
+    //! returns the member with the name \a name of \a len bytes, or nullptr
+    DLLLOCAL T* find(const char* name, size_t len) const {
+        assert(strlen(name) == len);
         typename member_list_t::const_iterator i =
-            std::find_if(member_list.begin(), member_list.end(), [name](const member_list_element_t& e)
-                -> bool {QORE_CLASS_HIERARCHY_STEP(); return !strcmp(e.first, name); });
+            std::find_if(member_list.begin(), member_list.end(), [name, len](const member_list_element_t& e)
+                -> bool {QORE_CLASS_HIERARCHY_STEP(); return qore_key_equal(e.first, e.len, name, len); });
         return i == member_list.end() ? nullptr : i->second;
     }
 
     DLLLOCAL T* replace(const char* name, T* info) {
+        size_t len = strlen(name);
         typename member_list_t::iterator i =
-            std::find_if(member_list.begin(), member_list.end(), [name](const member_list_element_t& e)
-                -> bool {return !strcmp(e.first, name); });
+            std::find_if(member_list.begin(), member_list.end(), [name, len](const member_list_element_t& e)
+                -> bool {return qore_key_equal(e.first, e.len, name, len); });
         assert(i != member_list.end());
         T* rv = i->second;
         i->second = info;
@@ -2066,7 +2415,7 @@ public:
         assert(name);
         assert(info);
         assert(!inList(name));
-        member_list.push_back(std::make_pair(name, info));
+        member_list.emplace_back(name, info);
     }
 
     DLLLOCAL void addNoCheck(std::pair<char*, T*> pair) {
@@ -2120,15 +2469,23 @@ public:
     }
 
     //! Returns the member with the given name, or nullptr
+    /** Not inline: the paths of a member access, which are inlined, use find(const char*, size_t); the other callers
+        share this copy, so that the inline search is not copied into each of them (qore#7194)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QoreMemberInfo* find(const char* name) const {
+        return find(name, strlen(name));
+    }
+
+    //! Returns the member with the name \a name of \a len bytes, or nullptr
     /** Small, so that it is inlined as the linear search was: the lookup of the index, which is larger, is a call
         (an inlined hash table lookup made the callers call find() instead, which cost each write of a member of a
         small class about 20 instructions)
     */
-    DLLLOCAL QoreMemberInfo* find(const char* name) const {
+    DLLLOCAL QoreMemberInfo* find(const char* name, size_t len) const {
         if (const MemberIndex* idx = index.load(std::memory_order_acquire)) {
-            return findIndexed(*idx, name);
+            return findIndexed(*idx, name, len);
         }
-        return base_t::find(name);
+        return base_t::find(name, len);
     }
 
     DLLLOCAL bool inList(const char* name) const {
@@ -2188,7 +2545,7 @@ public:
         assert(info);
         assert(!inList(name));
         assertChangeAllowed();
-        member_list.insert(member_list.begin(), std::make_pair(name, info));
+        member_list.emplace(member_list.begin(), name, info);
         if (num_front != (size_t)-1) {
             ++num_front;
         }
@@ -2259,10 +2616,17 @@ public:
 #endif
 
 private:
-    typedef std::unordered_map<std::string_view, QoreMemberInfo*> MemberIndex;
+    //! compares the names of the index inline (qore#7194)
+    struct MemberIndexEq {
+        DLLLOCAL bool operator()(std::string_view a, std::string_view b) const {
+            return qore_key_equal(a.data(), a.size(), b.data(), b.size());
+        }
+    };
+    typedef std::unordered_map<std::string_view, QoreMemberInfo*, std::hash<std::string_view>, MemberIndexEq>
+        MemberIndex;
 
-    //! Returns the member with the given name in the index, or nullptr
-    DLLLOCAL static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name);
+    //! Returns the member with the name \a name of \a len bytes in the index, or nullptr
+    DLLLOCAL static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name, size_t len);
 
     //! the index of a frozen map with at least IndexThreshold members, or nullptr
     std::atomic<const MemberIndex*> index{nullptr};
@@ -2313,7 +2677,7 @@ private:
         }
         idx->reserve(member_list.size() * 2);
         for (auto& i : member_list) {
-            idx->emplace(std::string_view(i.first), i.second);
+            idx->emplace(std::string_view(i.first, i.len), i.second);
         }
     }
 
@@ -2335,7 +2699,7 @@ private:
             idx = new MemberIndex;
             idx->reserve(member_list.size());
             for (auto& i : member_list) {
-                idx->emplace(std::string_view(i.first), i.second);
+                idx->emplace(std::string_view(i.first, i.len), i.second);
             }
         }
         const MemberIndex* old = index.exchange(idx, std::memory_order_acq_rel);
@@ -2493,11 +2857,96 @@ struct member_init_entry_t {
 // list of members in initialization order
 typedef std::vector<member_init_entry_t> member_init_list_t;
 
+//! An error found while the ancestors of a class are added with the lock of the registry of ancestries held
+/** Under that lock no parse error is raised and no class is marked invalid (see qore_class_private::linkBaseClass(),
+    qore#7614): the first error is recorded here and reported by report() once the lock is released
+*/
+struct AncestryErrorCapture {
+    //! the class whose hierarchy is invalid, if any
+    QoreClass* invalid = nullptr;
+    //! the location of the parse error, if any
+    const QoreProgramLocation* loc = nullptr;
+    //! the message of the parse error
+    std::string msg;
+    //! true if an error was recorded
+    bool error = false;
+
+    //! records the first error
+    DLLLOCAL void set(QoreClass* n_invalid, const QoreProgramLocation* n_loc, std::string&& n_msg) {
+        if (error) {
+            return;
+        }
+        error = true;
+        invalid = n_invalid;
+        loc = n_loc;
+        msg = std::move(n_msg);
+    }
+
+    //! marks the class invalid and raises the parse error; called without the lock of the registry
+    DLLLOCAL void report();
+};
+
 // BCSMList: Base Class Special Method List
 // unique list of base classes for a class hierarchy to ensure that "special" methods, constructor(), destructor(), copy() - are executed only once
 // this class also tracks virtual classes to ensure that they are not inserted into the list in a complex tree and executed here
-class BCSMList : public class_list_t {
+/** The list can be read by other threads while it is changed (qore#7614): the ancestors of a builtin class that
+    inherits a class whose own base classes were still being added are added when the hierarchy of the parent class
+    is complete, which can be after the class is in use.  The entries are therefore stored in a block (the entries and
+    their count) that never moves or changes in its published part while another thread can read it: an append writes
+    the entry after the published ones and then publishes the new count; an append that needs more room, and a
+    replacement of the list (replace(), which puts the added ancestors where a build from scratch puts them), publish
+    a new block and keep the old one until the list is destroyed when another thread can read the list (shared, or an
+    append made by AncestryRegistry::complete() or QoreClass::rescanParents()).  A reader takes a view() of the list, a
+    consistent snapshot of the entries of one block.  Changes are serialized by the caller: by the thread building the
+    class before it is in use, and under the lock of the registry of ancestries once it can be changed by another
+    thread (see qore_class_private::linkBaseClass()).
+*/
+class BCSMList {
 public:
+    typedef class_virt_pair_t value_type;
+    typedef const class_virt_pair_t* const_iterator;
+    typedef std::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    //! A consistent snapshot of the entries of the list
+    class View {
+    public:
+        DLLLOCAL View(const class_virt_pair_t* data, size_t count) : data(data), count(count) {
+        }
+
+        DLLLOCAL const_iterator begin() const {
+            return data;
+        }
+
+        DLLLOCAL const_iterator end() const {
+            return data + count;
+        }
+
+        DLLLOCAL const_reverse_iterator rbegin() const {
+            return const_reverse_iterator(end());
+        }
+
+        DLLLOCAL const_reverse_iterator rend() const {
+            return const_reverse_iterator(begin());
+        }
+
+        DLLLOCAL size_t size() const {
+            return count;
+        }
+
+        DLLLOCAL bool empty() const {
+            return !count;
+        }
+
+        DLLLOCAL const class_virt_pair_t& operator[](size_t i) const {
+            assert(i < count);
+            return data[i];
+        }
+
+    private:
+        const class_virt_pair_t* data;
+        size_t count;
+    };
+
     DLLLOCAL BCSMList() {
     }
 
@@ -2505,15 +2954,47 @@ public:
 
     DLLLOCAL ~BCSMList();
 
+    DLLLOCAL BCSMList& operator=(const BCSMList&) = delete;
+
+    //! Returns a consistent snapshot of the list; safe to call while another thread changes the list
+    DLLLOCAL View view() const {
+        const Block* b = block.load(std::memory_order_acquire);
+        if (!b) {
+            return View(nullptr, 0);
+        }
+        return View(b->entries(), b->count.load(std::memory_order_acquire));
+    }
+
+    //! Returns the number of entries; see view()
+    DLLLOCAL size_t size() const {
+        return view().size();
+    }
+
     DLLLOCAL void processMemberInitializationList(const QoreMemberMap& members, member_init_list_t& member_init_list);
 
-    DLLLOCAL int add(QoreClass* thisclass, QoreClass* qc, bool is_virtual);
-    DLLLOCAL int addBaseClassesToSubclass(QoreClass* thisclass, QoreClass* sc, bool is_virtual);
+    //! adds the class to the list if it is not in it
+    /** @param cap if not nullptr, an error is recorded there instead of being raised, and no class is marked invalid
+    */
+    DLLLOCAL int add(QoreClass* thisclass, QoreClass* qc, bool is_virtual, AncestryErrorCapture* cap = nullptr);
+    //! adds the classes of this list to the list of \a sc, or to \a target if not nullptr; see add()
+    DLLLOCAL int addBaseClassesToSubclass(QoreClass* thisclass, QoreClass* sc, bool is_virtual,
+            BCSMList* target = nullptr, AncestryErrorCapture* cap = nullptr);
 
     DLLLOCAL void alignBaseClassesInSubclass(QoreClass* thisclass, QoreClass* child, bool is_virtual);
 
     // returns 0 = can add, non-0 = cannot add
     DLLLOCAL void align(QoreClass* thisclass, QoreClass* qc, bool is_virtual);
+
+    //! replaces the entries of the list with those of \a from, which is left empty (qore#7614)
+    /** The new entries are published at once; the classes of the replaced entries, whose references the caller takes
+        over, are added to \a released, to be released without the lock of the registry of ancestries
+    */
+    DLLLOCAL void replace(BCSMList& from, std::vector<QoreClass*>& released);
+
+    //! marks the list as one that other threads can read: a block that is replaced is kept until the list is destroyed
+    DLLLOCAL void setShared() {
+        shared.store(true, std::memory_order_relaxed);
+    }
 
     DLLLOCAL const QoreClass* getClass(qore_classid_t cid) const;
     //DLLLOCAL void execConstructors(QoreObject* o, BCEAList* bceal, ExceptionSink* xsink) const;
@@ -2527,13 +3008,50 @@ public:
         RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     // parseResolve classes to the new class pointer after all namespaces and classes have been copied
-    DLLLOCAL void resolveCopy();
+    /** The classes of the replaced entries, whose references the caller takes over, are added to \a released
+    */
+    DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
 private:
+    //! a block of entries: the count, then the entries
+    struct Block {
+        //! the number of published entries
+        std::atomic<size_t> count{0};
+        //! the number of entries that the block has room for
+        size_t capacity;
+
+        DLLLOCAL explicit Block(size_t capacity) : capacity(capacity) {
+        }
+
+        DLLLOCAL class_virt_pair_t* entries() {
+            return reinterpret_cast<class_virt_pair_t*>(this + 1);
+        }
+
+        DLLLOCAL const class_virt_pair_t* entries() const {
+            return reinterpret_cast<const class_virt_pair_t*>(this + 1);
+        }
+
+        //! allocates a block with room for \a capacity entries
+        DLLLOCAL static Block* create(size_t capacity);
+        //! frees a block (the entries have trivial destructors)
+        DLLLOCAL static void destroy(Block* b);
+    };
+    static_assert(sizeof(Block) % alignof(class_virt_pair_t) == 0, "the entries follow the block header");
+    static_assert(std::is_trivially_destructible<class_virt_pair_t>::value, "the entries are not destroyed");
+
+    //! the published block; never changes in its published part while another thread can read it
+    std::atomic<Block*> block{nullptr};
+    //! the blocks replaced while another thread could read them; freed with the list
+    std::vector<Block*> retired;
+    //! true once other threads can read the list (see setShared()); written by the thread that builds the class and
+    //! read by the thread that changes the list under the lock of the registry of ancestries
+    std::atomic<bool> shared{false};
+
     // the classes in a long list by ID, so that adding a class does not scan the list: a class in a deep
     // hierarchy has all of its ancestors in its list, and each is added once to the list of each subclass (issue
     // #6106); only used from SML_INDEX_MIN entries, and rebuilt when it does not have an entry for each element (the
-    // list is also built by the copy constructor, and classes keep their IDs when copied)
+    // list is also built by the copy constructor, and classes keep their IDs when copied); only used by the thread
+    // that changes the list
     std::unordered_map<qore_classid_t, const QoreClass*> id_index;
 
     static constexpr size_t SML_INDEX_MIN = 16;
@@ -2543,6 +3061,12 @@ private:
 
     // appends the class to the list and to the index if it is used
     DLLLOCAL void append(QoreClass* qc, bool is_virtual);
+
+    //! publishes an entry at the end of the list
+    DLLLOCAL void push(const class_virt_pair_t& e);
+
+    //! publishes \a nb in place of the current block, which is kept or freed
+    DLLLOCAL void publish(Block* nb);
 };
 
 // set of private class pointers; used when checking for recursive class inheritance lists
@@ -2563,37 +3087,42 @@ public:
     ClassAccess access;
     bool is_virtual : 1;
     bool parameterized_parent_registered : 1;
+    //! the class was added with QoreClass::addBuiltinBaseClass(): its own ancestors are not in the list of ancestors
+    //! of the subclass (qore#7614)
+    bool parent_only : 1;
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
-            is_virtual(false), parameterized_parent_registered(false) {
+            is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
     }
 
     // this method takes ownership of *str
     DLLLOCAL BCNode(const QoreProgramLocation* loc, char* str, ClassAccess a) : loc(loc), cstr(str), access(a),
-            is_virtual(false), parameterized_parent_registered(false) {
+            is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
     }
 
     // this method takes ownership of *type
     DLLLOCAL BCNode(const QoreProgramLocation* loc, QoreParseTypeInfo* type, ClassAccess a) : loc(loc),
-            parsed_type(type), access(a), is_virtual(false), parameterized_parent_registered(false) {
+            parsed_type(type), access(a), is_virtual(false), parameterized_parent_registered(false),
+            parent_only(false) {
     }
 
     // for builtin base classes
     DLLLOCAL BCNode(const QoreProgramLocation* loc, QoreClass* qc, bool n_virtual = false) : loc(loc),
-            access(Public), is_virtual(n_virtual), parameterized_parent_registered(false) {
+            access(Public), is_virtual(n_virtual), parameterized_parent_registered(false), parent_only(false) {
         setClassPointer(qc);
     }
 
     // for builtin base classes with explicit access level
     DLLLOCAL BCNode(const QoreProgramLocation* loc, QoreClass* qc, ClassAccess a, bool n_virtual = false)
-            : loc(loc), access(a), is_virtual(n_virtual), parameterized_parent_registered(false) {
+            : loc(loc), access(a), is_virtual(n_virtual), parameterized_parent_registered(false),
+            parent_only(false) {
         setClassPointer(qc);
     }
 
     // called at runtime with committed classes
     DLLLOCAL BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), sclass(old.sclass),
             access(old.access), is_virtual(old.is_virtual),
-            parameterized_parent_registered(old.parameterized_parent_registered) {
+            parameterized_parent_registered(old.parameterized_parent_registered), parent_only(old.parent_only) {
         assert(!old.cname);
         assert(!old.cstr);
         assert(!old.parsed_type);
@@ -2651,8 +3180,14 @@ public:
     DLLLOCAL const QoreClass* getClass(qore_classid_t cid, ClassAccess& n_access, bool toplevel) const;
     DLLLOCAL const QoreClass* getClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const;
     DLLLOCAL const QoreClass* parseGetClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const;
+    //! as getClass(const qore_class_private&, ...), with the identity of the classes for private access
+    //! (qore_class_private::sameClass(); qore#7036)
+    DLLLOCAL const QoreClass* getAccessClass(const qore_class_private& qc, ClassAccess& n_access,
+            bool toplevel) const;
     DLLLOCAL bool inHierarchy(const qore_class_private& qc, ClassAccess& n_access) const;
     DLLLOCAL bool inHierarchyStrict(const qore_class_private& qc, ClassAccess& n_access) const;
+    //! as inHierarchy(), with the identity of the classes (qore_class_private::sameClass(); qore#7036)
+    DLLLOCAL bool inAccessHierarchy(const qore_class_private& qc, ClassAccess& n_access) const;
     DLLLOCAL const ConstantEntry* findConstantEntry(const char* name) const;
 
     // inaccessible methods are ignored
@@ -2687,6 +3222,34 @@ typedef std::vector<BCNode*> bclist_t;
 //  note that this data structure cannot be modified even if the class is
 //  copied to a subprogram object and extended
 //  this class is a QoreReferenceCounter so it won't be copied when the class is copied
+//! The access of the ancestors of a class, computed once for the inheritance lists of several of its methods
+//! (qore#7410)
+/** It depends only on the hierarchy, not on the method; a caller that builds the lists of several methods of a class
+    passes one to each of the walks, which computes it on the first one
+*/
+struct AncestorAccessCache {
+    //! an ancestor of the class
+    struct Entry {
+        //! the class
+        qore_class_private* cls;
+        //! the access of its methods in the lists
+        ClassAccess access;
+        //! the classes whose code can call its methods through the lists if \a access is Internal
+        owner_set_t owners;
+    };
+
+    //! true if the access has been computed
+    bool valid = false;
+    //! the ancestors in the order of the lists
+    std::vector<Entry> entries;
+    //! The remaining ancestors, in the immutable table below the chain of ordinary edges (qore#7439).
+    const AncestorAccessCache* tail = nullptr;
+    //! Owns the tail if it contains no merges and was only computed for this walk.
+    std::unique_ptr<AncestorAccessCache> local_tail;
+    //! Most restrictive access of the ordinary edges leading to that base.
+    ClassAccess tail_access = Public;
+};
+
 class BCList : public bclist_t {
 protected:
 public:
@@ -2705,6 +3268,15 @@ public:
         It does not change once set: the hierarchy of a class does not change after it has been initialized.
     */
     bool diamond_free = false;
+    //! false if no class of the hierarchy inherits a parent class with private or private:internal access; set with
+    //! sml_complete (true, conservatively, for a hierarchy not known to be complete; qore#6798)
+    bool private_edge = true;
+
+    //! Set after the parent classes have been resolved, if some edge of the hierarchy is private:internal.
+    bool has_internal_inheritance = false;
+    //! The immutable access table of a resolved class at a branch or internal edge, shared by classes that inherit its hierarchy (#7439).
+    //! A copy of the base list builds its own table after its base class pointers have been resolved.
+    mutable std::atomic<const AncestorAccessCache*> descendant_access{nullptr};
 
     DLLLOCAL BCList(BCNode* n) {
         push_back(n);
@@ -2714,14 +3286,27 @@ public:
     }
 
     DLLLOCAL BCList(const BCList& old) : sml(old.sml), sml_complete(old.sml_complete),
-            diamond_free(old.diamond_free) {
+            diamond_free(old.diamond_free), private_edge(old.private_edge),
+            has_internal_inheritance(old.has_internal_inheritance) {
         assert(old.valid);
         reserve(old.size());
-        for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i)
-            push_back(new BCNode(*(*i)));
+        // the destructor does not run if the constructor fails: the nodes copied are freed here (qore#7708)
+        try {
+            for (bclist_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                push_back(new BCNode(*(*i)));
+            }
+        } catch (...) {
+            for (BCNode* n : *this) {
+                delete n;
+            }
+            clear();
+            throw;
+        }
     }
 
     DLLLOCAL ~BCList() {
+        delete descendant_access.load(std::memory_order_relaxed);
         for (bclist_t::iterator i = begin(), e = end(); i != e; ++i)
             delete *i;
     }
@@ -2753,6 +3338,17 @@ public:
     //! outside the class hierarchy can call (see qore_class_private::runtimeFindPublicCommittedMethod())
     DLLLOCAL const QoreMethod* runtimeFindPublicCommittedMethod(const char* name, bool is_static) const;
 
+    //! finds the first committed method of the name (normal or static as \a is_static) in the parent classes that
+    //! the class context \a class_ctx can call: the method that code of the class context calls (see
+    //! qore_class_private::runtimeFindContextCallableCommittedMethod())
+    DLLLOCAL const QoreMethod* runtimeFindContextCallableCommittedMethod(const char* name, ClassAccess& access,
+            const qore_class_private* class_ctx, bool allow_internal, bool is_static) const;
+
+    //! finds the first method of the name (normal or static as \a is_static) in the parent classes that the class
+    //! context \a class_ctx can call at parse time (see qore_class_private::parseFindContextCallableMethod())
+    DLLLOCAL const QoreMethod* parseFindContextCallableMethod(const char* name, const qore_class_private* class_ctx,
+            bool allow_internal, bool is_static);
+
     DLLLOCAL bool match(const QoreClass* cls);
     DLLLOCAL void execConstructors(QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
@@ -2782,17 +3378,25 @@ public:
     DLLLOCAL const QoreClass* getClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const;
 
     DLLLOCAL const QoreClass* parseGetClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const;
+    //! as getClass(const qore_class_private&, ...), with the identity of the classes for private access
+    //! (qore_class_private::sameClass(); qore#7036)
+    DLLLOCAL const QoreClass* getAccessClass(const qore_class_private& qc, ClassAccess& n_access,
+            bool toplevel) const;
     DLLLOCAL bool inHierarchy(const qore_class_private& qc, ClassAccess& n_access) const;
     DLLLOCAL bool inHierarchyStrict(const qore_class_private& qc, ClassAccess& n_access) const;
+    //! as inHierarchy(), with the identity of the classes (qore_class_private::sameClass(); qore#7036)
+    DLLLOCAL bool inAccessHierarchy(const qore_class_private& qc, ClassAccess& n_access) const;
 
     DLLLOCAL void addNewAncestors(QoreMethod* m);
-    DLLLOCAL void addAncestors(QoreMethod* m);
+    //! @param cache the access of the ancestors, computed once for the methods of a class (qore#7410)
+    DLLLOCAL void addAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr);
     DLLLOCAL void addNewStaticAncestors(QoreMethod* m);
-    DLLLOCAL void addStaticAncestors(QoreMethod* m);
-    DLLLOCAL void parseAddAncestors(QoreMethod* m);
-    DLLLOCAL void parseAddStaticAncestors(QoreMethod* m);
+    DLLLOCAL void addStaticAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr);
+    DLLLOCAL void parseAddAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr);
+    DLLLOCAL void parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr);
 
-    DLLLOCAL void parseResolveAbstract();
+    //! Returns true if resolution changed method dispatch in this uncommitted hierarchy.
+    DLLLOCAL bool parseResolveAbstract();
 
     DLLLOCAL QoreValue parseFindConstantValue(const char* cname, const QoreTypeInfo*& typeInfo, bool& found,
             const qore_class_private* class_ctx, bool allow_internal,
@@ -2801,16 +3405,26 @@ public:
     DLLLOCAL QoreVarInfo* parseFindStaticVar(const char* vname, const QoreClass*& qc, ClassAccess& access, bool check,
             bool toplevel) const;
 
-    DLLLOCAL void resolveCopy();
+    //! resolves the copies of the base classes; the classes of the replaced entries of the list of ancestors, whose
+    //! references the caller takes over, are added to \a released (see BCSMList::resolveCopy())
+    /** Only called for a class whose ancestry is final (see qore_class_private::checkResolveCopy())
+    */
+    DLLLOCAL void resolveCopy(std::vector<QoreClass*>& released);
 
     //! @param receiver the class whose abstract variant \a v is: the type arguments of its generic bases are
     //! substituted in \a v's signature (issue #5773)
+    //! @param access the access of the variant returned in the method of the class that has it (qore#7277)
+    //! a private:internal edge of a parent class is not followed: the class does not reach that class (qore#7316)
+    //! @param implementer the class whose abstract variant is implemented: a private variant that it cannot use (one
+    //! of a class that trusted code declared, for a class that sandboxed code declared; see
+    //! qore_class_private::sandboxDeniesPrivateAccess()) does not implement it (qore#7651)
     DLLLOCAL MethodVariantBase* matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-            const QoreTypeInfo* receiver = nullptr) const;
+            ClassAccess& access, const QoreTypeInfo* receiver = nullptr,
+            const qore_class_private* implementer = nullptr) const;
 
     // runtime version for dynamically-created classes (e.g., JNI classes)
     DLLLOCAL MethodVariantBase* runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-        bool relaxed_match) const;
+        bool relaxed_match, ClassAccess& access) const;
 
     DLLLOCAL bool isBaseClass(QoreClass* qc, bool toplevel) const;
 
@@ -2819,6 +3433,15 @@ public:
         qore_class_private::addBaseClassesToSubclass()
     */
     DLLLOCAL int addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bool is_virtual);
+
+    //! as addBaseClassesToSubclass(), which locks the registry of ancestries if the list of ancestors of \a child
+    //! can be appended to by another thread (see qore_class_private::lockAncestryIfLinked(), qore#7614); the caller
+    //! holds the lock then
+    /** @param target the list that the classes are added to, if not the list of ancestors of \a child
+        @param cap if not nullptr, errors are recorded there; see BCSMList::add()
+    */
+    DLLLOCAL int addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* child, bool is_virtual,
+            BCSMList* target = nullptr, AncestryErrorCapture* cap = nullptr);
 
     //! returns true if sml holds all ancestors of the class
     DLLLOCAL bool smlComplete() const {
@@ -2918,6 +3541,13 @@ class SignatureHash {
 protected:
     unsigned char buf[SH_SIZE];
     bool is_set;
+#ifdef DEBUG
+    //! the strings hashed by update() in order, for the dbg_class_signature() debug hook only
+    /** The hash is the XOR of the SHA1 digests of these strings; an AOT-loaded hash (setRawHash()) has none
+        (examples/test/qore/classes/class-signature-golden.qtest)
+    */
+    std::vector<std::string> dbg_parts;
+#endif
 
     DLLLOCAL void set(const QoreString& str);
 
@@ -2937,6 +3567,9 @@ public:
     DLLLOCAL SignatureHash(const SignatureHash& old) : is_set(old.is_set) {
         if (is_set)
             copyHash(old);
+#ifdef DEBUG
+        dbg_parts = old.dbg_parts;
+#endif
     }
 
     DLLLOCAL void update(const QoreString& str);
@@ -2962,6 +3595,9 @@ public:
             if (!is_set)
                 is_set = true;
             copyHash(other);
+#ifdef DEBUG
+            dbg_parts = other.dbg_parts;
+#endif
         }
         return *this;
     }
@@ -2987,6 +3623,11 @@ public:
         }
         return str.c_str();
     }
+
+    //! returns the strings hashed by update() in order (for the dbg_class_signature() debug hook)
+    DLLLOCAL const std::vector<std::string>& dbgGetParts() const {
+        return dbg_parts;
+    }
 #endif
 
     DLLLOCAL char* getHash() const {
@@ -2997,6 +3638,9 @@ public:
     DLLLOCAL void setRawHash(const void* data) {
         memcpy(buf, data, SH_SIZE);
         is_set = true;
+#ifdef DEBUG
+        dbg_parts.clear();
+#endif
     }
 
     DLLLOCAL void clear() {
@@ -3004,6 +3648,9 @@ public:
             is_set = false;
             clearHash();
         }
+#ifdef DEBUG
+        dbg_parts.clear();
+#endif
     }
 };
 
@@ -3027,6 +3674,57 @@ DLLLOCAL bool qore_module_lifetime_active();
 
 //! Returns a new number for qore_class_private::allocation_id (never 0)
 DLLLOCAL uint64_t qore_class_next_allocation_id();
+
+//! One lock of the class data per cache line, so that classes hashed to different locks do not share one
+struct alignas(64) QoreClassDataLock {
+    std::mutex m;
+};
+
+//! the number of the class data locks (see qore_class_private::dataLock())
+constexpr size_t QoreClassDataLockCount = 64;
+
+//! the class data locks, which the classes share by address; leaf locks registered with the fork handlers (qore#6732)
+DLLLOCAL extern QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
+
+//! Returns the class data lock of the private data of a class at the given address
+DLLLOCAL inline std::mutex& qore_class_data_lock(const void* p) {
+    // the low bits only reflect the allocation granularity
+    return qore_class_data_locks[(reinterpret_cast<uintptr_t>(p) >> 6) % QoreClassDataLockCount].m;
+}
+
+//! True if the class's own call of the constructor of its base class (its base class constructor initializer) may
+//! select a private constructor of a class that trusted code declared in a class that sandboxed code declared
+/** False: such a constructor is \c private:internal for the class as every other private declaration of the trusted
+    class is; the variant search selects the constructor that it selects for any subclass, and a private one is
+    refused with a parse error that tells the host to give the trusted class a constructor that is not private
+    (qore_class_private::parseCheckSandboxBaseConstructor(); qore#6843)
+*/
+constexpr bool QoreSandboxBaseInitializerPrivateCtor = false;
+
+//! The private variants of a class that trusted code declared that a variant search may select in a class context
+//! that sandboxed code declared (qore#6843)
+/** Only the call of the base class's version of a method by its override can select such a variant, and only the
+    variant that the override overrides, on its own object (with QoreSandboxBaseInitializerPrivateCtor, also the
+    class's own call of the constructor of its base class, which may then select any constructor of the base class, as
+    it constructs its own object).  The setting is made for the variant search of such a call only: not for the parse
+    or the evaluation of its arguments, nor for the code that the call runs.
+*/
+struct QoreSandboxSuperCall {
+    //! the one variant of the base class's method that the override overrides
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    //! the constructor of the base class whose variants the class's own base class constructor call may select
+    const QoreMethod* constructor = nullptr;
+    //! at run time: the object of the call, which must be the object of the override
+    const QoreObject* self = nullptr;
+};
+
+//! The private variants that the variant search of a call being parsed may select (see QoreSandboxSuperCall)
+struct QoreSandboxSuperCallPending {
+    //! the call node whose variant search may select them
+    const void* node = nullptr;
+    //! the private variants that it may select
+    QoreSandboxSuperCall sc;
+};
 
 class qore_class_private {
     template <class> friend class QoreTypeOwnerOf;
@@ -3053,7 +3751,7 @@ public:
     const QoreProgramLocation* loc; // location of declaration
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
-    QoreClass* cls;                 // parent class
+    QoreClass* cls = nullptr;       // parent class
     //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
@@ -3062,12 +3760,29 @@ public:
     */
     qore_ns_private* ns = nullptr;
     BCList* scl = nullptr;          // base class list
+    //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
+    //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
+    mutable std::atomic<signed char> builtin_ancestor_state{-1};
+    //! whether a base class has the code of another Program (see spansPrograms()): 0 if not known yet, 1 if not, 2 if
+    //! so; the hierarchy does not change once objects of the class exist
+    mutable std::atomic<signed char> spans_programs_cache{0};
+    //! true if the class is the copy of a class of another namespace (a builtin class, a module's class, a class
+    //! that a Program imports), which outlives the Program the copy is in; see ownedByProgram()
+    bool ns_copy = false;
+    //! false when an AOT class was reconstructed without proof that its loading Program declared it
+    bool declaration_owner_known = true;
     //! true if the class was declared with PO_ALLOW_BARE_REFS, so that a member is reached by its unscoped name in
     //! the class (issue #3286)
     bool parse_abr = false;
-    qc_ref_map_t qcrefs;            // QoreClass pointers associated with this private object (besides cls)
+    qc_ref_map_t qcrefs;            // QoreClass pointers associated with this private object (besides cls); guarded by
+                                    // dataLock()
 
-    mutable VRMutex gate;           // for synchronized static methods
+    //! the gate of the synchronized static methods of the class
+    /** Like the other locks of objects that code holds while it runs (see design/fork-handlers.md), it is not covered
+        by the fork handlers: a child created with fork() while another thread runs a synchronized static method of the
+        class cannot call one.  The short sections of the class data use dataLock() instead, which is covered.
+    */
+    mutable VRMutex gate;
 
     hm_method_t hm,                 // "normal" (non-static) method map
         shm;                        // static method map
@@ -3109,6 +3824,17 @@ public:
         serializes its setting.
     */
     std::atomic<bool> reachable{false};
+    //! the cached result of runtimeAllMembersPublic(): -1 if not determined yet, otherwise 0 or 1; beside the flag above,
+    //! in its padding, so that the size of the class's data does not change (#7048)
+    mutable std::atomic<int8_t> runtime_all_members_public{-1};
+    //! the cache of runtimeGetContextStorageMembers(): a chain of nodes, one for each class context; nodes are only added
+    //! and are deleted with the class (#7180)
+    mutable std::atomic<struct ContextStorageNode*> context_storage_head{nullptr};
+    //! the cache of the method that code of a class context calls in place of a method found by a run-time lookup in
+    //! this class (the object's class) in a hierarchy with a diamond (see runtime_find_context_override()): a chain of
+    //! nodes, one for each class context and method found; nodes are only added, and are deleted with the methods of
+    //! the class (qore#6798)
+    mutable std::atomic<struct ContextOverrideNode*> context_override_head{nullptr};
 
     DLLLOCAL QoreValue evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const;
@@ -3119,6 +3845,15 @@ public:
             return nullptr;
         }
         const QoreMemberInfo* mi = members.find(mem);
+        return mi && mi->getAccessors() ? mi : nullptr;
+    }
+
+    //! as findAccessorMember() for the member name \a mem of \a len bytes
+    DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem, size_t len) const {
+        if (!has_member_accessors) {
+            return nullptr;
+        }
+        const QoreMemberInfo* mi = members.find(mem, len);
         return mi && mi->getAccessors() ? mi : nullptr;
     }
 
@@ -3182,6 +3917,12 @@ public:
     q_serializer_t serializer = nullptr;
     q_deserializer_t deserializer = nullptr;
 
+    //! 1 if the class is SocketPollOperation or a subclass of it, 0 if not, -1 if not determined yet (qore#6839)
+    /** the objects of these classes keep the socket and goal of their operation with the operation; set when first
+        needed, by any thread, with the same value
+    */
+    mutable std::atomic<signed char> socket_poll_op_class{-1};
+
     qore_classid_t classID,          // class ID
         methodID;                    // for subclasses of builtin classes that will not have their own private data,
                                      // instead they will get the private data from this class
@@ -3231,8 +3972,39 @@ public:
         /** The methods' inheritance lists are built there, and each subclass's hierarchy is initialized through its
             base classes (issue #6106)
         */
-        hierarchy_initialized : 1 = false
+        hierarchy_initialized : 1 = false,
+        //! set when the class or one of its ancestors has created a method by resolving an abstract method
+        /** The inheritance lists of the methods of its subclasses are built again then (see
+            parseUpdateAbstractAncestors(); qore#7307).  It is kept when the class is committed, as a class created at
+            runtime checks it in its committed parent classes (runtimeUpdateAbstractAncestors()).  A variant installed in
+            an existing method does not set it: the method is in the subclasses' lists already.  See also
+            abstract_dispatch_changed.
+        */
+        abstract_method_created : 1 = false,
+        //! set when abstract resolution installed concrete variants in this class or an uncommitted ancestor
+        /** In an existing or a created method (AbstractMethodMap::parseInit()): the return types of the class's
+            hierarchy are checked again then, as the installed variant is selected before the inherited ones checked
+            when the class was initialized (parseResolveAbstract(); qore#7425).  Only a parsed hierarchy is rechecked:
+            a committed ancestor was resolved before the class was initialized, and code loaded from compiled code or
+            created at runtime is not checked.  Unlike abstract_method_created, a committed class does not propagate
+            it (parseResolveAbstract() returns false for one).
+        */
+        abstract_dispatch_changed : 1 = false,
+        //! a builtin class that belongs to no binary module, which is freed after every Program
+        /** Set (setNotModuleDecl()) on the classes of the static system namespace (Qore::) when the namespace has
+            been built, on the pseudo-classes and on the tombstone classes when they are created, and kept by copies;
+            every other builtin class, whenever it is created, is a binary module's (isTypeOwnerModule(), qore#7533)
+        */
+        not_module_decl : 1 = false
         ;
+    //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
+    //! (qore#7540)
+    /** It is owned by that Program's namespace, not by a module or the static system namespace, so it is mortal: the
+        declaration lifetime system treats it as it treats a user declaration (isTypeOwnerSystem() is false).  Set
+        under the runtime namespace write lock, and never cleared; atomic, as the declaration lifetime system can read
+        it in another thread through a derived type that was made before it was set (released and acquired)
+    */
+    std::atomic<bool> program_local{false};
 
     std::vector<QoreGenericTypeParam> type_params;
     //! the resolved bounds of the type parameters (nullptr for a parameter without one), resolved when the class is
@@ -3299,6 +4071,18 @@ public:
     QoreClassTypeInfo* typeInfo = nullptr;
     QoreClassOrNothingTypeInfo* orNothingTypeInfo = nullptr;
 
+    //! The class that this class is injected in place of (Program::importClass() with injection), referenced by this
+    //! class (qore#7664)
+    /** The Program that owns that class can be deleted before this class, whose type checks still compare it with
+        that class; the reference is released when this class is destroyed (~qore_class_private()).  While it is held,
+        the deletion of that Program keeps that class as a survivor, with the declarations that it names, as for any
+        declaration referenced from outside the Program (QoreTypeOwnerBatch).  Set when the class is made: by the
+        import constructor, whose class is new, so that no class reaches it; or by the AOT loader, which refuses a
+        class that a class reaches through the classes that it references (the classes that they are injected in place
+        of, their base classes and import sources) once the base classes of all the blobs loaded together, and of the
+        source compiled with them, are attached, also when the load or the compile fails after base classes were
+        attached (QoreAOTBinaryDeserializer::checkClassInjectionCycles())
+    */
     const qore_class_private* injectedClass = nullptr;
 
     //! The class that this class was imported from in another Program, referenced by this class (issue #5790)
@@ -3329,6 +4113,13 @@ public:
     */
     std::atomic<QoreProgram*> spgm{nullptr};
 
+    //! returns true if a base class of the class, at any level, has its code in the Program of a module other than
+    //! the class's own Program
+    /** The methods that such a class inherits run in the Program of the module, where the code that created the
+        object is not on the stack: the object records the restrictions of the code that creates it (qore#6844)
+    */
+    DLLLOCAL bool spansPrograms() const;
+
     //! the ID of the source Program that released the class with deleteClassData(), or 0
     /** Set before spgm is cleared there: from then on, the namespace of the class is destroyed with that Program in
         its thread, so method calls in other threads do not use it (see qore_get_method_pgm_context() and
@@ -3342,8 +4133,28 @@ public:
     //! needs neither the lock nor a reference to it (see getSourceProgramForCall()); never cleared
     mutable std::atomic<bool> spgm_module_lifetime{false};
 
-    //! the cached result of getMemberInitCode(): -1 if not computed for the current member initialization list
+    //! the cached result of getMemberInitState(): -1 if not computed for the current member initialization list
     mutable std::atomic<int8_t> member_init_code{-1};
+
+    // the state of the ancestry of the class (qore#7614): a builtin class is created by a module at run time with
+    // QoreClass::addBaseClass(), which adds the ancestors of the parent class to the class's list of ancestors
+    // (BCList::sml).  A module that creates classes lazily (the jni module) can create a subclass of a class while the
+    // parent class's own base classes are still being added; the ancestors that the parent class gets afterwards are
+    // then added to the subclass when the ancestry of the parent class is final (see closeBuiltinAncestry()).  Not
+    // bitfields: written after the class can be in use; the registry of ancestries in QoreClass.cpp holds the links
+    // between the classes, under its lock, which is also held when these are written
+
+    //! true when all of the class's own base classes have been added; false only for a builtin class until it is closed
+    std::atomic<bool> ancestry_closed{true};
+    //! true when the class is closed and the ancestries of all its parent classes are final
+    std::atomic<bool> ancestry_final{true};
+    //! true while the class is registered as a subclass of a class whose ancestry is not final
+    std::atomic<bool> ancestry_linked{false};
+    //! true while subclasses are registered with the class
+    std::atomic<bool> ancestry_parent{false};
+    //! true for a builtin class whose base classes are added after it is created (QoreBuiltinClass); no base class may
+    //! be added to it once it is closed; written when the class is created
+    bool ancestry_opened = false;
 
     //! true if the class is reached through more than one path in the hierarchy of a class whose objects are created
     /** Set by markMultiPathAncestors() when the first object of such a class is created; the base classes of a class
@@ -3353,13 +4164,51 @@ public:
     */
     mutable std::atomic<bool> multi_path{false};
 
+    //! the cached result of runtimeOverridesPrivateParentMethod(): -1 if not computed yet
+    mutable std::atomic<int8_t> overrides_private_parent_method{-1};
+
+
     //! true if the source Program had a sandbox manager when it released the class (see isSandboxedCode())
-    /** Set with released_spgm_id, under gate.asl_lock
+    /** Set with released_spgm_id, under dataLock()
     */
     std::atomic<bool> released_sandboxed{false};
 
     // if the souorce program should be dereference when the class is destroyed
     bool deref_source_program = true;
+
+    //! true if the class holds a dependency reference (qore_program_private::depRef()) on its source Program
+    /** A builtin class that a module creates for a Program with QoreBuiltinClass(QoreProgram*, ...) and does not add to
+        a namespace of the Program is held only by its objects, so nothing clears its source Program when that Program
+        is deleted (qore#7797).  The dependency reference keeps the Program's memory allocated for as long as the class
+        exists: a call of a method of the class finds that the Program has been deleted and raises PROGRAM-ERROR (see
+        getSourceProgramForCallSlow()), and the address cannot be reused for another Program that would then be taken
+        for the class's source Program (see ownedByProgram()).  Mutually exclusive with deref_source_program.
+    */
+    bool dep_source_program = false;
+
+    //! true if sandboxed code declared the class: when the class was committed, a sandbox that does not trust its code
+    //! governed its Program (qore#6843, qore#7635)
+    /** Its code has no private access to the members and methods that a class that trusted code declared declares
+        (see sandboxDeniesPrivateAccess()); set in parseCommit(), copied with the class
+    */
+    bool sandbox_ctx = false;
+
+    //! true if sandbox_ctx is set and the class inherits a member that a class that trusted code declared declares
+    //! private or private:internal (qore#6843)
+    /** Read by the inline member access check for the code of the class on its own objects
+        (runtimeCheckMemberAccess()), which then checks the member out of line; set in parseCommit(), copied with the
+        class
+    */
+    bool sandbox_private_members = false;
+
+    //! true if the class or a base class has a non-public member that a class protected from sandboxed serialization
+    //! declares (see sandboxSerializationProtected(), qore#7146); set in parseCommit(), copied with the class
+    bool sandbox_serial_state = false;
+
+    //! true if the class or a base class has a non-transient non-public member that a class protected from sandboxed
+    //! serialization declares: sandboxed code cannot deserialize the class (qore#7146); set in parseCommit(), copied
+    //! with the class
+    bool sandbox_deserial_refused = false;
 
     //! true while the wrapper that created the class (cls) holds the reference to the values in var_refs that it
     //! took with the class; see takeWrapperVarRef()
@@ -3368,7 +4217,7 @@ public:
     //! the copies of the class (see QoreClass::QoreClass(const QoreClass&)) that hold a reference in var_refs
     /** A copy takes one if the values are still shared (varRef()); a class list entry takes it over when the copy is
         added (QoreClassList), and another holder releases it with the copy (derefClass(), ~QoreClass()); see
-        takeWrapperVarRef().  Guarded by gate.asl_lock.
+        takeWrapperVarRef().  Guarded by dataLock().
     */
     std::set<const QoreClass*> var_ref_wrappers;
 
@@ -3385,8 +4234,15 @@ public:
     DLLLOCAL qore_class_private(QoreClass* n_cls, std::string&& nme, std::string&& path, int64 dom = QDOM_DEFAULT,
             QoreClassTypeInfo* n_typeinfo = nullptr);
 
-    // only called while the parse lock for the QoreProgram owning "old" is held
-    // called for injected classes only
+    //! makes the import copy of a class (Program::importClass())
+    /** Only called while the parse lock for the QoreProgram owning \a old is held.
+
+        Strong exception guarantee (qore#7708): if the copy fails (an allocation, or the copy of the class's managed
+        user data), the parts made are released, and \a old and what it references are as they were: the
+        \c new_copy pointers of \a old and of the functions of its methods, the reference counts of \a old, of its
+        source Program and of \a injectedClass, and the registry of ancestries (relinkCopiedAncestry() undoes its own
+        changes).
+    */
     DLLLOCAL qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreProgram* spgm,
             const char* nme, bool inject, const qore_class_private* injectedClass, q_setpub_t set_pub);
 
@@ -3482,8 +4338,73 @@ public:
     // add a base class to this class with explicit access level
     DLLLOCAL void addBaseClass(QoreClass* qc, ClassAccess access, bool virt);
 
+    //! Marks a builtin class as having base classes still to be added (see ancestry_closed, qore#7614)
+    /** Called by the constructors of QoreBuiltinClass, before the class can be used by another thread; the class is
+        closed by closeBuiltinAncestry()
+    */
+    DLLLOCAL void openBuiltinAncestry() {
+        ancestry_opened = true;
+        ancestry_closed.store(false, std::memory_order_relaxed);
+        ancestry_final.store(false, std::memory_order_relaxed);
+    }
+
+    //! Marks the base classes of the class as all added; see closeBuiltinAncestry()
+    DLLLOCAL static void closeAncestry(QoreClass& qc) {
+        qc.priv->closeBuiltinAncestry();
+    }
+
+#ifdef DEBUG
+    //! Asserts that no class is registered in the registry of ancestries (after the static system namespace is set up)
+    DLLLOCAL static void assertNoAncestryLinks();
+
+    //! Returns true if \a child is registered as a subclass of \a parent (for tests; qore#7614)
+    DLLLOCAL static bool isAncestryLinked(const qore_class_private& child, const qore_class_private& parent);
+#endif
+
+    //! Marks the base classes of a builtin class as all added (qore#7614)
+    /** Called by the public QoreClass::initializeBuiltin() and by finalizeBuiltin(), not by the recursion of
+        initializeBuiltin() into the parent classes (a parent class can still be getting base classes then).  If the
+        ancestries of all of the class's parents are final, the ancestry of the class is final too: the ancestors that
+        the class got after a subclass inherited it are added to the subclass, and so on for the subclasses whose ancestries
+        are then final.  Idempotent.
+    */
+    DLLLOCAL void closeBuiltinAncestry();
+
+    //! Removes the class from the registry of ancestries; called when the class is destroyed (qore#7614)
+    DLLLOCAL void dropAncestryLinks();
+
+    //! Builds the list of ancestors again as a build from scratch builds it, and publishes it (qore#7614)
+    /** Called with the lock of the registry of ancestries held, when parent classes got base classes after this class
+        inherited them; on an error the list is not changed (and -1 is returned).  The classes of the replaced entries,
+        whose references the caller takes over, are added to \a released, to be released without the lock
+    */
+    DLLLOCAL int rebuildAncestors(std::vector<QoreClass*>& released);
+
+    //! Locks the registry of ancestries if the class's list of ancestors can be appended to by another thread
+    /** The list of ancestors of a class inheriting a class whose ancestry is not final is appended to by the thread
+        that completes the ancestry of the parent class (qore#7614); every other append to it must hold the lock then
+    */
+    DLLLOCAL static std::unique_lock<std::mutex> lockAncestryIfLinked(const qore_class_private& qc);
+
+    //! Locks the registry of ancestries (qore#7614)
+    DLLLOCAL static std::unique_lock<std::mutex> lockAncestry();
+
+    //! Returns true if QoreClass::rescanParents() must lock the registry of ancestries: if any class is registered
+    //! with a parent class whose ancestry is not final (qore#7614)
+    DLLLOCAL static bool rescanNeedsAncestryLock();
+
+    //! Returns true if the ancestry of the class is final: the class and all its ancestors have all their base classes
+    DLLLOCAL bool ancestryFinal() const {
+        return ancestry_final.load(std::memory_order_acquire);
+    }
+
     // This function must only be called from QoreObject
     DLLLOCAL QoreValue evalMemberGate(QoreObject* self, const char* nme, ExceptionSink* xsink) const;
+
+    //! A reconstructed source Program alone cannot establish ownership of an embedded class.
+    DLLLOCAL bool declaredBy(const QoreProgram* pgm) const {
+        return pgm && declaration_owner_known && spgm.load() == pgm;
+    }
 
     DLLLOCAL const char* getModuleName() const {
         return from_module.empty() ? nullptr : from_module.c_str();
@@ -3517,8 +4438,17 @@ public:
     }
 
     //! Records that a copy of the class holds a reference in var_refs; see var_ref_wrappers
+    //! Returns the lock of the short sections of the class data (qcrefs, var_ref_wrappers, cls_var_ref, kvmap, spgm)
+    /** One of a fixed set of leaf locks that the classes share by address, which the fork handlers cover, so that a
+        child created with fork() while another thread holds one can still construct objects of the class (qore#6732);
+        the sections it guards take no other lock
+    */
+    DLLLOCAL std::mutex& dataLock() const {
+        return qore_class_data_lock(this);
+    }
+
     DLLLOCAL void addWrapperVarRef(const QoreClass& qc) {
-        AutoLocker al(gate.asl_lock);
+        std::lock_guard<std::mutex> al(dataLock());
         var_ref_wrappers.insert(&qc);
     }
 
@@ -3528,7 +4458,7 @@ public:
         @return true if the wrapper held a reference
     */
     DLLLOCAL bool takeWrapperVarRef(const QoreClass& qc) {
-        AutoLocker al(gate.asl_lock);
+        std::lock_guard<std::mutex> al(dataLock());
         if (&qc == cls) {
             bool rv = cls_var_ref;
             cls_var_ref = false;
@@ -3547,26 +4477,36 @@ public:
         @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
         not deleted its class data with deleteClassData()
         @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
 
         @return true if the class was deleted
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false) {
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
-                constlist.deleteAll(nullptr);
+                constlist.deleteAll(xsink);
             }
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
-        // destructors are reported when each sink goes out of scope, as no caller has a sink here
+        // destructors are reported when each sink goes out of scope, unless the caller gives one
         if (ns_vars && var_refs.ROdereference()) {
             // the key-value data is released with the values, also for a class without static variables
-            ExceptionSink xsink;
-            releaseVarValues(&xsink);
+            if (xsink) {
+                releaseVarValues(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                releaseVarValues(&local_xsink);
+            }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            ExceptionSink xsink;
-            vars.del(&xsink);
+            if (xsink) {
+                vars.del(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                vars.del(&local_xsink);
+            }
         }
 
         if (refs.ROdereference()) {
@@ -3596,7 +4536,7 @@ public:
         qore_class_private* priv = qc.priv;
         priv->ref();
         if (&qc != priv->cls) {
-            AutoLocker al(priv->gate.asl_lock);
+            std::lock_guard<std::mutex> al(priv->dataLock());
             qc_ref_map_t::iterator i = priv->qcrefs.find(&qc);
             // the handle must be registered; if not, only the private data is referenced
             assert(i != priv->qcrefs.end());
@@ -3610,9 +4550,11 @@ public:
     /** Deletes the wrapper when the last pointer reference is released; see refClass() for the pointer
         reference contract, and deref() for the other arguments.  A holder releasing a Program's references
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
-        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
+        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over; \a xsink as
+        for deref().
     */
-    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data) {
+    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
+            ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
         if (ns_data && priv->takeWrapperVarRef(qc)) {
             assert(!ns_vars);
@@ -3620,7 +4562,7 @@ public:
         }
         bool del = false;
         if (&qc != priv->cls) {
-            AutoLocker al(priv->gate.asl_lock);
+            std::lock_guard<std::mutex> al(priv->dataLock());
             qc_ref_map_t::iterator i = priv->qcrefs.find(&qc);
             // the handle must be registered; if not, only the private data reference is released, and the
             // wrapper is reclaimed with the private data (i.e. in deref() below)
@@ -3641,7 +4583,7 @@ public:
             }
         }
 
-        priv->deref(ns_const, ns_vars, ns_data);
+        priv->deref(ns_const, ns_vars, ns_data, false, xsink);
         if (del) {
             delete &qc;
         }
@@ -3659,6 +4601,55 @@ public:
     DLLLOCAL bool hasUnimplementedAbstractVariants(const char* mname) const {
         return ahm.find(mname) != ahm.end();
     }
+
+    //! returns true if resolving the class's abstract methods can give it a method of the name that it does not have
+    //! yet (qore#7411)
+    /** The abstract methods of the classes are resolved once all the code of the parse is initialized; then a class
+        that has an abstract variant of the name that a parent class implements gets a method of its own of the name,
+        which has the variants of all its parent classes and hides their methods of the name (AbstractMethodMap::
+        parseInit()).  Before, a parse-time lookup finds the method of the first parent class that has one, so a call
+        of the method of such a class is bound once the abstract methods are resolved
+        (qore_root_ns_private::parseDeferMethodBind()), so that it calls the method that it calls at run time.
+    */
+    DLLLOCAL bool parseAbstractMethodPending(const char* mname) const;
+
+    //! returns true if the code of the class context \a class_ctx calls its own method \a m first, before the method of
+    //! the name of the class of the object (qore#7440)
+    /** As the lookups do at run time (runtimeFindCommittedMethodForEval()) and parseFindAnyMethod() at parse time: a
+        private:internal method of the class context, or one of its normal methods with private:internal variants
+        that is not abstract; the method that such a call calls does not depend on the abstract methods of the class
+        of the object, so the call is not bound once they are resolved (parseAbstractMethodPending())
+    */
+    DLLLOCAL static bool parseCalledAsOwnMethod(const QoreMethod& m, const qore_class_private* class_ctx);
+
+    //! returns true if the class inherits the class context \a class_ctx (another class)
+    /** The code of a class calls its own method of a name with private:internal variants first only on an object of
+        a class that inherits it, as its private:internal variants are those of its objects; on an object of another
+        class (a parent class of the class context, whose private declarations it can access), the method of the
+        object's class is called (qore#7440)
+    */
+    DLLLOCAL bool inheritsClassContext(const qore_class_private& class_ctx) const {
+        // the access of the path, raised by the search
+        ClassAccess access = Public;
+        return scl && scl->inAccessHierarchy(class_ctx, access);
+    }
+
+    //! The shared declaration or one of its descendants can receive the lexical internal method.
+    DLLLOCAL QORE_INTERN_COLD QORE_INTERN_NOINLINE bool runtimeCallsOwnMethod(const QoreMethod& m,
+            const qore_class_private& class_ctx) const;
+
+    //! A lexical method of a derived class can be called through a parent-typed receiver only when
+    //! the actual object belongs to the declaring class.
+    DLLLOCAL static bool parseNeedsReceiverDispatch(const QoreClass& receiver, const QoreMethod* method);
+
+    //! returns the type of a call of the method \a mname before it is bound, for a class for which
+    //! parseAbstractMethodPending() is true (qore#7411)
+    /** The method that resolving the abstract methods gives the class has the variants of the methods of the name of
+        its parent classes: the type is the return type of the variant that each parent class's method selects for the
+        arguments when they all have the same, otherwise nullptr (a type known only once the call is bound)
+    */
+    DLLLOCAL const QoreTypeInfo* parseAbstractMethodPendingReturnType(const char* mname, const type_vec_t& arg_types,
+            const qore_class_private* class_ctx) const;
 
     //! records a public member declaration in the class: the class then declares its members (see
     //! hasPublicMembersInHierarchy())
@@ -3720,7 +4711,28 @@ public:
         return ns_deleted;
     }
 
+    //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
+    //! of a Program have been copied
+    /** The copies of the base classes are resolved first, then the base classes and the list of ancestors of this
+        class are changed, and the classes replaced are released.
+
+        The ancestry of the class and of the copies of its base classes must be final (checked by the caller with
+        checkResolveCopy()): a copy is then registered with no parent class in the registry of ancestries, and no
+        other thread completes its ancestry while it is resolved (qore#7704).
+    */
     DLLLOCAL void resolveCopy();
+
+    //! checks that the copy can be resolved with resolveCopy(); raises \c CLASS-COPY-ERROR and returns -1 if not
+    /** A copy whose ancestry is not final, or one of the copies of its base classes, which resolveCopy() resolves with
+        it, cannot be resolved (qore#7704): the copy of a class whose parent class A is not complete yet is registered
+        with A, the class of the source Program, while its resolution repoints its base classes to the copy A' of A,
+        which was copied before A got its later base classes; so it would be rebuilt from A' when the ancestry of A is
+        complete, without the later ancestors of A, and A' itself, a copy of a class that was not closed, never
+        closes.  The classes must then be copied again once their ancestries are complete.
+
+        @return 0 if the copy can be resolved, -1 if \c CLASS-COPY-ERROR was raised
+    */
+    DLLLOCAL int checkResolveCopy(ExceptionSink* xsink) const;
 
     DLLLOCAL void setUserData(const void* n_ptr) {
         assert(!ptr);
@@ -3824,13 +4836,14 @@ public:
     //! Returns the specialization of the generic class \a target_base that \a source inherits
     /** @param source a specialization of this class
         @param target_base a generic class
+        @param match_class_type compare completed class signatures for type compatibility across Programs
 
         @return \a source if this class is \a target_base, else the specialization of \a target_base that this class
         inherits, directly or through other classes (generic or not), with the type arguments of \a source substituted
         for the type parameters of this class, or nullptr if this class does not inherit \a target_base
     */
     DLLLOCAL const QoreTypeInfo* getParameterizedBaseTypeInfo(const QoreParameterizedClassTypeInfo* source,
-            const QoreClass* target_base) const;
+            const QoreClass* target_base, bool match_class_type = false) const;
 
     //! Returns the specialization of the generic class \a target_base that this class inherits
     /** As getParameterizedBaseTypeInfo() for this class as it is: a class without type parameters, a generic class
@@ -3838,7 +4851,7 @@ public:
         with \a allow_raw_self), or else a generic class with its own type parameters in the result
     */
     DLLLOCAL const QoreTypeInfo* getConcreteParameterizedBaseTypeInfo(const QoreClass* target_base,
-        bool allow_raw_self = true) const;
+        bool allow_raw_self = true, bool match_class_type = false) const;
 
     //! Returns the type of the specialization of the direct parent class \a parent that this class inherits
     /** @return the type with the type parameters of this class; for a generic class that defaults to a value-erased
@@ -3853,7 +4866,7 @@ public:
         @param target_base a generic class
     */
     DLLLOCAL const QoreTypeInfo* findParameterizedBaseTypeInfo(const QoreParameterizedClassTypeInfo* source,
-            const QoreClass* target_base) const;
+            const QoreClass* target_base, bool match_class_type = false) const;
 
     //! Returns the receiver of a call of the static method \a m of a class without type parameters
     /** The method of a class without type parameters that declares a method of the same name as one of a generic
@@ -3894,6 +4907,53 @@ public:
             const QoreClass* scope_cls, const qore_class_private* class_ctx, bool& current_receiver);
 
     DLLLOCAL bool runtimeIsPrivateMemberIntern(const char* str, bool toplevel) const;
+
+    //! Returns true if the class hierarchy declares no member that is non-public for code outside it and no
+    //! private:internal member; cached once the class can get no more members (#7048)
+    /** This covers the members that the class and its parents declare: a caller must also check that the object holds
+        no internal data, as a child class's method can store its private:internal members on an object of this class
+    */
+    DLLLOCAL bool runtimeAllMembersPublic() const {
+        int8_t cached = runtime_all_members_public.load(std::memory_order_acquire);
+        return cached >= 0 ? cached : runtimeFindAllMembersPublic();
+    }
+
+    //! determines the result of runtimeAllMembersPublic() and caches it if the class can get no more members
+    DLLLOCAL bool runtimeFindAllMembersPublic() const;
+
+    //! a member that a class context has a storage of in the internal data of an object of this class (qore#7180)
+    struct ContextStorageMember {
+        //! the member's name, owned by the member map of a class of the hierarchy
+        const char* key;
+        //! the class whose internal data of an object holds the member's value
+        const qore_class_private* storage;
+    };
+
+    typedef std::vector<ContextStorageMember> context_storage_list_t;
+
+    //! returns the declared members that a class context has a storage of in the internal data of an object of this
+    //! class, in the order of their declaration (qore#7180)
+    /** this = the object's class; \a storage_ctx must be this class or a class that it inherits, so that it lives as
+        long as this class does.  A member is listed if the class context can use it on an object of this class and
+        its value is not held in the object's data hash: whether the object holds a value in that storage is for the
+        caller to check.
+
+        The list is built once for each class context, when no member can be added to the hierarchy of the class any
+        more, and then read without a lock; before that it is built in \a tmp at each call.
+
+        @param storage_ctx the class context
+        @param tmp the list built when the result cannot be cached
+        @return the list, valid as long as \a tmp and this class
+    */
+    DLLLOCAL const context_storage_list_t& runtimeGetContextStorageMembers(const qore_class_private* storage_ctx,
+            context_storage_list_t& tmp) const;
+
+    //! builds the list of runtimeGetContextStorageMembers()
+    DLLLOCAL void runtimeBuildContextStorageMembers(const qore_class_private* storage_ctx,
+            context_storage_list_t& out) const;
+
+    //! returns true if the members of the hierarchy of the class cannot change any more
+    DLLLOCAL bool runtimeHierarchyMembersFinal() const;
 
     DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access);
 
@@ -3993,9 +5053,24 @@ public:
 
     DLLLOCAL int parseInitConstants();
 
+    //! The receiver's name for a member diagnostic, qualified when another declaration shares its name.
+    DLLLOCAL const char* memberDiagnosticName() const;
+
+    DLLLOCAL static void raiseCastError(ExceptionSink* xsink, const QoreClass& actual, const QoreClass& expected,
+        bool private_access);
+
+    //! Keep the leading :: on a root class, where it distinguishes the path from the short name.
+    DLLLOCAL static const char* diagnosticPath(const QoreClass& cls) {
+        const char* path = cls.getPath();
+        return !strncmp(path, "::", 2) && strstr(path + 2, "::") ? path + 2 : path;
+    }
+
     DLLLOCAL int parseCheckMemberAccess(const QoreProgramLocation* loc, const char* mem,
             const QoreTypeInfo*& memberTypeInfo, int pflag) const {
         const_cast<qore_class_private*>(this)->parseInitPartial();
+        // the members of the base classes must be imported to check the access of a member reached through more than
+        // one of them (issue #6640): parseInit() can initialize the class partially without them
+        const_cast<qore_class_private*>(this)->initializeMembers();
 
         const qore_class_private* qc = nullptr;
         ClassAccess access;
@@ -4014,17 +5089,17 @@ public:
                 qore_class_private* self = const_cast<qore_class_private*>(this);
                 if (self->parseFindNormalMethodIntern(mem, this) || self->parseFindStaticMethodIntern(mem, this)) {
                     parse_error(*loc, "member '%s' of class '%s' is not declared, and '%s' is a method of the class: "
-                        "a method is called with an argument list, as in %s()", mem, name.c_str(), mem, mem);
+                        "a method is called with an argument list, as in %s()", mem, memberDiagnosticName(), mem, mem);
                     rc = -1;
                 } else if (parseHasPublicMembersInHierarchy()) {
                     parse_error(*loc, "illegal access to unknown member '%s' in class '%s' which has a public " \
-                        "member list (or inherited public member list)", mem, name.c_str());
+                        "member list (or inherited public member list)", mem, memberDiagnosticName());
                     rc = -1;
                 } else if (parse_check_parse_option(PO_REQUIRE_TYPES)) {
                     parse_error(*loc, "member '%s' of class '%s' referenced has no type information because it was " \
                         "not declared in a public or private member list, but parse options require type " \
                         "information for all declarations",
-                        mem, name.c_str());
+                        mem, memberDiagnosticName());
                     rc = -1;
                 }
             }
@@ -4033,10 +5108,36 @@ public:
 
         memberTypeInfo = omi->getTypeInfo();
 
-        // only raise a parse error for illegal access to private members if there is not memberGate function
-        if ((access > Public) && !parseHasMemberGate() && !parseCheckPrivateClassAccess()) {
+        // only raise a parse error for illegal access to private members if there is not memberGate function; a member
+        // inherited through a class inherited with private:internal only in this class or a class that it inherits
+        // (issue #6640)
+        // a class on the private:internal path to the member has the storage of the member in the objects of this
+        // class and uses it on them, as at run time (issue #6800)
+        // a private:internal member declared in this class is used only by the class itself and by the classes on the
+        // private:internal path that have its storage (getClassContext() above): a subclass that reads it through
+        // a variable of this class's type is refused as it is through a variable of its own type (issue #7258)
+        if ((access > Public) && !parseHasMemberGate() && !omi->getClassContext(parse_get_class_priv())
+                && (!parseCheckPrivateClassAccess() || !parseCheckInheritedInternalMemberAccess(omi, qc, access)
+                    || !parseCheckPrivateMemberAccess(qc, access)
+                    || (access == Internal && omi->local() && qc == this))) {
             memberTypeInfo = nullptr;
-            parse_error(*loc, "illegal access to private member '%s' of class '%s'", mem, name.c_str());
+            parse_error(*loc, "illegal access to private member '%s' of class '%s'", mem, memberDiagnosticName());
+            return -1;
+        }
+        // a class that sandboxed code declared cannot use the private members of a class that trusted code declared
+        // (qore#6843)
+        if ((access > Public) && !parseHasMemberGate() && omi->declaredNonPublic()
+                && parseCheckSandboxPrivateAccess(loc, omi->getClass(), parse_get_class_priv(), "member", mem)) {
+            memberTypeInfo = nullptr;
+            return -1;
+        }
+        // a member that this class reaches only through a base class that one of its base classes inherits with
+        // private:internal (access Inaccessible) cannot be used in this class, only by the classes of that path
+        // (issue #6669)
+        if (access == Inaccessible && !parseHasMemberGate() && parse_get_class_priv() == this) {
+            memberTypeInfo = nullptr;
+            parse_error(*loc, "illegal access to member '%s' of class '%s', which class '%s' inherits through a "
+                "class inherited with private:internal", mem, qc->memberDiagnosticName(), memberDiagnosticName());
             return -1;
         }
         return 0;
@@ -4044,10 +5145,19 @@ public:
 
     DLLLOCAL int parseResolveInternalMemberAccess(const char* mem, const QoreTypeInfo*& memberTypeInfo) const {
         const_cast<qore_class_private*>(this)->parseInitPartial();
+        // the members of the base classes must be imported, so that a member that this class cannot access is found
+        // with its access in this class (issue #6667): parseInit() can initialize the class partially without them
+        const_cast<qore_class_private*>(this)->initializeMembers();
 
         const qore_class_private* qc = nullptr;
         ClassAccess access;
         const QoreMemberInfo* omi = parseFindMember(mem, qc, access);
+        // a member that the class cannot access, reached only through a base class inherited with private:internal
+        // by a base class (access Inaccessible in the merged member table), is not a candidate for a name in the
+        // class (issue #6667)
+        if (omi && access == Inaccessible) {
+            omi = nullptr;
+        }
         if (omi) {
             memberTypeInfo = omi->getTypeInfo();
         }
@@ -4058,11 +5168,30 @@ public:
     DLLLOCAL int parseCheckInternalMemberAccess(const char* mem, const QoreTypeInfo*& memberTypeInfo,
             const QoreProgramLocation* loc, int pflag = 0) const {
         const_cast<qore_class_private*>(this)->parseInitPartial();
+        // the members of the base classes must be imported, so that a member that this class cannot access is found
+        // with its access in this class (issue #6669): parseInit() can initialize the class partially without them
+        const_cast<qore_class_private*>(this)->initializeMembers();
 
         // throws a parse exception if there are public members and the name is not valid
         const qore_class_private* qc = nullptr;
         ClassAccess access;
         const QoreMemberInfo* omi = parseFindMember(mem, qc, access);
+        // a member that the class cannot access, reached only through a base class inherited with private:internal
+        // by a base class (access Inaccessible in the merged member table), is refused as the name alone is (issue
+        // #6669; see parseResolveInternalMemberAccess())
+        if (omi && access == Inaccessible) {
+            parse_error(*loc, "illegal access to member '%s' of class '%s', which class '%s' inherits through a "
+                "class inherited with private:internal", mem, qc->memberDiagnosticName(), memberDiagnosticName());
+            memberTypeInfo = nullptr;
+            return -1;
+        }
+        // a class that sandboxed code declared cannot use the private members of a class that trusted code declared
+        // (qore#6843)
+        if (omi && access > Public && omi->declaredNonPublic()
+                && parseCheckSandboxPrivateAccess(loc, omi->getClass(), parse_get_class_priv(), "member", mem)) {
+            memberTypeInfo = nullptr;
+            return -1;
+        }
         int rc = 0;
         if (omi) {
             // issue #3355: to handle out of order initialization properly, we need to ensure that the member is
@@ -4084,20 +5213,20 @@ public:
             if (((pflag & PF_FOR_ASSIGNMENT) ? !member_write_gate : !memberGate)
                     && (self->parseFindNormalMethodIntern(mem, this) || self->parseFindStaticMethodIntern(mem, this))) {
                 parse_error(*loc, "member '%s' of class '%s' is not declared, and '%s' is a method of the class: "
-                    "a method is called with an argument list, as in %s()", mem, name.c_str(), mem, mem);
+                    "a method is called with an argument list, as in %s()", mem, memberDiagnosticName(), mem, mem);
                 if (!rc) {
                     rc = -1;
                 }
             } else if (parseHasPublicMembersInHierarchy()) {
                 parse_error(*loc, "illegal access to unknown member '%s' in class '%s' which has a public member " \
-                    "list (or inherited public member list)", mem, name.c_str());
+                    "list (or inherited public member list)", mem, memberDiagnosticName());
                 if (!rc) {
                     rc = -1;
                 }
             } else if (parse_check_parse_option(PO_REQUIRE_TYPES)) {
                 parse_error(*loc, "member '%s' of class '%s' referenced has no type information because it was not " \
                     "declared in a public or private member list, but parse options require type information for " \
-                    "all declarations", mem, name.c_str());
+                    "all declarations", mem, memberDiagnosticName());
                 if (!rc) {
                     rc = -1;
                 }
@@ -4139,6 +5268,23 @@ public:
         return info ? info->getClassContext(class_ctx) : nullptr;
     }
 
+#ifdef DEBUG
+    //! returns true if an access to the member in the class context would miss a system class's internal member
+    /** this = the object's class; true if every declaration of the member is private:internal, the member is
+        declared by a system class, and the class context cannot reach it: such an access goes to the object's main
+        data, so C++ code that accesses a private:internal member of a system class by name must give the declaring
+        class (QoreObject::getReferencedMemberNoMethod(const char*, const QoreClass*, ExceptionSink*),
+        QoreObject::setInternalMemberValue()); used by the debug assertions of the accesses without a class, which
+        also check that the main data does not hold the name, as a member written from outside the class can
+        (qore#6839)
+    */
+    DLLLOCAL bool runtimeMissesInternalOnlyMember(const char* mem, const qore_class_private* class_ctx) const {
+        const QoreMemberInfo* info = members.find(mem);
+        return info && (info->access == Internal || info->access == Inaccessible) && info->getClass()
+            && info->getClass()->sys && !info->getClassContext(class_ctx);
+    }
+#endif
+
     DLLLOCAL bool runtimeIsMemberInternal(const char* mem) const {
         QoreMemberInfo* info = members.find(mem);
         return info && info->isLocalInternal() ? true : false;
@@ -4153,10 +5299,18 @@ public:
 
         @return the member found or nullptr if not found
     */
-    DLLLOCAL const QoreMemberInfo* runtimeGetMemberInfo(const char* mem, const qore_class_private* class_ctx) const {
+    //! inline in the paths of a member access whatever the size of their translation units (issue #6760)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreMemberInfo* runtimeGetMemberInfo(const char* mem,
+            const qore_class_private* class_ctx) const {
+        return runtimeGetMemberInfo(mem, strlen(mem), class_ctx);
+    }
+
+    //! as runtimeGetMemberInfo() for the member name \a mem of \a len bytes
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreMemberInfo* runtimeGetMemberInfo(const char* mem, size_t len,
+            const qore_class_private* class_ctx) const {
         QoreMemberInfo* info;
         if (class_ctx) {
-            info = class_ctx->members.find(mem);
+            info = class_ctx->members.find(mem, len);
             if (info && info->isLocalInternal()) {
                 return info;
             }
@@ -4165,7 +5319,7 @@ public:
         }
 
         if (class_ctx != this) {
-            info = members.find(mem);
+            info = members.find(mem, len);
         }
 
         if (info && info->access == Inaccessible && !info->getClassContext(class_ctx)) {
@@ -4173,6 +5327,88 @@ public:
         }
 
         return info;
+    }
+
+    //! returns true if the member found with runtimeGetMemberInfo() can be used in the class context (issue #6640)
+    /** this = the object's class; \a class_ctx as for runtimeGetMemberInfo(): set only if it has private access to
+        this class.  A member that is not public needs a class context; a member that this class inherits through a
+        class that it inherits with \c private:internal (access \c Internal, not declared here) needs the class
+        context of this class, or of a class that this class inherits and that is or inherits the class that declares
+        the member (whose own methods use it on the objects of this class): a subclass of this class, another base
+        class of it or another class with private access to it cannot use it
+    */
+    DLLLOCAL bool runtimeCheckMemberAccess(const QoreMemberInfo* info, const qore_class_private* class_ctx) const {
+        // the usual cases inline, so that the member access stays small enough to be inlined in its callers
+        if (info->access <= Public) {
+            return true;
+        }
+        if (!class_ctx) {
+            return false;
+        }
+        // the class itself and the class that declares a private member, inline; the other contexts out of line, and
+        // the class itself if sandboxed code declared it and it inherits private members of a class that trusted code
+        // declared (qore#6843)
+        if (class_ctx == this) {
+            if (__builtin_expect(!sandbox_private_members, 1)) {
+                return true;
+            }
+        } else if (info->access == Private && class_ctx == info->getClass()) {
+            return true;
+        }
+        return runtimeCheckMemberAccessContext(info, class_ctx);
+    }
+
+    //! returns true if the member \a mem of an object of this class, which is in the object's member data, can be
+    //! used in the class context \a class_ctx (issue #6760); not inline, for the loops over the members of an object
+    DLLLOCAL QORE_INTERN_NOINLINE bool runtimeCanUseMember(const char* mem, const qore_class_private* class_ctx) const;
+
+    //! the part of runtimeCheckMemberAccess() for a class context that is neither this class nor the class that
+    //! declares a private member; not inline, as it walks the class hierarchy
+    DLLLOCAL QORE_INTERN_NOINLINE bool runtimeCheckMemberAccessContext(const QoreMemberInfo* info,
+            const qore_class_private* class_ctx) const;
+
+    //! returns true if \a class_ctx is \a decl, the class that declares a private member, or inherits it (issue
+    //! #6760); not inline, as it walks the class hierarchy
+    DLLLOCAL QORE_INTERN_NOINLINE static bool checkPrivateMemberContext(const qore_class_private* class_ctx,
+            const qore_class_private* decl);
+
+    //! returns true if \a class_ctx can use a member declared in \a decl that this class inherits through a class
+    //! inherited with \c private:internal: it is this class, or a class that this class inherits and that is or
+    //! inherits \a decl (issue #6640); not inline, as it walks the class hierarchy
+    DLLLOCAL bool checkInheritedInternalMemberContext(const qore_class_private* class_ctx,
+            const qore_class_private* decl) const;
+
+    //! returns true if a member found with parseFindMember() can be used in the parse class context (issue #6640)
+    /** As runtimeCheckMemberAccess() for a member inherited through a class inherited with \c private:internal; the
+        other access rules are checked by the caller
+
+        @param info the member found
+        @param qc the class that declares the member, as returned by parseFindMember()
+        @param access the access of the member in this class, as returned by parseFindMember()
+    */
+    DLLLOCAL bool parseCheckInheritedInternalMemberAccess(const QoreMemberInfo* info, const qore_class_private* qc,
+            ClassAccess access) const {
+        // a private:internal member declared in this class is checked by the caller
+        if (access < Internal || (info->local() && qc == this)) {
+            return true;
+        }
+        const qore_class_private* class_ctx = parse_get_class_priv();
+        return class_ctx && checkInheritedInternalMemberContext(class_ctx, qc);
+    }
+
+    //! returns true if a private member declared in \a qc can be used in the parse class context (issue #6760)
+    /** A private member is reachable only from the class that declares it and its subclasses; the other access rules
+        are checked by the caller
+
+        @param qc the class that declares the member, as returned by parseFindMember()
+        @param access the access of the member in this class, as returned by parseFindMember()
+    */
+    DLLLOCAL bool parseCheckPrivateMemberAccess(const qore_class_private* qc, ClassAccess access) const {
+        if (access != Private) {
+            return true;
+        }
+        const qore_class_private* class_ctx = parse_get_class_priv();
+        return class_ctx && (class_ctx == this || class_ctx == qc || checkPrivateMemberContext(class_ctx, qc));
     }
 
     //! returns the member that a call of the name made through the code that a member holds may use (qore#6487)
@@ -4194,7 +5430,7 @@ public:
             class_ctx = nullptr;
         }
         const QoreMemberInfo* info = runtimeGetMemberInfo(mem, class_ctx);
-        if (info && info->access > Public && !class_ctx) {
+        if (info && !runtimeCheckMemberAccess(info, class_ctx)) {
             return nullptr;
         }
         return info;
@@ -4239,7 +5475,11 @@ public:
         return scl ? scl->parseFindVar(vname, qc, access, toplevel) : nullptr;
     }
 
-    DLLLOCAL int parseCheckClassHierarchyMembers(const char* mname, const QoreMemberInfo& l_mi, const QoreMemberInfo& b_mi) const;
+    //! Checks that the declarations \a b_mi and \a l_mi of a member of the hierarchy of the class \a cname can be
+    //! combined; raises a parse exception if not, as for every two declarations but those of two system classes
+    //! (qore#6772)
+    DLLLOCAL int parseCheckClassHierarchyMembers(const char* mname, const QoreMemberInfo& b_mi,
+            const QoreMemberInfo& l_mi, const char* cname) const;
 
     DLLLOCAL int checkExistingVarMember(const char* dname, const QoreMemberInfoBaseAccess* mi, const QoreMemberInfoBaseAccess* omi, const qore_class_private* qc, ClassAccess oaccess, bool var = false) const;
 
@@ -4428,7 +5668,10 @@ public:
         // check for accessibility to private constants
         if (found && (access > Public)) {
             qore_class_private* class_ctx = parse_get_class_priv();
-            if ((access >= Internal && class_ctx != this) || !parseCheckPrivateClassAccess(class_ctx)) {
+            // a class that sandboxed code declared cannot use the private constants of a class that trusted code
+            // declared (qore#6843)
+            if ((access >= Internal && class_ctx != this) || !parseCheckPrivateClassAccess(class_ctx)
+                    || sandboxDeniesPrivateAccess(this, class_ctx)) {
                 rv.clear();
                 cTypeInfo = nullptr;
                 found = false;
@@ -4457,7 +5700,10 @@ public:
     DLLLOCAL QoreVarInfo* parseFindLocalStaticVar(const char* vname) const {
         QoreVarInfo* vi = vars.find(vname);
 
-        if (vi && (vi->access > Public) && !parseCheckPrivateClassAccess())
+        // a class that sandboxed code declared cannot use the private static variables of a class that trusted code
+        // declared (qore#6843)
+        if (vi && (vi->access > Public) && (!parseCheckPrivateClassAccess()
+                || sandboxDeniesPrivateAccess(this, parse_get_class_priv())))
             vi = nullptr;
 
         return vi;
@@ -4495,8 +5741,11 @@ public:
 
                 // return null and stop searching in this class if we should verify access, and the var is not accessible:
                 // an internal member is accessible only in its own class, not in subclasses
+                // a class that sandboxed code declared cannot use the private static variables of a class that
+                // trusted code declared (qore#6843)
                 if (check && (access > Public)
-                    && ((access >= Internal && parse_get_class_priv() != this) || !parseCheckPrivateClassAccess())) {
+                    && ((access >= Internal && parse_get_class_priv() != this) || !parseCheckPrivateClassAccess()
+                        || (va > Public && sandboxDeniesPrivateAccess(this, parse_get_class_priv())))) {
                     stop = true;
                     return nullptr;
                 }
@@ -4592,16 +5841,20 @@ public:
     }
 
     //! adds the static methods of the base classes that the method overrides, to the most distant base class
-    DLLLOCAL void parseAddStaticAncestors(QoreMethod* m) {
+    /** @param cache the access of the ancestors, computed once for the methods of the class (qore#7410)
+    */
+    DLLLOCAL void parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr) {
         if (!scl) {
             return;
         }
 
-        scl->parseAddStaticAncestors(m);
+        scl->parseAddStaticAncestors(m, cache);
     }
 
     //! adds the methods of the base classes that the method overrides, to the most distant base class
-    DLLLOCAL void parseAddAncestors(QoreMethod* m) {
+    /** @param cache the access of the ancestors, computed once for the methods of the class (qore#7410)
+    */
+    DLLLOCAL void parseAddAncestors(QoreMethod* m, AncestorAccessCache* cache = nullptr) {
         //printd(5, "qore_class_private::parseAddAncestors(%p %s) this: %p cls: %p %s scl: %p\n", m, m->getName(), this, cls, name.c_str(), scl);
         assert(strcmp(m->getName(), "constructor"));
 
@@ -4609,7 +5862,7 @@ public:
             return;
         }
 
-        scl->parseAddAncestors(m);
+        scl->parseAddAncestors(m, cache);
     }
 
     DLLLOCAL int initMembers(QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;
@@ -4676,7 +5929,7 @@ public:
         // (see ~qore_class_private())
         kvmap_t kv;
         {
-            AutoLocker al(gate.asl_lock);
+            std::lock_guard<std::mutex> al(dataLock());
             kv.swap(kvmap);
         }
         for (auto& i : kv) {
@@ -4716,10 +5969,14 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303): the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                const bool sandboxed = qore_program_is_sandboxed(pgm);
+                std::unique_ptr<QoreRestrictionChangeHelper> rch(sandboxed ? new QoreRestrictionChangeHelper : nullptr);
                 // see getReferencedSourceProgram()
-                AutoLocker al(gate.asl_lock);
+                std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
-                released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_sandboxed.store(sandboxed);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -4731,17 +5988,33 @@ public:
         }
         if (deref_data && data_refs.ROdereference()) {
             vars.del(xsink);
-            QoreProgram* p;
-            {
-                // see getReferencedSourceProgram()
-                AutoLocker al(gate.asl_lock);
-                p = spgm.load();
-                if (p) {
-                    released_spgm_id.store(p->getProgramId());
-                    released_sandboxed.store(qore_program_is_sandboxed(p));
-                    p = spgm.exchange(nullptr);
+            QoreProgram* p = nullptr;
+            // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
+            // decided once, and the restriction epoch changes only when it can make the class restricted, before the
+            // state is stored and outside dataLock() (a change of state can be paused between its changes of the
+            // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
+            // epoch changes and the release is decided again under the lock
+            std::unique_ptr<QoreRestrictionChangeHelper> rch;
+            while (true) {
+                {
+                    // see getReferencedSourceProgram()
+                    std::lock_guard<std::mutex> al(dataLock());
+                    QoreProgram* cur = spgm.load();
+                    if (!cur) {
+                        break;
+                    }
+                    const bool sandboxed = qore_program_is_sandboxed(cur);
+                    if (!sandboxed || rch) {
+                        released_spgm_id.store(cur->getProgramId());
+                        released_sandboxed.store(sandboxed);
+                        p = spgm.exchange(nullptr);
+                        break;
+                    }
                 }
+                rch.reset(new QoreRestrictionChangeHelper);
             }
+            // the epoch changes again once the state is stored, before the Program is released (as above)
+            rch.reset();
             if (p) {
                 // see above
                 qore_bump_method_dispatch_epoch();
@@ -4753,18 +6026,170 @@ public:
     //! Returns true if the code of the class is sandboxed: it was defined by a Program with a sandbox manager
     /** A builtin class, and a class of a Program without a sandbox manager (system and module code), is trusted.  The
         sandbox manager of the source Program is read when called, so a manager set after the class was parsed counts;
-        once the source Program has released the class, the state it had then is used.  Decides the cancellation rule
-        for the class's destructor (see QoreDestructorCancelHelper).
+        once the source Program has released the class, the state it had then is used.  Out of line, so that its lock
+        (dataLock()) is not inlined in the callers, such as execDestructor() (qore#6732).
     */
-    DLLLOCAL bool isSandboxedCode() const;
+    DLLLOCAL QORE_INTERN_NOINLINE bool isSandboxedCode() const;
+
+    //! Returns true if the class was declared by code that a sandbox that does not trust its code governs (qore#7635)
+    /** As isSandboxedCode(), with the trust rule of SandboxManager::isRestricted(): a sandbox that allows uncontrolled
+        APIs trusts its code; fails closed.  Once the source Program has released the class, its state is not known
+        and isSandboxedCode()'s is used, which is true whenever this is.  It decides whether the class is declared by
+        sandboxed code for the private access to the declarations of trusted classes (isSandboxDeclared()), which
+        trusts builtin classes itself.  Unlike isSandboxedCode(), a builtin class is judged by its source Program too
+        (qore#7677): one without a source Program, as most are, is not restricted
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool isRestrictedCode() const;
+
+    //! Returns true if the destructor of the class runs as restricted code: never with cancellation deferred (see
+    //! QoreDestructorCancelHelper) (qore#7737)
+    /** A builtin class is trusted (as for isSandboxedCode()); any other class is judged by isRestrictedCode(): the
+        destructor of a class of a trusted (governed) sandbox runs with the deferral of trusted code
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool isRestrictedDestructorCode() const;
+
+    //! Returns true if sandboxed code declared the class (qore#6843)
+    /** For a committed class, the state of its Program when it was committed (sandbox_ctx); for a class being parsed,
+        the state of its Program now (isRestrictedCode()) and the sandbox of the code that parses it, which is attached
+        to the Program only when the code is committed (qore_program_private::pendingCreatorSandboxIsRestricted()): a
+        class of a Program whose sandbox trusts its code (allows uncontrolled APIs) and that code that its sandbox
+        trusts parses is not declared by sandboxed code (qore#7635); a builtin class is trusted
+    */
+    /** @param unknown the result when the state of a class being parsed cannot be told (another thread parses it,
+        or it is not of the current Program): true for the class whose code would use a declaration, false for the
+        class that declares it, so that the access is refused either way
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool isSandboxDeclared(bool unknown) const;
+
+    //! Returns true if the class lists Qore::SandboxSerializable among its direct parent classes (qore#7146)
+    DLLLOCAL bool isSandboxSerializable() const;
+
+    //! Returns true if sandboxed code may not serialize or set by deserialization the non-public members and static
+    //! variables that the class declares (qore#7146)
+    /** True for a class that trusted code declared (see isSandboxDeclared()) and that does not opt in with
+        Qore::SandboxSerializable (see isSandboxSerializable()); a builtin class is protected
+    */
+    DLLLOCAL bool sandboxSerializationProtected() const {
+        // a class whose declaring code cannot be told is protected (fails closed)
+        return !isSandboxDeclared(false) && !isSandboxSerializable();
+    }
+
+    //! Returns true if the class or a base class has a non-public member that sandboxed code may not serialize
+    //! (qore#7146)
+    DLLLOCAL bool hasSandboxSerialState() const {
+        return sandbox_serial_state;
+    }
+
+    //! Returns true if sandboxed code may not deserialize an object of the class (qore#7146)
+    DLLLOCAL bool sandboxDeserializationRefused() const {
+        return sandbox_deserial_refused;
+    }
+
+    //! Returns the class that declares the member \a mname non-public, as the class or a base class sees it, if that
+    //! class is protected from sandboxed serialization (see sandboxSerializationProtected(), qore#7146), else nullptr
+    /** @param internal set to true if the member is a \c private:internal member of this class
+    */
+    DLLLOCAL const qore_class_private* sandboxSerialProtectedDecl(const char* mname, bool& internal) const;
+
+    //! Returns true if the class or a base class has a non-public static variable or a non-public member that the
+    //! class declares (qore#7146)
+    DLLLOCAL bool hasNonPublicState() const;
+
+    //! Returns true if the code of \a class_ctx cannot use the private declarations of \a decl (qore#6843)
+    /** A class that sandboxed code declared has no private access to the members, methods and static variables that
+        a class that trusted code declared declares, on any object: for it they are as if they were
+        \c private:internal.  The code of the class's own declarations, and the code of another class that sandboxed
+        code declared, is not affected.
+
+        @param decl the class that declares the member, method or static variable
+        @param class_ctx the class context of the access
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool sandboxDeniesPrivateAccess(const qore_class_private* decl,
+            const qore_class_private* class_ctx);
+
+    //! Raises a parse error if the parse class context cannot use the private member, method or static variable
+    //! \a what of class \a decl (qore#6843); returns -1 if an error was raised, 0 if not
+    DLLLOCAL static int parseCheckSandboxPrivateAccess(const QoreProgramLocation* loc, const qore_class_private* decl,
+            const qore_class_private* class_ctx, const char* kind, const char* what);
+
+    //! Returns the variant of \a m that the method variant parsed now overrides, if the call of \a m being parsed is
+    //! the call of the base class's version of the method by its override in the class context (qore#6843)
+    /** The variant is the one of \a m with the parameter types of the variant whose code is parsed, which must be a
+        variant of the method of the class context of the same name; it is the only variant of \a m that the call
+        can select if it is private for a class context that sandboxed code declared.  Returns nullptr if the call is
+        not such a call.
+    */
+    DLLLOCAL static const AbstractQoreFunctionVariant* parseGetSandboxSuperVariant(const QoreMethod* m,
+            const qore_class_private* class_ctx);
+
+    //! Returns how this class reaches \a target: 0 not at all, 1 only through the private inheritance of a class that
+    //! trusted code declared, 2 otherwise (qore#6843)
+    /** A method of \a target that this class reaches only through the private inheritance of a class that trusted
+        code declared is private for the code of a class that sandboxed code declared
+
+        @param target the class to reach
+        @param restricted true if the path to this class already went through such an inheritance
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int sandboxPathAccess(const qore_class_private& target, bool restricted) const;
+
+    //! Returns true if the variant search made now in this thread may select the private variant \a v in a class
+    //! context that sandboxed code declared (see QoreSandboxSuperCall)
+    DLLLOCAL static bool isSandboxSuperCallVariant(const AbstractQoreFunctionVariant* v);
+
+    //! Returns true if the call made now in this thread on \a self may call the private variant \a v that its run
+    //! time variant search selected in a class context that sandboxed code declared; the permission is then used up
+    //! (see QoreSandboxSuperCall)
+    DLLLOCAL static bool runtimeTakeSandboxSuperCall(const AbstractQoreFunctionVariant* v, const QoreObject* self);
+
+    //! Sets the private variants that the variant search made now in this thread may select; returns the previous
+    //! setting
+    DLLLOCAL static QoreSandboxSuperCall setSandboxSuperCall(const QoreSandboxSuperCall& sc);
+
+    //! Sets the private variants that the variant search of the call \a node, parsed now, may select; returns the
+    //! previous setting (see QoreSandboxSuperCallParseHelper)
+    DLLLOCAL static QoreSandboxSuperCallPending setSandboxSuperCallPending(const QoreSandboxSuperCallPending& p);
+
+    //! Returns the private variants that the variant search of the call \a node may select (see
+    //! QoreSandboxSuperCallParseHelper), or no variant if \a node is not the call that set them
+    DLLLOCAL static QoreSandboxSuperCall getSandboxSuperCallPending(const void* node);
+
+    //! Raises a parse error if \a v, the constructor variant that the base class constructor call of the class
+    //! context selected, is a private constructor of a class that trusted code declared and the class context was
+    //! declared by sandboxed code (qore#6843); returns -1 if an error was raised, 0 if not
+    /** The error tells the host to give the base class a constructor that is not private; see
+        QoreSandboxBaseInitializerPrivateCtor
+    */
+    DLLLOCAL static int parseCheckSandboxBaseConstructor(const QoreProgramLocation* loc,
+            const AbstractQoreFunctionVariant* v, const qore_class_private* class_ctx);
+
+    //! Raises a parse error if the parse class context cannot call the private method \a m that a parse-time lookup
+    //! found (qore#6843); returns -1 if an error was raised, 0 if not
+    /** An abstract method is looked up at run time, which checks the implementation called.
+
+        @param loc the location of the call
+        @param m the method found
+        @param class_ctx the class context of the call
+        @param base_call true if \a m is called on the object of the code (a call of a method of the class or of a
+        base class); then the override of \a m can call it (see parseGetSandboxSuperVariant())
+        @param objclass the class of the object of the call, if not the class context: a public method that it reaches
+        only through the private inheritance of a class that trusted code declared cannot be called either
+    */
+    DLLLOCAL static int parseCheckSandboxMethodAccess(const QoreProgramLocation* loc, const QoreMethod* m,
+            const qore_class_private* class_ctx, bool base_call, const qore_class_private* objclass = nullptr);
+
+    //! Sets sandbox_serial_state and sandbox_deserial_refused when the class is committed (qore#7146)
+    DLLLOCAL void initSandboxSerialization();
+
+    //! Sets sandbox_ctx and sandbox_private_members when the class is committed (qore#6843)
+    DLLLOCAL void initSandboxAccess();
 
     //! Returns a reference to the source Program of the class, or nullptr if it has released the class or is deleted
-    /** spgm is cleared under gate.asl_lock in deleteClassData() before the Program can be freed, so the Program read
+    /** spgm is cleared under dataLock() in deleteClassData() before the Program can be freed, so the Program read
         here under the lock is still allocated; a reference is taken only if it still has one (a Program whose last
         reference has been released is being deleted).  The caller must release the reference with deref().
     */
     DLLLOCAL QoreProgram* getReferencedSourceProgram() const {
-        AutoLocker al(gate.asl_lock);
+        std::lock_guard<std::mutex> al(dataLock());
         QoreProgram* p = spgm.load();
         return p && p->optRef() ? p : nullptr;
     }
@@ -4785,7 +6210,33 @@ public:
         if (!p) {
             return nullptr;
         }
-        if (p == ::getProgram()) {
+        // the current Program is read only for a class that has a source Program
+        return getSourceProgramForCallImpl(p, ::getProgram(), referenced, deleted);
+    }
+
+    //! The same, for a caller that has the Program that the thread runs in (\a current), as read from its thread data
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreProgram* getSourceProgramForCall(const QoreProgram* current,
+            bool& referenced, bool* deleted = nullptr) const {
+        referenced = false;
+        QoreProgram* p = spgm.load();
+        if (!p) {
+            return nullptr;
+        }
+        return getSourceProgramForCallImpl(p, current, referenced, deleted);
+    }
+
+    //! Returns true if \a current, the Program that the thread runs in, is the source Program of the class
+    /** Then getSourceProgramForCall() returns it without a reference: the fast call paths of methods test this inline
+        before they call anything else (qore#7079)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool isSourceProgram(const QoreProgram* current) const {
+        return current && spgm.load() == current;
+    }
+
+    //! the part of getSourceProgramForCall() for a class with the source Program \a p
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreProgram* getSourceProgramForCallImpl(QoreProgram* p,
+            const QoreProgram* current, bool& referenced, bool* deleted) const {
+        if (p == current) {
             return p;
         }
         // a module's Program stays allocated while any code can run (module lifetime): entering it fails once its
@@ -4801,7 +6252,7 @@ public:
         QoreProgram* p;
         {
             // see getReferencedSourceProgram()
-            AutoLocker al(gate.asl_lock);
+            std::lock_guard<std::mutex> al(dataLock());
             p = spgm.load();
             if (p && p->optRef()) {
                 referenced = true;
@@ -4870,17 +6321,78 @@ public:
         Computed once the list is complete (see addLocalMembersForInit())
     */
     DLLLOCAL int8_t getMemberInitCode() const {
+        return getMemberInitState() & QCMI_CODE_MASK;
+    }
+
+    //! returns true if no member in the member initialization list has an initializer (qore#7336)
+    /** The members of an object of such a class are then created without a value, and no code runs: they need no
+        object context (see initMembers())
+    */
+    DLLLOCAL bool memberInitIsPlain() const {
+        return !(getMemberInitState() & QCMI_HAS_INITIALIZER);
+    }
+
+    //! the code level of getMemberInitCode() in the state cached in member_init_code
+    static constexpr int8_t QCMI_CODE_MASK = 3;
+    //! set in the state cached in member_init_code if any member in the member initialization list has an initializer
+    static constexpr int8_t QCMI_HAS_INITIALIZER = 4;
+
+    //! returns the cached state of the member initialization list: getMemberInitCode() and QCMI_HAS_INITIALIZER
+    DLLLOCAL int8_t getMemberInitState() const {
         int8_t rv = member_init_code.load(std::memory_order_relaxed);
         return rv < 0 ? computeMemberInitCode() : rv;
     }
 
-    //! computes and caches the result of getMemberInitCode()
+    //! computes and caches the state returned by getMemberInitState()
     DLLLOCAL int8_t computeMemberInitCode() const;
+
+    //! returns true if code of this class may call another method than a private method of one of its parent classes
+    //! (qore#6798)
+    /** True if, for a private method of one of its parent classes, the method of the name that code of this class calls
+        on an object of this class is another one (it overrides the private method), or if the hierarchy of the class is
+        not known completely; the run-time lookups from the class context of the class then skip such a private method
+        when an earlier parent class of the object's class reaches it first.  Computed once, at run time, when the
+        hierarchy of the class is known completely: it does not change then; the conservative answer for a hierarchy
+        not known completely is not cached
+    */
+    DLLLOCAL bool runtimeOverridesPrivateParentMethod() const {
+        int8_t rv = overrides_private_parent_method.load(std::memory_order_relaxed);
+        return rv < 0 ? computeOverridesPrivateParentMethod() : rv;
+    }
+
+    //! computes and caches the result of runtimeOverridesPrivateParentMethod()
+    DLLLOCAL QORE_INTERN_NOINLINE bool computeOverridesPrivateParentMethod() const;
+
+    //! returns the method that code of the class context calls in place of the public method \a w that a run-time
+    //! lookup in this class (the object's class) found with public access, or \a w (qore#6798)
+    /** A public method of one of the context's parent classes that the lookup reached first through private
+        inheritance, which a caller outside the class hierarchy does not call and which the context's own hierarchy
+        overrides, is not called; only possible in a hierarchy with a diamond and a private inheritance edge, which
+        this checks first (the lookup with a class context finds such a method with public access when a public path
+        reaches its class as well)
+    */
+    DLLLOCAL const QoreMethod* runtimeCheckPublicContextOverride(const char* nme, const QoreMethod* w,
+            ClassAccess& access, const qore_class_private* class_ctx) const {
+        return (w && class_ctx && scl && !scl->diamond_free && scl->private_edge && !isClassContext(class_ctx))
+            ? runtimeFindPublicContextOverride(nme, w, access, class_ctx)
+            : w;
+    }
+
+    //! see runtimeCheckPublicContextOverride()
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* runtimeFindPublicContextOverride(const char* nme,
+            const QoreMethod* w, ClassAccess& access, const qore_class_private* class_ctx) const;
 
     //! sets multi_path in each base class that the class's hierarchy reaches through more than one path (qore#6513)
     /** Called once for the class, by computeMemberInitCode(), before its first object's constructors run
     */
     DLLLOCAL void markMultiPathAncestors() const;
+
+    //! returns true if the class is a builtin class or a base class of it, at any level, is one (qore#7039)
+    /** The methods that the class inherits from a builtin class run builtin code where the code that created the
+        object is not on the stack, as those of an object of a builtin class do; the answer is cached once the class
+        is committed
+    */
+    DLLLOCAL bool isOrHasBuiltinAncestor() const;
 
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
@@ -4899,10 +6411,19 @@ public:
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
+    /** Releases the strong reference (deref_source_program) or the dependency reference (dep_source_program) that the
+        class holds on its source Program, exactly once: the caller has taken the Program from spgm, so no other path
+        can release it again (qore#7890)
+    */
     DLLLOCAL void releaseSourceProgram(QoreProgram* p, ExceptionSink* xsink) {
         assert(p);
+        // the two kinds of reference are mutually exclusive
+        assert(!deref_source_program || !dep_source_program);
         if (deref_source_program) {
             p->deref(xsink);
+        } else if (dep_source_program) {
+            dep_source_program = false;
+            p->depDeref();
         }
     }
 
@@ -4925,6 +6446,48 @@ public:
         return 0;
     }
     */
+
+    //! returns true if the method is the constructor or the destructor of the class that declares it
+    /** user code may not call these methods explicitly; the declaring class can be a base class of the class that
+        a method of the name is looked up in (qore#6783)
+    */
+    DLLLOCAL static bool isConstructorOrDestructor(const QoreMethod& m) {
+        const qore_class_private* qc = get(*m.getClass());
+        return &m == qc->constructor || &m == qc->destructor;
+    }
+
+    //! returns true if the method is the constructor, the destructor or the copy method of the class that declares it
+    /** no call reference can be made to these methods, whose variants are not normal method variants (qore#6783)
+    */
+    DLLLOCAL static bool isNotReferenceable(const QoreMethod& m) {
+        return isConstructorOrDestructor(m) || &m == get(*m.getClass())->copyMethod;
+    }
+
+    //! raises an exception for a call reference to a method that cannot be referenced, and returns -1, or returns 0
+    DLLLOCAL static int checkReferenceable(const QoreMethod& m, ExceptionSink* xsink) {
+        if (!isNotReferenceable(m)) {
+            return 0;
+        }
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE", "cannot make a call reference to %s::%s(), which is called "
+            "only when an object is %s", m.getClassName(), m.getName(),
+            !strcmp(m.getName(), "constructor") ? "created" : (!strcmp(m.getName(), "copy") ? "copied" : "deleted"));
+        return -1;
+    }
+    //! returns true if the class exists only in \a pgm, whose code its methods and destructor run in
+    /** A class that \a pgm declares (its source Program), or one that a module creates at run time in a namespace of
+        \a pgm (with no source Program: its code runs in the Program of its namespace, see
+        qore_get_method_pgm_context()); not the copy of a class of another namespace, such as a builtin class (#6791)
+    */
+    DLLLOCAL bool ownedByProgram(const QoreProgram* pgm) const;
+
+    //! Returns true if the class is owned by \a pgm for a method call that runs in \a pgm
+    /** As ownedByProgram(), but false once the source Program has released the class
+        (qore_class_private::deleteClassData()): its namespace is destroyed with the Program, possibly in another
+        thread, and is not read then, as in qore_get_method_pgm_context() (qore#7543)
+    */
+    DLLLOCAL bool ownedByProgramForCall(const QoreProgram* pgm) const {
+        return !released_spgm_id.load() && ownedByProgram(pgm);
+    }
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
@@ -4969,6 +6532,12 @@ public:
     DLLLOCAL QoreObject* execCopy(LexicalSemanticPolicy policy, QoreObject* old, ExceptionSink* xsink) const;
     template <bool Lexical>
     DLLLOCAL QoreObject* execCopyImpl(LexicalSemanticPolicy policy, QoreObject* old, ExceptionSink* xsink) const;
+
+    //! Returns true if the class or one of the base classes whose copy methods run declares copy() in Qore code
+    /** A class that copies a shared object for sandboxed code needs one (qore#7667; see
+        qore_object_private::checkSharedCopy()): a builtin copy method does not count
+    */
+    DLLLOCAL bool hasUserCopyMethod() const;
 
     // returns a non-static method if it exists in the local class
     DLLLOCAL QoreMethod* parseFindLocalMethod(const char* nme) {
@@ -5025,9 +6594,14 @@ public:
     DLLLOCAL void execMemberNotification(QoreObject* self, const char* mem, ExceptionSink* xsink) const;
 
     // returns a non-static method if it exists in the local class and has been committed to the class
-    DLLLOCAL QoreMethod* findLocalCommittedMethod(const char* nme);
+    /* not inlined (also the const version): inlined in BCList::runtimeFindCommittedMethod() or in the walk of a
+       lookup, its hash lookup makes the function save its registers and set up a stack protector before it tests
+       whether it searches the hierarchy with a walk, which then costs every lookup of a hierarchy with a diamond
+       (qore#6759)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QoreMethod* findLocalCommittedMethod(const char* nme);
     // returns a non-static method if it exists in the local class and has been committed to the class
-    DLLLOCAL const QoreMethod* findLocalCommittedMethod(const char* nme) const;
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* findLocalCommittedMethod(const char* nme) const;
 
     // returns a static method if it exists in the local class and has been committed to the class
     DLLLOCAL QoreMethod* findLocalCommittedStaticMethod(const char* nme);
@@ -5085,6 +6659,31 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
 
+    //! calls the method of the name of an object for builtin code called by code of a class (call_object_method())
+    /** As evalMethod() without a class context, except that when that finds no method of the name, a public method
+        that the class context of the caller reaches through a \c private:internal parent class of its own, which
+        only the code of the class context can follow, is called as a call of it in the caller's code calls it
+        (qore#6859), without a class context, so only its public variants can be called.  A method that is not
+        public is not called through it, nor a method reached through a \c private (hierarchy) edge, which raises
+        \c BASE-CLASS-IS-PRIVATE as before: that edge is also visible to the code of the base classes of the object's
+        class, whose dispatchers can take a method name from their input
+
+        @param caller_ctx the class context of the caller, which may access the private declarations of this class
+    */
+    template <bool Lexical>
+    DLLLOCAL QoreValue evalMethodFromCallerImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
+    //! see evalMethodFromCallerImpl()
+    DLLLOCAL QoreValue evalMethodFromCaller(QoreObject* self, const char* nme, const QoreListNode* args,
+            const qore_class_private* caller_ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+    //! see evalMethodFromCallerImpl()
+    DLLLOCAL QoreValue evalMethodFromCaller(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
     //! as evalMethod() by name, with a temporary argument list that the caller owns, whose values the parameters of
     //! a method found take over, as the AST interpreter's call moves its evaluated arguments into the parameters
     //! (issue #5882)
@@ -5128,10 +6727,18 @@ public:
     DLLLOCAL const QoreMethod* doRuntimeMethodAccess(const QoreMethod* m, ClassAccess& access, ClassAccess ma, const qore_class_private* class_ctx) const {
         assert(m);
 
-        if (ma >= Internal && (!class_ctx || !equal(*class_ctx)))
-            m = nullptr;
-        else if (access < ma)
-            access = ma;
+        if (ma > Public) {
+            // a private:internal method only for its own class, by identity (qore#7036); a private method of a class
+            // that trusted code declared is private:internal for the code of a class that sandboxed code declared
+            // (qore#6843)
+            if (ma >= Internal ? (!class_ctx || !sameClass(*class_ctx))
+                    : (class_ctx && class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(this, class_ctx))) {
+                return nullptr;
+            }
+            if (access < ma) {
+                access = ma;
+            }
+        }
 
         return m;
     }
@@ -5151,20 +6758,75 @@ public:
     DLLLOCAL const QoreMethod* parseResolveSelfMethodIntern(const QoreProgramLocation* loc, const char* nme,
             const qore_class_private* class_ctx);
 
+    //! returns the method that code of the class context calls in place of the method \a m found by a parse-time
+    //! lookup (qore#6759)
+    /** A private method of a class whose private declarations the class context cannot access cannot be called
+        there: the method returned is the first method of the name that the class context can call, as the run-time
+        lookups find it (runtimeFindContextCallableCommittedMethod()), or \a m if there is none
+    */
+    DLLLOCAL const QoreMethod* parseCheckContextCallableMethod(const char* nme, const QoreMethod* m,
+            const qore_class_private* class_ctx, bool is_static) {
+        if (parseContextMayNotCall(m, class_ctx)) {
+            return parseFindContextCallableMethod(nme, m, class_ctx, is_static);
+        }
+        // a public method found through private inheritance in a hierarchy with a diamond (qore#6798)
+        return (m && class_ctx && scl && !scl->diamond_free && !isClassContext(class_ctx))
+            ? parseFindContextPublicOverride(nme, m, class_ctx, is_static)
+            : m;
+    }
+
+    //! returns the method that code of the class context calls in place of the public method \a m found by a
+    //! parse-time lookup through private inheritance, or \a m (qore#6798)
+    /** A public method of one of the context's parent classes that the class context's own hierarchy overrides, and
+        which a caller outside the class hierarchy does not call (the lookup through the public paths finds another
+        method or none), is skipped as a private method that it overrides; not inlined: called only for a lookup in
+        a hierarchy with a diamond from the class context of another class
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* parseFindContextPublicOverride(const char* nme,
+            const QoreMethod* m, const qore_class_private* class_ctx, bool is_static);
+
+    //! returns true if \a m is a private method of another class than the class context, which the class context
+    //! may not be able to call (see parseContextCannotCall())
+    /** The class of the method is the class context also when it is another copy of its declaration, as at run time
+        (isClassContext())
+    */
+    DLLLOCAL static bool parseContextMayNotCall(const QoreMethod* m, const qore_class_private* class_ctx) {
+        return m && class_ctx && m->getAccess() == Private
+            && !qore_class_private::get(*m->getClass())->isClassContext(class_ctx);
+    }
+
+    //! returns true if \a m is a private method that the class context cannot call at parse time (qore#6759)
+    DLLLOCAL static bool parseContextCannotCall(const QoreMethod* m, const qore_class_private* class_ctx) {
+        return parseContextMayNotCall(m, class_ctx) && !parseCheckPrivateClassAccess(*m->getClass(), class_ctx);
+    }
+
+    //! see parseCheckContextCallableMethod()
+    DLLLOCAL const QoreMethod* parseFindContextCallableMethod(const char* nme, const QoreMethod* m,
+            const qore_class_private* class_ctx, bool is_static);
+
+    //! Returns true if the class context is this class: this class itself or another copy of its declaration
+    /** A class imported into another Program is a copy of its class with the same class ID (sameDeclaration()); the
+        code of its methods runs with the class context of the class that it was parsed in, also for an object of the
+        copy, which is the context of the copy for its private:internal parent classes and members (qore#6671)
+    */
+    DLLLOCAL bool isClassContext(const qore_class_private* class_ctx) const {
+        return class_ctx == this || (class_ctx && class_ctx->classID == classID);
+    }
+
     // returns a non-static method if it exists in class hierarchy and has been committed to the class
     // class_ctx is only set if it is present and accessible, so we only need to check for internal access here
     DLLLOCAL const QoreMethod* runtimeFindCommittedStaticMethodIntern(const char* nme, ClassAccess& access,
             const qore_class_private* class_ctx) const {
         const QoreMethod* m = findLocalCommittedStaticMethod(nme);
         if (m &&
-            (class_ctx == this || doRuntimeMethodAccess(m, access, m->getAccess(), class_ctx))) {
+            (isClassContext(class_ctx) || doRuntimeMethodAccess(m, access, m->getAccess(), class_ctx))) {
             return m;
         }
         if (!scl) {
             return nullptr;
         }
         // access already checked in subclasses, do not need to check again
-        return scl->runtimeFindCommittedStaticMethod(nme, access, class_ctx, class_ctx == this);
+        return scl->runtimeFindCommittedStaticMethod(nme, access, class_ctx, isClassContext(class_ctx));
     }
 
     // returns a non-static method if it exists in class hierarchy and has been committed to the class
@@ -5175,14 +6837,14 @@ public:
         //printd(5, "qore_class_private::runtimeFindCommittedMethodIntern(%s) '%s' class_ctx: %p '%s' FIRST m: %p\n",
         //    nme, name.c_str(), class_ctx, class_ctx ? class_ctx.name.c_str() : "n/a", m);
         if (m &&
-            (class_ctx == this || doRuntimeMethodAccess(m, access, m->getAccess(), class_ctx))) {
+            (isClassContext(class_ctx) || doRuntimeMethodAccess(m, access, m->getAccess(), class_ctx))) {
             return m;
         }
         if (!scl) {
             return nullptr;
         }
         // access already checked in subclasses, do not need to check again
-        return scl->runtimeFindCommittedMethod(nme, access, class_ctx, class_ctx == this);
+        return scl->runtimeFindCommittedMethod(nme, access, class_ctx, isClassContext(class_ctx));
     }
 
     DLLLOCAL const QoreMethod* runtimeFindCommittedStaticMethod(const char* nme, ClassAccess& access,
@@ -5191,6 +6853,10 @@ public:
     DLLLOCAL const QoreMethod* runtimeFindCommittedMethod(const char* nme, ClassAccess& access,
         const qore_class_private* class_ctx) const;
 
+    //! finds the method of the name that a call on an object of the class calls
+    /** As runtimeFindCommittedMethod(), except that a private method of this class (the object's class) found with
+        a class context does not raise \a access (qore#6759)
+    */
     DLLLOCAL const QoreMethod* runtimeFindCommittedMethodForEval(const char* nme, ClassAccess& access,
         const qore_class_private* class_ctx) const;
 
@@ -5207,6 +6873,52 @@ public:
     */
     DLLLOCAL const QoreMethod* runtimeFindPublicCommittedMethod(const char* nme,
             int mask = QCCM_NORMAL | QCCM_STATIC) const;
+
+    //! returns the method of the name that code of the class context calls, or nullptr if there is none
+    /** As runtimeFindCommittedMethodIntern() or runtimeFindCommittedStaticMethodIntern() (\a is_static), but a
+        private method of a class whose private declarations the class context cannot access (a method of another
+        parent class of the object's class than those of the class context's hierarchy) is skipped: it cannot be
+        called there.  Such a method overrides the methods of the name of the parent classes of its class, which are
+        not returned in its place (as for a caller outside the class hierarchy; qore#6062).  Called by the run-time
+        lookups when the method that they found first cannot be called from the class context (qore#6759)
+
+        @param nme the name of the method
+        @param access set to the access of the method returned and of the path to it
+        @param class_ctx the class context of the call, which can access the private declarations of this class
+        @param is_static true to search for a static method, false for a normal method
+    */
+    DLLLOCAL const QoreMethod* runtimeFindContextCallableCommittedMethod(const char* nme, ClassAccess& access,
+            const qore_class_private* class_ctx, bool is_static) const;
+
+    //! returns the method of the name that a run-time lookup calls when the method \a w that it found has an access
+    //! that is not public (\a access), or \a w if no other method is called in its place
+    /** Without a class context, the method that a caller outside the class hierarchy can call
+        (runtimeFindPublicCommittedMethod(); qore#6704); with a class context, the method that the class context can
+        call when \a w is a private method that it cannot call (runtimeFindContextCallableCommittedMethod();
+        qore#6759).  Not inlined: called only for a method found with an access that is not public
+
+        @param nme the name of the method
+        @param w the method found by the lookup
+        @param access the access of the lookup; set to the access of the method returned if it is not \a w
+        @param class_ctx the class context of the call, if it can access the private declarations of this class
+        @param mask the kinds of methods searched: QCCM_NORMAL and / or QCCM_STATIC
+    */
+    DLLLOCAL const QoreMethod* runtimeFindCallableCommittedMethod(const char* nme, const QoreMethod* w,
+            ClassAccess& access, const qore_class_private* class_ctx, int mask = QCCM_NORMAL | QCCM_STATIC) const;
+
+    //! raises the error of a call from outside the class hierarchy of the method \a w, which it cannot call, and
+    //! returns nullptr
+    /** Not inlined: called only when no method of the name can be called from outside the class hierarchy
+        (getMethodForEval())
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
+            ExceptionSink* xsink) const;
+
+    //! returns true if code of the class context can call a method of the method \a m found by a run-time lookup
+    /** A method whose variants are all private needs a class context that can access the private declarations of
+        the method's class (qore#6759); a private:internal method is only found from its own class
+    */
+    DLLLOCAL static bool runtimeContextCanCallMethod(const QoreMethod& m, const qore_class_private* class_ctx);
 
     DLLLOCAL const QoreMethod* runtimeFindAnyCommittedMethod(const char* nme) const {
         ClassAccess access = Public;
@@ -5240,6 +6952,19 @@ public:
 
     DLLLOCAL bool runtimeHasCallableMethod(const char* m, int mask) const;
 
+    //! returns the static method of the name that code of the class context \a class_ctx calls, as a static method
+    //! call in that code finds it (qore#7207)
+    /** A caller without a class context (\a class_ctx is nullptr: code outside the class hierarchy) calls the first
+        public static method of the name reached through public edges, so that an inaccessible private method of a
+        parent class is skipped for the method of a later parent class (qore#6704); if it cannot call any, an exception
+        is raised.  Code of a class context calls the method that it can call (qore#6759), or else the method found
+        first, whose call then raises the error of the variants.
+
+        @return the method, or nullptr if the class has no static method of the name or if an exception was raised
+    */
+    DLLLOCAL const QoreMethod* runtimeFindCallableStaticMethod(const char* nme, const qore_class_private* class_ctx,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL void execDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL void execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
@@ -5272,11 +6997,37 @@ public:
     DLLLOCAL int parseCheckReturnTypeHierarchy() const;
     DLLLOCAL int parseResolveHierarchy();
     DLLLOCAL void parseResolveClassMembers();
-    DLLLOCAL void parseResolveAbstract();
+    //! resolves the abstract methods of the class and of its parent classes
+    /** Builds the inheritance lists of the methods again if a parent class created a method by resolving an abstract
+        method (parseUpdateAbstractAncestors()), then checks the return types of the hierarchy again if variants were
+        installed here or in an uncommitted parent class (abstract_dispatch_changed; qore#7425).
+
+        @return true if resolution changed method dispatch in this uncommitted hierarchy (abstract_dispatch_changed
+        for an uncommitted class)
+    */
+    DLLLOCAL bool parseResolveAbstract();
+    //! builds the inheritance lists of the class's methods again if a parent class has created a method by resolving
+    //! an abstract method since they were built (qore#7307)
+    /** Called when the abstract methods of the parent classes have been resolved, before the class's own: the lists
+        are built when the hierarchy is initialized, before abstract methods are resolved, so that the method that
+        resolving an abstract method creates in a parent class would be missing from the lists of its subclasses.
+
+        @param aot true for a class loaded from compiled code: the lists of all of its methods except the
+        constructor, destructor and copy method were built (QoreAOTBinaryDeserializer::commitClassesPrepare()),
+        otherwise those of its new methods except the special ones, as in initializeHierarchy()
+    */
+    DLLLOCAL void parseUpdateAbstractAncestors(bool aot);
+    //! runtime version of parseUpdateAbstractAncestors() for classes created dynamically (AbstractMethodMap::
+    //! runtimeInit())
+    DLLLOCAL void runtimeUpdateAbstractAncestors();
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
     DLLLOCAL void parseRollback();
-    DLLLOCAL int addUserMethod(const char* mname, MethodVariantBase* f, bool n_static);
+    //! adds a user method variant; a method that it creates gets the given declaration sequence number, if any
+    /** \a decl_seq is given by the loader of an AOT image: the image records the declaration order of each method,
+        as the loader creates the methods in the order of the method maps (issue #7169)
+    */
+    DLLLOCAL int addUserMethod(const char* mname, MethodVariantBase* f, bool n_static, int64_t decl_seq = -1);
     DLLLOCAL void addLocalMembersForInit();
 
     DLLLOCAL QoreValue evalPseudoMethod(const QoreValue n, const char* name, const QoreListNode* args,
@@ -5340,7 +7091,10 @@ public:
     DLLLOCAL qore_type_result_e runtimeCheckCompatibleClassIntern(const qore_class_private& oc) const;
 
     //! finds the given class anywhere in the hierarchy regardless of access permissions or location
-    /** The hierarchy is walked iteratively (see BCList::findInHierarchy()) */
+    /** The hierarchy is walked iteratively (see BCList::findInHierarchy()).  For the parse-time checks of a hierarchy
+        (a class that inherits itself, a duplicate base class), which compare the classes with equal(): they only raise
+        parse errors, never give access
+    */
     DLLLOCAL const QoreClass* findInHierarchy(const qore_class_private& qc) {
         if (equal(qc)) {
             return cls;
@@ -5359,6 +7113,11 @@ public:
         return getClassIntern(qc, n_access, true);
     }
 
+    //! returns this class or the class of its hierarchy that is \a qc as a type (equal()), if any
+    /** For the type compatibility of an object with a class (casts, the class of the object of a call of a base
+        class's method, the receiver of a call reference): classes of different Programs with the same name and
+        signature are the same type.  The checks that give private access use getAccessClassIntern() (qore#7036)
+    */
     DLLLOCAL const QoreClass* getClassIntern(const qore_class_private& qc, ClassAccess& n_access,
             bool toplevel) const {
         if (equal(qc)) {
@@ -5376,6 +7135,25 @@ public:
 #endif
 
         return scl ? scl->getClass(qc, n_access, toplevel) : nullptr;
+    }
+
+    //! returns this class or the class of its hierarchy that is \a qc for private access, if any (qore#7036)
+    /** As getClassIntern(const qore_class_private&, ...), but the classes are compared with sameClass(), never by
+        their name and signature: used by the checks that give private access (runtimeCheckPrivateClassAccess(),
+        parseCheckPrivateClassAccess() and the checks of the class context of a member)
+    */
+    DLLLOCAL const QoreClass* getAccessClassIntern(const qore_class_private& qc, ClassAccess& n_access,
+            bool toplevel) const {
+        if (sameClass(qc)) {
+            return cls;
+        }
+        return scl ? scl->getAccessClass(qc, n_access, toplevel) : nullptr;
+    }
+
+    //! as getClass(const qore_class_private&, ClassAccess&), for private access (getAccessClassIntern())
+    DLLLOCAL const QoreClass* getAccessClass(const qore_class_private& qc, ClassAccess& n_access) const {
+        n_access = Public;
+        return getAccessClassIntern(qc, n_access, true);
     }
 
     DLLLOCAL const QoreClass* parseGetClassIntern(const qore_class_private& qc, ClassAccess& n_access,
@@ -5397,6 +7175,7 @@ public:
         return scl ? scl->parseGetClass(qc, n_access, toplevel) : nullptr;
     }
 
+    //! returns true if \a qc is a type of this class's hierarchy, through any edge (equal(); see getClassIntern())
     DLLLOCAL bool inHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
         if (equal(qc)) {
             return cls;
@@ -5412,6 +7191,60 @@ public:
 
         return scl ? scl->inHierarchyStrict(qc, n_access) : false;
     }
+
+    //! returns true if \a qc is this class or a class of its hierarchy, through any edge, by identity (sameClass();
+    //! qore#7036)
+    DLLLOCAL bool inAccessHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
+        if (sameClass(qc)) {
+            return true;
+        }
+
+        return scl ? scl->inAccessHierarchy(qc, n_access) : false;
+    }
+
+    //! returns the class of a method in the hierarchy of the class of an object that the method is bound to, or
+    //! nullptr if the object's class is not or does not inherit the method's class (qore#7036)
+    /** A method of a class runs on an object only if the object's class is the method's class or inherits it, by
+        identity (getAccessClassIntern()): the method's code has the private access of its class to the object, which
+        another class with the same name and signature must not get.  For the calls of a method named with its class
+        (a call reference of a method of the object, a qualified call of a method of a base class, a background call)
+
+        A class that the object's class reaches only through a \c private:internal parent class of a class of its
+        hierarchy is the method's class for the code of that class (\a class_ctx), which calls the methods of its
+        \c private:internal parent classes on the objects of its subclasses directly (qore#6859); see
+        getContextBoundMethodClass()
+
+        @param obj_cls the class of the object
+        @param mcls the class of the method
+        @param priv set to true if the method's class is inherited privately
+        @param class_ctx the class context of the code that binds the method, if any
+    */
+    DLLLOCAL static const QoreClass* getBoundMethodClass(const QoreClass& obj_cls, const QoreClass& mcls, bool& priv,
+            const qore_class_private* class_ctx = nullptr) {
+        ClassAccess access = Public;
+        const QoreClass* rv = obj_cls.priv->getAccessClassIntern(*mcls.priv, access, true);
+        if (!rv && class_ctx) {
+            return getContextBoundMethodClass(obj_cls, mcls, priv, *class_ctx);
+        }
+        priv = access > Public;
+        return rv;
+    }
+
+    //! returns the class of a method that the code of the class context binds to an object through a
+    //! \c private:internal parent class of the class context, or nullptr if there is none (qore#6859)
+    /** The class context must be the object's class or a class of its hierarchy, by identity (getAccessClassIntern();
+        qore#7036), and the method's class a class of the hierarchy of the class context, which reaches its own
+        \c private:internal parent classes, as the run-time method lookups follow the \c private:internal edges of
+        the class context only (InternalEdgeCutForContext).  Not inlined: called only when the method's class is not
+        a class of the object's hierarchy otherwise
+
+        @param obj_cls the class of the object
+        @param mcls the class of the method
+        @param priv set to true: the method's class is inherited privately
+        @param class_ctx the class context of the code that binds the method
+    */
+    DLLLOCAL static QORE_INTERN_NOINLINE const QoreClass* getContextBoundMethodClass(const QoreClass& obj_cls,
+            const QoreClass& mcls, bool& priv, const qore_class_private& class_ctx);
 
 #ifdef DEBUG_SKIP
     DLLLOCAL void parseShowHash() const {
@@ -5454,6 +7287,15 @@ public:
         return a == b || (a && b && a->priv->classID == b->priv->classID);
     }
 
+    //! Returns true if \a qc is this class, a copy of its declaration or a class with the same name and signature
+    /** The type compatibility of classes (the class of a value for a declared type, casts and the calls of a base
+        class's methods on an object): the same declaration loaded in two Programs (an included source parsed by each
+        of them, for example) is the same type.  The signature of a user class includes the path of its namespace, so
+        that classes with the same name and declarations in different namespaces are different types (qore#7397).
+        Never used to give private access, which a class with the name and the signature of another class (a
+        look-alike, which any code that sees the declaration of the class can declare) must not get: see sameClass()
+        (qore#7036)
+    */
     DLLLOCAL bool equal(const qore_class_private& qc) const {
         if (&qc == this) {
             return true;
@@ -5474,6 +7316,32 @@ public:
         return false;
     }
 
+    //! Returns true if \a qc is this class for private access: this class, a copy of its declaration or a class
+    //! related to it by injection (qore#7036)
+    /** A copy of the declaration (a class imported into another Program with Program::importClass(), also for
+        injection) has the class ID of its source; an injected class and the class that it replaces (injectedClass)
+        are related by Program::importClass() with injection, which needs PO_ALLOW_INJECTION in the target Program.
+        Unlike equal(), two classes with the same name and signature are not the same class here, so that a class
+        cannot get the private access of another class by declaring its name and its declarations
+    */
+    DLLLOCAL bool sameClass(const qore_class_private& qc) const {
+        if (&qc == this || qc.classID == classID) {
+            return true;
+        }
+
+        // a class is never injected in place of itself (also not by a damaged AOT image)
+        if (injectedClass && injectedClass != this && injectedClass->sameClass(qc)) {
+            return true;
+        }
+
+        if (qc.injectedClass && qc.injectedClass != &qc && sameClass(*qc.injectedClass)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    //! as equal(), at parse time: the type compatibility of classes, never private access (see sameClass())
     DLLLOCAL bool parseEqual(const qore_class_private& qc) const {
         if (&qc == this)
             return true;
@@ -5493,6 +7361,38 @@ public:
     DLLLOCAL const QoreClass* parseGetClass(const qore_class_private& qc, ClassAccess& n_access) const;
 
     DLLLOCAL int addBaseClassesToSubclass(QoreClass* sc, bool is_virtual);
+
+    //! how linkBaseClass() adds a parent class to the list of ancestors of a class
+    enum class AncestryLinkMode : unsigned char {
+        //! the ancestors of the parent class if its hierarchy is valid, then the parent class (addBaseClass())
+        Builtin,
+        //! the parent class only (QoreClass::addBuiltinBaseClass()); the class is not registered with the parent
+        ParentOnly,
+        //! the ancestors of the parent class, then the parent class; errors are returned (BCNode::initialize())
+        Parse,
+    };
+
+    //! adds the ancestors of the parent class \a qc and \a qc itself to the list of ancestors of this class as
+    //! \a mode gives and registers this class as a subclass of \a qc if the ancestry of \a qc is not final, so that
+    //! the ancestors that \a qc gets later are added to this class (qore#7614)
+    /** @param node if not nullptr, the new node of the base class, which is added to the class's base classes first;
+        the class takes ownership of it
+        @return 0 for OK, -1 for error (only in the Parse mode)
+    */
+    DLLLOCAL int linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode mode, BCNode* node);
+
+    //! registers a copy of a class whose ancestry was not final when it was copied, and adds the ancestors that the
+    //! class got while it was copied (qore#7614)
+    /** Called last in the constructor of the copy of an imported class: the list of ancestors of the copy is built
+        again from the base classes of the copy, which are those of the source Program, and the copy is registered
+        with each of them whose ancestry is not final; if this fails, the registration is undone.
+
+        A copy of the whole namespace whose copies are registered so, or that has the copy of a class whose ancestry
+        was not final, is not resolved (qore#7704; see checkResolveCopy()): the copy B' of a class B whose parent
+        class A is not complete yet would be repointed to the copy A' of A, which never gets the later base classes
+        of A.
+    */
+    DLLLOCAL void relinkCopiedAncestry(const qore_class_private& old);
 
     DLLLOCAL void setPublic();
 
@@ -5518,6 +7418,7 @@ public:
         return parseCheckHierarchyIntern(n_cls, access, true);
     }
 
+    // the class as a type (parseEqual()): the receiver of the static call of a generic class; not private access
     DLLLOCAL bool parseCheckHierarchyIntern(const QoreClass* n_cls, ClassAccess& access, bool toplevel) const {
         if (parseEqual(*n_cls->priv))
             return true;
@@ -5676,8 +7577,9 @@ public:
         qc.priv->resolveCopy();
     }
 
-    DLLLOCAL static int addUserMethod(QoreClass& qc, const char* mname, MethodVariantBase* f, bool n_static) {
-        return qc.priv->addUserMethod(mname, f, n_static);
+    DLLLOCAL static int addUserMethod(QoreClass& qc, const char* mname, MethodVariantBase* f, bool n_static,
+            int64_t decl_seq = -1) {
+        return qc.priv->addUserMethod(mname, f, n_static, decl_seq);
     }
 
     DLLLOCAL static void initialize(QoreClass& qc) {
@@ -5761,6 +7663,34 @@ public:
         return qc.priv->runtimeCheckPrivateClassAccess(oqc);
     }
 
+    //! Returns true if code running in a class context can call a variant of a method found by name at run time
+    /** As the variant search of a method call (CodeEvaluationHelper::findVariant()) allows it: a private variant
+        only with a class context that may access the private members of the method's class (not one only related to
+        the class of the object), a private:internal variant only from its own class (qore#6735)
+
+        @param m the method found
+        @param v a variant of the method (of the method's own class)
+        @param class_ctx the class context of the call, checked against the object's class; nullptr if none
+    */
+    DLLLOCAL static bool runtimeCheckMethodVariantAccess(const QoreMethod& m, const AbstractQoreFunctionVariant* v,
+            const qore_class_private* class_ctx);
+
+    //! returns the class context of an access of the member \a mem of an object of the class \a qc when the class
+    //! context has no private access to \a qc, as runtimeCheckPrivateClassAccess() checks (issue #6800)
+    /** The class context if it has the storage of the member in the objects of \a qc: the class that declares a member
+        and the classes between it and a class that inherits it with \c private:internal use the member on the objects
+        of the subclasses of that class, through any reference, as through \c self; otherwise nullptr
+    */
+    DLLLOCAL static const qore_class_private* runtimeGetMemberStorageContext(const QoreClass& qc, const char* mem,
+            const qore_class_private* class_ctx) {
+        return qc.priv->runtimeHasMemberStorageContext(mem, class_ctx) ? class_ctx : nullptr;
+    }
+
+    //! returns true if the member \a mem of this class has a storage of its own for the class context \a class_ctx:
+    //! \a class_ctx is on the path of a private:internal inheritance to the member (issue #6800)
+    DLLLOCAL QORE_INTERN_NOINLINE bool runtimeHasMemberStorageContext(const char* mem,
+            const qore_class_private* class_ctx) const;
+
     DLLLOCAL static qore_type_result_e parseCheckCompatibleClass(const QoreClass* qc, const QoreClass* oc) {
         if (!oc)
             return QTI_NOT_EQUAL;
@@ -5777,6 +7707,14 @@ public:
 
     DLLLOCAL static const qore_class_private* get(const QoreClass& qc) {
         return qc.priv;
+    }
+
+    //! Marks a builtin class that belongs to no binary module (qore#7533)
+    /** A class of the static system namespace (Qore::), marked when the namespace has been built, a pseudo-class or
+        a tombstone class, marked when it is created, before it is shared with another thread; see isTypeOwnerModule()
+    */
+    DLLLOCAL static void setNotModuleDecl(QoreClass& qc) {
+        qc.priv->not_module_decl = true;
     }
 
     DLLLOCAL static bool isPublic(const QoreClass& qc) {
@@ -5846,8 +7784,56 @@ protected:
     }
 
     DLLLOCAL bool isTypeOwnerSystem() const {
-        return sys;
+        return sys && !program_local.load(std::memory_order_acquire);
     }
+
+    //! A builtin class that is not one of the static system namespace (Qore::), a pseudo-class or a tombstone: a
+    //! binary module's (qore#7533)
+    /** Decided by ownership, not by the module context of its creation: a binary module can create builtin classes
+        after its initialization (module-jni and module-python create them when they are first needed, with no module
+        context or with that of a user module being parsed); a class shares its private data with its copies in
+        Programs, and an imported copy keeps the flag of its source; a class that a binary module added to a Program at
+        run time, and the imported copy of a builtin class, are the Program's (program_local, qore#7540)
+    */
+    DLLLOCAL bool isTypeOwnerModule() const {
+        // a class that a binary module added to a Program at run time is the Program's (qore#7540)
+        return isTypeOwnerSystem() && !not_module_decl;
+    }
+
+public:
+    //! Makes the import copy of a class reference its source if the source is a builtin class that a binary module
+    //! added to another Program (or the import copy of a builtin class there), unless it references it already
+    //! (import_source; qore#7680)
+    /** The copy shares the types of its source (of its methods' signatures, members and base classes), which is freed
+        with its Program otherwise; a source of a user class is referenced when it has a source Program that is not the
+        importing one (see the copy constructor).  Called before the copy is published; \a other_program is true if
+        the source does not belong to the importing Program
+    */
+    DLLLOCAL void refMortalImportSource(const qore_class_private& src, bool other_program) {
+        if (import_source || !other_program || !src.sys || src.type_owner.isTypeOwnerSystem()) {
+            return;
+        }
+        src.ref();
+        import_source = const_cast<qore_class_private*>(&src);
+    }
+
+    //! Marks a builtin class as owned by the Program to whose namespace it is added; returns true if it was marked now
+    //! and adds its types to \a marked_types (qore#7540)
+    /** A class made with a type of its module (QoreClass(..., const QoreTypeInfo*)) is not marked and stays immortal:
+        the types derived from that type cannot be orphaned when the class is freed (getTypeOwnerType() is nullptr)
+    */
+    DLLLOCAL bool setProgramLocal(type_vec_t& marked_types, std::vector<QoreTypeOwner*>& marked_owners) {
+        if (!sys || !owns_typeinfo || program_local.load(std::memory_order_relaxed)) {
+            return false;
+        }
+        marked_types.push_back(getTypeInfo());
+        marked_types.push_back(getOrNothingTypeInfo());
+        marked_owners.push_back(&type_owner);
+        program_local.store(true, std::memory_order_release);
+        return true;
+    }
+
+protected:
 
     DLLLOCAL bool keepsTypeOwnerMembers() const {
         return false;
@@ -5864,21 +7850,43 @@ protected:
     //! The declarations named by the types of the members, static variables and method signatures
     DLLLOCAL void getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const;
 
+    //! The binary module declarations named by the types of the members, static variables, method signatures and
+    //! type parameters of a binary module's class and of its module base classes (qore#7533)
+    DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const;
+
+    //! Calls \a f with each type of the members, static variables, method signatures and type parameters
+    template <typename F>
+    DLLLOCAL void forEachTypeOwnerType(F&& f) const;
+
+    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
+    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
+        return ns;
+    }
+
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
     //! class
     DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
         if (scl) {
-            for (auto& i : scl->sml) {
+            for (auto& i : scl->sml.view()) {
                 refs.push_back(&i.first->priv->type_owner);
             }
         }
         if (import_source) {
             refs.push_back(&import_source->type_owner);
         }
+        // the class that this class is injected in place of, so that the scan of the survivors that only each other
+        // keep counts the reference (qore#7664)
+        if (injectedClass) {
+            refs.push_back(&const_cast<qore_class_private*>(injectedClass)->type_owner);
+        }
     }
 
     DLLLOCAL void refTypeOwner() {
         ref();
+    }
+
+    //! A class has no cache of declarations (see QoreTypeOwner::getTypeOwnerCachedDecls())
+    DLLLOCAL void getTypeOwnerCachedDecls(std::vector<QoreTypeOwner*>& owners) const {
     }
 
     DLLLOCAL void derefTypeOwner() {
@@ -5997,6 +8005,16 @@ private:
 /** Returns nullptr if the method runs in the caller's Program; the holder must be declared before the helper that
     enters the Program returned
 */
+//! Returns true if objects are created and destroyed without the shortcuts of qore#7336
+/** Set with the environment variable \c QORE_DISABLE_DIRECT_OBJECT_CALLS (testing only; read once when the library is
+    loaded); it only turns optimizations off, which do what the general path does, so that the tests can compare
+    what the shortcuts do with what the general call path does: the creation of the members of a class without
+    member initializers (qore_class_private::initMembers()), the calls of builtin constructors without arguments and of
+    builtin destructors without a CodeEvaluationHelper, and the direct calls of user constructors; see
+    design/object-construction-cost.md
+*/
+DLLLOCAL bool qore_direct_object_calls_disabled();
+
 DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm = nullptr);
 
@@ -6079,10 +8097,38 @@ public:
     const QoreClass* parent_class;
     MethodFunctionBase* func;
     bool static_flag, all_user;
+    //! the order in which the method was declared; the methods of a class are enumerated in this order (issue #7169)
+    /** The method maps of a class are hash maps, whose iteration order depends on the number of times that the
+        class was copied (a copy inserts the methods in the order of the map that it copies), so the order of a
+        class that was copied once more is another one, as is that of a class that is compiled.  A method that is
+        copied keeps the sequence of the method that it is copied from.
+    */
+    uint64_t decl_seq;
 
     DLLLOCAL qore_method_private(const QoreClass* n_parent_class, MethodFunctionBase* n_func, bool n_static)
-            : parent_class(n_parent_class), func(n_func), static_flag(n_static), all_user(true) {
+            : parent_class(n_parent_class), func(n_func), static_flag(n_static), all_user(true),
+            decl_seq(nextDeclSeq()) {
         assert(parent_class == n_func->getClass());
+    }
+
+    //! returns the next declaration sequence number
+    DLLLOCAL static uint64_t nextDeclSeq();
+
+    //! reserves \a n declaration sequence numbers and returns the first of them
+    /** The loader of an AOT image gives the methods that it creates the sequence numbers of their declaration order
+        from such a block (see qore_class_private::addUserMethod()), so that the methods created after them have
+        greater ones
+    */
+    DLLLOCAL static uint64_t reserveDeclSeq(uint64_t n);
+
+    //! returns the declaration sequence number of the method
+    DLLLOCAL static uint64_t getDeclSeq(const QoreMethod& m) {
+        return m.priv->decl_seq;
+    }
+
+    //! returns the function of the method
+    DLLLOCAL static const MethodFunctionBase* getMethodFunction(const QoreMethod& m) {
+        return m.priv->func;
     }
 
     DLLLOCAL ~qore_method_private() {
@@ -6577,6 +8623,37 @@ public:
 private:
     std::vector<qore_class_private*> classes;
     std::vector<qore_class_private*>* prev;
+};
+
+//! Sets the private variants that the variant search made in its scope may select (see QoreSandboxSuperCall)
+class QoreSandboxSuperCallHelper {
+public:
+    DLLLOCAL QoreSandboxSuperCallHelper(const QoreSandboxSuperCall& sc)
+            : old(qore_class_private::setSandboxSuperCall(sc)) {
+    }
+
+    DLLLOCAL ~QoreSandboxSuperCallHelper() {
+        qore_class_private::setSandboxSuperCall(old);
+    }
+
+private:
+    QoreSandboxSuperCall old;
+};
+
+//! Sets the private variants that the variant search of a call being parsed may select: only the search of that call
+//! (FunctionCallBase::parseArgsVariant()), after its arguments are parsed, uses them (qore#6843)
+class QoreSandboxSuperCallParseHelper {
+public:
+    DLLLOCAL QoreSandboxSuperCallParseHelper(const void* node, const QoreSandboxSuperCall& sc)
+            : old(qore_class_private::setSandboxSuperCallPending({node, sc})) {
+    }
+
+    DLLLOCAL ~QoreSandboxSuperCallParseHelper() {
+        qore_class_private::setSandboxSuperCallPending(old);
+    }
+
+private:
+    QoreSandboxSuperCallPending old;
 };
 
 #endif

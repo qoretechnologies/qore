@@ -37,10 +37,13 @@ public class AftershipDataProvider inherits AftershipDataProviderBase {
         };
     }
 
-    private {
-        #! Dynamic child data providers
+    private:internal {
+        #! the process-wide registry of child data providers; private:internal, so that only this class
+        #! changes it (qore#6744)
         static hash<string, Reflection::Class> childMap = DefaultChildMap;
+    }
 
+    private {
         #! Child data providers
         const DefaultChildMap = {
             "trackings": Class::forName("AftershipDataProvider::AftershipTrackingsDataProvider"),
@@ -78,7 +81,15 @@ public class AftershipDataProvider inherits AftershipDataProviderBase {
     }
 
     #! Register a new child data provider
-    static registerChild(string pathname, Reflection::Class cls) {
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
+    */
+    static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", cls);
         if (childMap{pathname}) {
             throw "AFTERSHIP-CHILD-ERROR", sprintf("child %y already registered", pathname);
         }

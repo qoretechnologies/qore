@@ -82,9 +82,14 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - the debug log of the client no longer shows its token: the \c IDENTIFY and \c RESUME messages are logged with
+      the token masked (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
       (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
+    - a heartbeat is sent only on the connection whose HELLO started its heartbeat thread: a beat that was held across
+      a reconnect is dropped, not sent on the new connection, whose gateway session it does not belong to
+      (<a href="https://github.com/qoretechnologies/qore/issues/7106">issue 7106</a>)
     - fixed a heartbeat that could stall when its next beat was due in less than a millisecond; a cancelled heartbeat
       thread reports its end, so a disconnect or the destructor does not wait for it forever
     - an automatic reconnect stops the heartbeat and switches to the resume gateway URL only if no connection was
@@ -485,6 +490,9 @@ public class DiscordWebSocketClient inherits WebSocketClientWithSerialization {
 
         #! Default API version
         const DefaultApi = 10;
+
+        #! The value that the debug log shows for the token of the IDENTIFY and RESUME messages (qore#7887)
+        const MaskedToken = "<masked>";
 
         #! Default option values
         const DefaultOptions = {
@@ -1262,11 +1270,21 @@ hash<auto> h = ws.getInfo();
     }
 
     #! Sends a heartbeat message to the gateway with the last sequence number received
-    private sendHeartbeat() {
-        sendData({
+    /** @param cid the ID of the connection that the heartbeat belongs to (the connection whose HELLO started the
+        heartbeat thread that sends it), or -1 for a heartbeat that answers a request of the connection that the client
+        has: a heartbeat of a connection that was replaced while the beat was being sent is dropped, not sent on the
+        new connection, whose gateway session it does not belong to (qore#7106)
+    */
+    private sendHeartbeat(int cid = -1) {
+        hash<auto> msg = {
             "op": DOP_HEARTBEAT,
             "d": last_sequence,
-        });
+        };
+        if (cid < 0) {
+            sendData(msg);
+        } else if (!sendDataOnConnection(cid, msg)) {
+            logDebug("dropped a heartbeat of the connection %d: it is no longer the client's connection", cid);
+        }
     }
 
     #! Executes before a reconnect
@@ -1387,7 +1405,7 @@ hash<auto> h = ws.getInfo();
     #! Send an Identify message
     private sendIdentify() {
         # send Indentify message
-        sendData({
+        hash<auto> msg = {
             "op": DOP_IDENTIFY,
             "d": {
                 "token": token,
@@ -1398,19 +1416,23 @@ hash<auto> h = ws.getInfo();
                 },
                 "intents": intents,
             },
-        });
+        };
+        # the token is not logged (qore#7887)
+        sendSensitiveData(msg, msg + {"d": msg.d + {"token": MaskedToken}});
     }
 
     #! Send a resume message
     private sendResume() {
-        sendData({
+        hash<auto> msg = {
             "op": DOP_RESUME,
             "d": {
                 "token": token,
                 "session_id": session_id,
                 "seq": last_sequence,
             },
-        });
+        };
+        # the token is not logged (qore#7887)
+        sendSensitiveData(msg, msg + {"d": msg.d + {"token": MaskedToken}});
     }
 
     #! Starts the heartbeat thread of the heartbeat record in @ref hb
@@ -1435,15 +1457,11 @@ hash<auto> h = ws.getInfo();
             remove hb;
         }
         # the heartbeat thread sets the record's TID itself
-%ifdef PO_NO_THREAD_CONTROL
-        start_thread(DiscordWebSocketClient::heartbeatRunner(h));
-%else
         if (start_thread) {
             start_thread(DiscordWebSocketClient::heartbeatRunner(h));
         } else {
             background DiscordWebSocketClient::heartbeatMain(h);
         }
-%endif
     }
 
     #! Returns the code that runs the heartbeat thread of a record
@@ -1615,8 +1633,8 @@ hash<auto> h = ws.getInfo();
             return False;
         }
         try {
-            # send a heartbeat message
-            sendHeartbeat();
+            # send a heartbeat message on the connection that the heartbeat belongs to
+            sendHeartbeat(h.cid);
         } catch (hash<ExceptionInfo> ex) {
             logError("Heartbeat failed: %y", get_exception_string(ex));
         }

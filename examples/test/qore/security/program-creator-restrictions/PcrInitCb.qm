@@ -1,0 +1,38 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code of program-creator-restrictions-modules.qtest (PcrBarrierChild.q): its initialization creates a
+# Program for itself and calls the callback that its loader gave PcrRegistry
+
+%modern
+%requires PcrRegistry
+
+module PcrInitCb {
+    version = "1.0";
+    desc = "calls a callback of its loader when it is initialized";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        PcrInitCb::own = PcrRegistry::compile();
+        PcrInitCb::callback = PcrRegistry::run();
+    };
+}
+
+public namespace PcrInitCb {
+#! the result of the compilation of the module's own initialization
+our *string own;
+
+#! the result of the callback that the initialization called
+our *string callback;
+
+#! returns the result of the compilation of the module's own initialization
+public *string sub get_own() {
+    return own;
+}
+
+#! returns the result of the callback that the initialization called
+public *string sub get_callback() {
+    return callback;
+}
+}

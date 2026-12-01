@@ -37,6 +37,10 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 QoreRWLock::QoreRWLock() : priv(new qore_var_rwlock_priv) {
+#ifdef DEBUG
+    // not the lock of an lvalue: its write locks are not counted in qore_lvalue_write_locks_held (qore#7391)
+    priv->lvalue_lock = false;
+#endif
 }
 
 QoreRWLock::~QoreRWLock() {
@@ -81,6 +85,10 @@ QoreVarRWLock::~QoreVarRWLock() {
     delete priv;
 }
 
+#ifdef DEBUG
+thread_local int qore_lvalue_write_locks_held = 0;
+#endif
+
 //! grabs the write lock
 void qore_var_rwlock_ops::wrlockImpl(QoreVarRWLock* b) {
     b->priv->wrlock();
@@ -90,6 +98,12 @@ void qore_var_rwlock_ops::wrlockImpl(QoreVarRWLock* b) {
 int qore_var_rwlock_ops::trywrlockImpl(QoreVarRWLock* b) {
     return b->priv->trywrlock();
 }
+
+#ifdef DEBUG
+bool qore_var_rwlock_ops::writeLockedByCurrentThreadImpl(const QoreVarRWLock* b) {
+    return b->priv->write_tid.load(std::memory_order_relaxed) == q_gettid();
+}
+#endif
 
 //! unlocks the lock (assumes the lock is locked)
 void QoreVarRWLock::unlock() {

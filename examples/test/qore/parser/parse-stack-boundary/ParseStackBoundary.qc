@@ -6,6 +6,7 @@
 %requires ../../../TestBuildTools.qm
 %requires ../../../TestInterpreter.qm
 %requires ../../../QoreBuildTree.qm
+%requires ../../../ExecModeHarness.qm
 
 #! The cases of the ParseStackBoundary-<n>.qtest tests: each runs one part of them, so that each takes a short time,
 #! and together they run every case (see addPartCase()); parts 1, 3 and 4 parse code in a single Program, parts 2 and 5
@@ -134,11 +135,12 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         string libdir = getLibDir();
         TmpDir dir("qore-parse-stack-boundary-");
         string exe = build(dir.path, root, libdir);
-        int status;
-        string output = backquote("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + quote(exe) + " 2>&1", \status);
-        assertEq(0, status, output);
-        assertEq("parse-stack-boundary: ok\n", output);
+        # the fixture runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + quote(exe), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("parse-stack-boundary: ok\n", r.stdout);
+        assertEq("", r.stderr, "stderr");
     }
 
     #! Modules that require each other are parsed from their sources in a foreign thread with each stack size
@@ -173,15 +175,17 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         # from 128KB, or the platform's minimum stack size if it is larger (see getSweepStartKb())
         int start_kb = max(128, getSweepStartKb(exe, libdir, 32));
         hash<string, string> results = sweep(start_kb, 1024, 32, string sub (int kb) {
-            int status;
-            string output = backquote("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
-                + " QORE_MODULE_DIR=" + quote(mdir) + " " + quote(exe) + " StackChain0 " + kb + " 2>&1", \status);
+            # the fixture runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+                + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_MODULE_DIR=" + quote(mdir) + " " + quote(exe)
+                + " StackChain0 " + kb, NOTHING, "QORE_JIT_TIMING=1");
             string label = sprintf("%dK", kb);
-            assertEq(0, status, label + ": " + output);
-            if (output == "parsed\n") {
+            assertEq(0, r.rc, label + ": " + r.out);
+            assertEq("", r.stderr, label + ": stderr");
+            if (r.stdout == "parsed\n") {
                 return "parsed";
             }
-            assertEq("stack error\n", output, label);
+            assertEq("stack error\n", r.stdout, label);
             return "stack error";
         });
         assertGt(0, count(results, "parsed"), "the chain is parsed with a large stack");
@@ -257,8 +261,8 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
     #! runs the fixture on a source file in a foreign thread with stack sizes from 96KB (or the platform's minimum) to
     #! max_kb (1MB by default) in 16KB steps: every 64KB, and every 16KB where the result changes (see sweep())
     /** Each run must parse the source and return the expected value from its run() function, or fail with the parse
-        stack error; both must occur within the range of sizes.  Code that was parsed can still run short of stack
-        when it runs (\c STACK-LIMIT-EXCEEDED).  A process loads a module once, so each size runs in a process of its
+        stack error; both must occur within the range of sizes (with \a run_short, the stack error of the run counts as
+        well).  Code that was parsed can still run short of stack when it runs (\c STACK-LIMIT-EXCEEDED).  A process loads a module once, so each size runs in a process of its
         own.  The sweep starts at the platform's minimum stack size where it is larger than 96KB (see
         getSweepStartKb()).
 
@@ -269,9 +273,11 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         @param mdir the module directory, if any; the fixture inherits the module path of this process otherwise
         @param max_kb the largest stack size
         @param require_parse if the code must be parsed with the largest stack size
+        @param run_short if the code may run short of the smallest stacks when it runs instead of when it is parsed,
+        for code whose parse does not nest in the stack as deeply as its run in every build
     */
     private runSource(string exe, string libdir, string source, int expected, *string mdir, int max_kb = 1024,
-            bool require_parse = True) {
+            bool require_parse = True, bool run_short = False) {
         int start_kb = getSweepStartKb(exe, libdir, 16);
         assertGt(start_kb, max_kb, basename(source) + ": the sweep has more than one size");
         hash<string, string> results = sweep(start_kb, max_kb, 16, string sub (int kb) {
@@ -295,7 +301,12 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         if (require_parse) {
             assertGt(0, count(results, "parsed"), basename(source) + ": the code is parsed with a large stack");
         }
-        assertGt(0, count(results, "stack error"), basename(source) + ": the code runs short of a small stack");
+        if (run_short) {
+            assertGt(0, count(results, "stack error") + count(results, "run stack error"),
+                basename(source) + ": the code runs short of a small stack when it is parsed or run");
+        } else {
+            assertGt(0, count(results, "stack error"), basename(source) + ": the code runs short of a small stack");
+        }
     }
 
     #! writes a file
@@ -787,6 +798,11 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
     const DeepInitDepth = 1000;
 
     #! A chain of hashdecls each inheriting the previous one is parse-initialized from the last hashdecl to the first
+    /** The parse of the chain nests in the parser's stack in some builds only: in the -Og build of ThreadSanitizer it
+        uses about the same stack at any length, and with the parse stack reserve that scales with
+        a thread's stack (qore#8032) it is the run of the code (the initialization of a hash of the last hashdecl,
+        which recurses through the chain) that runs short of the small stacks: either is a clean stack error
+    */
     private hashdeclChainCheck() {
         if (!Option::HAVE_STACK_GUARD) {
             testSkip("runtime built without native stack protection");
@@ -802,6 +818,6 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         }
         code += sprintf("int sub run() { hash<H%d> h(); return h.size() - 1; }\n", InheritanceLength - 1);
         writeFile(source, code);
-        runSource(exe, libdir, source, InheritanceLength - 1);
+        runSource(exe, libdir, source, InheritanceLength - 1, NOTHING, 1024, True, True);
     }
 }

@@ -224,8 +224,8 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        ws.setLogger(logger);
         LoggerWrapper::setLogger(logger);
+        ws.setLogger(logger);
     }
 
     #! Returns a DiscordWebSocketClient connection from the options
@@ -264,7 +264,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             "connected": ws.isOpen(),
             "reconnecting": ws.isReconnecting(),
             "auto_reconnect": ws.getReconnect(),
-            "url": ws.getUrl(),
+            "url": ws.getSafeUrl(),
             "info": ws.getConnectionInfo(),
         };
     }

@@ -3,6 +3,11 @@
 This document clarifies how Qore user modules are structured in this repository.
 Follow these rules to avoid load and documentation issues.
 
+Build standalone AOT modules as the build-tree owner with `cmake --build build` before installing them.
+Their generated install target installs the existing artifacts, so installing under another account leaves
+the compiler stamp and module builds to their owner. An external project that wants its install target to
+build first can configure with `-DCMAKE_SKIP_INSTALL_ALL_DEPENDENCY=OFF`.
+
 External module documentation uses the SDK's `share/qore/qore.tag` language index,
 installed when Qore's documentation has been built before installation. This index
 does not require the complete language HTML documentation. The exported CMake helpers
@@ -116,6 +121,13 @@ In the Qore build, both bundled binary module and user module documentation depe
 This initial pass writes the core tag file before any module reads it; `docs-lang-final` then imports
 completed module tags. These dependencies apply to individual module documentation targets as well as
 full builds, so parallel generation cannot read a stale or partially rewritten core tag file.
+
+A user module imports the transitive tag files it needs to resolve inherited members, signature types,
+and documentation-only references. After Doxygen renders its pages, the Python documentation helper
+removes search results from sibling modules with no links in its content pages or diagrams
+(#6376). Generated listings such as the namespace index can include every imported namespace and do not
+contribute links to this selection. The module's own symbols, language symbols, and all symbols from linked
+modules remain searchable.
 
 Qdx retains parameter declarations when an abstract method is represented by the tree-sitter grammar
 as a member declaration with constructor arguments. The CST translator normalizes these arguments to
@@ -886,12 +898,31 @@ Which errors depend on the thread (`qore_find_thread_stack_error()`):
   rule never makes the loaded modules depend silently on a small custom thread
   stack, and keeps develop's handling of a module's own runaway recursion.
 
+The parse stack reserve of a thread (`q_thread_parse_stack_reserve_exceeded()`,
+`qore_parse_stack_reserve()`) is a quarter of the stack that the thread can use
+above its stack limit (from where its thread data was created down to the limit:
+glibc takes the static TLS from the top of a thread's stack), at most
+`QORE_PARSE_STACK_RESERVE` (64 KB) and at least `QORE_PARSE_STACK_MIN_RESERVE`
+(8 KB) and what the stack guard lacks of `QORE_PARSE_STACK_MIN_MARGIN` (88 KB),
+set in its TLS when its thread data is bound and when the primary thread's stack
+size is enforced. It is not what keeps the thread from overflowing its stack:
+the stack guard below the limit (`QORE_STACK_GUARD`) does that, and stays the
+same in every thread, as the native code that runs past the limit before a
+check stops it needs the same stack in every thread. The reserve makes a parse
+stop before the stack that it uses between two checks reaches the limit, and,
+with the guard, is the stack left for the native code that runs between two
+checks: the initialization of a binary module after the check of its load, for
+example. A thread of about 336 KB or more has the largest reserve; in a smaller
+thread on x86_64 and aarch64 (80 KB guard), that code has the guard and a
+smaller reserve, at least 88 KB together; where the guard is small (ppc64,
+sparc, parisc), the reserve is always the largest one.
+
 Every module load that loads or merges a module makes the same check
 (`qore_module_load_check_stack()`, called by
 `QoreModuleManager::loadModuleIntern()` and, for a statically linked AOT
 module, by `registerAOTStaticModuleIntern()` before it initializes the module or
-merges it into the `Program`): with less than
-`QORE_PARSE_STACK_RESERVE` (64 KB) left above the thread's stack limit, the
+merges it into the `Program`): with less than the thread's parse stack reserve
+left above its stack limit, the
 load raises `PARSE-STACK-LIMIT-EXCEEDED`, so the dependencies of AOT and binary
 modules and child modules, which have no parse of their own to check, stop at
 the same point as a source parse. The check sits after the requests that need no
@@ -1004,7 +1035,16 @@ The teardown handles each holder:
 - **Phase 0** (`delUser()`): the `del` callbacks of all user modules run.
 - **Phase 1** (`delUser()`): the namespace data of every user and AOT module Program
   is cleared, and the cycles held up by opaque references that they own are broken,
-  while every module Program exists (holder 1).
+  while every module Program exists (holder 1). The user and AOT modules are cleared
+  together, each before the modules that it requires, directly or through other
+  modules, with the requirements recorded at run time that `cleanup()` also orders by
+  (`getTeardownModuleDependencies()`, `qore_order_module_programs_dependents_first()`):
+  the objects that a module's data holds can be objects of the classes of a module that
+  it requires, whose destructors use the static variables of their own classes
+  (qore#7432). A cycle is broken only after all modules outside it that require it have been cleared.
+  As in `cleanup()`, the first choice is a module that the remaining modules require only at run time.
+  Module names decide ties. The opaque targets are
+  broken in the same order.
 - **Phase 2** (`delUser()`): user modules and native binary modules are deleted in
   dependency order. A native binary module is deleted first, as soon as no module
   left requires it (`deleteUnrequiredNativeModule()`): its `module_delete` function

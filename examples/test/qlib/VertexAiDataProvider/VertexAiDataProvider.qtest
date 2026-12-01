@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -88,7 +89,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
     }
 
     constructor() : Test("VertexAiDataProvider Test", "1.0", \ARGV, MyOpts) {
-        conn_name = m_options.conn ?? ENV.VERTEX_AI_CONNECTION;
+        conn_name = LiveProvider::get("google", "VERTEX_AI_CONNECTION", m_options.conn);
 
         addTestCase("factory + provider info",            \factoryTest());
         addTestCase("app registered with logo + group",   \appTest());
@@ -137,6 +138,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         (free tier eligible).
     */
     private liveVertexAiTest() {
+        # live-provider-optin: the connection name comes from LiveProvider
         AbstractConnection conn = get_connection(conn_name);
         hash<auto> ping = conn.ping(True);
         assertTrue(ping.ok, sprintf("Vertex AI connection ping failed: %s",
@@ -258,6 +260,17 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
             assertEq(model == "gemini-3.5-flash"
                 ? {"maxOutputTokens": 256, "thinkingConfig": {"thinkingLevel": "LOW", "includeThoughts": True}}
                 : config, handler.last_body.generationConfig);
+        }
+        foreach string family in (("argon", "carbon", "hydrogen", "neon")) {
+            string model = "gemini-4-" + family;
+            string highest = ("hydrogen", "neon").contains(family) ? "XHIGH" : "HIGH";
+            foreach hash<auto> c in (({"thinking_level": "xhigh", "thinking_budget": 1024},
+                    {"thinking_level": "minimal"}, {"thinking_budget": 0})) {
+                p.doRequest({"model": model, "contents": ({"role": "user", "parts": ({"text": "invoice"},)},),
+                    "generationConfig": {"thinking_config": c}});
+                assertEq({"thinkingLevel": c.thinking_level == "xhigh" ? highest : "LOW"},
+                    handler.last_body.generationConfig.thinkingConfig, model);
+            }
         }
     }
 

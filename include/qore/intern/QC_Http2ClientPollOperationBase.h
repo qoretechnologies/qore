@@ -41,6 +41,7 @@
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <unordered_map>
@@ -196,7 +197,8 @@ public:
     //! Cancel a stream: removes and notifies the action
     /** @param stream_id the HTTP/2 stream ID
         @param xsink for exception handling
-        @return true if the stream was found and cancelled
+        @return true if the stream was found and cancelled, or if its response had completed while this side of the
+        stream is still open (it must then still be reset with RST_STREAM; qore#7443)
     */
     DLLLOCAL bool cancelStream(int64_t stream_id, ExceptionSink* xsink);
 
@@ -237,12 +239,12 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void installFrameState(int32_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink);
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink);
 
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int32_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink, bool aws_event_stream = false);
 
     // --- Accessors ---
 
@@ -462,11 +464,15 @@ public:
         QoreEventNotifier* notifier, QoreObject* notifier_obj);
 
     //! Returns and clears the list of stream IDs that had data drained
-    /** Called by the controller after continuePoll() returns. For each
+    /** Called by the controller after continuePoll() returns, and after an abort() that it calls. For each
         stream ID, the controller dispatches onStreamData() to the worker pool.
+
+        Takes sq_lock: the list is also changed by notifyPendingStreams() on the thread that calls abort(), which can
+        be any thread (issue #7699).
     */
     DLLLOCAL std::vector<int32_t> getAndClearDataReadyStreams() {
         std::vector<int32_t> result;
+        AutoLocker al(sq_lock);
         result.swap(data_ready_streams);
         return result;
     }
@@ -474,7 +480,8 @@ public:
     //! Drains all registered stream queues after a read poll cycle
     /** Reads all available data from each registered stream's per-stream buffer
         and pushes it to the corresponding Queue.  When a stream is closed, a
-        NOTHING sentinel is pushed and the registration is removed.
+        NOTHING sentinel is pushed and the registration is removed; when its connection is closed (an abort() on
+        another thread), the failure of the connection is pushed instead (pushStreamFailureMarker(), issue #7699).
 
         @param xsink exception sink
     */
@@ -492,8 +499,23 @@ public:
     //! Marks this object for registrations given up with stream_queues_lock held; see RObject::edgesRemoved()
     DLLLOCAL void markStreamQueuesRemoved();
 
+    //! Pushes the failure of the connection to a stream's queue, and notifies its notifier
+    /** The marker is a hash with \c error and \c end_stream set; it is pushed even if the queue is full, and a
+        queue that refuses it has its error for its consumer already.  Pushed for the registrations that
+        clearStreamQueues() takes away, and by the drain for a stream whose connection is closed (issue #7699).
+    */
+    DLLLOCAL static void pushStreamFailureMarker(StreamQueueInfo& info, ExceptionSink* xsink);
+
+#ifdef DEBUG
+    //! Holds the drain at the check of a stream's end when the dbg_h2_client_hold_drain_stream_end() hook is armed
+    DLLLOCAL static void dbgHoldDrainStreamEnd();
+
+    //! Lets a drain held by dbgHoldDrainStreamEnd() go on; called by abort() once it has closed the connection
+    DLLLOCAL static void dbgReleaseDrainStreamEnd();
+#endif
+
     //! Clears all stream queue registrations (called in abort/cleanup)
-    /** Pushes NOTHING sentinels to all queues, notifies all EventNotifiers,
+    /** Pushes the failure of the connection to all queues (pushStreamFailureMarker()), notifies all EventNotifiers,
         and derefs all queue/notifier objects.
 
         @param xsink exception sink
@@ -555,6 +577,10 @@ private:
 
     //! The socket object (ref'd by us — separate from inner op's ref)
     QoreSocketObject* sock_obj;
+    // Credentials for the target TLS handshake belong to this operation, not to its publicly accessible socket.
+    SimpleRefHolder<QoreSSLCertificate> client_cert;
+    SimpleRefHolder<QoreSSLPrivateKey> client_pk;
+    int64 credential_connection_id = -1;
 
     //! Connection state (atomic for lock-free reads from app threads)
     std::atomic<H2State> h2_state{H2State::CONNECTING};
@@ -622,9 +648,9 @@ private:
     */
     AbstractHttpPollConnectionPriv* connection_priv = nullptr;
 
-    //! Lock protecting only pending_stream_registrations (app→I/O command queue)
+    //! Lock protecting pending_stream_registrations (app→I/O command queue), notify_streams and data_ready_streams
     /** Separate from stream_lock to avoid lock-ordering inversion with the
-        H2 session mutex.  Never held during I/O operations.
+        H2 session mutex.  Never held during I/O operations.  Taken after stream_queues_lock, never before it.
     */
     QoreThreadLock sq_lock;
 
@@ -634,6 +660,19 @@ private:
         connection state is owned by the event loop thread.
     */
     std::vector<std::pair<int32_t, StreamQueueInfo>> pending_stream_registrations;
+
+    //! The streams whose listeners are notified when the connection fails (under sq_lock; issue #7695)
+    /** A stream is added when its queue is registered (registerStreamQueue()), as every listener of a stream
+        (WebSocket over HTTP/2) registers its queue, and removed when its registration ends with the end of the
+        stream (drainStreamQueuesLocked()) or when the failure of the connection notifies it
+        (notifyPendingStreams()).  It is kept when clearStreamQueues() takes the registrations away, as a close of
+        the connection does before it fails the connection's streams.  Only these streams are given to the
+        controller for an onStreamData() notification when the connection fails: a stream without a listener (an SSE
+        or other streaming response that its reader reads from the stream's channel) has none to notify, and the
+        operation of a connection whose streams have no listeners (an HTTPClient connection) has no onStreamData()
+        method.
+    */
+    std::vector<int32_t> notify_streams;
 
     //! Guards stream_queues
     /** The I/O thread changes stream_queues, but other threads read it: the collector's scanner (scanMembers())
@@ -645,6 +684,7 @@ private:
     mutable QoreThreadLock stream_queues_lock;
 
     //! Registered stream queues (under stream_queues_lock)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamQueueInfo> stream_queues;
 
     //! Set when a stream queue that was full has room again, cleared when the queues are drained (issue #5859)
@@ -665,10 +705,22 @@ private:
     */
     DLLLOCAL int pushStreamQueueData(int32_t stream_id, StreamQueueInfo& info, BinaryNode* data);
 
-    // --- I/O-thread-only data (no lock needed) ---
-
-    //! Stream IDs that had data drained — I/O-thread-only
+    //! Stream IDs whose listeners the controller notifies with onStreamData() (under sq_lock; issue #7699)
+    /** Added to by the I/O thread when it reads data for a stream with a listener (handleReading(),
+        drainStreamQueuesLocked()), and by notifyPendingStreams() for the streams that the failure of the connection
+        ended, which runs on the thread that calls abort(): any thread, as the Qore-level abort() can be called while
+        the I/O thread runs the operation.  Taken by the controller with getAndClearDataReadyStreams().
+    */
     std::vector<int32_t> data_ready_streams;
+
+    //! Adds a stream to data_ready_streams unless it is listed already; the caller holds sq_lock
+    DLLLOCAL void addDataReadyStreamLocked(int32_t stream_id) {
+        if (std::find(data_ready_streams.begin(), data_ready_streams.end(), stream_id) == data_ready_streams.end()) {
+            data_ready_streams.push_back(stream_id);
+        }
+    }
+
+    // --- I/O-thread-only data (no lock needed) ---
 
     //! Proactive idle timeout (microseconds); -1 = no proactive timeout
     /** Set by setIdleTimeout() after construction from the connection manager.
@@ -712,9 +764,18 @@ private:
     //! Timestamp of last PING sent (epoch us); 0 = none sent
     int64_t last_ping_sent_us = 0;
 
+    //! Number of interim (1xx other than 101) responses of the proxy to CONNECT received; I/O thread only
+    /** @since %Qore 3.0
+    */
+    int proxy_interim_response_count = 0;
+
     static constexpr int MAX_DRAIN_ITERATIONS = 100;
     static constexpr int MAX_EMPTY_READS = 100;
     static constexpr int H2C_PROBE_MAX_EMPTY_READS = 5;
+    //! Maximum number of interim responses of the proxy accepted before its final response to CONNECT
+    /** The same limit as that of the HTTP/1.x client; each one is read with the size limit of a response header.
+    */
+    static constexpr int MAX_PROXY_INTERIM_RESPONSES = 16;
 
     // --- Internal methods (I/O thread only) ---
 
@@ -795,6 +856,30 @@ private:
 
     //! True if the last read pass was skipped on the submission lock or held by the test hook; I/O thread only
     bool dbg_read_pass_exempt = false;
+
+    //! Records the poll info of this read pass when the dbg_h2_client_hold_drain_read() test hook is armed
+    /** The hook takes a reference to \a poll_info, which shows at the end of the pass whether the pass released its
+        own (see dbgFinishDrainReadPass()), and holds the pass's stream queue drain at its first read of a stream's
+        data (see dbgHoldDrainRead()); I/O thread only
+
+        @param poll_info the poll info that the step of the pass returned; nothing is recorded if @ref nullptr
+    */
+    DLLLOCAL void dbgRecordDrainReadPass(QoreHashNode* poll_info);
+
+    //! Holds the stream queue drain of the recorded pass until an abort() has closed the connection; I/O thread only
+    DLLLOCAL void dbgHoldDrainRead();
+
+    //! Reports the end of the recorded pass to the test hook: whether it released, returned or leaked its poll info
+    /** @param rv the poll info that the pass returns
+        @param xsink for releasing the hook's reference
+    */
+    DLLLOCAL void dbgFinishDrainReadPass(const QoreHashNode* rv, ExceptionSink* xsink);
+
+    //! The poll info of the pass recorded by the test hook, referenced; I/O thread only
+    QoreHashNode* dbg_drain_read_pass_info = nullptr;
+
+    //! True if the stream queue drain of the recorded pass is held at its first read; I/O thread only
+    bool dbg_hold_drain_read = false;
 #endif
 
     DLLLOCAL void startSslUpgrade(ExceptionSink* xsink);
@@ -804,6 +889,11 @@ private:
 
     //! Records the error, retaining the underlying exception argument when present
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
+    //! Fails the pending streams and marks the streams with listeners for an onStreamData() notification
+    /** Runs on the thread that calls abort() or setError(): any thread for an abort().  The streams fail with the
+        error recorded in error_info, which the first failure of the connection set, else with \a err and \a desc
+        (issue #7699)
+    */
     DLLLOCAL void notifyPendingStreams(const char* err, const char* desc, ExceptionSink* xsink);
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 
@@ -832,6 +922,55 @@ DLLLOCAL extern qore_classid_t CID_HTTP2CLIENTPOLLOPERATIONBASE;
     @param hold true to hold the registrations pending from now on, false to apply them again
 */
 DLLLOCAL void qore_dbg_h2_client_hold_stream_registrations(bool hold);
+
+//! Debug-only: holds the next stream queue drain of an HTTP/2 client connection at the check of a stream's end
+/** Called by the dbg_h2_client_hold_drain_stream_end() test hook.  When armed, the next drain that reaches the check
+    of whether a registered stream has ended (after it took the stream's data) waits there, with the stream queues
+    locked, until an abort() of an HTTP/2 client operation has closed its connection, or until the hook is disarmed;
+    the wait is bounded by a hang guard of 60 seconds.  The hook is process-wide and one-shot.
+
+    @param hold true to arm the hook, false to disarm it and let a held drain go on
+*/
+DLLLOCAL void qore_dbg_h2_client_hold_drain_stream_end(bool hold);
+
+//! Debug-only: waits until a drain is held by the dbg_h2_client_hold_drain_stream_end() test hook
+/** @param timeout_ms the maximum time to wait in milliseconds
+
+    @return true if a drain is held, false if the time ran out first
+*/
+DLLLOCAL bool qore_dbg_h2_client_wait_drain_stream_end_held(int64_t timeout_ms);
+
+//! Debug-only: arms or disarms the hold of an HTTP/2 client's stream queue drain at its read of a stream's data
+/** Called by the dbg_h2_client_hold_drain_read() test hook (issue #7846).  When armed, the next read pass whose step
+    returns a poll info is recorded, and its stream queue drain is held before its first read of a stream's data,
+    while it holds the stream queues, until an abort() of a connection has closed it
+    (qore_dbg_h2_client_release_drain_read()), so that the read fails as when the abort() closes the connection at
+    that moment; qore_dbg_h2_client_wait_drain_read_pass() then reports what the pass did with its poll info.
+
+    @param hold true to arm the hook, false to disarm it and let a held drain go on
+*/
+DLLLOCAL void qore_dbg_h2_client_hold_drain_read(bool hold);
+
+//! Debug-only: lets a stream queue drain held by the dbg_h2_client_hold_drain_read() test hook go on
+/** Called by Http2ClientPollOperationPriv::abort() once it has closed the connection
+*/
+DLLLOCAL void qore_dbg_h2_client_release_drain_read();
+
+//! Debug-only: waits until a stream queue drain is held by the dbg_h2_client_hold_drain_read() test hook
+/** @param timeout_ms the maximum time to wait
+
+    @return true if a drain is held, false if the wait timed out
+*/
+DLLLOCAL bool qore_dbg_h2_client_wait_drain_read_held(int64_t timeout_ms);
+
+//! Debug-only: waits until the read pass recorded by the dbg_h2_client_hold_drain_read() test hook has ended
+/** @param timeout_ms the maximum time to wait
+
+    @return what the pass did with the poll info of its step: \c "released" (it ended without returning it and
+    released it), \c "returned" (it returned it for the next wait), \c "leaked" (it ended without returning or
+    releasing it), or @ref nullptr if the wait timed out
+*/
+DLLLOCAL const char* qore_dbg_h2_client_wait_drain_read_pass(int64_t timeout_ms);
 #endif
 
 #endif // _QORE_CLASS_HTTP2CLIENTPOLLOPERATIONBASE_H

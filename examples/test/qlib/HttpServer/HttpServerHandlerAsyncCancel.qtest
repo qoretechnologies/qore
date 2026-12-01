@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections and listeners of a server with a sandboxed handler
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerHandlerAsyncCancelTest
+
+#! Captures the keys of objects that the server's debug messages name, such as the internal keys of its connections
+/** The asynchronous I/O controller logs the key of a connection before it reads the connection's requests, so the
+    test knows the internal key of each connection once the response to its first request is received; the handlers
+    get only the opaque session token of their connection (qore#7251)
+*/
+class KeyCapture inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        hash<string, bool> found_keys;
+    }
+
+    constructor() : LoggerAppenderWithLayout("key-capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        # the keys of objects: 40 hex digits, not in a session token (which has 64), with the QUIC session if any
+        list<string> found = (params =~ x/(?<![0-9a-f])([0-9a-f]{40}(?::quic:[0-9]+)?)(?![0-9a-f])/g) ?? ();
+        AutoLock al(m);
+        map found_keys{$1} = True, found;
+    }
+
+    list<string> getKeys() {
+        AutoLock al(m);
+        return keys found_keys;
+    }
+}
+
+#! A trusted handler that answers with the session token of the connection of the request
+class KeyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse({"x-key": cx.sock_key}, 200, "other");
+    }
+}
+
+#! a sandboxed handler cannot cancel the asynchronous I/O operations of its connection or of the server's listeners
+#! through the process-wide asynchronous I/O controller (qore#7010)
+/** The operations of the server's connections and listeners are the server's: a sandboxed handler's cancels by key
+    or owner cancel none of them, and the controller gives it no keys of operations.
+*/
+class HttpServerHandlerAsyncCancelTest inherits QUnit::Test {
+    public {
+        #! a tenant's handler that cancels the operations of its connection and of the listeners by key and owner
+        const TenantSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+
+class CancelProbe inherits AbstractHttpRequestHandler {
+    public {
+        list<string> target_keys = ();
+        list<string> target_owners = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        list<string> r = ();
+        # its own connection: what it has of it is its session token, which names no operation (qore#7251); the
+        # internal keys of the connection, which it does not get, are among the targets that the test gives it
+        foreach string k in ((cx.session_token, cx.sock_key)) {
+            push r, sprintf(\"own owner %s: %d\", k, AsyncIoController::cancelByOwner(k));
+            push r, sprintf(\"own key %s: %y\", k, AsyncIoController::cancelByKey(k));
+        }
+        # the keys and owners of the listeners' accept operations and the internal keys of the connections
+        foreach string k in (target_keys) {
+            push r, sprintf(\"target key %s: %y\", k, AsyncIoController::cancelByKey(k));
+        }
+        foreach string k in (target_owners) {
+            push r, sprintf(\"target owner %s: %d\", k, AsyncIoController::cancelByOwner(k));
+        }
+        # the keys of the controller's operations
+        hash<auto> info = AsyncIoController::getInfo();
+        push r, sprintf(\"info keys: %y\", sort(keys info));
+        return makeResponse({\"x-key\": cx.sock_key}, 200, r.join(\"\\n\"));
+    }
+
+    setTargets(list<string> k, list<string> o) {
+        target_keys = k;
+        target_owners = o;
+    }
+}
+
+AbstractHttpRequestHandler sub get_handler() {
+    return new CancelProbe();
+}
+";
+    }
+
+    constructor() : QUnit::Test("HttpServerHandlerAsyncCancel", "1.0", \ARGV) {
+        addTestCase("HTTP/2: a sandboxed handler cannot cancel its connection or the listeners", \cancelTest(),
+            "2.0");
+        addTestCase("HTTP/3: a sandboxed handler cannot cancel its connection or the listeners", \cancelTest(),
+            "3.0");
+        set_return_value(main());
+    }
+
+    cancelTest(string http_version) {
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantSource, "tenant");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        # the handler's class is the tenant's, which the host cannot name: its setTargets() method is called on an object
+        object probe = tenant.callFunction("get_handler");
+
+        KeyCapture capture();
+        Logger logger("async-cancel-test", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit delete server;
+        server.setHandler("probe", "^probe", NOTHING, cast<AbstractHttpRequestHandler>(probe));
+        server.setHandler("other", "^other", NOTHING, new KeyHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+
+        # the accept operations of the server's listeners, which the host sees
+        list<string> accept_keys = select AsyncIoController::getInfo().cache_keys, $1 =~ /^(quic-)?accept:/;
+        assertGt(0, accept_keys.size(), "the host sees the listeners' accept operations");
+        list<string> accept_owners = map (($1 =~ x/^(?:quic-)?accept:(.+):[0-9]+$/)[0]), accept_keys;
+        probe.setTargets(accept_keys, accept_owners);
+
+        HTTPClient hc = getClient(port, http_version);
+        on_exit hc.disconnect();
+        # a request of another handler opens the connection
+        hash<auto> first = hc.send(NOTHING, "GET", "/other/first");
+        string key = first."x-key";
+        # the tenant's handler gets the session token of its connection, not its internal key, so the test gives it
+        # the internal keys of the server's connections and listeners, which it cancels as keys and as owners too
+        list<string> internal = capture.getKeys();
+        assertGt(0, internal.size(), "the server logged the keys of its connections");
+        probe.setTargets(accept_keys + internal, accept_owners + internal);
+
+        # the tenant's handler, on the same connection
+        hash<auto> res = hc.send(NOTHING, "GET", "/probe/kill");
+        assertEq(key, res."x-key", "the tenant's request is on the same connection");
+        foreach string line in (res.body.split("\n")) {
+            if (line =~ /^info keys: /) {
+                assertEq("info keys: [\"autostop\", \"io_threads\", \"running\", \"shutting_down\"]", line,
+                    "the tenant gets the settings of the controller only");
+            } else if (line =~ /owner/) {
+                assertRegex(": 0$", line, "nothing is canceled: " + line);
+            } else {
+                assertRegex(": False$", line, "nothing is canceled: " + line);
+            }
+        }
+
+        # the next request on the same connection reaches its handler on that connection
+        hash<auto> next;
+        try {
+            next = hc.send(NOTHING, "GET", "/other/next");
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("the connection was ended: %s: %s", ex.err, ex.desc));
+        }
+        assertEq("other", next.body);
+        assertEq(key, next."x-key", "the connection was not ended (the client did not reconnect)");
+
+        # the listeners still accept: the TCP listener's accept operation is still there (its key's counter changes as it
+        # accepts), and a new connection of the protocol (TCP for HTTP/2, QUIC for HTTP/3) is accepted
+        code tcp_owners = list<string> sub (list<string> l) {
+            return sort(map ($1 =~ x/^accept:(.+):[0-9]+$/)[0], l, $1 =~ /^accept:/);
+        };
+        assertEq(tcp_owners(accept_keys), tcp_owners(AsyncIoController::getInfo().cache_keys),
+            "the TCP listener's accept operation is still there");
+        HTTPClient hc2 = getClient(port, http_version);
+        on_exit hc2.disconnect();
+        string body;
+        try {
+            body = hc2.get("/other/new");
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("a new connection was not accepted: %s: %s", ex.err, ex.desc));
+        }
+        assertEq("other", body, "a new connection is accepted");
+    }
+
+    private HTTPClient getClient(int port, string http_version) {
+        return new HTTPClient({
+            "url": "https://localhost:" + port,
+            "http_version": http_version,
+            "ssl_verify_cert": False,
+            "timeout": 10s,
+        });
+    }
+}

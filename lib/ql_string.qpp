@@ -33,6 +33,7 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_string.h"
+#include "qore/intern/QoreTransliteration.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/UnicodeByteOrder.h"
@@ -312,7 +313,12 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
 // string, used for the alignment check; returns nullptr if there is no such match
 static const char* memstr(const char* str, const char* pattern, size_t pl, size_t len,
         const qore_char_boundary& b = qore_char_boundary(), size_t base = 0) {
-    if (b.charlen && pl) {
+    // an empty pattern matches nowhere: searching for its terminating NUL would find a NUL character of the string as
+    // a zero-length match, at which a caller that advances by the pattern's length would stop forever (qore#7710)
+    if (!pl) {
+        return nullptr;
+    }
+    if (b.charlen) {
         return qore_string_private::memmem_boundary(str, len, pattern, pl, b.charlen);
     }
     const unsigned align = b.align;
@@ -877,9 +883,9 @@ const RE_DupNames = PCRE2_DUPNAMES;
 hashdecl Qore::RegexMatchInfo {
     //! Full match text (\c $0)
     string match;
-    //! Byte offset of the match start in the target string
+    //! Byte offset of the match start in the UTF-8 representation of the subject
     int offset;
-    //! Byte length of the match
+    //! Byte length of the match in the UTF-8 representation of the subject
     int length;
     //! Captured groups (\c $1, \c $2, ...); @ref nothing if no capturing groups
     *list<*string> groups;
@@ -980,11 +986,11 @@ hashdecl Qore::UnicodeByteOrderInfo {
     |\c y|Any %Qore value, formatted as a pseudo-YAML string, without any line breaks; this format option is similar to \c "%n", but uses a YAML-like format; see @ref yaml_format_specifications.  Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
     |\c Y|Any %Qore value, formatted as a multi-line pseudo-YAML string with proper indentation for nested structures; similar to \c "%y" but with line breaks and indentation for readability; see @ref yaml_format_specifications. Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
 
-    @note The value format specifications (\c "%n", \c "%N", \c "%y", and \c "%Y") expand containers with no limit
-    on the size of the output, and a container shared by more than one reference path in the value is expanded once
-    for every path leading to it, so the output can be much larger than the value itself. Use
-    @ref format_bounded(), @ref sprintf_bounded(), or @ref vsprintf_bounded() to format values whose size is not
-    known in advance, such as when logging values that reach live internal data structures.
+    @note The value format specifications (\c "%n", \c "%N", \c "%y", and \c "%Y") expand each object once
+    per conversion. A later reference displays <tt>{reference to MyClass object #2}</tt>, where 2 is the object's
+    position among the distinct objects encountered, counted from 1. Each argument starts its own numbering.
+    A reference back to an object currently being expanded keeps its recursive-reference marker. For limits on
+    depth, element count or output size, use @ref format_bounded(), @ref sprintf_bounded(), or @ref vsprintf_bounded().
 
     @subsection yaml_format_specifications YAML Format Specifications
 
@@ -1238,6 +1244,30 @@ int width = char_width(str);
 */
 int char_width(softstring str) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return str->getCharWidth(xsink);
+}
+
+//! Returns a copy of the input with bytes mapped by the given transliteration patterns
+/** The source and target patterns can be supplied at run time. As with the @ref transliteration_operator,
+    an inclusive range such as \c a-z expands in byte order. A backslash quotes the next byte, with
+    the escapes <tt>\\n</tt>, <tt>\\t</tt>, <tt>\\r</tt>, <tt>\\b</tt> and <tt>\\f</tt> for control characters.
+    Patterns have no delimiters. If a source byte occurs twice, its first mapping is used. A short target repeats
+    its last byte. Unmatched bytes are copied. All three arguments are processed in the default string encoding.
+
+    @param input the string to translate
+    @param source the bytes to match
+    @param target the replacement bytes
+    @return the translated string in the default encoding
+    @throw TRANSLITERATION-ERROR invalid range, unfinished escape or nonempty source with an empty target
+    @par Example
+    @code{.py}
+    string lower = "a-z";
+    string upper = "A-Z";
+    string label = transliterate("Box 12", lower, upper);  # "BOX 12"
+    @endcode
+    @since %Qore 3.0
+*/
+string transliterate(string input, string source, string target) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return QoreTransliteration::translate(*input, *source, *target, xsink);
 }
 
 //! Returns a string in all lower-case characters based on the argument passed
@@ -2491,6 +2521,7 @@ chomp(\str);
    if (!ref || ref.getType() != NT_STRING)
       return QoreValue();
 
+   // note: safe; getUnique() makes the lvalue's inline short string a node (LValueHelper::ensureUnique())
    QoreStringNode* rv = reinterpret_cast<QoreStringNode* >(ref.getUnique());
    if (*xsink)
       return QoreValue();
@@ -2543,6 +2574,7 @@ trim(\str);
    if (!ref || ref.getType() != NT_STRING)
       return QoreValue();
 
+   // note: safe; getUnique() makes the lvalue's inline short string a node (LValueHelper::ensureUnique())
    QoreStringNode* rv = reinterpret_cast<QoreStringNode*>(ref.getUnique());
    if (*xsink)
       return QoreValue();
@@ -2595,6 +2627,7 @@ ltrim(\str);
    if (!ref || ref.getType() != NT_STRING)
       return QoreValue();
 
+   // note: safe; getUnique() makes the lvalue's inline short string a node (LValueHelper::ensureUnique())
    QoreStringNode* rv = reinterpret_cast<QoreStringNode*>(ref.getUnique());
    if (*xsink)
       return QoreValue();
@@ -2645,6 +2678,7 @@ rtrim(\str);
    if (!ref || ref.getType() != NT_STRING)
       return QoreValue();
 
+   // note: safe; getUnique() makes the lvalue's inline short string a node (LValueHelper::ensureUnique())
    QoreStringNode* rv = reinterpret_cast<QoreStringNode*>(ref.getUnique());
    if (*xsink)
       return QoreValue();

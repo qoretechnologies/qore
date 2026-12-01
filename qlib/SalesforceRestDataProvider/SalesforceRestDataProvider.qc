@@ -38,9 +38,13 @@ public class SalesforceRestDataProvider inherits SalesforceRestDataProviderBase 
         };
     }
 
-    private {
+    private:internal {
+        #! the process-wide registry of child data providers; private:internal, so that only this class
+        #! changes it (qore#6744)
         static hash<string, code> dynamic_children = {};
+    }
 
+    private {
         const ChildMap = {
             "tables": Class::forName("SalesforceRestDataProvider::SalesforceRestTablesDataProvider"),
         };
@@ -83,14 +87,21 @@ public class SalesforceRestDataProvider inherits SalesforceRestDataProviderBase 
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("Root Salesforce data provider for URL `%s`", rest.getUrl().toString());
+        return sprintf("Root Salesforce data provider for URL `%s`", rest.getSafeUrl());
     }
 
     #! Registers a child data provider
     /** @param name the child's name
         @param generator code to generate the child; prototype: sub (string name, AbstractConnection conn) {}
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot register a child
+        generator: the registry is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
     */
-    static registerChild(string name, code generator) {
+    static registerChild(string name, code generator) [dom=PROCESS_CONTROL] {
+        # the generator runs for every caller that browses the provider, with its connection
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider generator", generator);
         dynamic_children{name} = generator;
     }
 

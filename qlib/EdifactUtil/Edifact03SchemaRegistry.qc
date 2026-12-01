@@ -47,7 +47,11 @@ public namespace EdifactUtil {
                 registry = new hash<string, EdifactSchema>();
             }
             bool reload = opts.reload ?? False;
-            if (!reload && registry{release}) {
+            # the registry and the directory cache are process-wide: sandboxed code neither gets a schema that other
+            # code loaded (from a directory that it may not read) nor places one that other code then gets
+            # (qore#6750)
+            bool shared = SandboxManager::isProcessWideRegistrationAllowed();
+            if (shared && !reload && registry{release}) {
                 return registry{release};
             }
 
@@ -60,7 +64,10 @@ public namespace EdifactUtil {
                 };
                 schema = cache.loadSchema(release, cache_opts);
                 if (schema) {
-                    registry{release} = schema;
+                    if (shared) {
+                        EdifactSchemaRegistry::share(schema);
+                        registry{release} = schema;
+                    }
                     return schema;
                 }
             }
@@ -75,12 +82,28 @@ public namespace EdifactUtil {
 
             EdifactDirectoryLoader loader();
             schema = loader.loadFromFlatDir(opts.dir, release, opts.loader_opts ?? {});
-            cache.writeSchema(schema);
-            registry{release} = schema;
+            if (shared) {
+                cache.writeSchema(schema);
+                EdifactSchemaRegistry::share(schema);
+                registry{release} = schema;
+            }
             return schema;
         }
 
+        #! Marks a schema that the registry keeps for every caller as shared (issue #7685)
+        /** getRelease() returns the schemas of the registry to every caller: code that is sandboxed or acts for
+            sandboxed code cannot change them (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()")
+        */
+        private:internal static share(EdifactSchema schema) {
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(schema);
+            }
+        }
+
         #! Returns the schema for a release if loaded
+        /** The schema is shared by every caller: code that is sandboxed or acts for sandboxed code cannot change it
+        */
         public static *EdifactSchema getRelease(string release) {
             if (!registry) {
                 return NOTHING;

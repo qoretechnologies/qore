@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FileDataProvider module definition
 
-/** FileMoveDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FileMoveDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -73,14 +73,19 @@ public class FileMoveDataProvider inherits FileDataProviderBase {
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        if (root.val() && lock) {
+        # the paths are the caller's input (qore#7806)
+        checkCallerFileAccess();
+        if (isConfined()) {
             checkPath(\req.source);
             checkPath(\req.target);
         }
         checkReadOnly("move");
 
+        # the source and the target must be under the root directory, also if the paths change after they were
+        # checked (qore#7821)
+        # relative to the root directory for code restricted from external information (qore#7954)
         return {
-            "target": move_path(req.source, req.target, req.overwrite),
+            "target": getResponsePath(runFsUtilConfined("move_path", (req.source, req.target, req.overwrite))),
         };
     }
 

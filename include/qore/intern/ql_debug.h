@@ -36,7 +36,10 @@
 #include "qore/QoreThreadLock.h"
 
 #include <atomic>
+#include <functional>
+#include <memory>
 #include <string>
+#include <map>
 #include <vector>
 
 DLLLOCAL void init_debug_functions(QoreNamespace& qns);
@@ -117,6 +120,27 @@ DLLLOCAL extern std::atomic<qore_dbg_deref_delete_hook_t> qore_dbg_deref_delete_
 typedef void (*qore_dbg_deref_last_hook_t)(const char* class_name);
 DLLLOCAL extern std::atomic<qore_dbg_deref_last_hook_t> qore_dbg_deref_last_hook;
 
+//! called by the Program methods that take over their own object (Program::loadApplyToUserModule() and the related
+//! methods) at \a phase 0, after the call setup and before the private data is removed from the object, and at
+//! \a phase 1, once it is removed and before the module is loaded, and by qore_take_module_container() at \a phase 2,
+//! after the binding of the arguments and before the private data is taken from the object; called with no lock
+//! held; set by dbg_hold_program_take_over()
+typedef void (*qore_dbg_program_take_over_hook_t)(QoreObject& obj, int phase);
+DLLLOCAL extern std::atomic<qore_dbg_program_take_over_hook_t> qore_dbg_program_take_over_hook;
+
+//! called by QoreListNode::derefImpl() and QoreHashNode::derefImpl() when the free of a list or hash that has weak
+//! holders starts, before its entries are freed; called with no lock held; \a type_name is "list" or "hash"; set by
+//! dbg_hold_container_free() (qore#7198)
+typedef void (*qore_dbg_container_free_hook_t)(const char* type_name);
+DLLLOCAL extern std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook;
+
+class qore_hash_private;
+//! called by qore_hash_private::dbgReleaseStep() at each step of the release of a hash (at the start of
+//! qore_hash_private::freeMembers() and of each qore_hash_private::freeNextMember() call), while the hash is marked as
+//! being released; set by dbg_hash_access_during_release() (qore#7569)
+typedef void (*qore_dbg_hash_release_step_hook_t)(qore_hash_private* h);
+DLLLOCAL extern std::atomic<qore_dbg_hash_release_step_hook_t> qore_dbg_hash_release_step_hook;
+
 //! called by qore_object_private::customDeref() when a dereference has decided to collect the object as part of a
 //! recursive set, before it takes the object's lock to start deleting it; set by dbg_hold_deref_collect()
 typedef void (*qore_dbg_deref_collect_hook_t)(const char* class_name);
@@ -148,17 +172,137 @@ DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_
 typedef void (*qore_dbg_reference_lvalue_hook_t)(int64 value);
 DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook;
 
+//! called by qore_removed_object_needs_scan() after it has compared the sets of a removed object and of the object
+//! that it was removed from, before it reads the set; set by dbg_hold_removed_object_scan() (#6792)
+typedef void (*qore_dbg_removed_object_scan_hook_t)();
+DLLLOCAL extern std::atomic<qore_dbg_removed_object_scan_hook_t> qore_dbg_removed_object_scan_hook;
+
 typedef void (*qore_dbg_closure_var_decide_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_closure_var_decide_hook_t> qore_dbg_closure_var_decide_hook;
+
+//! called in UserClosureVariant::evalClosure() before the call of a closure created in a method takes a reference
+//! to its object (qore#7555)
+typedef void (*qore_dbg_closure_call_hook_t)(const char* class_name);
+DLLLOCAL extern std::atomic<qore_dbg_closure_call_hook_t> qore_dbg_closure_call_hook;
 
 //! called by ClosureVarValue::deref() when a dereference collects a closure-bound variable with its recursive set;
 //! set by dbg_count_closure_var_collections()
 typedef void (*qore_dbg_closure_var_collect_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_hook;
+//! called in ClosureVarValue::deref() after a dereference has decided and claimed the collection of a closure-bound
+//! variable, with no lock held, before it checks for references taken since and releases the value (qore#7546)
+DLLLOCAL extern std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_decided_hook;
+//! called in ClosureVarValue::deref() after a dereference has checked the collection of a closure-bound variable and
+//! taken its value, with no lock held, before the deletion releases the value (qore#7556)
+DLLLOCAL extern std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collected_hook;
 
 //! returns true if the staged response data of the given HTTP/3 stream is held back from the transport, as when its
 //! client grants no flow-control credit; set by dbg_quic_hold_stream_data()
 DLLLOCAL bool qore_dbg_quic_stream_data_held(int64_t session_id, int64_t stream_id);
+//! returns true if the stream held with dbg_quic_hold_stream_data() is held also after its body has ended (qore#7653)
+DLLLOCAL bool qore_dbg_quic_stream_end_held();
+
+//! releases the stream held with dbg_quic_hold_stream_data(..., True) if it is a stream of the session
+/** Called by Socket::flushQuicPendingData() on the I/O thread of the session's socket before it writes, so that the
+    flush, and not the server's poll operation, writes the data that was held (qore#7414)
+*/
+DLLLOCAL void qore_dbg_quic_flush_releases_held(int64_t session_id);
+
+//! set by dbg_http2_fail_next_submit(): the next request submitted on an HTTP/2 client session fails as when the
+//! session has no stream ID left (NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE; qore#7443)
+DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
+
+//! armed by dbg_fs_swap_on_open(): replaces a symbolic link before the next open of it that the sandbox filesystem
+//! policy checked, between the check of its name and the open (qore#7498)
+/** @param fn the name being opened; the link is replaced only if it is the name given to dbg_fs_swap_on_open()
+*/
+DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
+
+//! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
+//! see dbg_quic_stateless_reset_counts()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
+
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
+
+//! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
+/** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold
+*/
+DLLLOCAL void qore_dbg_quic_connect_queue_pending_add(int64_t delta);
+
+//! Tells the Queue that dbg_quic_client_stream_blocked_watch() gave, once, that a QUIC client's stream has no
+//! flow-control credit for its data (issue #5877)
+DLLLOCAL void qore_dbg_quic_client_stream_blocked(int64_t stream_id);
+
+//! the responses that the HTTP/3 servers of the process were given for streams that had closed before them, and
+//! did not send (qore#7803); see dbg_quic_responses_on_closed_streams()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_responses_on_closed_streams;
+
+//! the Retry packets that the QUIC servers of the process sent; see dbg_quic_server_retry_counts()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_server_retries_sent;
+
+//! the connections that the QUIC servers of the process dropped because a client Initial did not start the
+//! ClientHello although the client had returned a valid Retry token; see dbg_quic_server_retry_counts()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_server_validated_drops;
+
+//! the number of threads waiting in dbg_quic_wait_idle(); a QUIC session wakes them only while it is not 0
+DLLLOCAL extern std::atomic<int> qore_dbg_quic_idle_waiters;
+
+//! wakes the threads waiting in dbg_quic_wait_idle(); called by a QUIC session when it has read packets, which can
+//! acknowledge the data that it has in flight (issue #7354)
+/** Takes only the lock of the waiters, so that a session can call it with its own lock held
+*/
+DLLLOCAL void qore_dbg_quic_notify_idle_waiters();
+
+class QuicSession;
+
+//! records a QUIC session, so that dbg_quic_wait_idle() can find it by its ID (issue #7354), and
+//! dbg_quic_wait_all_idle() can wait for it (qore#7452)
+/** Only a weak reference is kept; the record is removed by qore_dbg_quic_unregister_session() when the session is
+    destroyed.  A session that cannot be recorded works all the same.
+*/
+DLLLOCAL void qore_dbg_quic_register_session(const std::shared_ptr<QuicSession>& session) noexcept;
+
+//! removes the record of a QUIC session made by qore_dbg_quic_register_session(), if any
+DLLLOCAL void qore_dbg_quic_unregister_session(int64_t session_id) noexcept;
+
+//! counts a client datagram dropped by the QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS test hook and wakes the threads waiting
+//! in dbg_quic_wait_dropped_client_datagrams() (qore#7452)
+DLLLOCAL void qore_dbg_quic_note_dropped_client_datagram();
+
+//! Returns True if dbg_io_uring_defer_completions() leaves the io_uring completions that a poll of an I/O thread
+//! reports to the drain at the end of the thread's iteration (qore#7435)
+DLLLOCAL bool qore_dbg_io_uring_completions_deferred();
+
+//! Returns True if dbg_http2_hold_stream_data() holds the buffered data of this HTTP/2 stream back
+DLLLOCAL bool qore_dbg_h2_stream_data_held(int32_t stream_id);
+
+//! Returns True if dbg_http2_hold_stream_reset() holds the RST_STREAM of this HTTP/2 stream back (qore#7532)
+DLLLOCAL bool qore_dbg_h2_stream_reset_held(int32_t stream_id);
+
+//! Ends the hold of dbg_http2_hold_stream_reset() on this HTTP/2 stream; returns True if it held the stream
+/** Called when the application reads the stream's progress count (Socket::getHttp2StreamTakenBytes()), after it is
+    read; the caller then wakes the socket's I/O thread, which sends the RST_STREAM
+*/
+DLLLOCAL bool qore_dbg_h2_stream_reset_release(int32_t stream_id);
+
+//! Returns the number of objects in the async I/O controller's registry of submitted poll operations without a C++
+//! poll operation (those implemented in Qore)
+DLLLOCAL size_t qore_dbg_registered_qore_ops();
+
+//! Returns True if dbg_http3_client_hide_error() makes the HTTP/3 client poll operations report no error
+DLLLOCAL bool qore_dbg_h3_client_error_hidden();
+
+//! Counts a call of Socket::isHttp2() made off the I/O thread that queried the TLS state with a poll operation, as no
+//! negotiation result was recorded (qore#7223); read with dbg_is_http2_poll_count()
+DLLLOCAL void qore_dbg_note_is_http2_poll();
+
+//! Returns the bytes of progress that dbg_quic_simulate_stream_progress() adds to the acknowledged byte count of a
+//! stream for this read of the count (0 when no progress is simulated for the stream)
+DLLLOCAL int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id);
+
+//! Returns the progress that dbg_http_ws_simulate_send_progress() simulates for the sends of the HTTP/1.1 WebSocket
+//! server connections at the given time of the monotonic clock in milliseconds, or -1 when none is simulated
+DLLLOCAL int64_t qore_dbg_ws_simulated_send_progress(int64_t now_ms);
 //! the accounting of the stream credit that the HTTP/2 and HTTP/3 clients defer until the application consumes the
 //! data (issue #5820), for dbg_http_stream_credit_stats(): after every stream has ended, deferred == credited +
 //! settled (a byte is credited when it is consumed, or settled with its stream when the stream or its session ends
@@ -186,6 +330,11 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 //! true to keep the RFC 9113 default connection window (65535) in new HTTP/2 sessions, for tests that detect lost
 //! connection credit by watching the window shrink; see dbg_http2_default_connection_window()
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
+//! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
+//! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
+DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
 
 //! adds received bytes whose stream credit was deferred, and wakes dbg_http_stream_credit_wait_deferred()
 DLLLOCAL void qore_dbg_stream_credit_deferred(int64_t bytes);
@@ -224,6 +373,26 @@ DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook
 //! (Http1ClientPollOperationPriv::dbgFailHeaderReadOp() then closes the socket); armed by
 //! dbg_fail_http1_header_read_op(), which names the site or none for any
 DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
+
+//! one-shot: returns true if the allocation of the text of an HTTP header received at \a site must fail; armed by
+//! dbg_fail_http_header_text_alloc(), which names the site (\c "read-header", \c "send-and-read-header" or
+//! \c "send-stream-and-read-header")
+DLLLOCAL bool qore_dbg_http_header_text_alloc_must_fail(const char* site);
+
+//! returns true if the buffer of a binary value must not grow to \a size bytes; set by dbg_fail_binary_reserve_over()
+DLLLOCAL bool qore_dbg_binary_reserve_must_fail(size_t size);
+
+//! one-shot: returns true if the allocation of the bucket array of the next hardening of the key map of a hash must
+//! fail (qore#7557); armed by dbg_fail_hash_harden_alloc()
+DLLLOCAL bool qore_dbg_hash_harden_alloc_must_fail();
+
+//! returns true while dbg_hash_insert_with_hash_of() inserts a member whose stored hash is not the hash of its key
+//! (qore#7557), so that qore_hash_private::addMemberKnownAbsent() does not assert that it is
+DLLLOCAL bool qore_dbg_hash_foreign_member_hash();
+
+//! returns the sites of keyed containers recorded by QORE_KEYED_HASH_SITE(): site -> the hash of the probe of its
+//! hasher (qore#7750)
+DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);
@@ -328,6 +497,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
+    //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
+    //! operation's socket takes it over (the I/O thread)
+    Http3RaceWinner,
+    //! an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full and is about to wait
+    //! for it to drain (the sending thread; qore#7465)
+    SendDrainWait,
+    //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
+    //! it checks whether the manager is shut down or retired (qore#7741)
+    AcquireStart,
     //! the number of hold points
     Count,
 };
@@ -385,7 +563,10 @@ DLLLOCAL std::string qore_dbg_cares_set_servers(const std::string& servers);
 
 //! The query options of the c-ares channels that ask the DNS servers of qore_dbg_cares_set_servers()
 struct QoreDbgCaresQueryOptions {
-    //! the timeout of the first try of a query
+    //! the timeout of the first try of a query; c-ares (1.32 and later) caps it with its maximum timeout, which the
+    //! channels are given as the greater of this timeout and c-ares's default maximum (5 s), and it takes a timeout
+    //! from the latency of a server once it has a few answers from it (five times the average latency, at least
+    //! 250 ms; qore#7119)
     int timeout_ms = 1000;
     //! the tries of a query
     int tries = 3;
@@ -397,11 +578,61 @@ struct QoreDbgCaresQueryOptions {
     int ndots = -1;
     //! false to make the channels keep no answer in their query cache
     bool query_cache = true;
+    //! if > 0, the channels use a new UDP socket after this many queries (1: each query has a socket of its own)
+    int udp_max_queries = 0;
+    //! true to make the channels send their queries over TCP
+    bool use_vc = false;
 };
 
 //! Sets the query options of the c-ares channels made from now on that ask the servers of
 //! qore_dbg_cares_set_servers(); returns the previous options
 DLLLOCAL QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQueryOptions& opts);
+
+//! A synchronous transport for the c-ares channels that ask the DNS servers of qore_dbg_cares_set_servers()
+/** While set, each UDP socket that such a channel makes is one end of a Unix-domain datagram socketpair, and the other
+    end is given to @ref peer, which owns it from then on: a query is at the other end when c-ares's send returns, and
+    an answer written there can be read by c-ares at once, on every platform (UDP over the loopback interface is
+    delivered by an input thread on macOS, and a delivery delayed beyond the timeout of a query made a lookup of a
+    test time out; qore#7119).  c-ares sees the address that it connected the socket to as the peer of the socket.
+*/
+struct QoreDbgCaresLocalTransport {
+    //! called with the other end of each socketpair; it must not throw
+    void (*peer)(int fd, void* arg) = nullptr;
+    //! the argument of @ref peer
+    void* arg = nullptr;
+};
+
+//! Returns the sends of c-ares on a TCP socket whose connection was not made yet, which are not to happen (qore#7918)
+/** @param reset true to set the count to 0 after it is read
+*/
+DLLLOCAL int64 qore_dbg_cares_get_unconnected_sends(bool reset);
+
+//! Sets the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers()
+/** @param transport the transport; one with no @ref QoreDbgCaresLocalTransport::peer "peer" for UDP sockets
+
+    @return the previous setting
+*/
+DLLLOCAL QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCaresLocalTransport& transport);
+
+//! Sets the longest wait of a thread that reaches an end point of the process while the process-end callbacks run on
+//! another thread (qore#7191)
+DLLLOCAL void qore_dbg_process_end_set_wait_ms(int64 ms);
+
+//! Waits until the process-end callbacks have started to run, at most \a timeout_ms; returns true if they have
+DLLLOCAL bool qore_dbg_process_end_wait_started(int64 timeout_ms);
+
+//! Waits until a thread waits for the process-end callbacks that run, at most \a timeout_ms; returns true if one does
+DLLLOCAL bool qore_dbg_process_end_wait_waiter(int64 timeout_ms);
+
+//! A registry of process-end callbacks for the unit tests, with its own process ID and wait bound; see
+//! qore_register_process_end_callback()
+DLLLOCAL void* qore_dbg_process_end_cbs_new(int64 wait_ms);
+DLLLOCAL void qore_dbg_process_end_cbs_delete(void* cbs);
+DLLLOCAL int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid);
+DLLLOCAL int qore_dbg_process_end_cbs_remove(void* cbs, int64 id);
+DLLLOCAL bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid);
+DLLLOCAL bool qore_dbg_process_end_cbs_wait_started(void* cbs, int64 timeout_ms);
+DLLLOCAL bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms);
 
 //! Sets the hosts file that the name lookups started from now on read, as with the c-ares ARES_OPT_HOSTS_FILE option
 /** @param path the hosts file; empty for the system's hosts file

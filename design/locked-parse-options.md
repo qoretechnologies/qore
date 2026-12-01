@@ -18,8 +18,9 @@ A Program whose parse options are locked keeps the restrictions that were locked
 
 Creating code restricts such a Program (`restrictForCreator()`) when it does not have `PO_NO_CHILD_PO_RESTRICTIONS`
 and has restrictions or is locked itself (a locked Program without restrictions still lacks positive options, which
-the new Program must not get), and whenever it is sandboxed (`qore_caller_is_sandboxed()`): an independent or
-evaluation Program of sandboxed code takes its restrictions also when it has `PO_NO_CHILD_PO_RESTRICTIONS`, and does
+the new Program must not get), and whenever it is restricted (`qore_caller_is_restricted()`; code that a trusted,
+governed, sandbox governs is not, qore#7737): an independent or evaluation Program of restricted code takes its
+restrictions also when it has `PO_NO_CHILD_PO_RESTRICTIONS`, and does
 not get `PO_NO_CHILD_PO_RESTRICTIONS` itself, so that its own children inherit them.  The ordinary children of a
 sandboxed Program with `PO_NO_CHILD_PO_RESTRICTIONS` get the options they are created with, as with any parent that has
 it; the sandbox's runtime policy governs their code.  Code without restrictions that is not locked creates an
@@ -37,6 +38,31 @@ These restrictions (`qore_program_private_base::locked_restrictions`) cannot be 
 `Program::disableParseOptions()`, by a parse directive that disables options, or by `Program::replaceParseOptions()`
 (which checks the options its replacement would remove and add, as the two others do).  Positive options (those that
 give more freedom) cannot be added to a locked Program either (`checkSetParseOptions()`).
+
+A change that leaves every option in effect as it is (the Program's own, or the scoped options of a file with
+`%push-parse-options` or of a module header) is accepted on a locked Program, as it adds and lifts nothing: a parse
+directive or a `Program::setParseOptions()` call that restates options in effect, or a `Program::disableParseOptions()`
+call for options that are not (`isNoOptionChange()` and `lockRefuses()`, which `isLocked()` and `changeIfNotLocked()`
+call; qore#8070).  Every other change is checked as above.  The exception is the Program of a module whose lock is
+that of the restrictions of the code that loads it (`po_module_caller_lock`, qore#7860): it is refused a positive
+option that gives a capability (one not in `moduleLockMaySet()`) also when it has it already, so that the module's
+code cannot ask for a capability (`lockRefusesChange()`, which `changeIfNotLocked()` calls again under `po_mutex`).
+
+Such a module's Program does not get those capabilities from the Program that it takes its options from either (library
+code that the restricted code calls, or a container that trusted code created), as a Program that restricted code
+creates does not get the positive options that its creator lacks: when the code on the call stack has restrictions
+(`qore_caller_program_creation_restrictions()`), the source loaders remove every positive option but those in
+`moduleLockMaySet()` and those that every Program whose restrictions count has from the options of the module's
+Program (`q_module_strip_caller_capabilities()` in
+`lib/ModuleManager.cpp`), and so does the initialization of a compiled module that is not library code
+(`qore_aot_module_init_v3()` in `lib/QoreAOTRuntime.cpp`), which also refuses a compiled module whose own options give
+a capability with `PARSE-EXCEPTION`, as the directive of its source module is refused, and fails closed if the
+restrictions cannot be resolved (qore#8119).  As `restrictForCreator()` keeps the positive options of the creator,
+the options that the restricted code has are kept: those that every Program whose restrictions count has; a
+restriction that comes from code that is not one Program (a record, the provenance of an object or call reference, a
+caller that a parse hid, the restrictions that module code runs with) keeps none, as the options of its code are not
+known (fails closed).  A caller whose restrictions do not count (a Program with `PO_NO_CHILD_PO_RESTRICTIONS` whose code is
+not restricted sandboxed code) leaves the module the options of its loader.
 
 What may still be disabled on a locked Program:
 
@@ -68,6 +94,13 @@ as `system()` does.
 
 ## Tests
 
+- `examples/test/qore/security/program-creator-restrictions-module-options.qtest`: the options of a module that
+  restricted code chooses, loaded by that code, through library code or into a container, from source and compiled:
+  the capability directives are refused also when the module's Program has the option (qore#7860, qore#8070), and
+  the module's Program gets no capability from the Program that it takes its options from (qore#8119);
+- `examples/test/qore/classes/Program/locked-options-restate.qtest`: a locked Program accepts a directive or call that
+  restates options in effect, also in a file with `%push-parse-options`, and refuses one that adds a positive option or
+  lifts a restriction (qore#8070);
 - `examples/test/qore/classes/Program/positive-options.qtest`: a locked child is refused positive options;
 - `examples/test/qore/classes/Program/parse-options.qtest`: a child may disable a restriction it set itself;
 - `examples/test/qore/classes/Program/locked-options-allowed.qtest`: what a locked child may still disable (style,

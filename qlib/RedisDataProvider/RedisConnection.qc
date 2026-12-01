@@ -41,6 +41,11 @@ public namespace RedisDataProvider {
     - \c rediss://localhost - TLS connection to localhost
 */
 public class RedisConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
+    #! The connection's clients connect to a network host (qore#6981)
+    private final int getConnectionDomainsImpl() {
+        return DOM_NETWORK;
+    }
+
     public {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("RedisDataProvider",
@@ -157,6 +162,10 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         @see hasDataProvider()
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the data provider is created from the connection's members and its constructor options: for restricted code
+        # that was lent the connection, from its creator's members, and with options that cannot change the target
+        # (qore#7327)
+        getLentDataProviderSource(constructor_options);
         return new RedisDataProvider({"redis": get()} + constructor_options);
     }
 

@@ -62,6 +62,15 @@ module SalesforceRestDataProvider {
             "short_desc": "Salesforce® cloud CRM; Salesforce is a trademark of Salesforce, Inc.",
             "desc": "Salesforce® cloud CRM; Salesforce is a trademark of Salesforce, Inc.",
             "scheme": "sfrests",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "salesforce.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "subscription",
+                "source": "https://www.salesforce.com/sales/pricing/",
+                "effective_date": 2026-11-25,
+            },
             "logo": SalesforceLogo,
             "logo_file_name": "salesforce-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -73,7 +82,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "create",
-            "display_name": "Create Record",
+            "display_name": "Create record",
             "short_desc": "Create a record in Salesforce",
             "desc": "Create a record in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -93,7 +102,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find_single",
-            "display_name": "Find Single Record",
+            "display_name": "Find single record",
             "short_desc": "Find a single record in Salesforce",
             "desc": "Find a single record in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -113,7 +122,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find",
-            "display_name": "Find Matching Records",
+            "display_name": "Find matching records",
             "short_desc": "Find records in Salesforce",
             "desc": "Find records in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -133,7 +142,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "update",
-            "display_name": "Update Records",
+            "display_name": "Update records",
             "short_desc": "Update records in Salesforce",
             "desc": "Update records in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -153,7 +162,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "upsert",
-            "display_name": "Upsert Records",
+            "display_name": "Upsert records",
             "short_desc": "Upsert records in Salesforce",
             "desc": "Upsert records in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -173,7 +182,7 @@ module SalesforceRestDataProvider {
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "delete",
-            "display_name": "Delete Records",
+            "display_name": "Delete records",
             "short_desc": "Delete records in Salesforce",
             "desc": "Delete records in Salesforce using Salesforce's REST API",
             "path_vars": {
@@ -250,6 +259,11 @@ module SalesforceRestDataProvider {
     @section salesforcerestdataprovider_relnotes Release Notes
 
     @subsection salesforcerestdataprovider_v2_1 SalesforceRestDataProvider v2.1
+    - the descriptions of the data providers show the URL of their client without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
+    - \c SalesforceRestDataProvider::registerChild() cannot be called by sandboxed code: its registry is
+      process-wide (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries)
+      (<a href="https://github.com/qoretechnologies/qore/issues/6743">issue 6743</a>)
     - a failed or rate-limited request is not retried while
       @ref DataProvider::DataProviderRetryUtil::retriesSuppressed() "retries are suppressed", for example while
       example data is requested (see @ref dataprovider_retries)

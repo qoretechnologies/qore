@@ -37,7 +37,11 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     private {
         #! The REST client object for API calls
         *RestClientIo::RestClientIo rest;
+    }
 
+    # the caches are shared by every caller of the module: only this class reaches them, so that a subclass cannot
+    # change the document or the types that other callers build their requests from (qore#6838)
+    private:internal {
         #! API -> URL map
         static hash<string, string> api_map = {};
 
@@ -325,11 +329,12 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (*AbstractDataProviderType rv = requests{rpath}.request_type) {
             return rv;
         }
-        # create new type without implicit / path args
+        # create new type without implicit / path args; it is the caller's own, so it is not kept in the cache, whose
+        # keys the caller would choose otherwise (qore#6863)
         if (args && (*AbstractDataProviderType rv = requests{path}.request_type)) {
             HashDataType nt(rv.getValueType(), rv.getName(), rv.getFields() - args);
             nt.checkConvertOrNothing();
-            return request_map{api}{rpath}.request_type = nt;
+            return nt;
         }
         throw "SCHEMA-ERROR", sprintf("Google API %y unknown request path %y requested; known request paths: %y", api,
             path, keys requests);
@@ -384,6 +389,9 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         );
         # resolve all unresolved types
         requests = unresolved.resolveRequests(api, requests, input_schema_map, output_schema_map);
+
+        # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
+        GoogleDataProviderBase::freezeTypes(requests);
 
         # save the schema info
         return request_map{api} = requests;
@@ -459,8 +467,9 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         return GoogleDataProviderBase::getInputSchemaMap(api, api_info);
     }
 
-    #! Creates the input schema map for the given API
-    static hash<string, AbstractDataProviderType> getInputSchemaMap(string api, hash<auto> api_info) {
+    #! Creates the input schema map for the given API (process-wide: only this class's code changes it, issue #6838)
+    private:internal static hash<string, AbstractDataProviderType> getInputSchemaMap(string api,
+            hash<auto> api_info) {
         # create types from the schema
         TypeResolverHelper unresolved();
         hash<string, AbstractDataProviderType> schema = map {
@@ -470,12 +479,16 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         # resolve all unresolved types
         unresolved.resolve(schema);
 
+        # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
+        GoogleDataProviderBase::freezeTypes(schema);
+
         # save and return the schema info
         return input_schema_map{api} = schema;
     }
 
-    #! Creates the output schema map for the given API
-    static hash<string, AbstractDataProviderType> getOutputSchemaMap(string api, hash<auto> api_info) {
+    #! Creates the output schema map for the given API (process-wide: only this class's code changes it, issue #6838)
+    private:internal static hash<string, AbstractDataProviderType> getOutputSchemaMap(string api,
+            hash<auto> api_info) {
         # create types from the schema
         TypeResolverHelper unresolved();
         hash<string, AbstractDataProviderType> schema = map {
@@ -484,6 +497,9 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         # resolve all unresolved types
         unresolved.resolve(schema);
+
+        # the types are shared by every caller of the module, which cannot change them (qore#6843, qore#6863)
+        GoogleDataProviderBase::freezeTypes(schema);
 
         # save and return the schema info
         return output_schema_map{api} = schema;
@@ -533,6 +549,29 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         # published document, so its already-resolved types and request paths retain the same revision.
         AutoLock al(m);
         return info_map{api} ?? (info_map{api} = api_info);
+    }
+
+    #! Publishes the Discovery document of an API in the process-wide cache
+    /** For a subclass that has the document without fetching it, such as a test fixture with a synthetic API.  The
+        first document published for an API is kept, as with getSchemaInfo(), so that the types and request paths
+        already built from it stay consistent; the document is then used for every caller of the module.
+
+        @param api the Google API name
+        @param info the Discovery document of the API
+
+        @return the document of the API in the cache: \a info, or the document published for it before
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot publish a document,
+        as the cache is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs registers
+        only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+
+        @since GoogleDataProvider 2.2
+    */
+    private static hash<auto> registerSchemaInfo(string api, hash<auto> info) {
+        SandboxManager::checkProcessWideRegistrationOf("publish a Google API Discovery document", info);
+        AutoLock al(m);
+        return info_map{api} ?? (info_map{api} = info);
     }
 
     #! Returns a type from a Google schema description
@@ -687,6 +726,28 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
     }
 
     #! Returns the URL for the given API
+    #! Marks the data types in a value of the caches as shared by every Program (qore#6843, qore#6863)
+    /** The types are built in the call of the caller that needs them first, which can be sandboxed; see
+        DataProvider::AbstractDataProviderType::freeze()
+    */
+    private static freezeTypes(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                map GoogleDataProviderBase::freezeTypes($1), v.iterator();
+                break;
+            case NT_LIST:
+                map GoogleDataProviderBase::freezeTypes($1), v;
+                break;
+            case NT_OBJECT:
+                if (v instanceof AbstractDataProviderType) {
+                    cast<AbstractDataProviderType>(v).freeze();
+                } else if (v instanceof AbstractDataField) {
+                    cast<AbstractDataField>(v).freeze();
+                }
+                break;
+        }
+    }
+
     static string getUrlForApi(string api) {
         if (DataProviderStaticMetadataHelper::get()) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("live Discovery URL lookup for Google API %y is disabled "
@@ -703,7 +764,9 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
         });
-        string discovered_url = rest.restGet(url_info.path + sprintf("?name=%s", api)).body.items[0].discoveryRestUrl;
+        # the API name is a query parameter value (qore#6863)
+        string discovered_url = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)))
+            .body.items[0].discoveryRestUrl;
         AutoLock al(m);
         return api_map{api} ?? (api_map{api} = discovered_url);
     }

@@ -79,7 +79,7 @@ public class SalesforceRestTablesDataProvider inherits SalesforceRestDataProvide
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Salesforce tables data provider for URL `%s`; supports child data provider objects with a "
-            "record-based interface", rest.getUrl().toString());
+            "record-based interface", rest.getSafeUrl());
     }
 
     #! Return data provider summary info
@@ -95,7 +95,7 @@ public class SalesforceRestTablesDataProvider inherits SalesforceRestDataProvide
         return map <DataProviderSummaryInfo>{
             "name": $1.name,
             "desc": sprintf("Salesforce data provider for URL `%s` and sobject `%s`; supports a table-like record-based "
-                "interface", rest.getUrl().toString(), $1.name),
+                "interface", rest.getSafeUrl(), $1.name),
             "type": "SalesforceRestObjectDataProvider",
             "supports_read": $1.queryable,
             "supports_create": $1.createable,

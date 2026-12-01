@@ -34,9 +34,13 @@ public class OllamaDataProvider inherits OllamaDataProviderCommon {
         };
     }
 
-    private {
+    private:internal {
+        #! the process-wide registry of child data providers; private:internal, so that only this class
+        #! changes it (qore#6744)
         static hash<string, Reflection::Class> childMap = DefaultChildMap;
+    }
 
+    private {
         const DefaultChildMap = {
             "chat-completion":
                 Class::forName("OllamaDataProvider::OllamaChatCompletionDataProvider"),
@@ -57,7 +61,16 @@ public class OllamaDataProvider inherits OllamaDataProviderCommon {
         return ProviderInfo.name;
     }
 
-    static registerChild(string pathname, Reflection::Class cls) {
+    #! Registers a child data provider
+    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
+    */
+    static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("register a child data provider", cls);
         if (childMap{pathname}) {
             throw "OLLAMA-CHILD-ERROR", sprintf("child %y already registered", pathname);
         }

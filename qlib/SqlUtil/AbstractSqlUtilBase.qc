@@ -26,6 +26,17 @@
 public namespace SqlUtil {
 #! base class for abstract SqlUtil classes
 public class AbstractSqlUtilBase inherits Qore::Serializable {
+    public {
+        #! the modes of the @ref select_option_lock_wait "lock_wait" select option
+        /** @since %SqlUtil 3.11.0
+        */
+        const LockWaitModes = {
+            "nowait": True,
+            "skip_locked": True,
+            "wait": True,
+        };
+    }
+
     private {
         #! datasource description
         string dsdesc;
@@ -44,7 +55,7 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         # create datasource
         hash<auto> dsh = remove members.ds;
         # must initialize transient members explicitly when "deserializeMembers()" is defined
-        ds = sqlutil_get_ds(dsh.ds_type, dsh.ds, dsh.ds_config);
+        ds = sqlutil_get_ds(dsh);
 
         # load any dependent module
         AbstractDatabase::loadModule(ds);
@@ -132,13 +143,62 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         }
     }
 
+    #! returns a description of the datasource for messages, with the user name, password and database name masked
+    /** @par Example:
+        @code{.py}
+# shows the driver, host and port; the user name, password and database name are shown as "****"
+string desc = AbstractSqlUtilBase::makeDatasourceDesc(ds);
+        @endcode
+
+        @param ds the datasource to describe
+
+        @return the description of the datasource as returned by
+        @ref Qore::SQL::AbstractDatasource::getMaskedDescription() "AbstractDatasource::getMaskedDescription()":
+        <tt><em>driver</em>:****</tt><tt>/</tt><tt>****</tt><tt>\@****[%<em>host</em>[:<em>port</em>]]</tt>; the user
+        name, the password and the database name are never shown
+
+        @note since %SqlUtil 3.11.0 the description shows no user name or database name (issue #6988); it is the same
+        for all connections of a driver to a host and port, so it does not identify a connection, and neither do the
+        names of the database data providers of the \c DbDataProvider module, which are this description; use
+        makeDatasourceKey() for a key that does
+
+        @see makeDatasourceKey()
+    */
     static string makeDatasourceDesc(AbstractDatasource ds) {
-        string dsdesc = sprintf("%s:%s@%s", ds.getDriverName(), ds.getUserName(), ds.getDBName());
-        if (ds.getHostName())
-            dsdesc += "%" + ds.getHostName();
-        if (ds.getPort())
-            dsdesc += sprintf(":%d", ds.getPort());
-        return dsdesc;
+        return ds.getMaskedDescription();
+    }
+
+    #! returns a key that identifies the connection of the datasource, for caches; never for messages
+    /** @param ds the datasource
+
+        @return a key made from the driver name, the user name, the database name, the host and the port of the
+        datasource: <tt><em>driver</em>:<em>user</em>\@<em>db</em>[%<em>host</em>][:<em>port</em>]</tt>, where each
+        \c "\\", \c ":", \c "@" and \c "%" in the driver name, the user name, the database name and the host is
+        escaped with a \c "\\", so that two connections that differ in any of them never get the same key
+
+        @note the key contains the user name and the database name, so it must not be shown in exception messages or
+        logs; use makeDatasourceDesc() for messages
+
+        @see makeDatasourceDesc()
+
+        @since %SqlUtil 3.11.0
+    */
+    static string makeDatasourceKey(AbstractDatasource ds) {
+        # each separator in a part is escaped, so that the key is never the same for two connections (issue #6988)
+        string key = sprintf("%s:%s@%s", AbstractSqlUtilBase::escapeKeyPart(ds.getDriverName()),
+            AbstractSqlUtilBase::escapeKeyPart(ds.getUserName()), AbstractSqlUtilBase::escapeKeyPart(ds.getDBName()));
+        if (*string host = ds.getHostName()) {
+            key += "%" + AbstractSqlUtilBase::escapeKeyPart(host);
+        }
+        if (*int port = ds.getPort()) {
+            key += sprintf(":%d", port);
+        }
+        return key;
+    }
+
+    #! returns a part of a key of makeDatasourceKey() with each separator and escape character escaped
+    private:internal static string escapeKeyPart(*string str) {
+        return str ? regex_subst(str, "([\\\\:@%])", "\\\\$1", RE_Global) : "";
     }
 
     #! returns a name as an SQL identifier for the database
@@ -480,6 +540,79 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         } # switch
     }
 
+    #! Returns True if the database supports the given mode of the @ref select_option_lock_wait "lock_wait" select option
+    /** @param mode the mode: \c "nowait" (the statement fails at once if a row that it would lock is locked),
+        \c "skip_locked" (the rows that are locked are skipped) or \c "wait" (the statement waits for a lock a given
+        number of seconds); another value is no mode, for which this method returns @ref False
+
+        @return True if the database supports the mode; support can depend on the version of the connected server
+
+        @see
+        - @ref select_option_lock_wait
+        - isLockNotAvailable()
+        - lockNotAvailableReleasesLocks()
+
+        @since %SqlUtil 3.11.0
+    */
+    bool supportsLockWait(string mode) {
+        return LockWaitModes{mode} ? supportsLockWaitImpl(mode) : False;
+    }
+
+    #! Returns True if the exception is the database's error for a lock that is not available
+    /** That is the error of a locking select with the \c "nowait" or \c "wait" mode of the
+        @ref select_option_lock_wait "lock_wait" select option that finds a row locked, or that waits for a lock until
+        its time runs out
+
+        @param ex the exception raised by the database driver
+
+        @return True if the exception is the error of a lock that is not available, False if not, also for a driver
+        that supports no @ref select_option_lock_wait "lock_wait" mode
+
+        @since %SqlUtil 3.11.0
+    */
+    bool isLockNotAvailable(hash<ExceptionInfo> ex) {
+        return isLockNotAvailableImpl(ex);
+    }
+
+    #! Returns True if a locking statement that failed because a lock was not available has released every lock that it took
+    /** A locking select that fails with the error of a lock that is not available (see isLockNotAvailable()) can have
+        locked rows before it reached the locked one; some databases release those locks when the statement fails,
+        others keep them until the transaction ends.  If this method returns False, a caller must end the
+        transaction (commit or roll back) before it waits for the locked row, or it could take part in a deadlock
+        with the holder of that row.
+
+        @return True if the database releases the locks of the failed statement, False if it keeps them until the
+        transaction ends, or if the driver supports no @ref select_option_lock_wait "lock_wait" mode
+
+        @since %SqlUtil 3.11.0
+    */
+    bool lockNotAvailableReleasesLocks() {
+        return lockNotAvailableReleasesLocksImpl();
+    }
+
+    #! Returns True if the database supports the given mode of the @ref select_option_lock_wait "lock_wait" select option
+    /** @param mode \c "nowait", \c "skip_locked" or \c "wait"
+
+        @since %SqlUtil 3.11.0
+    */
+    private bool supportsLockWaitImpl(string mode) {
+        return False;
+    }
+
+    #! Returns True if the exception is the database's error for a lock that is not available
+    /** @since %SqlUtil 3.11.0
+    */
+    private bool isLockNotAvailableImpl(hash<ExceptionInfo> ex) {
+        return False;
+    }
+
+    #! Returns True if a locking statement that failed because a lock was not available has released its locks
+    /** @since %SqlUtil 3.11.0
+    */
+    private bool lockNotAvailableReleasesLocksImpl() {
+        return False;
+    }
+
     #! gets the underlying AbstractDatasource
     Qore::SQL::AbstractDatasource getDatasource() {
         return ds;
@@ -490,7 +623,10 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         return ds.getDriverName();
     }
 
-    #! returns a descriptive string for the datasource
+    #! returns a descriptive string for the datasource, with the user name, password and database name masked
+    /** @return the description of the datasource as returned by makeDatasourceDesc(); it shows no user name,
+        password or database name (since %SqlUtil 3.11.0, issue #6988)
+    */
     string getDatasourceDesc() {
         return dsdesc;
     }

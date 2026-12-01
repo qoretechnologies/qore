@@ -68,9 +68,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         self.pio := pio;
         self.op := op;
 
-        if (cb_value_needs_resolution) {
-            resolve_uri = cb_value_needs_resolution(uri_path);
-        }
+        resolve_uri = valueNeedsResolution(uri_path);
 
         # check for any successful response data structure
         foreach hash<auto> i in (op.responses.responses.pairIterator()) {
@@ -83,7 +81,11 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # eagerly derive the record type so that getStaticInfoImpl() can report
         # has_record correctly on the first call (hasRecord() reads the static
         # info before getRecordType() is called)
-        record_type = getRecordTypeIntern();
+        # a provider that a sandboxed caller creates does not keep a type that it built for the callers that it is
+        # shared with (qore#7104); getRecordTypeImpl() builds it for them
+        if (DataProvider::mayRegisterShared()) {
+            record_type = getRecordTypeIntern();
+        }
     }
 
     #! Returns the data provider name
@@ -98,7 +100,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        string url = rest ? rest.getUrl() : "(no REST client)";
+        string url = rest ? rest.getSafeUrl() : "(no REST client)";
         return sprintf("OpenAPI 3 data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
             url, uri_path, op.method.upr(), op.summary, op.desc);
@@ -139,7 +141,22 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         if (request_type) {
             return request_type;
         }
+        # the schema's own fields are built in a type build of the schema, without the defaults of the REST client,
+        # so that a schema that is shared by every Program keeps them for every caller; the type with the defaults is
+        # then made from them outside the build (qore#6843)
+        AbstractDataProviderType rt = schema.runTypeBuild(AbstractDataProviderType sub () {
+            return buildRequestType();
+        });
+        if (rest) {
+            rt = buildRequestType(rest);
+        }
+        # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+        # that caller and is not kept in the instance for the others (qore#7104)
+        return DataProvider::mayRegisterShared() ? (request_type = rt) : rt;
+    }
 
+    #! Builds the type of a request, with the request body defaults of the given REST client, if any
+    private AbstractDataProviderType buildRequestType(*AbstractRestClient rest_client) {
         HashDataType rv(getName() + ": request");
         bool required = False;
         # pio.parameters and op.parameters are hash<string, ParameterObject>; ParameterObject
@@ -155,7 +172,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         *ParameterObject body = op.body ?? pio.body;
         if (body) {
             AbstractDataField body_field = schema.getFieldFromSchema("body", "REST request body argument",
-                body.schema, body.required ?? False, rest);
+                body.schema, body.required ?? False, rest_client);
             rv.addField(body_field);
             if (!required && body.required) {
                 required = True;
@@ -166,14 +183,14 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             foreach hash<auto> i in (op.formData.pairIterator()) {
                 ParameterObject fp = i.value;
                 formData.addField(schema.getFieldFromSchema(i.key, "formData." + i.key, fp.schema,
-                    fp.required ?? False, rest));
+                    fp.required ?? False, rest_client));
                 if (!required && fp.required) {
                     required = True;
                 }
             }
             rv.addField(new QoreDataField("formData", "REST request form data", formData));
         }
-        return request_type = required ? rv : rv.getOrNothingType();
+        return required ? rv : rv.getOrNothingType();
     }
 
     #! Returns the description of the record type, if any
@@ -181,12 +198,23 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     */
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         if (!record_type) {
-            record_type = getRecordTypeIntern();
+            *hash<string, AbstractDataField> rt = getRecordTypeIntern();
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+            # that caller and is not kept in the instance for the others (qore#7104)
+            if (!DataProvider::mayRegisterShared()) {
+                return rt;
+            }
+            record_type = rt;
         }
         return record_type;
     }
 
     private *hash<string, AbstractDataField> getRecordTypeIntern() {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(*hash<string, AbstractDataField> sub () { return buildRecordType(); });
+    }
+
+    private *hash<string, AbstractDataField> buildRecordType() {
         *ResponseObject response = getSuccessResponse();
         if (response.schema) {
             AbstractDataField response_field = schema.getResponseFieldFromSchema("body", "REST response body argument",
@@ -209,7 +237,10 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
         *ResponseObject response = getSuccessResponse();
         if (response) {
-            return response_type = getResponseTypeIntern(response, "success");
+            AbstractDataProviderType rt = getResponseTypeIntern(response, "success");
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+            # that caller and is not kept in the instance for the others (qore#7104)
+            return DataProvider::mayRegisterShared() ? (response_type = rt) : rt;
         }
     }
 
@@ -245,6 +276,12 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
     #! Returns a data provider type object for an OpenAPI 3 response
     private AbstractDataProviderType getResponseTypeIntern(ResponseObject response, string label) {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(AbstractDataProviderType sub () { return buildResponseType(response, label); });
+    }
+
+    #! Builds a data provider type object for an OpenAPI 3 response
+    private AbstractDataProviderType buildResponseType(ResponseObject response, string label) {
         label += " response";
         HashDataType rv();
         if (response.schema) {
@@ -427,7 +464,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     private string getUriPath() {
         string uri_path = self.uri_path;
         if (resolve_uri) {
-            uri_path = cb_resolve_value(uri_path);
+            uri_path = resolveValue(uri_path);
         }
         return uri_path;
     }

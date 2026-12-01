@@ -33,12 +33,17 @@
 #include "QC_NormalMethodVariant.h"
 #include "QC_AbstractMethod.h"
 
-int check_variant_call(const QoreExternalVariant* v, QoreObject* obj, const QoreMethod& m, ExceptionSink* xsink) {
-    if (check_call(obj, m, xsink)) {
+int check_variant_call(const QoreReflectionCaller& caller, const QoreExternalVariant* v, QoreObject* obj,
+        const QoreMethod& m, ExceptionSink* xsink) {
+    if (check_call(caller, obj, m, xsink)) {
         return -1;
     }
 
     const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(v);
+    // a non-public variant of an object only for the code that owns the object (qore#7102)
+    if (mv->getAccess() > Public && qore_check_caller_owns_object(*obj, "call a non-public method of", xsink)) {
+        return -1;
+    }
     // we have to explicitly check for abstract methods here and throw an exception
     if (mv->isAbstract()) {
         xsink->raiseException("ABSTRACT-VARIANT-ERROR", "cannot call abstract variant %s::%s(%s) directly",
@@ -68,7 +73,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_call_VoVV_im
     // a confusing exception
     const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(v->variant);
     const QoreMethod* m = mv->getMethod();
-    if (check_variant_call(v->variant, obj, *m, xsink)) {
+    if (check_variant_call(caller, v->variant, obj, *m, xsink)) {
         return QoreValue();
     }
 
@@ -113,7 +118,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue NormalMethodVariant_callArgs_VoC
     // a confusing exception
     const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(v->variant);
     const QoreMethod* m = mv->getMethod();
-    if (check_variant_call(v->variant, obj, *m, xsink)) {
+    if (check_variant_call(caller, v->variant, obj, *m, xsink)) {
         return QoreValue();
     }
 

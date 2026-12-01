@@ -39,23 +39,18 @@
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
 
-class HashDeclTypeParamContextHelper {
-public:
-    DLLLOCAL HashDeclTypeParamContextHelper(const typed_hash_decl_private* n_context)
-            : old_context(parse_hashdecl_type_param_context) {
-        parse_hashdecl_type_param_context = n_context;
-    }
+HashDeclTypeParamContextHelper::HashDeclTypeParamContextHelper(const typed_hash_decl_private* n_context)
+        : old_context(parse_hashdecl_type_param_context) {
+    parse_hashdecl_type_param_context = n_context;
+}
 
-    DLLLOCAL ~HashDeclTypeParamContextHelper() {
-        parse_hashdecl_type_param_context = old_context;
-    }
-
-private:
-    const typed_hash_decl_private* old_context;
-};
+HashDeclTypeParamContextHelper::~HashDeclTypeParamContextHelper() {
+    parse_hashdecl_type_param_context = old_context;
+}
 
 const typed_hash_decl_private* parse_get_hashdecl_type_param_context() {
     return parse_hashdecl_type_param_context;
@@ -167,9 +162,7 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
         if (qore_program_ops(getProgram()).getParseExceptionSink()) {
             QoreStringNode* desc = new QoreStringNode("initialization expression for ");
             desc->sprintf("hashdecl member '%s' returns ", name);
-            QoreTypeInfo::getThisType(argTypeInfo, *desc);
-            desc->concat(", but the member was declared as ");
-            QoreTypeInfo::getThisType(typeInfo, *desc);
+            QoreTypeInfo::describeTypeComparison(*desc, argTypeInfo, ", but the member was declared as ", typeInfo);
             qore_program_private::makeParseException(getProgram(), *loc, "PARSE-TYPE-ERROR", desc);
         }
         if (!err) {
@@ -202,12 +195,15 @@ public:
     HashDeclDefaultReceiverHelper(const HashDeclMemberInfo& mi) : set(mi.getDefaultReceiverTypeInfo()) {
         if (set) {
             old = runtime_set_receiver_type_info(mi.getDefaultReceiverTypeInfo());
+            // generic code: the frame holds types read through derived types (issue #6419)
+            qore_type_unsafe_frame_add(1);
         }
     }
 
     ~HashDeclDefaultReceiverHelper() {
         if (set) {
             runtime_set_receiver_type_info(old);
+            qore_type_unsafe_frame_add(-1);
         }
     }
 
@@ -225,6 +221,15 @@ int typed_hash_decl_private::resolveParseParent() {
     int err = 0;
     {
         HashDeclTypeParamContextHelper hashdecl_type_param_context(this);
+        // issue #6710: the parent is resolved in the namespace of the hashdecl, as its members are (see parseInit()),
+        // and not in the namespace that is current when the hashdecl is initialized, so that an unqualified name does
+        // not find a hashdecl of the same name in another namespace first; a hashdecl cannot inherit itself, so a
+        // parent with its own name names another hashdecl of the name, which is resolved without the hashdecl's
+        // namespace, as it was before (ex: "namespace N { hashdecl H inherits H {...} }" inherits a hashdecl H of the
+        // root namespace)
+        qore_ns_private* root_ns = qore_ns_private::get(*getRootNS());
+        const bool own_name = parse_parent->cscope->size() == 1 && name == parse_parent->cscope->ostr;
+        QoreParseClassHelper qpch(nullptr, ns && !own_name ? ns : root_ns);
         qore_root_ns_private* rns = qore_root_ns_private::get(*getRootNS());
         const bool known_parent_name = rns->parseTryFindHashDecl(*parse_parent->cscope)
             || qore_root_ns_private::parseFindScopedClass(loc, *parse_parent->cscope, false)
@@ -259,6 +264,11 @@ int typed_hash_decl_private::parseInit() {
         return 0;
     }
     parse_init_done = true;
+
+    // the hashdecl names only its own type parameters (set below), also when it is first used in generic code: a
+    // non-generic hashdecl's member declared as *T named the type parameter T of a generic function that used it
+    // first (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
 
     int err = 0;
 
@@ -349,6 +359,30 @@ static std::string make_parameterized_hashdecl_name(const std::string& base,
     return rv;
 }
 
+bool typed_hash_decl_private::setProgramLocal(type_vec_t& marked_types, std::vector<QoreTypeOwner*>& marked_owners) {
+    if (!sys || copied || program_local.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // the instances of a generic hashdecl have no other owner: they are freed with it, so they are mortal as it is,
+    // also those made before it was marked (a module can name an instance in a signature before the namespace is
+    // added); getParameterizedHashDecl() reads the flag of the base for a new instance under the same lock
+    std::lock_guard<std::mutex> lock(cacheLock());
+    marked_types.reserve(marked_types.size() + 2 * (parameterized_hashdecl_cache.size() + 1));
+    marked_owners.reserve(marked_owners.size() + parameterized_hashdecl_cache.size() + 1);
+    program_local.store(true, std::memory_order_release);
+    marked_types.push_back(getTypeInfo(false));
+    marked_types.push_back(getTypeInfo(true));
+    marked_owners.push_back(&type_owner);
+    for (auto& i : parameterized_hashdecl_cache) {
+        typed_hash_decl_private* ipriv = get(*i.second);
+        ipriv->program_local.store(true, std::memory_order_release);
+        marked_types.push_back(ipriv->getTypeInfo(false));
+        marked_types.push_back(ipriv->getTypeInfo(true));
+        marked_owners.push_back(&ipriv->type_owner);
+    }
+    return true;
+}
+
 const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
         const std::vector<const QoreTypeInfo*>& args) const {
     const typed_hash_decl_private* base = parameterized_base ? get(*parameterized_base) : this;
@@ -363,7 +397,7 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     // the type arguments are live, so their identities can be read; they are compared with the cached keys as they
     // are, without making a key; see parameterized_hashdecl_key_t and parameterized_hashdecl_key_less_t
     {
-        std::lock_guard<std::mutex> lock(parameterized_hashdecl_cache_lock);
+        std::lock_guard<std::mutex> lock(cacheLock());
         auto i = parameterized_hashdecl_cache.lower_bound(args);
         if (i != parameterized_hashdecl_cache.end()
                 && !(parameterized_hashdecl_cache.key_comp()(args, i->first))) {
@@ -386,6 +420,10 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     priv->orig = priv;
     priv->pub = pub;
     priv->sys = sys;
+    // the concrete declaration of a hashdecl that belongs to no binary module (of the static system namespace or a
+    // tombstone) is not a binary module's either; the flag is copied, as the concrete declaration does not reference
+    // its generic, which a binary module's can outlive (qore#7533)
+    priv->not_module_decl = not_module_decl;
     priv->reexport = reexport;
     priv->parse_init_done = true;
     priv->parameterized_base = thd;
@@ -400,11 +438,43 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     for (auto& mi : members.member_list) {
         priv->members.addNoCheck(strdup(mi.first), mi.second ? mi.second->instantiate(receiver_type_info) : nullptr);
     }
+    // the concrete declaration of a copy names the module declarations that the copy's members name (qore#7533)
+    if (copied) {
+        priv->keepCopyModuleNames(nullptr);
+    }
+
+    // an instance of a generic hashdecl that a binary module added to a Program at run time is mortal, as its base is:
+    // it references the binary module declarations and the declarations of other Programs that it names before it is
+    // published, not at its Program's teardown (qore#7680); a failed allocation fails the call with no reference taken
+    bool refs_taken = false;
+    // the declaration for the take below, if its base is marked while it is made; allocated before it is published
+    std::vector<QoreTypeOwner*> late_owners;
+    if (program_local.load(std::memory_order_acquire)) {
+        try {
+            std::vector<QoreTypeOwner*> owners = {&priv->type_owner};
+            if (!qore_type_owner_take_runtime_refs(owners, ns ? ns->getRoot() : nullptr)) {
+                throw std::bad_alloc();
+            }
+        } catch (...) {
+            // the unpublished declaration is released with the references that it took
+            typed_hash_decl_private::get(*priv->thd)->deref();
+            throw;
+        }
+        refs_taken = true;
+    } else if (sys && !copied) {
+        // only a builtin generic hashdecl can be marked
+        try {
+            late_owners.push_back(&priv->type_owner);
+        } catch (...) {
+            typed_hash_decl_private::get(*priv->thd)->deref();
+            throw;
+        }
+    }
 
     TypedHashDecl* existing = nullptr;
     ParameterizedHashDeclCache* registration;
     {
-        std::lock_guard<std::mutex> lock(parameterized_hashdecl_cache_lock);
+        std::lock_guard<std::mutex> lock(cacheLock());
         if (!parameterized_hashdecl_registration) {
             parameterized_hashdecl_registration.reset(new ParameterizedHashDeclCache(*this));
         }
@@ -412,35 +482,62 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     }
     // issue #5765: the declaration is added with the registry locked, so it is removed from the cache when one of its
     // type arguments is destroyed
-    qore_generic_cache_insert(registration, args, [&] () {
-        std::lock_guard<std::mutex> lock(parameterized_hashdecl_cache_lock);
-        auto i = parameterized_hashdecl_cache.lower_bound(args);
-        if (i != parameterized_hashdecl_cache.end()
-                && !(parameterized_hashdecl_cache.key_comp()(args, i->first))) {
-            existing = i->second;
-        } else {
-            // only a new declaration makes the key that the cache owns
-            parameterized_hashdecl_key_t key;
-            key.reserve(args.size());
-            for (const QoreTypeInfo* arg : args) {
-                key.emplace_back(arg, qore_get_type_identity_serial(arg));
+    try {
+        qore_generic_cache_insert(registration, args, [&] () {
+            std::lock_guard<std::mutex> lock(cacheLock());
+            auto i = parameterized_hashdecl_cache.lower_bound(args);
+            if (i != parameterized_hashdecl_cache.end()
+                    && !(parameterized_hashdecl_cache.key_comp()(args, i->first))) {
+                existing = i->second;
+            } else {
+                // the instance of a generic hashdecl added to a Program at run time is mortal as its base is; read
+                // under the lock with which setProgramLocal() marks the base and the instances already made
+                // (qore#7540)
+                if (program_local.load(std::memory_order_relaxed)) {
+                    priv->program_local.store(true, std::memory_order_release);
+                }
+                // only a new declaration makes the key that the cache owns
+                parameterized_hashdecl_key_t key;
+                key.reserve(args.size());
+                for (const QoreTypeInfo* arg : args) {
+                    key.emplace_back(arg, qore_get_type_identity_serial(arg));
+                }
+                parameterized_hashdecl_cache.insert(i,
+                    decltype(parameterized_hashdecl_cache)::value_type(std::move(key), priv->thd));
             }
-            parameterized_hashdecl_cache.insert(i, decltype(parameterized_hashdecl_cache)::value_type(std::move(key),
-                priv->thd));
-        }
-    });
+        });
+    } catch (...) {
+        // the unpublished declaration is released
+        typed_hash_decl_private::get(*priv->thd)->deref();
+        throw;
+    }
     if (existing) {
         // another thread made the declaration first; the unpublished one is released outside the lock, as its
         // destruction purges the derived types of its own type
         typed_hash_decl_private::get(*priv->thd)->deref();
         return existing;
     }
+    // its members name the declarations of its type arguments without references: they are retired, not freed,
+    // while it lives (issue #6419)
+    qore_type_owner_keep_type_args(&priv->type_owner, args);
+    // the base was marked while the instance was made: the instance is mortal, and the marking event did not see it; if
+    // an allocation fails, the completion of the next marking event of its Program takes them (qore#7680)
+    if (!refs_taken && priv->program_local.load(std::memory_order_acquire)) {
+        qore_root_ns_private* rns = ns ? ns->getRoot() : nullptr;
+        if (!qore_type_owner_take_runtime_refs(late_owners, rns) && rns) {
+            rns->addPendingRuntimeRefs(late_owners);
+        }
+    }
     return priv->thd;
+}
+
+std::mutex& typed_hash_decl_private::cacheLock() const {
+    return qore_cache_stripe_lock(this);
 }
 
 void typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const std::set<const QoreTypeInfo*>& dead,
         qore_generic_cache_release_list_t& release) {
-    std::lock_guard<std::mutex> lock(hd.parameterized_hashdecl_cache_lock);
+    std::lock_guard<std::mutex> lock(hd.cacheLock());
     for (auto i = hd.parameterized_hashdecl_cache.begin(), e = hd.parameterized_hashdecl_cache.end(); i != e;) {
         bool is_dead = false;
         for (auto ti = i->first.begin(), te = i->first.end(); !is_dead && ti != te; ++ti) {
@@ -489,6 +586,8 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
         // do leave it as-is — symmetric with qore_class_private's import ctor.
         pub(old.pub),
         sys(old.sys),
+        // a copy is never a builtin type owner (isTypeOwnerSystem()); kept as its source's (qore#7533)
+        not_module_decl(old.not_module_decl),
         // Preserve the source's reexport marker so inheritParseImports's
         // child-Program propagation continues through transitive %requires
         // chains: A → B (via reexport) → C will reach C.
@@ -514,6 +613,45 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
         HashDeclMemberInfo* new_member = i.second ? new HashDeclMemberInfo(*i.second) : nullptr;
         members.addNoCheck(strdup(i.first), new_member);
     }
+    // the member types and the parent are the source's: the module declarations that they name are kept for the
+    // copy (qore#7533)
+    keepCopyModuleNames(&old);
+}
+
+void typed_hash_decl_private::keepCopyModuleNames(const typed_hash_decl_private* src) {
+    assert(copy_module_names.empty());
+    std::vector<QoreTypeOwner*> names;
+    if (src && src->copied) {
+        // a copy of a copy names what its source names, which it keeps until it is destroyed
+        names = src->copy_module_names;
+    } else if (src && src->type_owner.isTypeOwnerSystem()) {
+        // a builtin source's list is computed once (a Program copies every builtin hashdecl)
+        names = src->getBuiltinModuleNames();
+    } else {
+        addMemberModuleNames(names);
+        addBuiltinParentModuleNames(names);
+        // and what the module classes that they name name in their own types (qore#7533)
+        qore_type_owner_add_module_class_names(names);
+    }
+    // nothing is thrown from here on: every reference taken is released by the destructor
+    for (QoreTypeOwner* o : names) {
+        o->refTypeOwner();
+    }
+    copy_module_names.swap(names);
+}
+
+const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleNames() const {
+    assert(type_owner.isTypeOwnerSystem());
+    // the members of a builtin hashdecl are complete when it is first copied; an exception leaves the list to the next
+    // call
+    std::call_once(builtin_module_names_once, [this] () {
+        std::vector<QoreTypeOwner*> names;
+        addMemberModuleNames(names);
+        addBuiltinParentModuleNames(names);
+        qore_type_owner_add_module_class_names(names);
+        builtin_module_names.swap(names);
+    });
+    return builtin_module_names;
 }
 
 int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLocation* loc,
@@ -1272,10 +1410,9 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
     qore_hash_private* hp = qore_hash_private::get(*h);
     // Match newHash()'s declaration-order iteration without reallocating members.
     auto move_member_to_back = [&](const char* key) {
-        auto member = hp->hm.find(key);
-        assert(member != hp->hm.end());
-        hp->member_list.splice(hp->member_list.end(),
-            hp->member_list, member->second);
+        HashMember* member = hp->findMember(key);
+        assert(member);
+        hp->member_list.moveToBack(member);
     };
     size_t member_count = 0;
     for (auto& i : members.member_list) {

@@ -50,13 +50,13 @@ QoreStringNode* QoreLogger::getName() const {
 
 //! Returns the parent logger, if any
 QoreValue QoreLogger::getParent(ExceptionSink* xsink) {
-    return self->getReferencedMemberNoMethod("parent", xsink);
+    return self->getReferencedMemberNoMethod("parent", QC_LOGGER, xsink);
 }
 
 //! Returns the logging level object
 QoreValue QoreLogger::getLevel(ExceptionSink* xsink, bool effective) {
     if (!effective) {
-        return self->getReferencedMemberNoMethod("currentLevel", xsink);
+        return self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
     }
 
     ReferenceHolder<QoreLogger> lholder(xsink);
@@ -64,7 +64,7 @@ QoreValue QoreLogger::getLevel(ExceptionSink* xsink, bool effective) {
     QoreLogger* l = this;
     ValueHolder rv(xsink);
     while (true) {
-        rv = l->self->getReferencedMemberNoMethod("currentLevel", xsink);
+        rv = l->self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
         if (*xsink) {
             return QoreValue();
         }
@@ -128,7 +128,7 @@ QoreValue QoreLogger::decLevel(ExceptionSink* xsink) {
         }
         setLevelIntern(xsink, lvl, l);
     }
-    return self->getReferencedMemberNoMethod("currentLevel", xsink);
+    return self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
 }
 
 //! Increment logger level
@@ -148,7 +148,7 @@ QoreValue QoreLogger::incLevel(ExceptionSink* xsink) {
         }
         setLevelIntern(xsink, lvl, l);
     }
-    return self->getReferencedMemberNoMethod("currentLevel", xsink);
+    return self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
 }
 
 //! Sets the additivity flag; when additivity is active, events are passed to parent loggers.
@@ -308,7 +308,7 @@ void QoreLogger::logEvent(ExceptionSink* xsink, const QoreObject* event, QoreLog
         // Forward the event upstream if additivity is turned on
         p->logEvent(xsink, event, e);
     } else {
-        ValueHolder pv(self->getReferencedMemberNoMethod("parent", xsink), xsink);
+        ValueHolder pv(self->getReferencedMemberNoMethod("parent", QC_LOGGER, xsink), xsink);
         if (!pv) {
             return;
         }
@@ -369,7 +369,7 @@ void QoreLogger::setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObjec
         this->parent->deref(xsink);
     }
     this->parent = p.release();
-    self->setValue("parent", holder.release(), xsink);
+    self->setInternalMemberValue("parent", QC_LOGGER, holder.release(), xsink);
 }
 
 void QoreLogger::setLevelIntern(ExceptionSink* xsink, QoreObject* level) {
@@ -390,7 +390,7 @@ void QoreLogger::setLevelIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject
         currentLevel->deref(xsink);
     }
     currentLevel = l.release();
-    self->setValue("currentLevel", level.release(), xsink);
+    self->setInternalMemberValue("currentLevel", QC_LOGGER, level.release(), xsink);
 }
 
 QoreObject* QoreLogger::newEventObject(QoreLoggerEvent* ev, ExceptionSink* xsink) {
@@ -493,4 +493,39 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
     if (p) {
         p->logIntern(xsink, level, message, args, offset, location, throwable, timestamp);
     }
+}
+
+QoreListNode* QoreLogger::getValuesForCheck() {
+    // the appenders, the parent and the level are the internal members too, which the check also walks; the values
+    // are given here as the private data holds them, and a deleted appender or parent, whose private data the logger
+    // keeps using although the walk cannot read it, refuses the logger (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (lock.tryrdlock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(lock, &QoreRWLock::unlock);
+        for (const AppenderInfo& ai : appenders) {
+            // an appender object that was deleted is not checked by the walk, but its private data, which the logger
+            // keeps using, still runs its filters and layout: refused (fails closed)
+            if (!ai.app->isValid()) {
+                return nullptr;
+            }
+            rv->push(ai.app->objectRefSelf(), nullptr);
+        }
+        if (parent) {
+            // likewise a parent logger whose object was deleted, which the logger keeps forwarding to
+            if (!parent->self || !parent->self->isValid()) {
+                return nullptr;
+            }
+            rv->push(parent->self->objectRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLogger*>(pd)->getValuesForCheck();
 }

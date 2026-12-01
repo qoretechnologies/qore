@@ -1205,9 +1205,14 @@ public class RestSchemaImporter {
         @param const_name the constant holding the provenance record
 
         @see @ref updateProvenanceSource()
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static updateProvenanceFile(string path, hash<auto> values, string const_name = "Provenance") {
         on_error rethrow $1.err, sprintf("%s (while updating the provenance record in %y)", $1.desc, path);
+        check_caller_file_access(sprintf("the provenance file %y", path));
         string src = File::readTextFile(path);
         FileLocationHandler::writeFileToLocation(path, RestSchemaImporter::updateProvenanceSource(src, values,
             const_name));

@@ -333,6 +333,131 @@ int StatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value, Excepti
     return execIntern(rc, return_value, xsink);
 }
 
+namespace {
+// An outer return can survive a debugger's break or continue that drops a nested return. Data values can
+// be retained for that path. A value whose release can run a destructor has to be released by the return
+// statement that replaced it (#5992). Observe its slot without taking a reference to it.
+class PendingReturnSnapshot {
+public:
+    explicit PendingReturnSnapshot(ExceptionSink* xsink) : saved(xsink) {
+    }
+
+    ~PendingReturnSnapshot() {
+        stopObserving();
+    }
+
+    //! the innermost active snapshot of the thread (qore_pending_return_snapshot_tls)
+    static PendingReturnSnapshot* getActive() {
+        return static_cast<PendingReturnSnapshot*>(qore_pending_return_snapshot_tls);
+    }
+
+    void capture(QoreValue& slot) {
+        assert(!observed);
+        if (!slot.isNothing()) {
+            observed = &slot;
+            previous = getActive();
+            qore_pending_return_snapshot_tls = this;
+            replaced = false;
+        }
+    }
+
+    void reset() {
+        stopObserving();
+        saved = QoreValue();
+    }
+
+    void restore(QoreValue& slot, ExceptionSink* xsink) {
+        bool unchanged = observed && !replaced;
+        stopObserving();
+        if (!unchanged) {
+            replacing(slot);
+            ValueHolder abandoned(slot, xsink);
+            slot = saved.release();
+        }
+    }
+
+    static void replacing(QoreValue& slot) {
+        for (auto* p = getActive(); p; p = p->previous) {
+            if (p->observed == &slot && !p->replaced) {
+                if (!qore_return_release_observable(slot)) {
+                    p->saved = slot.refSelf();
+                }
+                p->replaced = true;
+            }
+        }
+    }
+
+private:
+    QoreValue* observed = nullptr;
+    PendingReturnSnapshot* previous = nullptr;
+    bool replaced = false;
+    ValueHolder saved;
+
+    void stopObserving() {
+        if (observed) {
+            assert(getActive() == this);
+            qore_pending_return_snapshot_tls = previous;
+            observed = nullptr;
+        }
+    }
+};
+
+}
+
+constinit thread_local void* qore_pending_return_snapshot_tls = nullptr;
+
+constinit thread_local QoreHandlerRun* qore_handler_run_tls = nullptr;
+
+bool StatementBlock::requestTakenInFunction(int rc, const QoreValue& return_value) const {
+    assert(rc == RC_BREAK || rc == RC_CONTINUE);
+    if (loopTakesRequest(rc)) {
+        return true;
+    }
+    // the request goes on as one of each handler around the block: a later handler of a handler that is not the last
+    // takes it, or a loop or switch statement around the block that declares the handler
+    // the walk follows the return slot of the code around the block: a try statement's blocks have one of their own,
+    // which a request passes as it is (QoreTryReturnSlotHelper)
+    const QoreValue* slot = &return_value;
+    for (const QoreHandlerRun* r = qore_handler_run_tls; r && r->slot == slot; r = r->previous) {
+        if (r->alias_of) {
+            slot = r->alias_of;
+            continue;
+        }
+        if (!r->last || r->block->loopTakesRequest(rc)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_replacing_return_notify(QoreValue& slot) {
+    PendingReturnSnapshot::replacing(slot);
+}
+
+void StatementBlock::releaseAbandonedReturn(QoreValue& return_value, ExceptionSink* xsink) {
+    // the snapshots that observe this slot (none in a loop with no pending return: kept for consistency) are told
+    PendingReturnSnapshot::replacing(return_value);
+    ValueHolder abandoned(return_value, xsink);
+    return_value = QoreValue();
+}
+
+int StatementBlock::execLoopBody(QoreValue& return_value, ExceptionSink* xsink, bool takes_continue) {
+    return execLoopBody(rc_get_current_ref(), return_value, xsink, takes_continue);
+}
+
+int StatementBlock::execLoopBodyPending(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink,
+        bool takes_continue) {
+    // A loop inside an exit handler can already have an enclosing return. Restore it when this iteration
+    // abandons a different return, before the next iteration or the statement following the loop (#7022).
+    PendingReturnSnapshot enclosing(xsink);
+    enclosing.capture(return_value);
+    int flow = execImpl(rc, return_value, xsink);
+    if (flow == RC_BREAK || (takes_continue && flow == RC_CONTINUE)) {
+        enclosing.restore(return_value, xsink);
+    }
+    return flow;
+}
+
 int StatementBlock::execIntern(QoreValue& return_value, ExceptionSink* xsink) {
     RuntimeConfig& rc = rc_get_current_ref();
     return execIntern(rc, return_value, xsink);
@@ -380,73 +505,132 @@ int StatementBlock::execIntern(RuntimeConfig& rc, QoreValue& return_value, Excep
             if (stmt_rc) break;
         }
     }
-    // execute "on block exit" code if applicable
-    if (obe) {
-        ExceptionSink obe_xsink;
-        int nrc = 0;
-        bool error = xsink->isException();
-        int ast_on_exit_count = 0;
-        for (block_list_t::iterator i = popBlock(), e = on_block_exit_list.end(); i != e; ++i) {
-            enum obe_type_e type = (*i).first;
-            if (type == OBE_Unconditional || (!error && type == OBE_Success) || (error && type == OBE_Error)) {
-                if ((*i).second) {
-                    ast_on_exit_count++;
-                    {
-                        // instantiate exception for on_error blocks as an implicit arg
-                        std::unique_ptr<SingleArgvContextHelper> argv_helper;
-                        std::unique_ptr<CatchExceptionHelper> ex_helper;
-                        if (type == OBE_Error) {
-                            QoreException* except = qore_exception_sink_ops(xsink).getException();
-                            assert(except);
-                            ex_helper.reset(new CatchExceptionHelper(except));
-                            argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
-                        }
-                        {
-                            // the handler is a statement of its own
-                            QoreStatementTempScope temps(&obe_xsink);
-                            // a handler that completes normally keeps the return of a handler that ran before it
-                            // (#6677), whose value a return in a later handler replaces (#5992); otherwise the block
-                            // takes the request of the last handler run (a debugger's break or continue: #6201)
-                            int hrc = (*i).second->execImpl(rc, return_value, &obe_xsink);
-                            if (hrc || nrc != RC_RETURN) {
-                                nrc = hrc;
-                            }
-                        }
-                        if (type == OBE_Error) {
-                            if (qore_es_private::get(obe_xsink)->rethrown) {
-                                qore_es_private::clearForRethrow(*xsink);
-                            }
-                        }
-                    }
-                    // bug 380: make sure and merge every exception after every conditional execution to ensure
-                    // that all on_(exit|error) statements are executed even if exceptions are thrown
-                    if (obe_xsink) {
-                        xsink->assimilate(obe_xsink);
-                        // a thread_exit is not an exception: the block's on_error handlers do not run after it, as
-                        // when the block raises it itself (#5893)
-                        if (!error && xsink->isException())
-                            error = true;
-                    }
+    return obe ? execExitHandlers(rc, stmt_rc, return_value, xsink) : stmt_rc;
+}
+
+int StatementBlock::execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& return_value, ExceptionSink* xsink) {
+    ExceptionSink obe_xsink;
+    int nrc = 0;
+    // A break or continue from a handler carries its value until it reaches a loop or another
+    // handler replaces its request. Keep the return that was pending before that handler (#7022).
+    PendingReturnSnapshot before_request(&obe_xsink);
+    // the flow of the handlers before the handler that made a request: a return of a handler that ran before it
+    // resumes with its value when a later handler takes the request, as compiled code resumes it (#7022)
+    int nrc_before_request = 0;
+    // a return of this block, or of one of its handlers, gave the value of the return slot
+    bool own_return = stmt_rc == RC_RETURN;
+    bool error = xsink->isException();
+    int ast_on_exit_count = 0;
+    for (block_list_t::iterator i = popBlock(), e = on_block_exit_list.end(); i != e; ++i) {
+        enum obe_type_e type = (*i).first;
+        auto runs = [&type, &error]() -> bool {
+            return type == OBE_Unconditional || (!error && type == OBE_Success) || (error && type == OBE_Error);
+        };
+        if (runs() && (*i).second && (nrc == RC_BREAK || nrc == RC_CONTINUE)) {
+            // this handler takes the request of the handler that ran before it: the return that the request
+            // abandoned is released (#7022), which can run a destructor that throws; its exception is merged as one
+            // of a handler (bug 380), so that it is not in the sink that the handler runs with, and this handler runs
+            // only if it still runs with that exception
+            ExceptionSink restore_xsink;
+            before_request.restore(return_value, &restore_xsink);
+            nrc = nrc_before_request;
+            if (restore_xsink) {
+                xsink->assimilate(restore_xsink);
+                if (!error && xsink->isException()) {
+                    error = true;
                 }
             }
         }
-        if (ast_on_exit_count > 0) {
-            static constinit QoreLazyValue<bool> debug_on_exit_setting([]() -> bool {
-                QoreEnvironmentValue debug_env_holder("QORE_IR_DEBUG");
-                const char* debug_env = debug_env_holder.c_str();
-                return debug_env && strstr(debug_env, "on_exit");
-            });
-            const bool debug_on_exit = debug_on_exit_setting.get();
-            if (debug_on_exit) {
-                fprintf(stderr, "[ON_EXIT-AST] executed %d on_exit handlers\n", ast_on_exit_count);
-                fflush(stderr);
+        if (runs()) {
+            if ((*i).second) {
+                ast_on_exit_count++;
+                {
+                    // instantiate exception for on_error blocks as an implicit arg
+                    std::unique_ptr<SingleArgvContextHelper> argv_helper;
+                    std::unique_ptr<CatchExceptionHelper> ex_helper;
+                    if (type == OBE_Error) {
+                        QoreException* except = qore_exception_sink_ops(xsink).getException();
+                        assert(except);
+                        ex_helper.reset(new CatchExceptionHelper(except));
+                        argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
+                    }
+                    {
+                        // the handler is a statement of its own
+                        QoreStatementTempScope temps(&obe_xsink);
+                        // a handler that completes normally keeps the return of a handler that ran before it
+                        // (#6677), whose value a return in a later handler replaces (#5992); otherwise the block
+                        // takes the request of the last handler run (a debugger's break or continue: #6201); the
+                        // return that a request abandoned was released above
+                        if (std::next(i) != e) {
+                            before_request.capture(return_value);
+                        }
+                        nrc_before_request = nrc;
+                        // the last handler that runs at the exit: no later one runs in the state of the exit, and the
+                        // exit is not an error exit, as compiled code decides (QoreIRLowering's last_run; #7022)
+                        bool last_run = !error;
+                        if (last_run) {
+                            for (block_list_t::iterator j = std::next(i); j != e; ++j) {
+                                const obe_type_e jtype = (*j).first;
+                                if ((*j).second && (jtype == OBE_Unconditional || jtype == OBE_Success)) {
+                                    last_run = false;
+                                    break;
+                                }
+                            }
+                        }
+                        QoreHandlerRunHelper handler_run(return_value, this, last_run);
+                        int hrc = (*i).second->execImpl(rc, return_value, &obe_xsink);
+                        if (hrc != RC_BREAK && hrc != RC_CONTINUE) {
+                            before_request.reset();
+                        }
+                        if (hrc == RC_RETURN) {
+                            own_return = true;
+                        }
+                        if (hrc || nrc != RC_RETURN) {
+                            nrc = hrc;
+                        }
+                    }
+                    if (type == OBE_Error) {
+                        if (qore_es_private::get(obe_xsink)->rethrown) {
+                            qore_es_private::clearForRethrow(*xsink);
+                        }
+                    }
+                }
+                // bug 380: make sure and merge every exception after every conditional execution to ensure
+                // that all on_(exit|error) statements are executed even if exceptions are thrown
+                if (obe_xsink) {
+                    xsink->assimilate(obe_xsink);
+                    // a thread_exit is not an exception: the block's on_error handlers do not run after it, as
+                    // when the block raises it itself (#5893)
+                    if (!error && xsink->isException())
+                        error = true;
+                }
             }
         }
-        if (nrc)
-            stmt_rc = nrc;
     }
-
-    return stmt_rc;
+    // a request in the last handler run leaves the block with a break or a continue: if something in the function
+    // takes it (a loop or switch statement, or a later handler), it abandons the return of the block or of its
+    // handlers, whose value is released here, when the return is abandoned, as compiled code releases it (an object
+    // or a value that owns one at once: #5992), so that the handlers of the blocks around it, which the request
+    // passes, do not run with it as a pending return; the snapshots that observe the slot without a replacement keep
+    // the data of an enclosing pending return, which resumes; a request that ends the function leaves the return,
+    // which goes on with its value (#6949, #7022)
+    if ((nrc == RC_BREAK || nrc == RC_CONTINUE) && own_return && !return_value.isNothing()
+            && requestTakenInFunction(nrc, return_value)) {
+        releaseAbandonedReturn(return_value, xsink);
+    }
+    if (ast_on_exit_count > 0) {
+        static constinit QoreLazyValue<bool> debug_on_exit_setting([]() -> bool {
+            QoreEnvironmentValue debug_env_holder("QORE_IR_DEBUG");
+            const char* debug_env = debug_env_holder.c_str();
+            return debug_env && strstr(debug_env, "on_exit");
+        });
+        const bool debug_on_exit = debug_on_exit_setting.get();
+        if (debug_on_exit) {
+            fprintf(stderr, "[ON_EXIT-AST] executed %d on_exit handlers\n", ast_on_exit_count);
+            fflush(stderr);
+        }
+    }
+    return nrc ? nrc : stmt_rc;
 }
 
 // top-level block (program) execution member function
@@ -610,6 +794,9 @@ LocalVar* find_local_var(const char* name, bool& in_closure, bool include_top_le
 
 int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_list_t::iterator start) {
     QORE_TRACE("StatementBlock::parseInitIntern");
+    // a handler's body starts with no target of a break or a continue (OnBlockExitStatement), as the top block of a
+    // function does
+    request_targets = parse_context.pflag & (PF_BREAK_OK | PF_CONTINUE_OK);
 
     AbstractStatement* ret = nullptr;
 
@@ -916,7 +1103,8 @@ void TopLevelStatementBlock::setLVarsFromAOTContext(QoreAOTContext* ctx) {
         // locals of the context) are instantiated by the code of their blocks, as in the code that was parsed, and a
         // closure-bound one that the Program instantiated was found by the instantiation of its block, which then
         // pushed no variable of its own, so that the closures of all iterations of a loop shared it (#5869)
-        std::unordered_set<const LocalVar*> body_locals(ctx->all_body_locals.begin(), ctx->all_body_locals.end());
+        const auto& declared = ctx->getDeclaredBodyLocals();
+        std::unordered_set<const LocalVar*> body_locals(declared.begin(), declared.end());
         std::vector<LocalVar*> top_locals;
         for (int i = 0; i < ctx->num_locals; ++i) {
             if (ctx->locals[i] && !body_locals.count(ctx->locals[i])) {
@@ -1035,7 +1223,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                 }
             }
             std::vector<LocalVar*> nested_locals;
-            for (LocalVar* lv : cached_toplevel_aot_ctx->all_body_locals) {
+            for (LocalVar* lv : cached_toplevel_aot_ctx->runtime_body_locals) {
                 if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
                     lv->instantiate(runtime_parse_options);
                     nested_locals.push_back(lv);
@@ -1048,10 +1236,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                 // (QoreIROpcode::SetCodeParseOptions); they are restored when it ends (qore#6293)
                 ToplevelCodeParseOptionsHelper code_po(runtime_parse_options);
                 try {
-                    result_bits = cached_toplevel_aot_fn(cached_toplevel_aot_ctx, xsink);
+                    result_bits = qore_aot_call_body(cached_toplevel_aot_fn, cached_toplevel_aot_ctx, xsink);
                 } catch (const QoreJITException&) {
                     // The raise site has already populated xsink. Keep the normal
                     // top-level cleanup and Qore exception propagation path intact.
+                } catch (const std::bad_alloc&) {
+                    // native frames were left without their cleanup: the process ends (qore#7466)
+                    qore_native_allocation_failure();
                 }
             }
 
@@ -1072,7 +1263,12 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             {
                 // see above
                 ToplevelCodeParseOptionsHelper code_po(runtime_parse_options);
-                result_bits = cached_toplevel_jit_fn(xsink);
+                try {
+                    result_bits = cached_toplevel_jit_fn(xsink);
+                } catch (const std::bad_alloc&) {
+                    // native frames were left without their cleanup: the process ends (qore#7466)
+                    qore_native_allocation_failure();
+                }
             }
 
             QoreValue result;
@@ -1111,105 +1307,113 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                     std::string unique_name = std::string("_toplevel@")
                         + std::to_string((uintptr_t)this) + "_"
                         + std::to_string(toplevel_counter.fetch_add(1));
-                    QoreIRFunction* func = new QoreIRFunction(unique_name.c_str());
-                    // Owning program for the per-Program background-compile drain (always).
-                    func->pgm = pgm;
-                    func->pgm_id = pgm->getProgramId();
-                    // top-level code runs without a class context in its Program (issue #5824)
-                    func->static_call_context = true;
-                    // Debug-step hook context (issue #5352): the top-level block can run as
-                    // JIT-compiled native code (executeWithFallback), so record its own
-                    // StatementBlock and the program's attached-debugger slot to enable the
-                    // per-statement dbgStep hook for top-level code too.  Skip entirely when
-                    // the program forbids debugging (PO_NO_DEBUGGING) so non-debuggable code
-                    // pays zero per-statement overhead (leaving these null no-ops the hook).
-                    if (qore_program_private::get(*pgm)->checkAllowDebugging(nullptr)) {
-                        func->source_statement_block = this;
-                        func->source_dpgm_addr = const_cast<void*>(static_cast<const void*>(
-                                qore_program_private::get(*pgm)->getAttachedDebugProgramAddr()));
-                    }
-
-                    // Collect nested body locals from the statement tree.  Root
-                    // top-level locals remain owned by QoreProgram and must not
-                    // be managed as lexical block locals by the compiled body.
-                    collectAllStatementLocals(this, func->all_body_locals);
-                    removeBlockLocalsFromBodyLocals(this, func->all_body_locals);
-                    for (LocalVar* lv : func->all_body_locals) {
-                        // Match the runtime wrapper below: nested captured locals are
-                        // instantiated at their lexical scope, not at native entry.
-                        // An entry load can create an inner CVV below its loop counter
-                        // and make the body's cleanup pop the counter on every iteration.
-                        if (!lv->closureUse()) {
-                            func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(lv));
+                    auto lower = [&](bool native) -> QoreIRFunction* {
+                        QoreIRFunction* func = new QoreIRFunction(unique_name.c_str());
+                        func->native_throw_terminates = native;
+                        // Owning program for the per-Program background-compile drain (always).
+                        func->pgm = pgm;
+                        func->pgm_id = pgm->getProgramId();
+                        // top-level code runs without a class context in its Program (issue #5824)
+                        func->static_call_context = true;
+                        // Debug-step hook context (issue #5352): the top-level block can run as
+                        // JIT-compiled native code (executeWithFallback), so record its own
+                        // StatementBlock and the program's attached-debugger slot to enable the
+                        // per-statement dbgStep hook for top-level code too.  Skip entirely when
+                        // the program forbids debugging (PO_NO_DEBUGGING) so non-debuggable code
+                        // pays zero per-statement overhead (leaving these null no-ops the hook).
+                        if (qore_program_private::get(*pgm)->checkAllowDebugging(nullptr)) {
+                            func->source_statement_block = this;
+                            func->source_dpgm_addr = const_cast<void*>(static_cast<const void*>(
+                                    qore_program_private::get(*pgm)->getAttachedDebugProgramAddr()));
                         }
-                        func->reserveLocalSlot(lv);
-                    }
-                    if (const LVList* top_lvars = getLVList()) {
-                        for (unsigned i = 0; i < top_lvars->size(); ++i) {
-                            func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(top_lvars->lv[i]));
-                            func->reserveLocalSlot(top_lvars->lv[i]);
+
+                        // Collect nested body locals from the statement tree.  Root
+                        // top-level locals remain owned by QoreProgram and must not
+                        // be managed as lexical block locals by the compiled body.
+                        collectAllStatementLocals(this, func->all_body_locals);
+                        removeBlockLocalsFromBodyLocals(this, func->all_body_locals);
+                        for (LocalVar* lv : func->all_body_locals) {
+                            // Match the runtime wrapper below: nested captured locals are
+                            // instantiated at their lexical scope, not at native entry.
+                            // An entry load can create an inner CVV below its loop counter
+                            // and make the body's cleanup pop the counter on every iteration.
+                            if (!lv->closureUse()) {
+                                func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(lv));
+                            }
+                            func->reserveLocalSlot(lv);
                         }
-                    }
+                        if (const LVList* top_lvars = getLVList()) {
+                            for (unsigned i = 0; i < top_lvars->size(); ++i) {
+                                func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(top_lvars->lv[i]));
+                                func->reserveLocalSlot(top_lvars->lv[i]);
+                            }
+                        }
 
-                    QoreIRBuilder builder(func);
-                    auto* entry = func->createBlock("entry");
-                    builder.setBlock(entry);
+                        QoreIRBuilder builder(func);
+                        auto* entry = func->createBlock("entry");
+                        builder.setBlock(entry);
 
-                    QoreParseContext parse_context(pgm);
-                    QoreIRLowering lowering(builder, &parse_context);
-                    std::string error;
-                    if (!lowering.lowerStatementBlock(this, error)) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("lowering: ") + error;
-                        delete func;
-                        printd(1, "IR lowering failed: %s\n", error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
-                    }
-                    if (!irBlockHasTerminator(builder.getBlock())) {
-                        builder.createReturnNothing();
-                    }
-                    if (!QoreIRVerifier::verify(*func, error)) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("verification: ") + error;
-                        delete func;
-                        printd(1, "IR verification failed: %s\n", error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
-                    }
+                        QoreParseContext parse_context(pgm);
+                        QoreIRLowering lowering(builder, &parse_context);
+                        std::string error;
+                        if (!lowering.lowerStatementBlock(this, error)) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("lowering: ") + error;
+                            delete func;
+                            printd(1, "IR lowering failed: %s\n", error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
+                        if (!irBlockHasTerminator(builder.getBlock())) {
+                            builder.createReturnNothing();
+                        }
+                        if (!QoreIRVerifier::verify(*func, error)) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("verification: ") + error;
+                            delete func;
+                            printd(1, "IR verification failed: %s\n", error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
 
-                    // Compute slot IDs and embed them into instructions for fast array access
-                    // This must happen BEFORE compileAllHandlerIRs() to ensure parent slots are populated
-                    func->computeSlotIdsAndEmbed();
+                        // Compute slot IDs and embed them into instructions for fast array access
+                        // This must happen BEFORE compileAllHandlerIRs() to ensure parent slots are populated
+                        func->computeSlotIdsAndEmbed();
 
-                    // Phase A4: Compile all handler bodies to separate IR functions and attach to OnBlockExit instructions
-                    // This must happen AFTER computeSlotIdsAndEmbed() so handlers can be compiled with correct parent context.
-                    std::string handler_compile_error;
-                    int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
-                    if (handlers_compiled < 0) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
-                        delete func;
-                        printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
+                        // Phase A4: Compile all handler bodies to separate IR functions and attach to OnBlockExit instructions
+                        // This must happen AFTER computeSlotIdsAndEmbed() so handlers can be compiled with correct parent context.
+                        std::string handler_compile_error;
+                        int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
+                        if (handlers_compiled < 0) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
+                            delete func;
+                            printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
+                        // NOTE: do NOT call func->computeIROnlyLocals() for top-level code.
+                        // Top-level locals are accessible by any called function/sub through the
+                        // thread-local variable stack, but the IR-only analysis doesn't track
+                        // cross-function access.  Marking a top-level local as IR-only would cause
+                        // StoreLocal to only update the IR cache without syncing to the thread-local
+                        // stack, making the variable invisible to called functions.
+                        // the interpreter makes the check of a call's target in the load of the target, as for the code
+                        // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
+                        qore_ir_fuse_call_target_checks(*func);
+                        qore_ir_compact_source_statement_ends(*func);
+                        // the options of the code, which the lowered code runs with, as the code of a function runs with
+                        // those of its declaration (see execIR())
+                        if (!statement_list.empty()) {
+                            cached_toplevel_ir_po = toplevelCodeParseOptions();
+                            cached_toplevel_ir_po_set = true;
+                        }
+                        return func;
+                    };
+                    cached_toplevel_ir = lower(false);
+                    if (cached_toplevel_ir && cached_toplevel_ir->has_throw_dismissal) {
+                        cached_toplevel_ir->native_throw_body.reset(lower(true));
                     }
-                    // NOTE: do NOT call func->computeIROnlyLocals() for top-level code.
-                    // Top-level locals are accessible by any called function/sub through the
-                    // thread-local variable stack, but the IR-only analysis doesn't track
-                    // cross-function access.  Marking a top-level local as IR-only would cause
-                    // StoreLocal to only update the IR cache without syncing to the thread-local
-                    // stack, making the variable invisible to called functions.
-                    // the interpreter makes the check of a call's target in the load of the target, as for the code
-                    // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
-                    qore_ir_fuse_call_target_checks(*func);
-                    // the options of the code, which the lowered code runs with, as the code of a function runs with
-                    // those of its declaration (see execIR())
-                    if (!statement_list.empty()) {
-                        cached_toplevel_ir_po = toplevelCodeParseOptions();
-                        cached_toplevel_ir_po_set = true;
-                    }
-                    cached_toplevel_ir = func;
                 });
                 ir_func = cached_toplevel_ir;
             }

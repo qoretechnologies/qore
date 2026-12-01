@@ -35,6 +35,7 @@
 #include "qore/common.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/SendRateWindow.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
 
@@ -68,6 +69,7 @@
 
 class QoreDatagramDispatcher;
 class QoreEventNotifier;
+class QoreQueueRoomListener;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
 
@@ -126,6 +128,14 @@ struct QuicStreamInfo {
           is discarded and the rest of the stream is not read.
     */
     bool body_too_large = false;
+
+    //! The size of the header list received so far in the current header block (RFC 9114 section 4.2.2: the length of
+    //! each name and value plus 32 bytes) (qore#6867)
+    size_t header_list_size = 0;
+
+    //! The header list exceeded the maximum header size of the socket; the stream was rejected and error_message says
+    //! so (qore#6867)
+    bool header_too_large = false;
     //! true if stream received data in 0-RTT (for server-side logging/auditing)
     bool received_0rtt_data = false;
 
@@ -136,6 +146,16 @@ struct QuicStreamInfo {
     //! RFC 9220: True if this stream is a CONNECT tunnel that must stay in streams_
     //! after being dispatched (so h3RecvDataCallback can route tunnel data)
     bool connect_tunnel_active = false;
+    //! server: true once the dispatch of a CONNECT tunnel has returned (QuicSession::cleanupStream()): the tunnel is
+    //! still served while its stream is open, and the record is released when the stream closes (qore#7786)
+    bool tunnel_released = false;
+    //! server: true once the stream of a CONNECT tunnel has closed (QuicSession::streamCloseCallback()); its record is
+    //! released when its dispatch returns (qore#7786)
+    bool tunnel_closed = false;
+    //! server: true once the server has asked the client to stop sending on the stream (STOP_SENDING with
+    //! H3_NO_ERROR, QuicSession::stopReadingStreamLocked()): the client's RESET_STREAM with H3_NO_ERROR that answers
+    //! it ends the client's half as asked, and is not reported as an abandonment of the stream (qore#7786)
+    bool stop_sending_sent = false;
 
     //! True after headers-only dispatch (stream stays in map for DATA accumulation)
     bool dispatched = false;
@@ -144,6 +164,11 @@ struct QuicStreamInfo {
     //! True for client-side streaming responses (SSE, etc.) — enables incremental
     //! body delivery via completed_streams_ (same pattern as CONNECT tunnels)
     bool streaming = false;
+    //! client streaming response: an event with the response headers was taken (QuicSession::takeCompletedStream())
+    /** The headers of a streaming response are delivered when they arrive, also when no body data comes with them
+        (qore#7285); after that, a queued entry of the stream that has no new data and no end is not delivered
+    */
+    bool headers_delivered = false;
     //! client: the stream credit of the response data is granted when the application consumes it (issue #5820)
     bool credit_on_consume = false;
     //! True after the peer asked us to stop sending on this stream (STOP_SENDING)
@@ -216,15 +241,27 @@ struct QuicStreamingBodyData {
     */
     std::deque<std::vector<uint8_t>> sent_bufs;
     size_t front_acked = 0;          //!< bytes of sent_bufs.front() already acknowledged
+    uint64_t acked_total = 0;        //!< bytes of the stream acknowledged by the peer so far (never decreases)
     bool eof = false;                //!< InputStream signaled EOF
     bool deferred = false;           //!< WOULDBLOCK returned, waiting for resume
     bool no_end_stream = false;      //!< Keep stream open after data exhausted (CONNECT tunnels)
     //! the limit of the staged data set with QuicSession::setStreamSendLimit(), 0 for the default
     size_t send_limit = 0;
+    //! the length of the data that the stream's own limit refused last, 0 once data was taken again: the stream is
+    //! drained when that data fits (waitForStreamDrain(); issue #6907)
+    size_t refused_len = 0;
     //! the latest WebSocket pong kept while the staged data was over its limit (issue #5900)
     std::vector<uint8_t> pending_pong;
     //! true once a WebSocket close frame was staged past the limit (once per stream; issue #5900)
     bool close_frame_staged = false;
+    //! a response without content (to HEAD, or with status 204 or 304): its data is not sent (qore#7212)
+    bool no_body = false;
+    //! the declared length of the response's content, -1 if not declared (qore#7212)
+    int64_t content_length = -1;
+    //! the bytes of the response's content provided to nghttp3 so far
+    uint64_t provided = 0;
+    //! true once the content is longer or shorter than declared: the stream is reset instead of ended (qore#7212)
+    bool length_error = false;
 };
 
 class qore_socket_private;
@@ -234,6 +271,8 @@ class HttpFastContext;
 struct QuicTimerWriteResult {
     ngtcp2_tstamp next_expiry = UINT64_MAX;  //!< next timer expiry after processing
     bool error = false;                       //!< true if an error occurred
+    //! the datagrams at the front of the batch that earlier sends did not send (see QuicSession::sendPackets())
+    int kept = 0;
 };
 
 //! A received QUIC packet ready for batch processing
@@ -434,6 +473,9 @@ public:
     DLLLOCAL int writePackets(QuicPacketBatch& batch, ExceptionSink* xsink);
 
     //! Get next timer expiry in nanoseconds (UINT64_MAX if none)
+    /** For a poll timeout: no later than the time to send again the datagrams kept after a send that failed with
+        ENOBUFS (see sendPackets())
+    */
     DLLLOCAL ngtcp2_tstamp getExpiry() const;
 
     //! Handle timer expiry (retransmission, keep-alive, etc.)
@@ -442,11 +484,40 @@ public:
     //! Coalesced timer check + packet generation under a single lock acquisition
     /** Replaces the separate getExpiry() → handleExpiry() → writePackets() → getExpiry()
         sequence with a single lock acquisition.
-        @param packets output: generated QUIC packets
+        The datagrams that earlier sends did not send (see sendPackets()) come first in @p packets, before those
+        written now.
+
+        @param packets output: generated QUIC packets, after the datagrams of @p packets on entry
         @param xsink exception sink
-        @return result containing next_expiry and error flag
+        @return result containing next_expiry, the number of datagrams kept from earlier sends, and error flag
     */
     DLLLOCAL QuicTimerWriteResult processTimerAndWrite(QuicPacketBatch& packets, ExceptionSink* xsink);
+
+    //! Sends the datagrams that processTimerAndWrite() wrote, and keeps those not sent for the session's next write
+    /** ngtcp2 counts a datagram as sent when it writes it, so one that is not sent is lost to the connection, which
+        recovers it only with its loss recovery (PTO), with exponential backoff.  The datagrams not sent are kept by
+        the session, not by the operation that sent them: the next processTimerAndWrite() puts them first, so that
+        whichever operation writes next for the session sends them before any written after them, and in order
+        (qore#7414).  A send that failed with ENOBUFS waits with a backoff (QuicSendBackoff; see getSendRetryAt()).
+
+        Called on the I/O thread of the session's socket, as processTimerAndWrite() is.
+
+        @param fd the socket
+        @param batch the datagrams to send; empty on return, also on an error
+        @param addr destination address of the datagrams without a path of their own (QuicPacketBatch), or nullptr
+        for connected UDP sockets
+        @param addrlen destination address length, or 0 for connected UDP sockets
+        @param local_addr per-session local address for source IP pinning, or nullptr
+        @param local_addrlen local address length, or 0
+
+        @return how the datagrams kept are sent again; QuicSendResult::Error with errno set, with the datagrams not
+        sent dropped, for an error that is not retried
+    */
+    DLLLOCAL QuicSendResult sendPackets(int fd, QuicPacketBatch& batch, const struct sockaddr* addr,
+            socklen_t addrlen, const struct sockaddr* local_addr = nullptr, socklen_t local_addrlen = 0);
+
+    //! Returns the time to send again the datagrams kept after a send that failed with ENOBUFS, or UINT64_MAX
+    DLLLOCAL ngtcp2_tstamp getSendRetryAt() const;
 
     //! Process a batch of received packets under a single lock acquisition
     /** Replaces N separate readPacket() calls with a single lock acquisition.
@@ -497,6 +568,15 @@ public:
                        ExceptionSink* xsink);
 
     //! Submit an HTTP/3 response (server side)
+    /** A response on a stream that has closed before it, as when the client reset the stream at the deadline of its
+        request while the handler still ran, is not sent: the client takes no response on the stream, and nghttp3 no
+        longer knows it.  If the peer reset the stream with an error, its watched transmission result is reported as
+        not sent (see watchResponseSend()); a stream that the peer only stopped reading (STOP_SENDING with
+        H3_NO_ERROR) closes without an error, so a watch registered before the close reports it as sent.  The same as
+        with HTTP/2 (Http2Session::submitResponse(); qore#7803).
+
+        @return 0 on success, also if the stream has closed before the response, which is not sent; -1 on error
+    */
     DLLLOCAL int submitResponse(int64_t stream_id, int status_code,
                        const qore_http_header_pairs_t& headers,
                        const void* body, size_t body_len, ExceptionSink* xsink);
@@ -504,6 +584,9 @@ public:
     //! Submit an HTTP/3 streaming response (server side, headers only)
     /** Sets up a deferred data reader callback that will return NGHTTP3_ERR_WOULDBLOCK
         until data is provided via sendStreamData().
+
+        A stream that has closed before the response (see submitResponse()) raises \c QUIC-STREAM-CLOSED, as a send on
+        it does (sendStreamData()), so that nothing is staged for it (qore#7803).
 
         @param stream_id the HTTP/3 stream ID to respond on
         @param status_code the HTTP status code
@@ -584,6 +667,10 @@ public:
         with the session's next write, for example when a packet of the peer is processed.
     */
     DLLLOCAL static void dbgResumeHeldStreams();
+
+    //! Returns the nanoseconds until the session's earliest ngtcp2 timer (the pacing of its next send, for example),
+    //! 0 if it is due, or INT64_MAX if it has none (debug builds only; qore#7638)
+    DLLLOCAL int64_t dbgNsUntilExpiry();
 #endif
 
     //! Sets the limit of the data of a streaming response that is staged for sending (for example an SSE stream)
@@ -635,6 +722,14 @@ public:
     //! waiters are woken by notifyStreamDrain() when the data is acknowledged or the stream closes
     DLLLOCAL int streamSendFlushed(int64_t stream_id);
 
+    //! Returns the number of bytes of the stream's data that the peer has acknowledged so far (never decreases)
+    /** A client waiting for a full send buffer to drain uses it as its measure of progress: the peer takes the data
+        only while it reads the stream and grants flow-control credit (issue #6968).
+
+        @return the acknowledged byte count, or -1 if the stream has no staged data record
+    */
+    DLLLOCAL int64_t streamAckedBytes(int64_t stream_id);
+
     //! Take the next completed stream (transfers ownership)
     DLLLOCAL std::unique_ptr<QuicStreamInfo> takeCompletedStream();
 
@@ -671,6 +766,12 @@ public:
     */
     DLLLOCAL void setMaxResponseBodySize(int64_t size) {
         max_response_body_size_.store(size, std::memory_order_relaxed);
+    }
+
+    //! Sets the maximum size in bytes of the header list of a received header block (the maximum header size of the
+    //! socket; qore#6867)
+    DLLLOCAL void setMaxHeaderListSize(size_t size) {
+        max_header_list_size_.store(size, std::memory_order_relaxed);
     }
 
     //! Atomically find first headers-ready stream, copy it, and mark as dispatched
@@ -759,6 +860,13 @@ public:
     */
     DLLLOCAL void releaseStream(int64_t stream_id);
 
+    //! Returns true if ngtcp2 still has the bidirectional stream open (either side of it has not ended)
+    /** A client stream whose response ended while its request side is still open (an extended CONNECT tunnel)
+        stays open until the client ends it, and counts against the peer's limit of streams for the life of the
+        connection (qore#7443)
+    */
+    DLLLOCAL bool isBidiStreamOpen(int64_t stream_id) const;
+
     //! Get the number of bytes in unacknowledged sent packets
     /** Uses ngtcp2_conn_get_conn_info() to read the connection-level
         bytes_in_flight counter.  A non-zero value means some packets have not
@@ -767,6 +875,18 @@ public:
         @return bytes in flight (0 if all sent data has been ACKed)
     */
     DLLLOCAL uint64_t getBytesInFlight() const;
+
+    //! true for a server session, false for a client session
+    DLLLOCAL bool isServer() const {
+        return is_server_;
+    }
+
+#ifdef DEBUG
+    //! Debug-only, for tests: the packets that the connection sent, and those of them that it declared lost
+    /** @return false if the connection is not set up
+    */
+    DLLLOCAL bool getPacketCounts(uint64_t& sent, uint64_t& lost) const;
+#endif
 
     //! Remove a dispatched stream from the session map
     /** Called after the handler has finished processing all body data.
@@ -784,6 +904,15 @@ public:
         @param stream_id the HTTP/3 stream ID
     */
     DLLLOCAL void stopReadingStreamLocked(int64_t stream_id);
+
+    //! the map of the session's stream records
+    using StreamMap = std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>>;
+
+    //! Erases the record of a server CONNECT tunnel whose stream has closed and whose dispatch has returned
+    /** Called with the session's mutex held; also releases the tunnel's buffered data that no consumer took, the
+        stream's count of dispatched streams, and its record of a reset by the peer (releaseStream()) (qore#7786)
+    */
+    DLLLOCAL void eraseClosedServerTunnelLocked(StreamMap::iterator it);
 
     //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
     /** Sends STOP_SENDING to the peer and removes the stream from the session map.
@@ -854,10 +983,64 @@ public:
         Idle       = 1,  //!< local NGTCP2_ERR_IDLE_CLOSE — our own idle timer expired
         LocalClose = 2,  //!< we sent CONNECTION_CLOSE (in_closing_period)
         PeerClose  = 3,  //!< peer sent CONNECTION_CLOSE (in_draining_period)
+        //! a client connection whose peer did not show within its peer response timeout that it received a request
+        //! (see setPeerResponseTimeout()): the peer's connection state is gone (ex: it restarted)
+        Unresponsive = 4,
+        //! a client connection that the server reset with a stateless reset (RFC 9000 section 10.3): it has no state
+        //! for the connection (ex: it restarted) (qore#6931)
+        StatelessReset = 5,
     };
+
+    //! The peer response timeout of a client connection when its client gives no connect timeout
+    static constexpr uint64_t QUIC_DEFAULT_PEER_RESPONSE_TIMEOUT_NS = 30ULL * NGTCP2_SECONDS;
+
+    //! Sets the peer response timeout of a client connection (qore#6930)
+    /** Each request submitted on the connection must show within this time after its submission that the peer
+        received it: the peer acknowledges data of the request's stream, sends data on it, or the stream closes; a
+        live peer acknowledges the request within its maximum ACK delay.  If the time passes for a request, the peer
+        has not received it (QUIC acknowledges every packet it receives), so its connection state is gone (ex: the
+        server restarted, which a stateless reset reports only if the server can still compute one), and the
+        connection is closed with @ref CloseReason::Unresponsive, instead of waiting for the idle timeout.  Another
+        packet from the peer does not show it: one that the peer sent before it received the request (or before it
+        stopped) can arrive after the submission (qore#7452).  0 disables it; it is at most the connection's idle
+        timeout.
+    */
+    DLLLOCAL void setPeerResponseTimeout(uint64_t timeout_ns);
+
+private:
+    //! records a request submitted on the stream for the peer response timeout (client connections only)
+    DLLLOCAL void notePeerResponseWaitLocked(int64_t stream_id);
+
+    //! the peer showed that it received the request of the stream, if it waits for that (see setPeerResponseTimeout())
+    DLLLOCAL void endPeerResponseWaitLocked(int64_t stream_id) {
+        if (!peer_response_waits_.empty()) {
+            peer_response_waits_.erase(stream_id);
+        }
+    }
+
+    //! the time by which the peer must show that it received the oldest request that it has not shown to have received,
+    //! or 0 if none (see setPeerResponseTimeout())
+    DLLLOCAL ngtcp2_tstamp peerResponseDeadlineLocked() const {
+        return peer_response_waits_.empty() ? 0 : peer_response_waits_.begin()->second + peer_response_timeout_ns_;
+    }
+
+public:
 
     //! Returns the close cause; @ref CloseReason::Open if still open.
     DLLLOCAL CloseReason getCloseReason() const;
+
+    //! Returns a description of a close cause, for diagnostics (qore#7443)
+    DLLLOCAL static const char* getCloseReasonName(CloseReason reason) {
+        switch (reason) {
+            case CloseReason::Open: return "open";
+            case CloseReason::Idle: return "its idle timer expired";
+            case CloseReason::LocalClose: return "closed locally (CONNECTION_CLOSE sent)";
+            case CloseReason::PeerClose: return "closed by the peer (CONNECTION_CLOSE received)";
+            case CloseReason::Unresponsive: return "the peer did not acknowledge a request (peer response timeout)";
+            case CloseReason::StatelessReset: return "reset by the peer (stateless reset)";
+        }
+        return "unknown";
+    }
 
     //! Drains the stream IDs reset/stop-sent by the peer since the last call
     /** One-shot reporting channel for the H3 server poll operation: each peer
@@ -871,6 +1054,17 @@ public:
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         std::vector<int64_t> rv;
         rv.swap(pending_peer_reset_reports_);
+        return rv;
+    }
+
+    //! Returns and clears the IDs of the server CONNECT tunnel streams whose records were released
+    /** See @ref released_server_tunnels_; drained by the H3 server poll operation, which releases its own
+        registrations of the streams (qore#7802).  Protected by mtx_.
+    */
+    DLLLOCAL std::vector<int64_t> takeReleasedServerTunnels() {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::vector<int64_t> rv;
+        rv.swap(released_server_tunnels_);
         return rv;
     }
 
@@ -1008,8 +1202,8 @@ public:
     DLLLOCAL void updateRemoteAddr(const struct sockaddr* addr, socklen_t len);
 
     //! Update the stored remote peer address — caller MUST hold mtx_
-    /** Used by ngtcp2 callbacks (pathValidationCallback) and writePacketsLocked()
-        which are already executing under mtx_.  Avoids recursive mutex acquisition.
+    /** Used by ngtcp2 callbacks (pathValidationCallback), which are already executing
+        under mtx_.  Avoids recursive mutex acquisition.
         @param addr new remote address
         @param len address length
     */
@@ -1032,7 +1226,7 @@ public:
 
     //! Get the migration generation counter (incremented on each path update)
     /** Memory ordering: acquire pairs with the release in updateRemoteAddr() /
-        writePacketsLocked() to ensure the caller sees the updated address data
+        updateAddrsFromCurrentPathLocked() to ensure the caller sees the updated address data
         (memcpy'd under mtx_) after observing the incremented counter. */
     DLLLOCAL uint64_t getMigrationGen() const { return migration_gen_.load(std::memory_order_acquire); }
 
@@ -1052,13 +1246,20 @@ public:
         the new path immediately while validating in the background. If validation
         fails, ngtcp2 falls back to the old path automatically.
 
+        A migration is made only when both sides have a spare connection ID: the client one of the server's for the
+        new path (ngtcp2 checks it: NGTCP2_ERR_CONN_ID_BLOCKED), and the server one of the client's to answer on the
+        new path (RFC 9000 section 5.1.1: the migrating endpoint should ensure it; see serverSpareClientCidsLocked()).
+        Without the latter, ngtcp2 1.25.0 took the migration on the connection ID of the path the client left and then
+        closed the connection with CONNECTION_ID_LIMIT_ERROR, and ngtcp2 1.26.0 stays on the path the client left,
+        so the connection stalls (qore#7847).
+
         @param new_local new local address (from getsockname on new socket)
         @param new_local_len local address length
         @param new_remote new remote address
         @param new_remote_len remote address length
         @param xsink exception sink
-        @param conn_id_blocked if not null, set to true instead of raising an exception when the peer has provided
-        no spare connection ID for a new path (NGTCP2_ERR_CONN_ID_BLOCKED); ngtcp2 changes nothing then
+        @param conn_id_blocked if not null, set to true instead of raising an exception when a side has no spare
+        connection ID for a new path; nothing is changed then
         @return 0 on success, 1 if the migration was not made for lack of a spare connection ID (only with
         \a conn_id_blocked), -1 on error
     */
@@ -1066,6 +1267,18 @@ public:
         const struct sockaddr* new_local, socklen_t new_local_len,
         const struct sockaddr* new_remote, socklen_t new_remote_len,
         ExceptionSink* xsink, bool* conn_id_blocked = nullptr);
+
+    //! Returns true if the server holds a spare connection ID of the client for a new path (qore#7847)
+    /** See serverSpareClientCidsLocked(); a client only.  Thread-safe: acquires mtx_.  A migration that finds none is
+        counted (see qore_quic_test_client_spare_cid_blocks(), debug builds only).
+    */
+    DLLLOCAL bool serverHoldsSpareClientCid();
+
+#ifdef DEBUG
+    //! Debug-only: true if the datagrams that the client sends are dropped (see
+    //! qore_quic_test_client_dead_next_migration())
+    DLLLOCAL bool testDeadPath() const { return test_dead_path_.load(std::memory_order_acquire); }
+#endif
 
     //! Get the peer (client) certificate after TLS handshake completes
     /** Returns the peer's X.509 certificate (with incremented reference count).
@@ -1121,14 +1334,41 @@ public:
         is flushed to the Queue immediately.  When END_STREAM arrives, a NOTHING
         sentinel is pushed and the registration is automatically removed.
 
+        A bounded Queue is pushed to without waiting (issue #5877): the data that it has no room for waits in the
+        registration without stream credit, so that the client cannot send more than the stream's window beyond what
+        the Queue holds, and a room listener wakes the socket's I/O thread, which moves the data to the Queue as it
+        gets room and grants the stream credit then (drainConnectStreamQueues()).  The end of the stream is pushed
+        after the data; the data that waits then is pushed whatever the Queue's maximum size, as no more data can
+        arrive.  A Queue that is deleted or set to an error state ends the delivery for good (Queue::clearError()
+        does not resume it): the stream's data is discarded from then on, with its credit granted.  The data that
+        waits when the registration is replaced is taken by the next one, and when the Queue is deregistered or a
+        frame state takes over, it is buffered or given to the frame state in its order, with its credit granted.
+        The data is moved by the I/O thread of the async I/O controller that serves the session.
+
         Ownership: the caller transfers ownership of one reference (+1 ref) to
         QuicSession.  QuicSession will call deref() when the registration ends
         (END_STREAM, stream close, cleanup, or session destruction).
 
         @param stream_id the HTTP/3 stream ID
         @param queue pointer to the Queue; ownership of one reference is transferred
+        @param wake_hash the I/O identity hash of the socket whose I/O thread serves the session, which a room
+        listener wakes
     */
-    DLLLOCAL void registerConnectStreamQueue(int64_t stream_id, Queue* queue);
+    DLLLOCAL void registerConnectStreamQueue(int64_t stream_id, Queue* queue, const std::string& wake_hash);
+
+    //! Moves the data that bounded CONNECT stream Queues had no room for to them, as they have room (issue #5877)
+    /** Called by the I/O thread; grants the stream credit of the data moved, and pushes the end of a stream whose
+        data has all been moved.
+
+        @return true if stream credit was granted, which the session's next packets carry (the I/O thread sends the
+        packets of every session after the drain)
+    */
+    DLLLOCAL bool drainConnectStreamQueues();
+
+    //! Returns true if a CONNECT stream Queue has data waiting for room (issue #5877)
+    DLLLOCAL bool hasPendingConnectStreamQueues() const {
+        return connect_queue_pending_.load(std::memory_order_acquire);
+    }
 
     //! Deregister a Queue for a CONNECT stream without pushing a sentinel
     /** Called during stream cleanup when the handler has already exited.
@@ -1154,6 +1394,8 @@ public:
             contract as `registerConnectStreamQueue`).
     */
     DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue);
+
+    DLLLOCAL void setStreamWebSocketMessageLimit(int64_t stream_id, size_t size);
 
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
@@ -1416,10 +1658,58 @@ public:
     */
     DLLLOCAL bool hasActiveStreamInputStreams() const;
 
+    //! Returns true if a pumped body can be read now and has no descriptor to wait for
+    /** A body read from memory or from a regular file, whose staging buffer has room, is read in timed passes; a
+        body whose staging buffer is full waits for the peer's credit, and one read from a descriptor that can wait
+        is woken by it (see getExtraFds()), so neither needs a timed pass (qoretechnologies/qore#7654)
+    */
+    DLLLOCAL bool needsTimedInputStreamPass() const;
+
     //! Process one chunk from each active InputStream (called by I/O thread)
-    /** @since %Qore 3.0
+    /** An error of one stream ends that stream only: it is logged and the stream is reset for the client; no error
+        is raised in \a xsink, which is unused (qore#7434)
+
+        @since %Qore 3.0
     */
     DLLLOCAL void processStreamInputStreams(ExceptionSink* xsink);
+
+    //! Sets the bounds of the response bodies that the I/O thread sends from InputStreams (qore#7280)
+    /** @param min_rate the minimum rate in bytes per second at which the connection's client must take the data of
+        all its streams together while one of them waits for it; 0 disables the check
+        @param window_ms the window of the minimum rate in milliseconds
+        @param stall_ms the time in milliseconds after which a body that the client acknowledges nothing of is ended
+
+        @param listener_default true for the default of the listener that the session was accepted on: it applies
+        only until the bounds are set by a call without it (qore#7653)
+
+        The bounds of a connection are set once, with its first such body; later calls are ignored, except that a
+        call without \a listener_default replaces a listener's default.  Without bounds, the minimum rate is set by
+        the first checkStreamSendRate() of a send of a handler thread.
+    */
+    DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
+        bool listener_default = false);
+
+    //! Checks the connection's minimum rate for a send on a handler thread that waits for the client (qore#7280)
+    /** The connection's rate is measured across all its streams while one of them waits for the client, the bodies
+        that the I/O thread pumps and the sends of handler threads alike; called on the I/O thread
+
+        @param stream_id the stream of the send
+        @param waiting true while the send waits for the client; false once it is done, which ends its wait
+        @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet
+        @param window_ms the window of the minimum rate in milliseconds, if the connection's rate is not set yet
+        @param verdict set to true if this call found the connection below the rate, which ends the other waiting
+        bodies as well
+
+        @return true if the connection was found below the minimum rate while the send waited: the send must end
+    */
+    DLLLOCAL bool checkStreamSendRate(int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms,
+        bool& verdict);
+
+    //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
+    DLLLOCAL int getInputStreamPollTimeoutMs() const;
+
+    //! Reads and sends the next chunk of one stream's InputStream; an error is the stream's alone (qore#7434)
+    DLLLOCAL void processStreamInputStream(int64_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
 
     //! Clean up all InputStreams (called on session destruction)
     /** @since %Qore 3.0
@@ -1432,6 +1722,9 @@ public:
     DLLLOCAL void getExtraFds(std::vector<std::pair<int, int>>& extra_fds) const;
 
 private:
+#ifdef DEBUG
+    friend class QuicPacketPacingTest;
+#endif
     DLLLOCAL QuicSession();
 
     //! Initialize client-side connection
@@ -1540,6 +1833,15 @@ private:
     */
     DLLLOCAL bool refuseRequestOnClosedLocked(ExceptionSink* xsink);
 
+    //! Adds the datagram that ngtcp2 wrote in pkt_buf_ for \a path to \a packets
+    /** A server's datagram is sent to its path (see QuicPacketBatch); must be called with mtx_ held
+    */
+    DLLLOCAL void addWrittenPacketLocked(QuicPacketBatch& packets, size_t len, const ngtcp2_path& path);
+
+    //! Takes the connection's addresses (remote_addr_, local_addr_) from its current path; must be called with mtx_
+    //! held
+    DLLLOCAL void updateAddrsFromCurrentPathLocked();
+
     //! Generate outgoing packets without locking (caller must hold mtx_)
     DLLLOCAL int writePacketsLocked(QuicPacketBatch& batch, ExceptionSink* xsink);
 
@@ -1598,6 +1900,34 @@ private:
     DLLLOCAL static void randCallback(uint8_t* dest, size_t destlen,
                              const ngtcp2_rand_ctx* rand_ctx);
 
+    //! Returns the number of the client's connection IDs that the server holds unused (qore#7847)
+    /** The client's connection IDs that it issued and ngtcp2 has not removed (client_cids_) and that the server has
+        neither used (seen as the destination of a received packet) nor taken for the path of a migration that the
+        client received nothing on, less one for each migration since the client last received a packet with a
+        connection ID that the server had not used before.  A connection ID that the server retires stays counted as
+        used or taken until ngtcp2 removes it.  The NEW_CONNECTION_ID frame of a connection ID issued is taken as
+        received by the server: its packet is sent before those of a migration made after it; if it is lost, the
+        server cannot follow the migration until it is sent again.  A client only; must be called with mtx_ held.
+    */
+    DLLLOCAL int64_t serverSpareClientCidsLocked() const;
+
+    //! Records the destination connection ID of a packet that the client received (a client only, mtx_ held)
+    /** A connection ID that the server had not used before, after migrations, is the one of the client's last path;
+        the server takes the client's unused connection IDs in the order it received them, so the unused ones issued
+        before it were taken for the paths of the migrations before the last one, at most one for each.  A packet with
+        a connection ID that the server used before tells nothing about a migration (it can also be one replayed by an
+        attacker).
+
+        Limitation: the client takes the order in which it issued its connection IDs for the order in which the server
+        received them.  When a NEW_CONNECTION_ID frame is lost and sent again after a later one, the server receives
+        them in another order, and a migration whose path the client received nothing on can be counted with the wrong
+        connection ID: the one marked as taken is still unused at the server, and the one taken stays counted as spare
+        until the server retires it (which removes it).  The count is right again when ngtcp2 removes the one taken,
+        except that the one marked stays counted as taken until the server retires it, which it does only when it uses
+        it; ngtcp2 does not tell the client which connection IDs the server holds.
+    */
+    DLLLOCAL void noteReceivedDcidLocked(const uint8_t* data, size_t len);
+
     //! Generate new connection ID
     DLLLOCAL static int getNewConnectionIdCallback(ngtcp2_conn* conn, ngtcp2_cid* cid,
                                           uint8_t* token, size_t cidlen,
@@ -1653,6 +1983,12 @@ private:
             && !open_bidi_streams_.count(stream_id);
     }
 
+    //! Describes how a stream that isClosedStreamLocked() reports closed came to close, for a message
+    /** The peer's reset is known while its record is kept (until the application releases the stream, see
+        releaseStream()).  Must be called with mtx_ held.
+    */
+    DLLLOCAL std::string describeClosedStreamLocked(int64_t stream_id) const;
+
     //! The peer sent STOP_SENDING: it stopped reading the stream (ngtcp2 1.24 and later)
     /** Called when the frame arrives, before the frames that follow it are processed, so a sender sees the stop
         before the response that the peer sent after it.  ngtcp2 answers the frame itself by resetting this side's
@@ -1660,6 +1996,10 @@ private:
         the stream closed, which needs the peer's acknowledgment of that RESET_STREAM, so a response could be read
         whole while a send still went out unreported.  See @ref recordPeerStopSending().
     */
+    //! a stateless reset that ends a client connection (qore#6931): its close reason is then StatelessReset
+    DLLLOCAL static int recvStatelessResetCallback(ngtcp2_conn* conn, const ngtcp2_pkt_stateless_reset* sr,
+        void* user_data);
+
     DLLLOCAL static int recvStopSendingCallback(ngtcp2_conn* conn, int64_t stream_id, uint64_t app_error_code,
                                    void* user_data, void* stream_user_data);
 
@@ -1687,6 +2027,7 @@ private:
         @param app_error_code the application error code the peer sent
     */
     DLLLOCAL void recordPeerStreamReset(int64_t stream_id, uint64_t app_error_code);
+
 
     //! Handshake completed
     DLLLOCAL static int handshakeCompletedCallback(ngtcp2_conn* conn, void* user_data);
@@ -1769,6 +2110,8 @@ private:
                                     void* conn_user_data, void* stream_user_data);
 
     //! HTTP/3 receive header
+    DLLLOCAL static bool h3CheckHeaderListSize(QuicSession* session, QuicStreamInfo& stream, int64_t stream_id,
+            size_t name_len, size_t value_len);
     DLLLOCAL static int h3RecvHeaderCallback(nghttp3_conn* conn, int64_t stream_id,
                                     int32_t token, nghttp3_rcbuf* name,
                                     nghttp3_rcbuf* value, uint8_t flags,
@@ -1880,10 +2223,23 @@ private:
     //! Number of lines written to @ref trace_ring_ so far
     uint64_t trace_count_ = 0;
     ngtcp2_duration local_idle_timeout_ns_ = QUIC_IDLE_TIMEOUT_NS; //!< advertised idle timeout for this session
+    //! the peer response timeout (see setPeerResponseTimeout()); mtx_ must be held to access it
+    uint64_t peer_response_timeout_ns_ = 0;
+    //! the submission times of the requests that the peer has not shown to have received, by stream ID (in the order
+    //! of their submission, as a client opens its streams in order); mtx_ must be held to access it (see
+    //! setPeerResponseTimeout())
+    std::map<int64_t, ngtcp2_tstamp> peer_response_waits_;
+    //! set when the connection was closed because the peer did not respond (see setPeerResponseTimeout())
+    std::atomic<bool> peer_unresponsive_{false};
+    //! set when the server reset the client connection with a stateless reset (qore#6931)
+    std::atomic<bool> stateless_reset_received_{false};
     int64_t max_request_body_size_ = 0;             //!< maximum request body size (0 = unlimited); consistent with Http2Session
     //! Maximum size of a client response body received into memory; <= 0 = no limit
     // atomic: set from the thread that polls the session while it can be read by callbacks
     std::atomic<int64_t> max_response_body_size_{0};
+    //! Maximum size of the header list of a received header block (qore#6867)
+    // the default is that of QORE_MAX_HEADER_SIZE; the session is given the limit of its socket when it is created
+    std::atomic<size_t> max_header_list_size_{65536};
 
     //! Server CID for this session (used for CID-based routing)
     ngtcp2_cid scid_{};
@@ -1960,12 +2316,40 @@ private:
     //! Address change generation counter — incremented each time remote_addr_ is updated.
     /** NOTE: this is a "change generation", NOT a "migration count".  A single
         connection migration can trigger 2-3 increments: once from initiateMigration(),
-        once from writePacketsLocked() (ngtcp2 output path), and/or once from
+        once from updateAddrsFromCurrentPathLocked() (the current path), and/or once from
         pathValidationCallback().  This is harmless — the counter's purpose is stale
         address detection, not counting logical migration events.  Consumers must not
         assume a 1:1 mapping between increments and migration operations.
     */
     std::atomic<uint64_t> migration_gen_{0};
+
+    //! A connection ID of a client (its SCID) that the server can hold (qore#7847)
+    struct ClientCid {
+        std::string cid;
+        //! true once the server has used it as the destination of a packet that the client received
+        bool used = false;
+        //! true if the server took it for the path of a migration that the client received nothing on
+        bool taken = false;
+    };
+    //! A client's connection IDs from its first one and those it issued until ngtcp2 removes them; protected by mtx_
+    /** See serverSpareClientCidsLocked(); a client only
+    */
+    std::vector<ClientCid> client_cids_;
+    //! the migrations that the client made since it last received a packet with a connection ID that the server had
+    //! not used before: each can take a connection ID of the client at the server; protected by mtx_
+    uint64_t client_migrations_pending_ = 0;
+    //! true while initiateMigration() runs ngtcp2_conn_initiate_immediate_migration(): a path validation aborted then
+    //! is that of a path that a migration left; protected by mtx_
+    bool in_initiate_migration_ = false;
+    //! the local address of the client's last migration: the path that a failed path validation must be for to
+    //! release the migration's count (see pathValidationCallback()); protected by mtx_
+    struct sockaddr_storage last_migration_local_ = {};
+    socklen_t last_migration_local_len_ = 0;
+#ifdef DEBUG
+    //! the datagrams that the client sends are dropped until its next migration (see
+    //! qore_quic_test_client_dead_next_migration())
+    std::atomic<bool> test_dead_path_{false};
+#endif
     int64_t goaway_max_stream_id_{-1};               //!< max stream ID from received GOAWAY; protected by mtx_
     std::string host_;                               //!< server hostname for :authority fallback
     //! why the server certificate failed verification (see clientVerifyCallback()); protected by mtx_
@@ -1979,7 +2363,8 @@ private:
     uint16_t port_ = 0;                             //!< server port
 
     //! Active streams (unordered_map for O(1) lookup vs O(log n) with std::map)
-    std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>> streams_;
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    StreamMap streams_;
 
     //! The client-initiated bidirectional (request) streams that ngtcp2 has opened and not closed yet
     /** With @ref max_bidi_stream_id_, tells whether ngtcp2 has closed a request stream (see isClosedStreamLocked())
@@ -1988,6 +2373,7 @@ private:
         closed streams grew by one entry with every request of a long-lived session; this one is bounded by the
         number of streams in progress.  Protected by mtx_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> open_bidi_streams_;
 
     //! The highest client-initiated bidirectional stream ID that ngtcp2 has opened, or -1; protected by mtx_
@@ -1997,6 +2383,7 @@ private:
     /** A reset by the peer can still arrive for them; their records are released when ngtcp2 closes them
         (streamCloseCallback()).  A subset of @ref open_bidi_streams_, so bounded the same way.  Protected by mtx_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> released_open_streams_;
 
     //! Peer-initiated stream reset info, persisted beyond streams_.erase()
@@ -2010,6 +2397,7 @@ private:
         cleanupStream(), removeClosedStream()), so a long-lived session does
         not keep one for every stream the peer reset.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, uint64_t> peer_reset_streams_;
 
     //! Stream IDs reset/stop-sent by the peer, awaiting one-shot reporting
@@ -2020,7 +2408,16 @@ private:
     */
     std::vector<int64_t> pending_peer_reset_reports_;
 
+    //! The server CONNECT tunnel streams whose records eraseClosedServerTunnelLocked() released
+    /** The stream has closed and its dispatch has returned, so nothing uses the stream any more: the H3 server poll
+        operation releases its registrations of the stream (its Queue, its listener, qore#7802), which it otherwise
+        kept until the session closed or, for its Queue, for the life of the listener.  Drained by
+        @ref takeReleasedServerTunnels(); bounded by the tunnels released between two polls.  Protected by mtx_.
+    */
+    std::vector<int64_t> released_server_tunnels_;
+
     //! Streams whose response transmission result is reported; see watchResponseSend().  Protected by mtx_.
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> response_send_watches_;
 
     //! Response transmission results awaiting takeResponseSendResults().  Protected by mtx_.
@@ -2033,18 +2430,135 @@ private:
     std::queue<int64_t> completed_streams_;
 
     //! Body data for streams being sent (used by data reader callback)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, QuicBodyData> body_data_;
 
     //! Streaming body data for incremental sending (used by data reader callback)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, QuicStreamingBodyData> streaming_body_data_;
 
+    //! server: the streams whose response has been submitted, with or without a body, until they close
+    /** A second response on a stream would send a second HEADERS frame, a malformed message (RFC 9114 section 4.1),
+        so every response submit refuses a stream in this set (qoretechnologies/qore#7212)
+    */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_set<int64_t> responded_streams_;
+
+    //! server: the streams whose streamed response broke its declared length, to be reset after the HTTP/3 layer's
+    //! callback that found it (qore#7212)
+    std::vector<int64_t> pending_length_resets_;
+
+    //! Resets the streams of pending_length_resets_; the caller holds the lock and is outside of nghttp3's callbacks
+    DLLLOCAL void applyLengthResetsLocked();
+
+    //! Records that a streamed response broke its declared length (\a len bytes): the stream is reset after the
+    //! callback; the caller holds the lock
+    DLLLOCAL void noteLengthErrorLocked(int64_t stream_id, QuicStreamingBodyData& sbd, uint64_t len);
+
+    //! Returns the request method of a server stream, or an empty string; the caller holds the lock
+    DLLLOCAL std::string streamMethodLocked(int64_t stream_id) const {
+        auto it = streams_.find(stream_id);
+        return it == streams_.end() ? std::string() : it->second->method;
+    }
+
+    //! Returns true if a response has been submitted on the stream; the caller holds the lock
+    DLLLOCAL bool responseSubmittedLocked(int64_t stream_id) const {
+        return responded_streams_.count(stream_id) || body_data_.count(stream_id)
+            || streaming_body_data_.count(stream_id);
+    }
+
     //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
 
     //! InputStream storage for I/O thread streaming (set by handler, read by I/O thread)
     /** @since %Qore 3.0
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, StreamInputStreamInfo> stream_input_streams_;
+    //! the bytes that the client has acknowledged on all its streams, which never decreases (qore#7280)
+    uint64_t conn_acked_total_ = 0;
+    //! the minimum send rate of the connection's pumped bodies, across its streams (qore#7280)
+    SendRateWindow pump_send_rate_;
+    //! the no-progress bound of a pumped body in milliseconds
+    int64_t pump_stall_ms_ = 30 * 60 * 1000;
+    //! true once the bounds of the response bodies have been set
+    bool pump_bound_set_ = false;
+    //! true once the minimum rate of the connection has been set by a send of a handler thread, without bounds
+    bool pump_rate_set_ = false;
+    //! the streams whose sends on handler threads wait for the client, which the connection's minimum rate covers
+    std::unordered_set<int64_t> send_rate_waiters_;
+    //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
+    //! which have not been told yet
+    std::unordered_set<int64_t> send_rate_ended_;
+    //! true if the bounds were set by a call that is not a listener's default (qore#7653)
+    bool pump_bound_explicit_ = false;
+
+    //! A response body that the bounds charge to its client until the client has acknowledged it (qore#7653)
+    struct BoundBody {
+        //! the size of a buffered body, whose acknowledged bytes are counted in acked; 0 for a pumped body, whose
+        //! acknowledged bytes are those of its streaming_body_data_ entry
+        uint64_t buffered_size = 0;
+        uint64_t acked = 0;
+        //! the body's acknowledged bytes when it last made progress, and the time of it on the monotonic clock in ms
+        //! (0: not seen waiting yet)
+        int64_t bound_acked = -1;
+        int64_t bound_progress_ms = 0;
+    };
+    //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
+    //! removed when its client has acknowledged all its data, when its stream is cancelled or closes, and when a bound
+    //! ends it (qore#7653)
+    std::unordered_map<int64_t, BoundBody> bound_bodies_;
+
+    //! Registers a response body for the bounds if they are set; \a buffered_size is 0 for a pumped body (qore#7653)
+    DLLLOCAL void addBoundBody(int64_t stream_id, uint64_t buffered_size);
+    //! Removes a body from the bounds (qore#7653)
+    DLLLOCAL void eraseBoundBody(int64_t stream_id);
+
+    //! Records the end of the connection's wait for its client if no body or send waits any more (qorus#1335)
+    /** The send rate of the connection is told that the wait has ended, so that the time until the next wait is not
+        charged; called with the session's mutex held
+    */
+    DLLLOCAL void endSendRateWaitIfIdleUnlocked();
+    //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under mtx_
+    DLLLOCAL void updateActiveInputStreams();
+    //! Returns the bytes of a bounded body that its client has acknowledged
+    DLLLOCAL uint64_t getBoundBodyAcked(int64_t stream_id, const BoundBody& b) const;
+
+    //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
+    DLLLOCAL void checkInputStreamSendBound();
+
+    //! Sets the minimum rate of the connection if it has no bounds; the caller holds the lock
+    DLLLOCAL void setSendRateUnlocked(int64_t min_rate, int64_t window_ms);
+
+    //! Returns true if a send of a handler thread other than @p except, or a bounded body, waits for the client
+    DLLLOCAL bool isConnectionWaitingUnlocked(int64_t except) const;
+
+    //! Updates the connection's minimum rate; the caller holds the lock
+    /** When the connection is below the rate while a body waits, every waiting bounded body is added to @p ended,
+        for the caller to end, every waiting send of a handler thread is recorded in send_rate_ended_, and a new
+        measurement starts
+
+        @param now_ms the time of the update
+        @param ended the bounded bodies that a verdict ends; bodies already in it are not added again
+        @param leaving a waiting send that ends its wait with this update, or -1: the time until now is charged as
+        waiting time for it, and the time from now on only if another body waits
+
+        @return true if the connection was found below the rate
+    */
+    DLLLOCAL bool updateSendRateUnlocked(int64_t now_ms, std::vector<int64_t>& ended, int64_t leaving = -1);
+
+    //! Ends the bounded bodies that a bound ended: their sources stop, and their streams are cancelled
+    DLLLOCAL void endBoundBodiesUnlocked(const std::vector<int64_t>& ended);
+
+    //! Ends the wait of a send of a handler thread whose stream closes; the caller holds the lock
+    /** The state of the connection's measurement is recorded without a verdict (which is not reached inside an
+        ngtcp2 callback): the low credit of a connection that was below the rate is found by the next check
+    */
+    DLLLOCAL void endSendRateWaitUnlocked(int64_t stream_id);
+
+    //! Returns true if a bounded body has data that its client has not acknowledged (qore#7653)
+    DLLLOCAL bool isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) const;
 
     //! Atomic flag for lock-free hasActiveStreamInputStreams() checks in the I/O hot path
     std::atomic<bool> has_active_input_streams_{false};
@@ -2055,6 +2569,7 @@ private:
         this buffer and is pushed directly to the Queue.
         Protected by connect_data_mutex_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::vector<uint8_t>> connect_stream_data_;
 
     //! Appends received data to a stream's extended-CONNECT buffer; called with connect_data_mutex_ held
@@ -2066,6 +2581,28 @@ private:
     //! Removes a stream's extended-CONNECT buffer; called with connect_data_mutex_ held
     DLLLOCAL void eraseConnectStreamDataLocked(int64_t stream_id);
 
+    //! Data that a CONNECT stream Queue had no room for (issue #5877)
+    struct ConnectQueueData {
+        //! the data; null once a queue took it
+        SimpleRefHolder<BinaryNode> data;
+        //! true if the stream credit of the data is withheld until a queue takes it
+        bool withheld;
+
+        DLLLOCAL ConnectQueueData(BinaryNode* d, bool w) : data(d), withheld(w) {
+        }
+    };
+
+    //! A Queue registered for the data of a CONNECT stream (issue #5877)
+    struct ConnectStreamQueue {
+        Queue* queue = nullptr;
+        //! the data that the queue had no room for, in order
+        std::deque<ConnectQueueData> pending;
+        //! set when the queue was deleted or set to an error state: the stream's data is discarded
+        bool discarding = false;
+        //! the room listener, added to the queue when it was first found full
+        std::shared_ptr<QoreQueueRoomListener> room;
+    };
+
     //! Per-stream Queue for direct data delivery to CONNECT handlers
     /** When registered, h3RecvDataCallback pushes data directly to the Queue
         instead of buffering in connect_stream_data_.  Eliminates dependency on
@@ -2073,7 +2610,58 @@ private:
         to the handler immediately when QUIC packets are processed.
         Protected by connect_data_mutex_.
     */
-    std::unordered_map<int64_t, Queue*> connect_stream_queues_;
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_map<int64_t, ConnectStreamQueue> connect_stream_queues_;
+
+    //! the I/O identity hash of the socket whose I/O thread serves the session, for the room listeners
+    std::string connect_queue_wake_hash_;
+
+    //! set while a CONNECT stream Queue has data waiting for room
+    std::atomic<bool> connect_queue_pending_{false};
+
+    //! The results of pushConnectQueueLocked()
+    enum class ConnectQueuePush {
+        //! the queue took the data
+        Pushed,
+        //! the data waits for room in the queue
+        Pending,
+        //! the queue takes no more data, which is discarded
+        Discarded,
+    };
+
+    //! Pushes data to a CONNECT stream's queue without waiting; called with connect_data_mutex_ held
+    /** @param data the data; the reference is taken
+        @param withheld true if the stream credit of the data is withheld until the queue takes it
+    */
+    DLLLOCAL ConnectQueuePush pushConnectQueueLocked(ConnectStreamQueue& e, BinaryNode* data, bool withheld);
+
+    //! Releases a registration's pending data; returns the bytes whose stream credit was withheld; called with
+    //! connect_data_mutex_ held
+    DLLLOCAL uint64_t releaseConnectQueuePendingLocked(ConnectStreamQueue& e);
+
+    //! Moves a registration's pending data to \a out, in order, unless its queue takes no more data; returns the bytes
+    //! whose stream credit was withheld; called with connect_data_mutex_ held
+    DLLLOCAL uint64_t takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::deque<ConnectQueueData>& out);
+
+    //! Grants the stream credit of the data that a queue had no room for; called with mtx_ held
+    DLLLOCAL void grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit);
+
+    //! Registers a Queue for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the stream
+    //! credit granted, if any (issue #5877)
+    DLLLOCAL std::string registerConnectStreamQueueIntern(int64_t stream_id, Queue* queue,
+            const std::string& wake_hash);
+
+    //! Registers a frame state for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the
+    //! stream credit granted, if any (issue #5877)
+    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue);
+
+    //! Ends a registration: removes its room listener and releases its queue reference and its pending data;
+    //! returns the bytes whose stream credit was withheld; called with connect_data_mutex_ held
+    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+
+    //! Pushes the end of a stream to its queue after its pending data, which is pushed first without a limit, as no
+    //! more of the stream's data can arrive; called with connect_data_mutex_ held
+    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
     //! kept for the session's life (getWebSocketCloseRecord(), #6077); protected by mtx_
@@ -2084,7 +2672,8 @@ private:
         handler thread is delayed past that period; it then gets no record, and a send fails for the removed session
         (QUIC-ERROR) instead of with WEBSOCKET-CLOSING-ERROR.  The context's reference otherwise outlives the session.
     */
-    std::unordered_map<int64_t, WebSocketCloseRecordRef> ws_close_records_;
+    // an ordered map: it keeps a record of each WebSocket stream of the session (qore#7750)
+    std::map<int64_t, WebSocketCloseRecordRef> ws_close_records_;
 
     //! Per-stream WebSocket frame state for tunnels that want C++ frame parsing
     /** When registered, h3RecvDataCallback feeds the decoded stream bytes
@@ -2099,6 +2688,7 @@ private:
         If both a Queue (connect_stream_queues_) and a frame state are
         registered for the same stream, the frame state wins.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::shared_ptr<class WebSocketStreamFrameState>>
         connect_stream_frame_states_;
 
@@ -2109,6 +2699,7 @@ private:
         the quarter-stream-ID in the datagram payload.
         Protected by datagram_mutex_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, std::deque<std::vector<uint8_t>>> datagram_queues_;
 
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
@@ -2120,6 +2711,7 @@ private:
 
         @since %Qore 3.0
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, Queue*> datagram_qqueues_;
 
     std::mutex datagram_mutex_;  //!< protects datagram_queues_ and datagram_qqueues_
@@ -2201,6 +2793,11 @@ private:
     //! markStreamComplete) that also need the lock. A non-recursive mutex
     //! would deadlock.
     mutable std::recursive_mutex mtx_;
+
+    //! the datagrams that a send did not send, which the next processTimerAndWrite() puts first (qore#7414)
+    QuicPacketBatch unsent_;
+    //! the delay of unsent_ after a send that failed with ENOBUFS
+    QuicSendBackoff send_backoff_;
 
     //! Socket objects to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;
@@ -2311,6 +2908,37 @@ DLLLOCAL void qore_quic_test_packets_received(int64_t& client, int64_t& server);
     I/O, so a test controls when they arrive.
 */
 DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
+
+//! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
+//! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
+DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+
+//! Debug-only: the active_connection_id_limit transport parameter of the server connections created from now on
+/** A server connection holds at most this number of the client's connection IDs, so the client provides it fewer
+    spare ones, and a test runs it out of them after fewer migrations (qore#7847).
+
+    @param limit the limit (at least 2, as RFC 9000 section 18.2 requires), or 0 for the default
+    (QuicSession::QUIC_ACTIVE_CONNECTION_ID_LIMIT)
+
+    @return the previous value (0 for the default)
+*/
+DLLLOCAL int64_t qore_quic_test_server_active_cid_limit(int64_t limit);
+
+//! Debug-only: the path of the next migration of a QUIC client cannot be validated (qore#7847)
+/** The datagrams that the client sends after its next migration are dropped until its migration after it, as on a
+    path that cannot reach the server; the client's path validation then fails.
+
+    @param on true to arm, false to disarm
+*/
+DLLLOCAL void qore_quic_test_client_dead_next_migration(bool on);
+
+//! Debug-only: true if the datagrams that a client session sends are to be dropped (see
+//! qore_quic_test_client_dead_next_migration())
+DLLLOCAL bool qore_quic_test_client_drops_sends(const QuicSession& session);
+
+//! Debug-only: the number of client migrations that waited because the server held no spare connection ID of the
+//! client (see QuicSession::serverHoldsSpareClientCid())
+DLLLOCAL int64_t qore_quic_test_client_spare_cid_blocks();
 
 //! Debug-only: the number of client sessions whose SETTINGS are held (see qore_quic_test_hold_client_settings())
 DLLLOCAL int64_t qore_quic_test_held_client_settings();

@@ -224,7 +224,8 @@ public hashdecl ProviderIndexFailureInfo {
 public hashdecl ProviderIndexInfo {
     #! Path to the index file
     /** The canonical index file (\c qore-data-index.yaml) if it was written, otherwise the routing index
-        (\c qore-routing-index.yaml), which identifies the published index
+        (\c qore-routing-index.yaml), which identifies the published index; for code that may not read external
+        information, the name of the file in the index directory (see @ref providerindexutil_external_info)
     */
     string path;
 
@@ -284,6 +285,9 @@ hashdecl MetadataDeserializeContext {
     TypedHash dp_msg_info_th;
     TypedHash dp_sig_info_th;
     TypedHash dp_arg_info_th;
+    # the processing and billing metadata of apps and actions (qore#6736)
+    TypedHash processing_th;
+    TypedHash billing_th;
     hash<auto> type_map;
     # the descriptions of the types in type_map
     hash<auto> type_info_map;
@@ -392,7 +396,8 @@ public hashdecl ProviderIndexReloadInfo {
 
     #! The error reading the published index, if it was not reloaded
     /** The error is also reported by
-        @ref ProviderIndexUtil::ProviderIndexUtil::getIndexReadError() "ProviderIndexUtil::getIndexReadError()"
+        @ref ProviderIndexUtil::ProviderIndexUtil::getIndexReadError() "ProviderIndexUtil::getIndexReadError()",
+        and given to code that may not read external information as it is there
     */
     *string error;
 }
@@ -420,13 +425,7 @@ hashdecl IndexStateInfo {
 public class ProviderIndexUtil {
     public {}
 
-    private {
-        #! Global logger
-        static *LoggerInterface logger;
-
-        #! Global mutex
-        static Mutex m();
-
+    private:internal {
         #! Global data provider index
         static *hash<DataProviderIndexInfo> index;
 
@@ -439,9 +438,6 @@ public class ProviderIndexUtil {
         #! Thread currently initializing the data provider index
         static *int initializing_tid;
 
-        #! Condition for threads waiting for data provider index initialization
-        static Condition init_cond();
-
         #! Serialized metadata retained until the corresponding app is requested
         static hash<string, hash<auto>> raw_appinfomap = {};
         static hash<string, hash<string, hash<auto>>> raw_actioninfomap = {};
@@ -451,7 +447,6 @@ public class ProviderIndexUtil {
         static bool metadata_initialized;
         static bool metadata_initializing;
         static *int metadata_initializing_tid;
-        static Condition metadata_init_cond();
 
         #! Per-app metadata materialization state
         static hash<string, bool> app_metadata_initialized = {};
@@ -516,9 +511,6 @@ public class ProviderIndexUtil {
         #! The thread reloading the index
         static *int reload_tid;
 
-        #! Condition for threads waiting for a reload to finish
-        static Condition reload_cond();
-
         #! The last error reading the index while it is reloaded; only set by the reloading thread
         static *string reload_read_error;
 
@@ -552,6 +544,20 @@ public class ProviderIndexUtil {
     }
 
     private:internal {
+        #! Global mutex
+        static Mutex m();
+
+        #! Condition for threads waiting for data provider index initialization
+        static Condition init_cond();
+
+        static Condition metadata_init_cond();
+
+        #! Condition for threads waiting for a reload to finish
+        static Condition reload_cond();
+
+        #! Global logger
+        static *LoggerInterface logger;
+
         #! The capability that reads the files of the configured index for code that a sandbox governs, or
         #! @ref NOTHING
         /** Created when the module is loaded; see initIndexFileReader().  Kept where no subclass can read it.
@@ -585,6 +591,10 @@ bool build_mode = ProviderIndexUtil::setBuildMode(True);
 on_exit ProviderIndexUtil::setBuildMode(build_mode);
         @endcode
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+
         @note \c ProviderIndex::createDataProviderIndex()
         enters build mode itself; an embedder that loads provider modules before it, or that loads modules whose
         initialization looks up providers, should enter build mode first, or set the @ref ProviderIndexBuildEnvVar
@@ -593,6 +603,8 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
         @since ProviderIndexUtil 1.2
     */
     static bool setBuildMode(bool build) [dom=PROCESS_CONTROL] {
+        # in build mode, the published index is not read (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::setBuildMode", "set the build mode of");
         m.lock();
         on_exit m.unlock();
         bool rv = build_mode;
@@ -617,7 +629,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
 
         @throw PROVIDER-INDEX-ERROR the calling thread is reading the index
     */
-    static private waitForIndexReaders(string action) {
+    static private:internal waitForIndexReaders(string action) {
         # do not replace the state while another thread is reading the index into it
         while (initializing || raw_metadata_loading || metadata_initializing || app_metadata_initializing
                 || action_metadata_initializing) {
@@ -636,7 +648,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     }
 
     #! Returns @ref True if the current thread is one of the threads in the given map of names to thread IDs
-    static private bool hasThread(hash<string, int> tids) {
+    static private:internal bool hasThread(hash<string, int> tids) {
         int tid = gettid();
         foreach int t in (tids.iterator()) {
             if (t == tid) {
@@ -669,6 +681,10 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     #! Returns @ref True if the process is in index build mode
     /** @return @ref True if the process is in index build mode, in which case the published index is never read
 
+        @note It also serves code that may not read external information, although the mode can be set with the
+        @ref ProviderIndexBuildEnvVar environment variable: the mode decides whether the lookups of such code find
+        the published index, so it can tell the mode from them in any case
+
         @see setBuildMode()
 
         @since ProviderIndexUtil 1.2
@@ -680,7 +696,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     #! Discards the in-memory index state; the next lookup initializes it again; must be called with the lock held
     /** The cache edits made by the process are discarded too
     */
-    static private resetIndexState() {
+    static private:internal resetIndexState() {
         remove index;
         initialized = False;
         raw_appinfomap = {};
@@ -713,7 +729,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     /** The cache edits made by the process are applied to the new state, so an app, action, or removal from the
         cache is not lost when the index is read or reloaded
     */
-    static private installIndexState(hash<IndexStateInfo> state) {
+    static private:internal installIndexState(hash<IndexStateInfo> state) {
         index = state.index;
         raw_appinfomap = state.raw_appinfomap;
         raw_actioninfomap = state.raw_actioninfomap;
@@ -759,7 +775,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
     }
 
     #! Sets the given indexed action in the in-memory index; must be called with the lock held
-    static private setCachedActionIntern(hash<auto> action) {
+    static private:internal setCachedActionIntern(hash<auto> action) {
         index.actioninfomap{action.app}{action.action} = action;
         index.top_actioninfomap{action.app + "/" + action.action} = action;
         # an index that does not record the declarations is not completed by one action
@@ -781,7 +797,7 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
 
         Actions added by the process win over indexed actions with the same name
     */
-    static private mergeIndexedActions(string app, *hash<auto> actions) {
+    static private:internal mergeIndexedActions(string app, *hash<auto> actions) {
         index.actioninfomap{app} = (actions ?? {}) + (index.actioninfomap{app} ?? {});
         foreach hash<auto> action in (index.actioninfomap{app}.pairIterator()) {
             index.top_actioninfomap{app + "/" + action.key} = action.value;
@@ -800,6 +816,9 @@ on_exit ProviderIndexUtil::setBuildMode(build_mode);
         @ref getMaxCanonicalIndexSize() (\c PROVIDER-INDEX-TOO-LARGE); the metadata of an app is read when it is
         first needed, so an error can be reported after the index has been initialized.
 
+        The description of the error names the index files, so code that may not read external information gets the
+        error code with a description that does not (see @ref providerindexutil_external_info).
+
         @par Example:
         @code{.py}
 if (*string err = ProviderIndexUtil::getIndexReadError()) {
@@ -808,7 +827,7 @@ if (*string err = ProviderIndexUtil::getIndexReadError()) {
         @endcode
     */
     static *string getIndexReadError() {
-        return index_read_error;
+        return getCallerIndexError(index_read_error);
     }
 
     #! Reloads the published data provider index
@@ -935,7 +954,7 @@ map removeTools($1), info.removed;
             return <ProviderIndexReloadInfo>{
                 "sha256": index_sha256,
                 "previous_sha256": index_sha256,
-                "error": err,
+                "error": getCallerIndexError(err),
             };
         }
 
@@ -967,7 +986,7 @@ map removeTools($1), info.removed;
         waitForIndexReaders("reload the data provider index");
         installIndexState(state);
         remove index_read_error;
-        log(LoggerLevel::LevelInfo, "Reloaded the data provider index %y (previous index %y): %d app(s) added, %d "
+        logDiagnostic(LoggerLevel::LevelInfo, "Reloaded the data provider index %y (previous index %y): %d app(s) added, %d "
             "removed, %d changed", rv.sha256, rv.previous_sha256, rv.added.size(), rv.removed.size(),
             rv.changed.size());
         return rv;
@@ -1010,7 +1029,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         metadata has no known digest; if neither the manifest nor the apps of a canonical index file are known, the
         apps are those of the routing app map
     */
-    static private hash<string, *string> getIndexAppDigests(*hash<DataProviderMetadataCacheManifest> manifest,
+    static private:internal hash<string, *string> getIndexAppDigests(*hash<DataProviderMetadataCacheManifest> manifest,
             *hash<string, bool> canonical_apps, *hash<string, hash<string, bool>> appmap) {
         if (manifest) {
             return (map {$1.key: $1.value.sha256}, manifest.apps.pairIterator()) ?? {};
@@ -1058,18 +1077,18 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
     }
 
     #! Returns the info of all cached apps
-    static private *hash<string, hash<auto>> getAllAppInfo() {
+    static private:internal *hash<string, hash<auto>> getAllAppInfo() {
         return getConsistent(\ProviderIndexUtil::checkAllAppMetadata(), auto sub () { return index.appinfomap; });
     }
 
     #! Returns the cached actions of the given app
-    static private *hash<string, hash<auto>> getAppActions(string app) {
+    static private:internal *hash<string, hash<auto>> getAppActions(string app) {
         return getConsistent(sub () { checkActionMetadata(app); },
             auto sub () { return index.actioninfomap{app}; });
     }
 
     #! Returns all cached actions, keyed by \c "<app>/<action>"
-    static private *hash<string, hash<auto>> getAllActions() {
+    static private:internal *hash<string, hash<auto>> getAllActions() {
         return getConsistent(\ProviderIndexUtil::checkAllActionMetadata(),
             auto sub () { return index.top_actioninfomap; });
     }
@@ -1083,7 +1102,7 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         If the index is reloaded after @a check was called, it is called again for the reloaded index, so the
         metadata of two indexes is never mixed
     */
-    static private auto getConsistent(code<nothing()> check, code<auto()> get) {
+    static private:internal auto getConsistent(code<nothing()> check, code<auto()> get) {
         while (True) {
             int gen = index_generation;
             check();
@@ -1252,7 +1271,7 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
     }
 
     #! Returns the factory info of the index, reading it on first use
-    static private *hash<string, hash<auto>> getFactoryInfoMap() {
+    static private:internal *hash<string, hash<auto>> getFactoryInfoMap() {
         checkDataIndex();
         m.lock();
         on_exit m.unlock();
@@ -1272,7 +1291,7 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
         metadata cache, it is read from any canonical index file, and the error is reported by
         @ref getIndexReadError()
     */
-    static private *hash<string, hash<auto>> readProcessFactoryInfo() {
+    static private:internal *hash<string, hash<auto>> readProcessFactoryInfo() {
         *hash<DataProviderMetadataCacheManifest> manifest = readMetadataCacheManifest();
         if (manifest) {
             if (!manifest.factories) {
@@ -1391,7 +1410,7 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
     }
 
     #! Returns the failures recorded by the index, reading them on first use
-    static private *hash<string, list<hash<auto>>> getFailureMap() {
+    static private:internal *hash<string, list<hash<auto>>> getFailureMap() {
         checkDataIndex();
         m.lock();
         on_exit m.unlock();
@@ -1409,7 +1428,7 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
     /** @return the failures, or @ref nothing if the index does not record them, or if they cannot be read, in which
         case the error is reported by @ref getIndexReadError()
     */
-    static private *hash<string, list<hash<auto>>> readProcessFailureInfo() {
+    static private:internal *hash<string, list<hash<auto>>> readProcessFailureInfo() {
         *hash<DataProviderMetadataCacheManifest> manifest = readMetadataCacheManifest();
         if (!manifest.failures) {
             return;
@@ -1420,14 +1439,14 @@ if (*hash<ProviderIndexFailureInfo> failure = ProviderIndexUtil::tryGetAppFailur
     #! Returns @ref True if the given action declares an alternative to its app's scheme connection
     /** @param action an action in serialized, indexed, or registered form
     */
-    static private bool declaresConnectionAlternative(*hash<auto> action) {
+    static private:internal bool declaresConnectionAlternative(*hash<auto> action) {
         return exists action.metadata.connection_alternative;
     }
 
     #! Returns the app to action map of the actions declaring an alternative to their app's scheme connection
     /** @param actioninfomap the app to action map of all actions
     */
-    static private hash<string, hash<string, bool>> getConnectionAlternativeMap(*hash<auto> actioninfomap) {
+    static private:internal hash<string, hash<string, bool>> getConnectionAlternativeMap(*hash<auto> actioninfomap) {
         hash<string, hash<string, bool>> rv = {};
         foreach hash<auto> app in (actioninfomap.pairIterator()) {
             foreach hash<auto> action in (app.value.pairIterator()) {
@@ -1580,7 +1599,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Returns the action summaries of all apps, or of the given app, keyed by app, then by action
-    static private hash<string, hash<string, hash<auto>>> getActionSummaries(*string app) {
+    static private:internal hash<string, hash<string, hash<auto>>> getActionSummaries(*string app) {
         return getConsistent(\ProviderIndexUtil::checkActionSummaries(),
             auto sub () { return getActionSummariesIntern(app); });
     }
@@ -1588,7 +1607,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Returns the action summaries of all apps, or of the given app, with the cache edits applied
     /** Must be called with the lock held
     */
-    static private hash<string, hash<string, hash<auto>>> getActionSummariesIntern(*string app) {
+    static private:internal hash<string, hash<string, hash<auto>>> getActionSummariesIntern(*string app) {
         hash<string, hash<string, hash<auto>>> rv = {};
         list<string> apps = exists app ? (app,) : keys (action_summaries + live_action_summaries);
         foreach string name in (apps) {
@@ -1614,7 +1633,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         @return the matching actions, restored; @ref nothing if there are no actions to match; an action whose metadata
         cannot be read is left out
     */
-    static private *list<hash<auto>> searchActions(*string app, code<bool(hash<auto>)> match) {
+    static private:internal *list<hash<auto>> searchActions(*string app, code<bool(hash<auto>)> match) {
         while (True) {
             int gen = index_generation;
             hash<string, hash<string, hash<auto>>> summaries = getActionSummaries(app);
@@ -1690,7 +1709,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Returns code that matches actions whose descriptions match the given regular expression
-    static private code<bool(hash<auto>)> getRegexMatch(string regex_pattern, int regex_options) {
+    static private:internal code<bool(hash<auto>)> getRegexMatch(string regex_pattern, int regex_options) {
         return bool sub (hash<auto> action) {
             return regex(action.short_desc ?? "", regex_pattern, regex_options)
                 || regex(action.desc ?? "", regex_pattern, regex_options);
@@ -1698,7 +1717,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Returns code that matches actions whose descriptions contain the given substring
-    static private code<bool(hash<auto>)> getSubstrMatch(string substr, bool ignore_case) {
+    static private:internal code<bool(hash<auto>)> getSubstrMatch(string substr, bool ignore_case) {
         if (ignore_case) {
             substr = substr.upr();
             return bool sub (hash<auto> action) {
@@ -1721,10 +1740,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Adds the given app and actions to the cache
     /** @param app the app info
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+
         @note The app info replaces any indexed info of the app, and is kept when the index is reloaded with
         @ref reloadIndex()
     */
     static addAppToCache(hash<auto> app) [dom=PROCESS_CONTROL] {
+        # the index and its configuration are process-wide (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::addAppToCache", "add an app to");
         if (!app.name) {
             throw "PROVIDER-INDEX-ERROR", sprintf("Cannot add app info to cache: app name is missing (%y)", app);
         }
@@ -1749,10 +1774,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param action a registered action as a \c DataProvider::DataProviderActionInfo hash; it is cached as a
         \c DataProvider::DataProviderIndexedActionInfo hash, like an indexed action
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+
         @note The action replaces any indexed action with the same name, and is kept when the index is reloaded with
         @ref reloadIndex()
     */
     static addActionToCache(hash<auto> action) [dom=PROCESS_CONTROL] {
+        # the index and its configuration are process-wide (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::addActionToCache", "add an action to");
         if (!checkMetadataContext()) {
             throw "PROVIDER-INDEX-ERROR", sprintf("Cannot add action %y of app %y to the cache while the data "
                 "provider index is initializing", action.action, action.app);
@@ -1790,10 +1821,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @return @ref True if the app was in the cache and has been removed, @ref False if it was not in the cache
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+
         @note A removed app's indexed metadata stays hidden when the index is reloaded with @ref reloadIndex(); only
         info and actions added again with @ref addAppToCache() and @ref addActionToCache() are cached for it
     */
     static bool removeCachedApp(string app) [dom=PROCESS_CONTROL] {
+        # the index and its configuration are process-wide (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::removeCachedApp", "remove an app from");
         while (True) {
             int gen = index_generation;
             # the app's actions are not restored: they are discarded
@@ -1904,13 +1941,24 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             loaded_module_cache{mod} = True;
             return True;
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Error loading module %y: %s: %s", mod, ex.err, ex.desc);
+            logDiagnostic(LoggerLevel::LevelError, "Error loading module %y: %s: %s", mod, ex.err, ex.desc);
             return False;
         }
     }
 
     #! Returns a list of all app modules that have not been returned by a call to this method yet and are not loaded
-    static *list<string> getAllAppModulesToLoad() {
+    /** This reserves the pending modules for the caller: a later call returns nothing, so only the host's code may
+        claim them (see @ref providerindexutil_published_index). Callers restricted from process control cannot call
+        it. Individual app lookups load their indexed dependencies on demand.
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+    */
+    static *list<string> getAllAppModulesToLoad() [dom=PROCESS_CONTROL] {
+        # the claim hides the pending modules from the host's later call (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::getAllAppModulesToLoad",
+            "claim the pending app modules of");
         if (apps_loaded) {
             return;
         }
@@ -1952,7 +2000,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Checks if the data provider index has been populated
-    static private checkDataIndex() {
+    static private:internal checkDataIndex() {
         if (initialized) {
             return;
         }
@@ -2000,7 +2048,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         # an index that code that a sandbox governs could not read is not kept for the process: its sandbox may have
         # refused it the files, as when the module has no capability to read them for it (see
         # initIndexFileReader()); the next reader reads the index again
-        if (!build && index_read_error && SandboxManager::isSandboxed()) {
+        if (!build && index_read_error && !SandboxManager::isProcessWideRegistrationAllowed()) {
             initializing = False;
             remove initializing_tid;
             init_cond.broadcast();
@@ -2018,7 +2066,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         app remain deferred until they are needed, since the actions of all apps take many times the memory of
         their app info
     */
-    static private checkRawMetadataIndex(*string app = NOTHING, bool actions = True) {
+    static private:internal checkRawMetadataIndex(*string app = NOTHING, bool actions = True) {
         int gen = index_generation;
         checkDataIndex();
         if (!initialized || !raw_metadata_deferred || (app && raw_metadata_app_loaded{app})
@@ -2085,7 +2133,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Ensures that the shared metadata deserialization context has been initialized
-    static private bool checkMetadataContext() {
+    static private:internal bool checkMetadataContext() {
         if (metadata_initialized) {
             return True;
         }
@@ -2132,7 +2180,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Ensures that app metadata for the given app has been deserialized
-    static private checkAppMetadata(string app) {
+    static private:internal checkAppMetadata(string app) {
         int gen = index_generation;
         checkRawMetadataIndex(app);
         if (!initialized || app_metadata_initialized{app} || !checkMetadataContext()) {
@@ -2165,7 +2213,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         try {
             app_info = deserializeAppInfo(raw_info, metadata_context);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error deserializing app %y from the data provider index: %s",
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing app %y from the data provider index: %s",
                 app, get_exception_string(ex));
             app_info = raw_info;
         }
@@ -2180,7 +2228,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Ensures that action metadata for the given app has been deserialized
-    static private checkActionMetadata(string app) {
+    static private:internal checkActionMetadata(string app) {
         int gen = index_generation;
         checkRawMetadataIndex(app);
         if (!initialized || action_metadata_initialized{app} || !checkMetadataContext()) {
@@ -2217,7 +2265,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             action_map = deserializeActionsWithContext({app: getUnrestoredActions(raw_actions, restored)},
                 metadata_context);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error deserializing actions for app %y from the data provider "
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions for app %y from the data provider "
                 "index: %s", app, get_exception_string(ex));
         }
 
@@ -2235,7 +2283,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param raw_actions the app's serialized actions
         @param restored the app's actions restored on their own, or that could not be restored
     */
-    static private hash<string, hash<auto>> getUnrestoredActions(hash<string, hash<auto>> raw_actions,
+    static private:internal hash<string, hash<auto>> getUnrestoredActions(hash<string, hash<auto>> raw_actions,
             *hash<string, bool> restored) {
         if (!restored) {
             return raw_actions;
@@ -2251,7 +2299,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         @return the actions just restored and those restored on their own before, in index order; an action that
         could not be restored is left out
     */
-    static private hash<auto> getRestoredAppActions(string app, hash<string, hash<auto>> raw_actions,
+    static private:internal hash<auto> getRestoredAppActions(string app, hash<string, hash<auto>> raw_actions,
             *hash<auto> restored) {
         if (!action_restored{app}) {
             return restored ?? {};
@@ -2275,7 +2323,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         @param app the app name
         @param action the action name
     */
-    static private checkSingleActionMetadata(string app, string action) {
+    static private:internal checkSingleActionMetadata(string app, string action) {
         int gen = index_generation;
         checkRawMetadataIndex(app);
         if (!initialized || action_metadata_initialized{app} || !checkMetadataContext()) {
@@ -2311,7 +2359,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         try {
             restored = getIndexedAction(raw_action, metadata_context, True);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index metadata; it "
+            logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index metadata; it "
                 "cannot be read: %s: %s", action, app, ex.err, ex.desc);
         }
 
@@ -2328,7 +2376,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Ensures that all app metadata has been deserialized
-    static private checkAllAppMetadata() {
+    static private:internal checkAllAppMetadata() {
         int gen = index_generation;
         # the actions of each app are loaded only when needed
         checkRawMetadataIndex(NOTHING, False);
@@ -2366,7 +2414,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 $1.key: deserializeAppInfo($1.value, metadata_context),
             }, raw_apps.pairIterator();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error deserializing apps from the data provider index: %s",
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing apps from the data provider index: %s",
                 get_exception_string(ex));
             app_map = raw_apps;
         }
@@ -2381,7 +2429,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Ensures that all action metadata has been deserialized
-    static private checkAllActionMetadata() {
+    static private:internal checkAllActionMetadata() {
         int gen = index_generation;
         checkRawMetadataIndex();
         if (!initialized || !checkMetadataContext()) {
@@ -2421,7 +2469,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 (map {$1.key: getUnrestoredActions($1.value, restored{$1.key})}, raw_actions.pairIterator()),
                 metadata_context);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error deserializing actions from the data provider index: %s",
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions from the data provider index: %s",
                 get_exception_string(ex));
             action_map = map {$1: {}}, apps.iterator();
         }
@@ -2443,7 +2491,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         them read from the metadata of each of its apps, without restoring any type description, and an index
         without a metadata cache from the metadata in memory
     */
-    static private checkActionSummaries() {
+    static private:internal checkActionSummaries() {
         int gen = index_generation;
         checkDataIndex();
         if (!initialized || action_summaries_loaded || !checkMetadataContext()) {
@@ -2529,7 +2577,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         action summary file cannot be read, the error is reported by @ref getIndexReadError(), and the summaries are
         read from the metadata of each app, as for an index that predates the file
     */
-    static private *hash<string, hash<string, hash<auto>>> readCachedActionSummaries() {
+    static private:internal *hash<string, hash<string, hash<auto>>> readCachedActionSummaries() {
         *hash<DataProviderMetadataCacheManifest> manifest = readMetadataCacheManifest();
         if (!manifest) {
             return;
@@ -2544,7 +2592,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     "provider index from %y: %s: %s", path ?? "<unknown>", ex.err, ex.desc));
             }
         } else {
-            log(LoggerLevel::LevelInfo, "The data provider index was published before action summaries were "
+            logDiagnostic(LoggerLevel::LevelInfo, "The data provider index was published before action summaries were "
                 "recorded; they are read from the metadata of each app; recreate the index to list actions faster");
         }
         # the actions of each chunk are dropped as soon as their summaries are taken, and no type description is
@@ -2568,7 +2616,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @throw PROVIDER-INDEX-ERROR the file does not match its size or digest, or is not a hash of apps
     */
-    static private hash<auto> readActionSummaryFile(string path, hash<auto> info) {
+    static private:internal hash<auto> readActionSummaryFile(string path, hash<auto> info) {
         binary data = readIndexFileBinary(path);
         if (data.size() != info.size || digest("sha256", data).toHex() != info.sha256) {
             throw "PROVIDER-INDEX-ERROR", "the file does not match the size and digest recorded in the metadata "
@@ -2582,7 +2630,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @return the action-level members of the action, with the \c option_names and \c has_expressions members
     */
-    static private hash<auto> getSerializedActionSummary(hash<auto> action) {
+    static private:internal hash<auto> getSerializedActionSummary(hash<auto> action) {
         # a typed hash cannot lose members
         hash<auto> rv = {} + action;
         rv -= ActionSummaryExcludedKeys;
@@ -2601,7 +2649,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @throw PROVIDER-INDEX-ERROR the summaries of an app are not a hash
     */
-    static private hash<string, hash<string, hash<auto>>> castActionSummaries(hash<auto> serialized,
+    static private:internal hash<string, hash<string, hash<auto>>> castActionSummaries(hash<auto> serialized,
             hash<MetadataDeserializeContext> ctx) {
         hash<string, hash<string, hash<auto>>> rv = {};
         foreach hash<auto> app in (serialized.pairIterator()) {
@@ -2618,7 +2666,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     }
                     actions{action.key} = castActionSummary(action.value, ctx);
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::LevelError, "Omitting the summary of action %y of app %y from the data provider "
+                    logDiagnostic(LoggerLevel::LevelError, "Omitting the summary of action %y of app %y from the data provider "
                         "index; it cannot be read: %s: %s", action.key, app.key, ex.err, ex.desc);
                 }
             }
@@ -2630,12 +2678,20 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Returns the given serialized action summary as a DataProviderIndexedActionSummaryInfo hash
-    static private hash<auto> castActionSummary(hash<auto> summary, hash<MetadataDeserializeContext> ctx) {
+    static private:internal hash<auto> castActionSummary(hash<auto> summary, hash<MetadataDeserializeContext> ctx) {
         return ctx.action_summary_th.doCastWithOverrides(summary, {
             "path_vars": (summary.path_vars
                 ? ctx.path_vars_th.doCastValues(summary.path_vars)
                 : NOTHING),
-        });
+        } + getProcessingBillingOverrides(summary, ctx));
+    }
+
+    #! Returns the casts of the processing and billing metadata of a serialized app or action (qore#6736)
+    static private:internal hash<auto> getProcessingBillingOverrides(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
+        return {
+            "processing": (info.processing ? ctx.processing_th.doCast(info.processing) : NOTHING),
+            "billing": (info.billing ? ctx.billing_th.doCast(info.billing) : NOTHING),
+        };
     }
 
     #! Packs the action summary file of a metadata cache
@@ -2645,7 +2701,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available
     */
-    static private binary packActionSummaryChunk(hash<auto> summaries) {
+    static private:internal binary packActionSummaryChunk(hash<auto> summaries) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot write data provider metadata";
 %else
@@ -2660,7 +2716,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available, or the file does not hold a hash
     */
-    static private hash<auto> unpackActionSummaryChunk(binary data) {
+    static private:internal hash<auto> unpackActionSummaryChunk(binary data) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot read data provider metadata";
 %else
@@ -2677,7 +2733,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     }
 
     #! Returns an empty data provider index with all map fields initialized
-    static private hash<DataProviderIndexInfo> createEmptyDataProviderIndex() {
+    static private:internal hash<DataProviderIndexInfo> createEmptyDataProviderIndex() {
         return <DataProviderIndexInfo>{
             "factorymap": {},
             "appmap": {},
@@ -2689,17 +2745,84 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         };
     }
 
+    #! Refuses a change of the process-wide provider index or its configuration to sandboxed code
+    /** The index, its cache, its logger and its configuration are used by every caller of the module, so a change that
+        one sandboxed tenant made would change them for the others (qore#6747).
+
+        @param what what the change does, for the error
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+    */
+    private:internal static checkChange(string what) {
+        # also code that a sandbox governs through a policy barrier (qore#6744)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot %s the process-wide data "
+                "provider index", what);
+        }
+    }
+
+    #! Refuses a change of the published index to code that may not change it
+    /** The index that the host published (the files in the configured index directory), the configured index
+        directory, the index build mode and the apps and actions cached in the index are the host's, and are used by
+        the whole process; the files also by the other processes that read the same directory.  Only code that may
+        register process-wide functionality
+        (@ref Qore::SandboxManager::isProcessWideRegistrationAllowed() "SandboxManager::isProcessWideRegistrationAllowed()")
+        and that may read external information
+        (@ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), as the
+        host's code can, may write, replace or hide it (see @ref providerindexutil_published_index; qore#7611).
+
+        For the code of the modules that build the index (\c ProviderIndex).
+
+        @param method the qualified name of the public method that is called, for the error
+        @param what what the change does, for the error of sandboxed code
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
+    */
+    static private checkPublishedIndexChange(string method, string what) {
+        ProviderIndexUtil::checkChange(what);
+        # the index directory is information about the host, which such code may not read (qore#7597); the module
+        # writes no files there for it, and changes nothing that the host published there (qore#7611)
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            throw "INVALID-FUNCTION-ACCESS", sprintf("%s(): the data provider index that the host published in its "
+                "index directory, which the calling code may not read (PO_NO_EXTERNAL_INFO), can be changed only by "
+                "code that may read external information", method);
+        }
+    }
+
     #! Sets or clears the global logger
     /** @param logger the global data provider logger
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: the module's diagnostics,
+        which the logger receives, name the index directory, the files in it and the IDs of the process (see
+        @ref providerindexutil_external_info)
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
+        # the logger is process-wide and receives the messages of every caller (qore#6747)
+        ProviderIndexUtil::checkChange("set the logger of");
+        # the logger receives the module's diagnostics, which name the host's index directory (qore#7597)
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            throw "INVALID-FUNCTION-ACCESS", "ProviderIndexUtil::setGlobalLogger(): the logger receives the module's "
+                "diagnostics, which name the host's data provider index directory and the IDs of the process, which "
+                "the calling code may not read (PO_NO_EXTERNAL_INFO)";
+        }
         ProviderIndexUtil::logger = logger;
     }
 
     #! Returns the global data provider logger
-    /** @return the global data provider logger
+    /** @return the configured logger, or @ref nothing "NOTHING" when no logger is set or the caller may not use it:
+        when it has no terminal I/O, is sandboxed, or may not read external information, as the logger receives the
+        module's diagnostics, which name the index directory, the files in it and the IDs of the process (see
+        @ref providerindexutil_external_info)
+
+        Module-generated diagnostics may still reach the logger while serving a restricted caller (see
+        @ref sandbox_process_wide_registries).
     */
     static *LoggerInterface getGlobalLogger() {
+        if (!ProviderIndexUtil::mayUseGlobalLogger() || !SandboxManager::callerMayReadExternalInfo()) {
+            return;
+        }
         return logger;
     }
 
@@ -2712,12 +2835,18 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @return information about the written index
 
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+
         @note The index is written one app at a time, so the complete serialized index is never held in memory
 
         @see writeDataProviderIndexByApp()
     */
     static hash<ProviderIndexInfo> writeDataProviderIndex(*hash<DataProviderIndexInfo> h, date delta,
             hash<auto> summary, *bool write_canonical_yaml) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # the published index is the host's (qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::writeDataProviderIndex", "write");
         *hash<string, hash<string, hash<auto>>> actioninfomap = h.actioninfomap;
         hash<auto> maps = h ? (h - ("actioninfomap", "top_actioninfomap")) : {};
         return writeDataProviderIndexByApp(maps, keys actioninfomap, *hash<string, hash<auto>> sub (string app) {
@@ -2761,6 +2890,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
         @throw PROVIDER-INDEX-ERROR the index directory cannot be written to, or
         the metadata cache or routing index cannot be written when no canonical index file is written
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
 
         @par Example:
         @code{.py}
@@ -2774,11 +2906,21 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
     static hash<ProviderIndexInfo> writeDataProviderIndexByApp(hash<auto> maps0, *list<string> action_apps,
             code get_app_actions, date delta, hash<auto> summary, *bool write_canonical_yaml)
             [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # the published index is the host's; its result and errors name the index directory (qore#7597, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::writeDataProviderIndexByApp", "write");
+        return writeDataProviderIndexByAppIntern(maps0, action_apps, get_app_actions, delta, summary,
+            write_canonical_yaml);
+    }
+
+    #! Writes the data provider index; see writeDataProviderIndexByApp()
+    static private:internal hash<ProviderIndexInfo> writeDataProviderIndexByAppIntern(hash<auto> maps0,
+            *list<string> action_apps, code get_app_actions, date delta, hash<auto> summary,
+            *bool write_canonical_yaml) {
         # a caller's literal may be narrowed (e.g. hash<string, hash<string, string>>), and adding the altmap member
         # would throw
         hash<auto!> maps = maps0;
         # verify that the target directory can be written to before writing anything
-        getWritableIndexDir();
+        tryGetIndexDirIntern(True, True);
 
         bool canonical = write_canonical_yaml || parse_boolean(getenv(ProviderIndexCanonicalYamlEnvVar));
 %ifdef NoMsgPack
@@ -2805,7 +2947,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         map app_set{$1} = True, action_apps;
         hash<string, bool> action_app_set = (map {$1: True}, action_apps) ?? {};
 
-        string path = getIndexPath("data");
+        string path = getIndexPathIntern("data");
         int size = 0;
         # metadata cache chunks; without a canonical index file, any chunk that cannot be written fails the write,
         # otherwise the optional cache is not written
@@ -2877,7 +3019,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                         rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider metadata of app %y: "
                             "%s: %s", app, ex.err, ex.desc);
                     }
-                    log(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
+                    logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                         get_exception_string(ex));
                     write_cache = False;
                 }
@@ -2917,7 +3059,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider factory info: %s: %s",
                         ex.err, ex.desc);
                 }
-                log(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
+                logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
             }
@@ -2941,7 +3083,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider failures: %s: %s",
                         ex.err, ex.desc);
                 }
-                log(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
+                logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
             }
@@ -2965,7 +3107,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                     rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider action summaries: %s: "
                         "%s", ex.err, ex.desc);
                 }
-                log(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
+                logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
                 write_cache = False;
             }
@@ -2988,7 +3130,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                         "manifest: %s: %s", ex.err, ex.desc);
                 }
                 remove cache_sha256;
-                log(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
+                logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider metadata cache: %s",
                     get_exception_string(ex));
             }
         }
@@ -3009,7 +3151,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                 rethrow "PROVIDER-INDEX-ERROR", sprintf("cannot write the data provider routing index: %s: %s",
                     ex.err, ex.desc);
             }
-            log(LoggerLevel::LevelWarn, "Unable to write the optional data provider routing index: %s",
+            logDiagnostic(LoggerLevel::LevelWarn, "Unable to write the optional data provider routing index: %s",
                 get_exception_string(ex));
             return <ProviderIndexInfo>{
                 "path": path,
@@ -3024,7 +3166,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
             cache_sha256 ? failures.sha256 : NOTHING);
 
         return <ProviderIndexInfo>{
-            "path": canonical ? path : getIndexPath("routing"),
+            "path": canonical ? path : getIndexPathIntern("routing"),
             "size": canonical ? size : routing_size + cache_size,
             "delta": delta,
             "summary": summary,
@@ -3034,7 +3176,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
     #! Returns the names of the maps written first to the canonical index file, in the order written
     /** @param factory_info @ref True if the index records factory info
     */
-    static private list<string> getCanonicalMapNames(bool factory_info) {
+    static private:internal list<string> getCanonicalMapNames(bool factory_info) {
         list<string> rv = ("factorymap", "appmap", "schememap", "appinfomap");
         # an index that does not record factory info has no factoryinfomap member, as in earlier versions
         if (factory_info) {
@@ -3049,7 +3191,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         identically
         @param names the maps to write, in the order written
     */
-    static private writeCanonicalMaps(code<nothing(string)> write, hash<auto> maps,
+    static private:internal writeCanonicalMaps(code<nothing(string)> write, hash<auto> maps,
             list<string> names = ("factorymap", "appmap", "schememap", "appinfomap")) {
         foreach string key in (names) {
             write(make_yaml({key: ((key == "appinfomap" || key == "factoryinfomap")
@@ -3070,7 +3212,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
 
         @return the app's stored type table, if its option type descriptions refer to one
     */
-    static private *hash<auto> writeCanonicalAppActions(code<nothing(string)> write, string app, hash<auto> actions,
+    static private:internal *hash<auto> writeCanonicalAppActions(code<nothing(string)> write, string app, hash<auto> actions,
             bool first) {
         if (first) {
             write("actioninfomap:\n");
@@ -3087,7 +3229,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
     /** @param h the map
         @param sort_values if @ref True, the keys of hash values are sorted too
     */
-    static private *hash<auto> sortIndexMap(*hash<auto> h, bool sort_values) {
+    static private:internal *hash<auto> sortIndexMap(*hash<auto> h, bool sort_values) {
         if (!h) {
             return h;
         }
@@ -3158,7 +3300,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
 
         @since ProviderIndexUtil 1.2
     */
-    static private binary packMetadataCacheChunk(string app, *hash<auto> app_info, *hash<auto> actions) {
+    static private:internal binary packMetadataCacheChunk(string app, *hash<auto> app_info, *hash<auto> actions) {
         return packStoredMetadataCacheChunk(app, app_info, exists actions
             ? IndexedTypeGraphForm::getStoredForm(actions)
             : NOTHING);
@@ -3300,7 +3442,7 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
 
         @return the packed manifest
     */
-    static private binary packMetadataCacheManifest(hash<string, DataProviderMetadataCacheChunkInfo> chunks,
+    static private:internal binary packMetadataCacheManifest(hash<string, DataProviderMetadataCacheChunkInfo> chunks,
             *hash<DataProviderMetadataCacheChunkInfo> factories, *hash<DataProviderMetadataCacheChunkInfo> summaries,
             *hash<DataProviderMetadataCacheChunkInfo> failures) {
         hash<DataProviderMetadataCacheManifest> manifest = <DataProviderMetadataCacheManifest>{
@@ -3348,10 +3490,10 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         @note Errors are logged and ignored: failing to remove a stale file must never fail an index write, because
         the index itself is already published at this point.
     */
-    static private removeUnreferencedIndexFiles(*hash<string, DataProviderMetadataCacheChunkInfo> chunks,
+    static private:internal removeUnreferencedIndexFiles(*hash<string, DataProviderMetadataCacheChunkInfo> chunks,
             *string manifest_sha256, bool canonical, *string factories_sha256, *string summaries_sha256,
             *string failures_sha256) {
-        *string dir = tryGetIndexDir();
+        *string dir = tryGetIndexDirIntern();
         if (!dir.val()) {
             return;
         }
@@ -3380,11 +3522,11 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
                 removeIndexFile(dir + DirSep + name);
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelWarn, "Unable to scan the data provider index directory for stale metadata "
+            logDiagnostic(LoggerLevel::LevelWarn, "Unable to scan the data provider index directory for stale metadata "
                 "cache files: %s: %s", ex.err, ex.desc);
         }
         if (!canonical) {
-            string path = getIndexPath("data", dir);
+            string path = getIndexPathIntern("data", dir);
             if (hlstat(path)) {
                 removeIndexFile(path);
             }
@@ -3392,11 +3534,11 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
     }
 
     #! Removes a stale index file, logging any error
-    static private removeIndexFile(string path) {
+    static private:internal removeIndexFile(string path) {
         try {
             unlink(path);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelWarn, "Unable to remove stale data provider index file %y: %s: %s", path, ex.err,
+            logDiagnostic(LoggerLevel::LevelWarn, "Unable to remove stale data provider index file %y: %s: %s", path, ex.err,
                 ex.desc);
         }
     }
@@ -3474,6 +3616,8 @@ if (info) {
         @throw PROVIDER-INDEX-ERROR the directory holds no published index with a routing index and metadata cache,
         or the files are inconsistent, or the app is not in the index, or MessagePack support is not
         available
+        @throw INVALID-FUNCTION-ACCESS \a dir is not given and the calling code may not read external information,
+        as the errors name the configured index directory (see @ref providerindexutil_external_info)
 
         @par Example:
         @code{.py}
@@ -3489,11 +3633,15 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @since ProviderIndexUtil 1.2
     */
     static *string dumpIndexYaml(*string dir, *string app, *string output_path) [dom=FILESYSTEM] {
+        if (!dir.val()) {
+            # the errors name the directory
+            ProviderIndexUtil::checkExternalInfo("dumpIndexYaml");
+        }
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot read the data provider metadata";
 %else
         if (!dir.val()) {
-            dir = tryGetIndexDir(True);
+            dir = tryGetIndexDirIntern(True);
         }
         *hash<CompactIndexInfo> compact = readCompactIndex(dir);
         if (!compact) {
@@ -3592,7 +3740,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @param unpack @ref True to unpack the metadata, @ref False to only verify it
         @param per_app optional code called with each app's metadata; see readSerializedDataProviderIndex()
     */
-    static private *hash<SerializedDataProviderIndexInfo> readSerializedIndexIntern(string dir, bool unpack,
+    static private:internal *hash<SerializedDataProviderIndexInfo> readSerializedIndexIntern(string dir, bool unpack,
             *code<nothing(string, *hash<auto>, *hash<auto>)> per_app) {
 %ifdef NoMsgPack
         return;
@@ -3703,7 +3851,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 rethrow;
             }
             # a missing or unreadable file, as while files are copied
-            log(LoggerLevel::LevelDebug, "Cannot read the data provider metadata cache in %y: %s: %s", dir, ex.err,
+            logDiagnostic(LoggerLevel::LevelDebug, "Cannot read the data provider metadata cache in %y: %s: %s", dir, ex.err,
                 ex.desc);
         }
 %endif
@@ -3717,8 +3865,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @throw any error reading the files
     */
-    static private *hash<CompactIndexInfo> readCompactIndex(string dir) {
-        string routing_path = getIndexPath("routing", dir);
+    static private:internal *hash<CompactIndexInfo> readCompactIndex(string dir) {
+        string routing_path = getIndexPathIntern("routing", dir);
         if (!is_file(routing_path)) {
             return;
         }
@@ -3748,24 +3896,24 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Parses a routing index
-    static private *hash<DataProviderRoutingIndexInfo> parseRoutingIndex(binary data) {
+    static private:internal *hash<DataProviderRoutingIndexInfo> parseRoutingIndex(binary data) {
         return cast<*hash<DataProviderRoutingIndexInfo>>(parse_yaml(data.toString("UTF-8")));
     }
 
     #! Returns @ref True if the routing index has a supported version and matches its checksum
-    static private bool checkRoutingIndex(hash<DataProviderRoutingIndexInfo> routing) {
+    static private:internal bool checkRoutingIndex(hash<DataProviderRoutingIndexInfo> routing) {
         return routing.version >= MinRoutingIndexVersion && routing.version <= RoutingIndexVersion
             && routing.routing_sha256
                 == digest("sha256", make_yaml(getRoutingIndexChecksumPayload(routing), BlockStyle)).toHex();
     }
 
     #! Returns @ref True if the given metadata cache version can be read
-    static private bool checkMetadataCacheVersion(*int version) {
+    static private:internal bool checkMetadataCacheVersion(*int version) {
         return exists version && version >= MinMetadataCacheVersion && version <= MetadataCacheVersion;
     }
 
     #! Returns @ref True if a canonical index file was published with the given routing index
-    static private bool isCanonicalRoutingIndex(hash<DataProviderRoutingIndexInfo> routing) {
+    static private:internal bool isCanonicalRoutingIndex(hash<DataProviderRoutingIndexInfo> routing) {
         # a version 2 routing index was always published with a canonical index file
         return routing.version < 3 || routing.canonical_yaml;
     }
@@ -3812,9 +3960,18 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         environment variable if it is a positive integer, otherwise
         @ref DefaultMaxCanonicalIndexSize "DefaultMaxCanonicalIndexSize"
 
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information (see
+        @ref providerindexutil_external_info)
+
         @since ProviderIndexUtil 1.2
     */
     static int getMaxCanonicalIndexSize() {
+        ProviderIndexUtil::checkExternalInfo("getMaxCanonicalIndexSize");
+        return getMaxCanonicalIndexSizeIntern();
+    }
+
+    #! Returns the size in bytes of the largest canonical index file that is read, for the module's own use
+    static private:internal int getMaxCanonicalIndexSizeIntern() {
         *string value = getenv(ProviderIndexMaxCanonicalSizeEnvVar);
         if (value =~ /^[0-9]+$/ && value.toInt() > 0) {
             return value.toInt();
@@ -3829,7 +3986,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the index state; the state of an index that is not published, or that cannot be read, has no apps,
         in which case the error is reported by @ref getIndexReadError()
     */
-    static private hash<IndexStateInfo> readIndexState(bool eager) {
+    static private:internal hash<IndexStateInfo> readIndexState(bool eager) {
         # each read of the index reports its own errors
         clearIndexReadError();
         hash<IndexStateInfo> rv = getEmptyIndexState();
@@ -3874,7 +4031,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the state of an index with no apps
-    static private hash<IndexStateInfo> getEmptyIndexState() {
+    static private:internal hash<IndexStateInfo> getEmptyIndexState() {
         return <IndexStateInfo>{
             "index": createEmptyDataProviderIndex(),
         };
@@ -3888,7 +4045,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @return the size of the routing index
     */
-    static private int writeRoutingDataProviderIndex(*hash<auto> h, *string cache_sha256, *string data_sha256,
+    static private:internal int writeRoutingDataProviderIndex(*hash<auto> h, *string cache_sha256, *string data_sha256,
             *int data_size) {
         hash<auto> sidecar = getRoutingIndexPayload(h) + {
             "version": RoutingIndexVersion,
@@ -3912,9 +4069,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     /** @param err the error code
         @param desc the error description
     */
-    static private setIndexReadError(string err, string desc) {
+    static private:internal setIndexReadError(string err, string desc) {
         recordIndexReadError(sprintf("%s: %s", err, desc));
-        log(LoggerLevel::LevelError, "Error reading the data provider index: %s: %s", err, desc);
+        logDiagnostic(LoggerLevel::LevelError, "Error reading the data provider index: %s: %s", err, desc);
     }
 
     #! Records an error reading a published index
@@ -3923,7 +4080,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @param err the error, as \c "<code>: <description>"
     */
-    static private recordIndexReadError(string err) {
+    static private:internal recordIndexReadError(string err) {
         if (reload_tid == gettid()) {
             reload_read_error = err;
         } else {
@@ -3932,7 +4089,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Clears the error reading a published index; see recordIndexReadError()
-    static private clearIndexReadError() {
+    static private:internal clearIndexReadError() {
         if (reload_tid == gettid()) {
             remove reload_read_error;
         } else {
@@ -3951,7 +4108,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         read if there is one; the returned routing index has a metadata cache with a supported version, or was
         published with a canonical index file; any error is reported by @ref getIndexReadError()
     */
-    static private *hash<DataProviderRoutingIndexInfo> readValidRoutingIndex(*reference<*string> sha256) {
+    static private:internal *hash<DataProviderRoutingIndexInfo> readValidRoutingIndex(*reference<*string> sha256) {
         # skip silently when the index env var is not configured, as in readIndex()
         if (!ENV{ProviderIndexEnvVar}.val()) {
             return;
@@ -3961,7 +4118,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         *hash<DataProviderRoutingIndexInfo> routing;
         *string routing_sha256;
         try {
-            routing_path = getIndexPath("routing");
+            routing_path = getIndexPathIntern("routing");
             routing_stat = statIndexFile(routing_path);
             if (!routing_stat) {
                 return;
@@ -3983,7 +4140,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         bool canonical = isCanonicalRoutingIndex(routing);
         try {
-            string data_path = getIndexPath("data");
+            string data_path = getIndexPathIntern("data");
             *hash<StatInfo> data_stat = statIndexFile(data_path);
             if (data_stat) {
                 if (canonical) {
@@ -4029,7 +4186,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the canonical routing payload for sidecar checksumming
-    static private hash<auto> getRoutingIndexPayload(*hash<auto> h) {
+    static private:internal hash<auto> getRoutingIndexPayload(*hash<auto> h) {
         return {
             "factorymap": h.factorymap ?? {},
             "appmap": h.appmap ?? {},
@@ -4038,7 +4195,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the payload covered by the routing sidecar checksum
-    static private hash<auto> getRoutingIndexChecksumPayload(*hash<auto> h) {
+    static private:internal hash<auto> getRoutingIndexChecksumPayload(*hash<auto> h) {
         hash<auto> rv = getRoutingIndexPayload(h) + {
             "version": h.version,
         };
@@ -4071,7 +4228,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @param app an optional app name; when present, only that app's metadata is read
         @param actions if @ref False and no app is given, only the info of every app is read from the cache
     */
-    static private hash<RawMetadataIndexResult> readDeferredRawDataProviderIndex(*string app, bool actions = True) {
+    static private:internal hash<RawMetadataIndexResult> readDeferredRawDataProviderIndex(*string app, bool actions = True) {
         bool failed;
         *hash<DataProviderIndexInfo> cache = readMetadataDataProviderIndex(app, actions || exists app, \failed);
         if (cache && !failed) {
@@ -4099,14 +4256,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         case the error is reported by @ref getIndexReadError(); a file larger than @ref getMaxCanonicalIndexSize()
         is not read
     */
-    static private *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex() {
+    static private:internal *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex() {
         # a missing canonical index file is the normal state of an index published without one; it must not clear
         # an error reading the metadata cache
         if (!ENV{ProviderIndexEnvVar}.val()) {
             return;
         }
         try {
-            if (!statIndexFile(getIndexPath("data"))) {
+            if (!statIndexFile(getIndexPathIntern("data"))) {
                 return;
             }
             *hash<auto> index = readIndex("data");
@@ -4118,7 +4275,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return cast<*hash<DataProviderIndexInfo>>(index);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
     }
 
@@ -4131,7 +4288,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the metadata read, or @ref nothing if no metadata cache is published, or if its manifest cannot be
         read
     */
-    static private *hash<DataProviderIndexInfo> readMetadataDataProviderIndex(*string app, bool actions,
+    static private:internal *hash<DataProviderIndexInfo> readMetadataDataProviderIndex(*string app, bool actions,
             reference<bool> failed) {
         *hash<DataProviderMetadataCacheManifest> manifest = readMetadataCacheManifest();
         if (!manifest) {
@@ -4151,7 +4308,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @return the metadata read
     */
-    static private hash<DataProviderIndexInfo> readMetadataCacheChunks(hash<DataProviderMetadataCacheManifest> manifest,
+    static private:internal hash<DataProviderIndexInfo> readMetadataCacheChunks(hash<DataProviderMetadataCacheManifest> manifest,
             *string app, bool actions, reference<bool> failed) {
         hash<DataProviderIndexInfo> rv = createEmptyDataProviderIndex();
         if (!app && !actions) {
@@ -4180,7 +4337,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Reads and validates the metadata cache manifest of the process's index once per process
-    static private *hash<DataProviderMetadataCacheManifest> readMetadataCacheManifest() {
+    static private:internal *hash<DataProviderMetadataCacheManifest> readMetadataCacheManifest() {
         if (metadata_cache_manifest_checked) {
             return metadata_cache_manifest;
         }
@@ -4200,7 +4357,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the manifest, or @ref nothing if it cannot be read, in which case the error is reported by
         @ref getIndexReadError()
     */
-    static private *hash<DataProviderMetadataCacheManifest> readMetadataCacheManifestFile(string sha256,
+    static private:internal *hash<DataProviderMetadataCacheManifest> readMetadataCacheManifestFile(string sha256,
             int version, bool report = True) {
 %ifdef NoMsgPack
         if (report) {
@@ -4244,7 +4401,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the chunk, or @ref nothing if it cannot be read, in which case the error is reported by
         @ref getIndexReadError()
     */
-    static private *hash<DataProviderIndexInfo> readMetadataCacheChunk(string app,
+    static private:internal *hash<DataProviderIndexInfo> readMetadataCacheChunk(string app,
             hash<DataProviderMetadataCacheChunkInfo> info, int version) {
         *string path;
         try {
@@ -4270,7 +4427,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the factory info, or @ref nothing if it cannot be read, in which case the error is reported by
         @ref getIndexReadError()
     */
-    static private *hash<string, hash<auto>> readFactoryInfoChunk(hash<auto> info, int version, *string dir) {
+    static private:internal *hash<string, hash<auto>> readFactoryInfoChunk(hash<auto> info, int version, *string dir) {
         *string path;
         try {
             path = getMetadataCacheChunkPath("", info.sha256, version, dir);
@@ -4294,7 +4451,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available
     */
-    static private binary packFactoryInfoChunk(hash<auto> factoryinfomap) {
+    static private:internal binary packFactoryInfoChunk(hash<auto> factoryinfomap) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot write data provider metadata";
 %else
@@ -4310,7 +4467,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available
     */
-    static private hash<string, hash<auto>> unpackFactoryInfoChunk(binary data) {
+    static private:internal hash<string, hash<auto>> unpackFactoryInfoChunk(binary data) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot read data provider metadata";
 %else
@@ -4326,7 +4483,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return the failures, or @ref nothing if they cannot be read, in which case the error is reported by
         @ref getIndexReadError()
     */
-    static private *hash<string, list<hash<auto>>> readFailureInfoChunk(hash<auto> info, int version, *string dir) {
+    static private:internal *hash<string, list<hash<auto>>> readFailureInfoChunk(hash<auto> info, int version, *string dir) {
         *string path;
         try {
             path = getMetadataCacheChunkPath("", info.sha256, version, dir);
@@ -4351,7 +4508,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available, or a failure is not a valid
         @ref ProviderIndexFailureInfo record
     */
-    static private binary packFailureInfoChunk(hash<auto> failuremap) {
+    static private:internal binary packFailureInfoChunk(hash<auto> failuremap) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot write data provider metadata";
 %else
@@ -4372,7 +4529,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @throw PROVIDER-INDEX-ERROR MessagePack support is not available, or the file does not hold a hash of lists
         of valid @ref ProviderIndexFailureInfo records
     */
-    static private hash<string, list<hash<auto>>> unpackFailureInfoChunk(binary data) {
+    static private:internal hash<string, list<hash<auto>>> unpackFailureInfoChunk(binary data) {
 %ifdef NoMsgPack
         throw "PROVIDER-INDEX-ERROR", "MessagePack support is not available; cannot read data provider metadata";
 %else
@@ -4401,7 +4558,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Reconstructs typed app and action metadata in a serialized data provider index
-    static private *hash<DataProviderIndexInfo> deserializeDataProviderIndex(*hash<DataProviderIndexInfo> rv) {
+    static private:internal *hash<DataProviderIndexInfo> deserializeDataProviderIndex(*hash<DataProviderIndexInfo> rv) {
         if (!rv) {
             return;
         }
@@ -4415,7 +4572,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 }, rv.appinfomap.pairIterator();
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
+            logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
         # rebuilt from the typed action metadata; serialized entries from the file are never returned
         rv.top_actioninfomap = {};
@@ -4424,7 +4581,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 rv.actioninfomap = deserializeActionsWithContext(rv.actioninfomap, ctx);
             } catch (hash<ExceptionInfo> ex) {
                 # serialized entries must not be returned in place of typed ones
-                log(LoggerLevel::LevelError, "Ignoring error reading actions from the data provider index: %s",
+                logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading actions from the data provider index: %s",
                     get_exception_string(ex));
                 rv.actioninfomap = {};
             }
@@ -4436,7 +4593,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Creates the shared context used to reconstruct typed provider metadata
-    static private hash<MetadataDeserializeContext> createMetadataDeserializeContext() {
+    static private:internal hash<MetadataDeserializeContext> createMetadataDeserializeContext() {
         # dynamically load the DataProvider module; cannot be required or it would cause a circular dependency
         load_module("DataProvider");
         load_module("MapperUtil");
@@ -4462,6 +4619,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "dp_msg_info_th": TypedHash::forName("DataProvider::IndexedDataProviderMessageInfo"),
             "dp_sig_info_th": TypedHash::forName("DataProvider::IndexedDataProviderSignatureTypeInfo"),
             "dp_arg_info_th": TypedHash::forName("DataProvider::DataProviderArgInfo"),
+            "processing_th": TypedHash::forName("DataProvider::DataProviderProcessingInfo"),
+            "billing_th": TypedHash::forName("DataProvider::DataProviderBillingInfo"),
             "type_map": type_map,
             "type_info_map": (map {$1.key: $1.value.getInfo()}, type_map.pairIterator()),
             "shape_map": getDataProviderShapeMap(),
@@ -4472,8 +4631,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Reconstructs one typed app metadata hash
-    static private hash<auto> deserializeAppInfo(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
-        return ctx.app_info_th.doCastWithOverrides(info, (
+    static private:internal hash<auto> deserializeAppInfo(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
+        return ctx.app_info_th.doCastWithOverrides(info, getProcessingBillingOverrides(info, ctx) + (
             info.connection_options
             ? {
                 "connection_options": ctx.conn_opt_th.doCastValuesWithOverrides(info.connection_options, map {
@@ -4498,7 +4657,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return \c DataProvider::DataProviderIndexedActionInfo hashes keyed by app and then by action; every app in
         @a actioninfomap is present, but an action whose metadata cannot be read is logged and omitted
     */
-    static private hash<auto> deserializeActionsWithContext(
+    static private:internal hash<auto> deserializeActionsWithContext(
             hash<string, hash<string, hash<auto>>> actioninfomap,
             hash<MetadataDeserializeContext> ctx) {
         hash<auto> rv;
@@ -4508,13 +4667,31 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 try {
                     actions{j.key} = getIndexedAction(j.value, ctx, True);
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index "
+                    logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index "
                         "metadata; it cannot be read: %s: %s", j.key, i.key, ex.err, ex.desc);
                 }
             }
             rv{i.key} = actions;
         }
         return rv;
+    }
+
+    #! Returns the given action as stored in the index as a DataProviderIndexedActionInfo hash
+    /** For the tests of the index format, which inherit the class
+
+        @param action the action as stored in the index
+
+        @return a \c DataProvider::DataProviderIndexedActionInfo hash
+
+        @throw PERMISSION-DENIED the calling code is restricted from loading modules or from reflection, which the
+        restoration uses (qore#7044)
+    */
+    static private hash<auto> restoreIndexedAction(hash<auto> action) {
+        if (SandboxManager::isCallerRestricted(DOM_MODULE | DOM_REFLECTION)) {
+            throw "PERMISSION-DENIED", "the calling code may not restore an indexed action, as it is restricted from "
+                "loading modules or from reflection";
+        }
+        return getIndexedAction(action, createMetadataDeserializeContext(), True);
     }
 
     #! Returns the given action as a DataProviderIndexedActionInfo hash
@@ -4525,14 +4702,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @return a \c DataProvider::DataProviderIndexedActionInfo hash
     */
-    static private hash<auto> getIndexedAction(hash<auto> action, hash<MetadataDeserializeContext> ctx,
+    static private:internal hash<auto> getIndexedAction(hash<auto> action, hash<MetadataDeserializeContext> ctx,
             *bool indexed) {
         # the type description tables of the action's chunk, if it stores its type descriptions in tables; a
         # registered action is a typed hash without this key
         *IndexedTypeTable types = action.hasKey(IndexedTypeTableKey) ? action{IndexedTypeTableKey} : NOTHING;
         # dynamic callbacks and output types are not indexed; earlier indexes may contain output types
         action -= ("output_type", "get_output_type", "get_dynamic_options", IndexedTypeTableKey);
-        return ctx.action_info_th.doCastWithOverrides(action, {
+        return ctx.action_info_th.doCastWithOverrides(action, getProcessingBillingOverrides(action, ctx) + {
             "path_vars": (action.path_vars
                 ? ctx.path_vars_th.doCastValues(action.path_vars)
                 : NOTHING),
@@ -4567,7 +4744,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @return a \c DataProvider::DataTypeInfo hash; a description that refers to the types of the app's type table
         gives the table in \c type_graph
     */
-    static private hash<auto> getOptionTypeInfo(hash<auto> action, string name, hash<auto> option,
+    static private:internal hash<auto> getOptionTypeInfo(hash<auto> action, string name, hash<auto> option,
             hash<MetadataDeserializeContext> ctx, *IndexedTypeTable types) {
         # a registered action's option is a typed hash without this key; an option of a chunk that stores its type
         # descriptions in tables refers to its description by its position, which can be 0
@@ -4592,7 +4769,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         if (exists option.type) {
             # types serialized by unreleased development versions of ProviderIndex 1.2 are not restored, since
             # restoring them loads the provider modules that define them
-            log(LoggerLevel::LevelWarn, "The type of option %y of action %y of app %y in the data provider index "
+            logDiagnostic(LoggerLevel::LevelWarn, "The type of option %y of action %y of app %y in the data provider index "
                 "cannot be read; the index must be recreated", name, action.action, action.app);
         }
         return ctx.type_map."auto".getInfo();
@@ -4607,7 +4784,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @return a \c DataProvider::IndexedDataProviderInfo hash
     */
-    static private hash<auto> deserializeDataProviderInfo(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
+    static private:internal hash<auto> deserializeDataProviderInfo(hash<auto> info, hash<MetadataDeserializeContext> ctx) {
         hash<auto> rv;
         foreach hash<auto> i in (info.pairIterator()) {
             if (i.key == "bulk_read_shapes" || i.key == "bulk_create_shapes" || i.key == "bulk_upsert_shapes") {
@@ -4637,14 +4814,18 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 (map {$1.key: $1.value - "return_type"}, rv.expressions.pairIterator()), map {
                 $1.key: {
                     "args": (exists $1.value.args ? map ctx.dp_sig_info_th.doCastWithOverrides($1 - "type", {
-                        "type_info": getTypeInfoForName($1.type, ctx),
+                        "type_info": exists $1.type_info
+                            ? IndexedTypeTable::restoreTypeInfo($1.type_info, ctx, NOTHING)
+                            : getTypeInfoForName($1.type, ctx),
                     }), $1.value.args : NOTHING),
                     "arg_info": (exists $1.value.arg_info ? map ctx.dp_arg_info_th.doCastWithOverrides($1, {
                         "allowed_values": (exists $1.allowed_values
                             ? map cast<hash<AllowedValueInfo>>($1), $1.allowed_values
                             : NOTHING),
                     }), $1.value.arg_info : NOTHING),
-                    "return_type_info": getTypeInfoForName($1.value.return_type, ctx),
+                    "return_type_info": exists $1.value.return_type_info
+                        ? IndexedTypeTable::restoreTypeInfo($1.value.return_type_info, ctx, NOTHING)
+                        : getTypeInfoForName($1.value.return_type, ctx),
                 }
             }, rv.expressions.pairIterator()) : NOTHING),
             "events": (exists rv.events ? deserializeDataProviderMessages(rv.events, ctx) : NOTHING),
@@ -4656,7 +4837,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns indexed event or message info, with the types described by plain data
-    static private hash<auto> deserializeDataProviderMessages(hash<auto> messages,
+    static private:internal hash<auto> deserializeDataProviderMessages(hash<auto> messages,
             hash<MetadataDeserializeContext> ctx) {
         return map {
             $1.key: ctx.dp_msg_info_th.doCast({
@@ -4667,12 +4848,12 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the description of the type with the given base type name from the index
-    static private hash<auto> getTypeInfoForName(*string name, hash<MetadataDeserializeContext> ctx) {
+    static private:internal hash<auto> getTypeInfoForName(*string name, hash<MetadataDeserializeContext> ctx) {
         return ctx.type_info_map{name} ?? ctx.type_info_map."auto";
     }
 
     #! Returns the map used to deserialize data provider shapes from the provider index
-    static private hash<auto> getDataProviderShapeMap() {
+    static private:internal hash<auto> getDataProviderShapeMap() {
         return {
             "RowRecords": Constant::forName("DataProvider::DataProviderShape::RowRecords").getValue(),
             "1": Constant::forName("DataProvider::DataProviderShape::RowRecords").getValue(),
@@ -4686,7 +4867,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Deserialize a data provider shape from the provider index
-    static private auto deserializeDataProviderShape(auto shape, hash<auto> shape_map) {
+    static private:internal auto deserializeDataProviderShape(auto shape, hash<auto> shape_map) {
         if (exists shape_map{shape.toString()}) {
             return shape_map{shape.toString()};
         }
@@ -4694,8 +4875,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Writes the index to the configured directory
-    static private hash<ProviderIndexInfo> writeIndex(*hash<auto> h, string type, date delta, hash<auto> summary) {
-        string path = getIndexPath(type);
+    static private:internal hash<ProviderIndexInfo> writeIndex(*hash<auto> h, string type, date delta, hash<auto> summary) {
+        string path = getIndexPathIntern(type);
         string yaml = make_yaml(h, BlockStyle);
         writeFileAtomic(path, yaml);
         return <ProviderIndexInfo>{
@@ -4713,8 +4894,14 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @param path the target path
         @param contents the contents to write
+
+        @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain (qore#7044)
     */
     static private writeFileAtomic(string path, data contents) {
+        if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", "the calling code may not write files, as it is restricted from the FILESYSTEM "
+                "functional domain";
+        }
         string tmp_path = sprintf("%s.tmp.%d.%d", path, getpid(), gettid());
         # ensure that the temporary file is removed if the write or the rename fails
         on_error {
@@ -4735,7 +4922,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Reads the index from the configured directory
-    static private *hash<auto> readIndex(string type, bool quiet = False) {
+    static private:internal *hash<auto> readIndex(string type, bool quiet = False) {
         # Skip silently when the index env var is not configured — this is
         # the default in tests and non-Qorus deployments, not an error.
         # Check the env directly to avoid tryGetIndexDir()'s WARN log.
@@ -4744,10 +4931,10 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         }
         *string path;
         try {
-            path = getIndexPath(type);
+            path = getIndexPathIntern(type);
             if (type == "data") {
                 # the canonical index file is parsed in full, which takes several times its size in memory
-                int max = getMaxCanonicalIndexSize();
+                int max = getMaxCanonicalIndexSizeIntern();
                 *hash<StatInfo> info = statIndexFile(path);
                 if (info && info.size > max) {
                     throw "PROVIDER-INDEX-TOO-LARGE", sprintf("the canonical data provider index %y is %d bytes, "
@@ -4775,11 +4962,11 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 if (missing) {
                     # the normal state before the first write; reporting it as an error would make every
                     # fresh deployment look broken
-                    log(LoggerLevel::LevelInfo, "No %s provider index at %y yet", type, path ?? "<unknown>");
+                    logDiagnostic(LoggerLevel::LevelInfo, "No %s provider index at %y yet", type, path ?? "<unknown>");
                 } else {
                     # the file is named because without it neither a permissions problem nor a corrupt file
                     # can be acted on
-                    log(LoggerLevel::LevelError, "Ignoring error reading the %s provider index %y: %s: %s",
+                    logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading the %s provider index %y: %s: %s",
                         type, path ?? "<unknown>", ex.err, ex.desc);
                 }
             }
@@ -4795,13 +4982,22 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL, or a sandbox
         governs it
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: the hook gets the paths of
+        the index files and decides whether sandboxed code reads the published index (see
+        @ref providerindexutil_published_index)
     */
     static setIndexFileOpenTestHook(*code hook) [dom=PROCESS_CONTROL] {
-        if (Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL) {
+        # the index and its configuration are process-wide (qore#6747); the hook gets the paths of the index files
+        # and can hide the published index from sandboxed readers (qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::setIndexFileOpenTestHook",
+            "set the test hook of");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set an index test hook from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
+        # test hooks are for trusted test code only: also not for the code of a Program that sandboxed code created,
+        # which no sandbox governs, nor for code that acts for sandboxed code (qore#7939)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
             throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the index test hooks";
         }
         index_file_open_test_hook = hook;
@@ -4965,7 +5161,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the status of a file of the configured index, as hstat() does; see initIndexFileReader()
-    static private *hash<StatInfo> statIndexFile(string path) {
+    static private:internal *hash<StatInfo> statIndexFile(string path) {
         if (*code reader = ProviderIndexUtil::getIndexFileReader(path)) {
             return reader("stat", path);
         }
@@ -4973,7 +5169,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the contents of a file of the configured index as binary data; see initIndexFileReader()
-    static private binary readIndexFileBinary(string path) {
+    static private:internal binary readIndexFileBinary(string path) {
         if (*code reader = ProviderIndexUtil::getIndexFileReader(path)) {
             return reader("binary", path);
         }
@@ -4981,7 +5177,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the contents of a file of the configured index as a string; see initIndexFileReader()
-    static private string readIndexFileText(string path) {
+    static private:internal string readIndexFileText(string path) {
         if (*code reader = ProviderIndexUtil::getIndexFileReader(path)) {
             return reader("text", path);
         }
@@ -4989,8 +5185,66 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 
     #! Returns the index path for the given type
+    /** @param type the type of the index file (ex: \c "data", \c "routing")
+        @param dir the index directory; if not given, the configured index directory
+
+        @return the path of the index file
+
+        @throw INVALID-FUNCTION-ACCESS \a dir is not given and the calling code may not read external information
+        (see @ref providerindexutil_external_info)
+        @throw PROVIDER-INDEX-ERROR \a dir is not given and the index directory is not configured, or it cannot be
+        created, or it is not a directory
+    */
     static string getIndexPath(string type, *string dir) {
-        return sprintf("%s%sqore-%s-index.yaml", dir ?? tryGetIndexDir(True), DirSep, type);
+        if (!exists dir) {
+            ProviderIndexUtil::checkExternalInfo("getIndexPath");
+        }
+        return getIndexPathIntern(type, dir);
+    }
+
+    #! Returns the index path for the given type, for the module's own use; see getIndexPath()
+    static private:internal string getIndexPathIntern(string type, *string dir) {
+        return sprintf("%s%sqore-%s-index.yaml", dir ?? tryGetIndexDirIntern(True), DirSep, type);
+    }
+
+    #! Raises \c INVALID-FUNCTION-ACCESS if the calling code may not read external information
+    /** The configured index directory, the paths under it, the user and group IDs of the process and the values of
+        the environment variables of the index are information about the host (qore#7597)
+
+        @param method the name of the public method that is called
+    */
+    static private:internal checkExternalInfo(string method) {
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            throw "INVALID-FUNCTION-ACCESS", sprintf("ProviderIndexUtil::%s(): the result names the host's data "
+                "provider index directory or the environment of the index, which the calling code may not read "
+                "(PO_NO_EXTERNAL_INFO)", method);
+        }
+    }
+
+    #! Returns the text of an error for the calling code
+    /** @param full the text with the index directory, the paths under it or the IDs of the process
+        @param generic the text for code that may not read external information, without them
+
+        @return \a full if the calling code may read external information, otherwise \a generic (qore#7597)
+    */
+    static private:internal string getCallerText(string full, string generic) {
+        return SandboxManager::callerMayReadExternalInfo() ? full : generic;
+    }
+
+    #! Returns an error reading the index, as given to the calling code
+    /** @param err the error, as \c "<code>: <description>"
+
+        @return the error; for code that may not read external information, the error code with a description
+        without the paths of the index files (qore#7597)
+    */
+    static private:internal *string getCallerIndexError(*string err) {
+        if (!exists err || SandboxManager::callerMayReadExternalInfo()) {
+            return err;
+        }
+        *string code = (err =~ x/^([-A-Z0-9_]+): /)[0];
+        return sprintf("%s: the data provider index cannot be read; the description of the error names the host's "
+            "index files, so it is given only to code that may read external information",
+            code ?? "PROVIDER-INDEX-ERROR");
     }
 
     #! Returns the path of a metadata cache manifest
@@ -4998,11 +5252,11 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         @param version the metadata cache version; the manifest of a version before 5 has a fixed name
         @param dir the index directory; if not given, the configured index directory
     */
-    static private string getMetadataCachePath(string sha256, int version = MetadataCacheVersion, *string dir) {
+    static private:internal string getMetadataCachePath(string sha256, int version = MetadataCacheVersion, *string dir) {
         if (version < 5) {
-            return sprintf("%s%sqore-data-index.msgpack", dir ?? tryGetIndexDir(True), DirSep);
+            return sprintf("%s%sqore-data-index.msgpack", dir ?? tryGetIndexDirIntern(True), DirSep);
         }
-        return sprintf("%s%sqore-data-index-manifest-%s.msgpack", dir ?? tryGetIndexDir(True), DirSep, sha256);
+        return sprintf("%s%sqore-data-index-manifest-%s.msgpack", dir ?? tryGetIndexDirIntern(True), DirSep, sha256);
     }
 
     #! Returns the path of an app-specific metadata cache chunk
@@ -5012,14 +5266,23 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         app's name instead of its own
         @param dir the index directory; if not given, the configured index directory
     */
-    static private string getMetadataCacheChunkPath(string app, string sha256, int version = MetadataCacheVersion,
+    static private:internal string getMetadataCacheChunkPath(string app, string sha256, int version = MetadataCacheVersion,
             *string dir) {
-        return sprintf("%s%sqore-data-index-%s.msgpack", dir ?? tryGetIndexDir(True), DirSep,
+        return sprintf("%s%sqore-data-index-%s.msgpack", dir ?? tryGetIndexDirIntern(True), DirSep,
             version < 5 ? digest("sha256", app).toHex() : sha256);
     }
 
-    #! Sets the environment variable
+    #! Sets the configured index directory: the environment variable (@ref ProviderIndexEnvVar)
+    /** @param dir the index directory; the process reads the index published there
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information; see
+        @ref providerindexutil_published_index
+    */
     static setEnvironmentVariable(string dir) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        # the index and its configuration are process-wide (qore#6747, qore#7611)
+        ProviderIndexUtil::checkPublishedIndexChange("ProviderIndexUtil::setEnvironmentVariable",
+            "set the index directory of");
         setenv(ProviderIndexEnvVar, dir);
         ENV{ProviderIndexEnvVar} = dir;
     }
@@ -5032,8 +5295,51 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         results in an immediate and actionable error instead of a failure after the index has been built
 
         @return the index directory
+
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information (see
+        @ref providerindexutil_external_info)
+        @throw PROVIDER-INDEX-ERROR \a throw_exception is @ref True and the environment variable is not set, or the
+        directory cannot be created, or it is not a directory, or, with \a for_write, it is not readable, writable,
+        and traversable by the current user
     */
     static *string tryGetIndexDir(*bool throw_exception, *bool for_write) {
+        ProviderIndexUtil::checkExternalInfo("tryGetIndexDir");
+        return tryGetIndexDirIntern(throw_exception, for_write);
+    }
+
+    #! Returns the index directory after verifying that index files can be written to it
+    /** @return the index directory
+
+        @throw INVALID-FUNCTION-ACCESS the calling code may not read external information (see
+        @ref providerindexutil_external_info)
+        @throw PROVIDER-INDEX-ERROR the environment variable is not set, or the directory cannot be created, or the
+        directory is not readable, writable, and traversable by the current user
+    */
+    static string getWritableIndexDir() {
+        ProviderIndexUtil::checkExternalInfo("getWritableIndexDir");
+        return tryGetIndexDirIntern(True, True);
+    }
+
+    #! Verifies that index files can be written to the configured index directory, as before an index is built
+    /** For the code that builds an index (\c ProviderIndex), after it checked that the caller may replace the
+        published index (see checkPublishedIndexChange()); unlike @ref getWritableIndexDir(), it returns nothing,
+        and the text of its errors names neither the directory nor the IDs of the process for code that may not read
+        external information (qore#7597)
+
+        @throw PROVIDER-INDEX-ERROR the environment variable is not set, or the directory cannot be created, or the
+        directory is not readable, writable, and traversable by the current user
+    */
+    static private checkWritableIndexDir() {
+        tryGetIndexDirIntern(True, True);
+    }
+
+    #! Returns the index directory from the environment variable, for the module's own use; see tryGetIndexDir()
+    /** It serves every caller: the text of an error raised to code that may not read external information names
+        neither the directory nor the IDs of the process (qore#7597); the warnings logged are the module's own
+        diagnostics, which go to the process-wide logger, which only code that may read external information can set
+        or get (see setGlobalLogger()), or to stderr without one
+    */
+    static private:internal *string tryGetIndexDirIntern(*bool throw_exception, *bool for_write) {
         *string dir = ENV{ProviderIndexEnvVar};
         if (!dir.val()) {
             string err = sprintf("Environment variable %y is not set; provider index APIs cannot be used",
@@ -5041,7 +5347,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             if (throw_exception) {
                 throw "PROVIDER-INDEX-ERROR", err;
             }
-            log(LoggerLevel::LevelWarn, "%s", err);
+            logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
         dir =~ s/[\/\\]+$//;
@@ -5056,48 +5362,45 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 string err = sprintf("Cannot create provider index directory %y (from environment variable %y): "
                     "%s: %s", dir, ProviderIndexEnvVar, ex.err, ex.desc);
                 if (throw_exception) {
-                    rethrow "PROVIDER-INDEX-ERROR", err;
+                    throw "PROVIDER-INDEX-ERROR", getCallerText(err, sprintf("Cannot create the provider index "
+                        "directory (from environment variable %y): %s", ProviderIndexEnvVar, ex.err));
                 }
-                log(LoggerLevel::LevelWarn, "%s", err);
+                logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
                 return;
             }
         } else if (info.type != "DIRECTORY") {
             string err = sprintf("Environment variable %y is pointing to %y with type %y; must be a directory",
                 ProviderIndexEnvVar, dir, info.type);
             if (throw_exception) {
-                throw "PROVIDER-INDEX-ERROR", err;
+                throw "PROVIDER-INDEX-ERROR", getCallerText(err, sprintf("Environment variable %y is pointing to a "
+                    "file with type %y; must be a directory", ProviderIndexEnvVar, info.type));
             }
-            log(LoggerLevel::LevelWarn, "%s", err);
+            logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
         if (for_write) {
             if (*string err = checkIndexDirAccess(dir)) {
                 if (throw_exception) {
-                    throw "PROVIDER-INDEX-ERROR", err;
+                    throw "PROVIDER-INDEX-ERROR", getCallerText(err, sprintf("The provider index directory (from "
+                        "environment variable %y) is not readable, writable, and traversable by the current user; "
+                        "the details are given only to code that may read external information",
+                        ProviderIndexEnvVar));
                 }
-                log(LoggerLevel::LevelWarn, "%s", err);
+                logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
                 return;
             }
         }
         return dir;
     }
 
-    #! Returns the index directory after verifying that index files can be written to it
-    /** @return the index directory
-
-        @throw PROVIDER-INDEX-ERROR the environment variable is not set, or the directory cannot be created, or the
-        directory is not readable, writable, and traversable by the current user
-    */
-    static string getWritableIndexDir() {
-        return tryGetIndexDir(True, True);
-    }
-
     #! Checks that the given directory can be used for writing index files
     /** @param dir the directory to check
 
-        @return an actionable error description if the directory cannot be used, otherwise @ref nothing
+        @return an actionable error description if the directory cannot be used, otherwise @ref nothing; it names
+        the directory and the IDs of the process, so it is only logged or given to code that may read external
+        information
     */
-    static private *string checkIndexDirAccess(string dir) {
+    static private:internal *string checkIndexDirAccess(string dir) {
         # NOTE: is_writable() on a directory verifies that a file can actually be created in it, which requires
         # both the write and the execute (traverse) bits
         if (is_readable(dir) && is_writable(dir)) {
@@ -5111,18 +5414,63 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             sprintf("%o", IndexDirMode), dir);
     }
 
-    #! Log a message to the global logger if possible
+    #! Logs a message through the process-wide sink
+    /** @throw PERMISSION-DENIED the caller is sandboxed or lacks terminal I/O */
     static log(Qore::Logger::LoggerLevel level, string fmt, ...) {
         logArgs(level, fmt, argv);
     }
 
-    #! Log a message to the global logger if possible; falls back to stderr for errors
+    #! Logs a caller's message, falling back to stderr for errors
+    /** @throw PERMISSION-DENIED the caller is sandboxed or lacks terminal I/O */
     static logArgs(Qore::Logger::LoggerLevel level, string fmt, *softlist<auto> args) {
+        ProviderIndexUtil::checkLogAccess();
+        ProviderIndexUtil::writeLogArgs(level, fmt, args);
+    }
+
+    #! Only trusted callers with terminal I/O can write their own messages to a process-wide sink
+    private:internal static checkLogAccess() {
+        if (!ProviderIndexUtil::mayUseGlobalLogger()) {
+            throw "PERMISSION-DENIED", "the caller cannot use the process-wide provider index logger";
+        }
+    }
+
+    private:internal static bool mayUseGlobalLogger() {
+        return !SandboxManager::isCallerRestricted(DOM_TERMINAL_IO)
+            && SandboxManager::isProcessWideRegistrationAllowed();
+    }
+
+    #! Returns the provider diagnostic sink for trusted library initialization
+    /** A library keeps this call reference in a private:internal static, and uses it only for its
+        diagnostic messages. The sink resolves the current logger and caller at the time of each write.
+        A sandboxed or terminal-I/O-restricted caller gets NOTHING. No logger object is returned.
+        The sink takes a level, a format string and its argument list.
+    */
+    static *code getModuleDiagnosticSink() {
+        if (SandboxManager::isProcessWideRegistrationAllowed()
+                && !SandboxManager::isCallerDomainDeniedAtEntry(DOM_TERMINAL_IO)) {
+            return \ProviderIndexUtil::writeModuleDiagnostic();
+        }
+    }
+
+    private:internal static writeModuleDiagnostic(Qore::Logger::LoggerLevel level, string fmt, *softlist<auto> args) {
+        if (!ProviderIndexUtil::mayUseGlobalLogger()) {
+            *int id = SandboxManager::getCallerProgramId();
+            fmt = (exists id ? sprintf("[caller Program %d] ", id) : "[caller Program unknown] ") + fmt;
+        }
+        ProviderIndexUtil::writeLogArgs(level, fmt, args);
+    }
+
+    #! Reports the module's own diagnostic while it handles a lookup
+    private:internal static logDiagnostic(Qore::Logger::LoggerLevel level, string fmt, ...) {
+        ProviderIndexUtil::writeLogArgs(level, fmt, argv);
+    }
+
+    private:internal static writeLogArgs(Qore::Logger::LoggerLevel level, string fmt, *softlist<auto> args) {
         if (logger) {
             logger.logArgs(level, fmt, args);
         } else if (level.getValue() >= LoggerLevel::LevelError.getValue()) {
             # ensure errors are never silently dropped when the logger is not yet configured
-            if (!(get_parse_options() & PO_NO_TERMINAL_IO)) {
+            if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("ProviderIndexUtil %s: %s\n", level.getStr(), vsprintf(fmt, args));
             }
         }

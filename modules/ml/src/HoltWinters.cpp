@@ -28,19 +28,55 @@
 #include "QC_HoltWinters.h"
 #include "ml_serialization.h"
 
+#include <new>
+
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclHoltWintersResult;
 
 void QoreHoltWinters::fit(const VectorXd& series, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    int n = static_cast<int>(series.size());
-    if (n < 2 * period) {
+    MLStateLock lk(mtx);
+    int64_t n64 = static_cast<int64_t>(series.size());
+    if (n64 < 2 * static_cast<int64_t>(period)) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
-            "not enough data: received %d values but at least %d are needed "
+            "not enough data: received " QLLD " values but at least " QLLD " are needed "
             "(2 x seasonal cycle length of %d); increase the data size or "
-            "reduce the seasonal cycle length", n, 2 * period, period);
+            "reduce the seasonal cycle length", (int64)n64, (int64)(2 * static_cast<int64_t>(period)), period);
         return;
     }
+    // the step counter is an int, and a restored state keeps the period at most a third of its range
+    if (n64 > INT32_MAX || period > INT32_MAX / 3) {
+        xsink->raiseException("ML-HOLTWINTERS-ERROR",
+            "the series has " QLLD " values and a seasonal cycle length of %d; at most %d values and a seasonal "
+            "cycle length of at most %d are supported", (int64)n64, period, INT32_MAX, INT32_MAX / 3);
+        return;
+    }
+    int n = static_cast<int>(n64);
+
+    // a fit that fails or is cancelled leaves the model as it was before the fit: its state is kept here and
+    // restored unless the fit succeeds; the seasonal factors are copied, as a fit can keep some of them
+    struct PreviousState {
+        QoreHoltWinters& m;
+        std::vector<double> seasonal;
+        double level;
+        double trend;
+        int t;
+        bool fitted;
+        bool keep = false;
+
+        PreviousState(QoreHoltWinters& m) : m(m), seasonal(m.seasonal), level(m.level), trend(m.trend), t(m.t),
+                fitted(m.fitted) {
+        }
+
+        ~PreviousState() {
+            if (!keep) {
+                m.seasonal.swap(seasonal);
+                m.level = level;
+                m.trend = trend;
+                m.t = t;
+                m.fitted = fitted;
+            }
+        }
+    } previous(*this);
 
     bool additive = (seasonal_type == "additive");
 
@@ -56,7 +92,7 @@ void QoreHoltWinters::fit(const VectorXd& series, ExceptionSink* xsink) {
     for (int i = 0; i < period; ++i) {
         init_trend += (series(i + period) - series(i));
     }
-    init_trend /= (period * period);
+    init_trend /= (static_cast<double>(period) * period);
 
     // Initialize seasonal factors
     seasonal.resize(period);
@@ -155,65 +191,83 @@ void QoreHoltWinters::fit(const VectorXd& series, ExceptionSink* xsink) {
 
     t = n;
     fitted = true;
+    previous.keep = true;
 }
 
 QoreHashNode* QoreHoltWinters::update(double value, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() before update()");
         return nullptr;
     }
 
+    // the new state is computed aside and replaces the model's state after the result has been built
     bool additive = (seasonal_type == "additive");
     int season_idx = t % period;
     double prev_level = level;
     double prev_trend = trend;
+    double new_level;
+    double new_trend;
+    double new_seasonal = seasonal[season_idx];
 
     if (additive) {
-        level = alpha * (value - seasonal[season_idx])
+        new_level = alpha * (value - seasonal[season_idx])
               + (1.0 - alpha) * (prev_level + phi * prev_trend);
-        trend = beta * (level - prev_level)
+        new_trend = beta * (new_level - prev_level)
               + (1.0 - beta) * phi * prev_trend;
-        seasonal[season_idx] = gamma * (value - level)
+        new_seasonal = gamma * (value - new_level)
                              + (1.0 - gamma) * seasonal[season_idx];
     } else {
         if (seasonal[season_idx] != 0.0) {
-            level = alpha * (value / seasonal[season_idx])
+            new_level = alpha * (value / seasonal[season_idx])
                   + (1.0 - alpha) * (prev_level + phi * prev_trend);
         } else {
-            level = (1.0 - alpha) * (prev_level + phi * prev_trend);
+            new_level = (1.0 - alpha) * (prev_level + phi * prev_trend);
         }
-        trend = beta * (level - prev_level)
+        new_trend = beta * (new_level - prev_level)
               + (1.0 - beta) * phi * prev_trend;
-        if (level != 0.0) {
-            seasonal[season_idx] = gamma * (value / level)
+        if (new_level != 0.0) {
+            new_seasonal = gamma * (value / new_level)
                                  + (1.0 - gamma) * seasonal[season_idx];
         }
     }
 
-    ++t;
+    // only t % period is used: a step counter that would pass INT32_MAX moves back by whole periods, staying at
+    // least two periods, as fit() leaves it (the period is at most a third of the range)
+    int64_t next_t = static_cast<int64_t>(t) + 1;
+    if (next_t > INT32_MAX) {
+        next_t = 2 * static_cast<int64_t>(period) + next_t % period;
+    }
+    int new_t = static_cast<int>(next_t);
 
-    // Compute one-step-ahead forecast
+    // Compute one-step-ahead forecast; the next season differs from the one updated, as the period is at least 2
     double fc;
-    int next_season = t % period;
+    int next_season = new_t % period;
     if (additive) {
-        fc = level + phi * trend + seasonal[next_season];
+        fc = new_level + phi * new_trend + seasonal[next_season];
     } else {
-        fc = (level + phi * trend) * seasonal[next_season];
+        fc = (new_level + phi * new_trend) * seasonal[next_season];
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclHoltWintersResult, xsink), xsink);
     rv->setKeyValue("forecast", fc, xsink);
-    rv->setKeyValue("level", level, xsink);
-    rv->setKeyValue("trend", trend, xsink);
-    rv->setKeyValue("seasonal", seasonal[season_idx], xsink);
+    rv->setKeyValue("level", new_level, xsink);
+    rv->setKeyValue("trend", new_trend, xsink);
+    rv->setKeyValue("seasonal", new_seasonal, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
 
+    level = new_level;
+    trend = new_trend;
+    seasonal[season_idx] = new_seasonal;
+    t = new_t;
     return rv.release();
 }
 
 QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() before forecast()");
@@ -227,39 +281,46 @@ QoreListNode* QoreHoltWinters::forecast(int steps, ExceptionSink* xsink) {
 
     bool additive = (seasonal_type == "additive");
 
-    ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(floatTypeInfo), xsink);
 
-    for (int h = 1; h <= steps; ++h) {
-        int season_idx = (t + h - 1) % period;
-        double damped_trend;
-        if (damped) {
-            // Sum of phi^1 + phi^2 + ... + phi^h
-            double phi_sum = 0.0;
-            double phi_power = phi;
-            for (int j = 0; j < h; ++j) {
+        // the damped trend factor phi^1 + phi^2 + ... + phi^h is accumulated across the steps
+        double phi_sum = 0.0;
+        double phi_power = phi;
+        for (int64_t h = 1; h <= steps; ++h) {
+            if (!(h % 100000) && qore_check_cancel(xsink, "HoltWinters forecast")) {
+                return nullptr;
+            }
+            int season_idx = static_cast<int>((static_cast<int64_t>(t) + h - 1) % period);
+            double damped_trend;
+            if (damped) {
                 phi_sum += phi_power;
                 phi_power *= phi;
+                damped_trend = phi_sum * trend;
+            } else {
+                damped_trend = h * trend;
             }
-            damped_trend = phi_sum * trend;
-        } else {
-            damped_trend = h * trend;
+
+            double fc;
+            if (additive) {
+                fc = level + damped_trend + seasonal[season_idx];
+            } else {
+                fc = (level + damped_trend) * seasonal[season_idx];
+            }
+
+            rv->push(fc, xsink);
         }
 
-        double fc;
-        if (additive) {
-            fc = level + damped_trend + seasonal[season_idx];
-        } else {
-            fc = (level + damped_trend) * seasonal[season_idx];
-        }
-
-        rv->push(fc, xsink);
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-HOLTWINTERS-ERROR", "a forecast of %d steps does not fit in the available memory",
+            steps);
+        return nullptr;
     }
-
-    return rv.release();
 }
 
 QoreValue QoreHoltWinters::getLevel(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
@@ -269,7 +330,7 @@ QoreValue QoreHoltWinters::getLevel(ExceptionSink* xsink) {
 }
 
 QoreValue QoreHoltWinters::getTrend(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
@@ -279,7 +340,7 @@ QoreValue QoreHoltWinters::getTrend(ExceptionSink* xsink) {
 }
 
 QoreListNode* QoreHoltWinters::getSeasonal(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-HOLTWINTERS-ERROR",
             "model has not been fitted: call fit() first");
@@ -292,7 +353,7 @@ QoreListNode* QoreHoltWinters::getSeasonal(ExceptionSink* xsink) {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreHoltWinters::serializeState() const {
+std::vector<uint8_t> QoreHoltWinters::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, period);
@@ -338,6 +399,24 @@ QoreHoltWinters* QoreHoltWinters::deserializeState(const uint8_t* data, size_t l
     if (*xsink) { return nullptr; }
     int32_t t = MLSerialization::readInt32(ptr, remaining, xsink);
     if (*xsink) { return nullptr; }
+
+    // the state must satisfy the invariants that the constructor and fit() establish (qore#7844): fit() needs two
+    // seasonal cycles of data, supports a period of at most a third of the int range and leaves the step counter at
+    // the number of values it was given
+    using namespace MLSerialization;
+    if (checkEnd(remaining, "HoltWinters", xsink)
+        || checkRange(period, 2, INT32_MAX / 3, "HoltWinters", "period", xsink)
+        || checkOneOf(seasonal_type, {"additive", "multiplicative"}, "HoltWinters", "seasonal_type", xsink)
+        || checkSize(seasonal.size(), period, "HoltWinters", "the number of seasonal factors", xsink)
+        || checkRange(t, 2 * period, INT32_MAX, "HoltWinters", "the step counter", xsink)) {
+        return nullptr;
+    }
+    // the constructor refuses phi <= 0 or phi >= 1 with damping, and sets it to 1 without damping
+    if (damped ? (phi <= 0.0 || phi >= 1.0) : phi != 1.0) {
+        stateError(xsink, "HoltWinters", "phi is %g but must be %s", phi, damped ? "in (0, 1) when damped" : "1 when "
+            "not damped");
+        return nullptr;
+    }
 
     std::unique_ptr<QoreHoltWinters> obj(new QoreHoltWinters(
         period, alpha, beta, gamma, seasonal_type, damped, phi));

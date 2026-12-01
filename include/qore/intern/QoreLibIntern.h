@@ -40,6 +40,7 @@
 
 class MethodVariantBase;
 class RuntimeConfig;
+class Datasource;
 
 //#define _QORE_CYCLE_CHECK 1
 #ifdef _QORE_CYCLE_CHECK
@@ -364,6 +365,34 @@ private:
     int pflag;
 };
 
+//! Scope of the parse of code that has an implicit index (\c $#) of its own, such as the body of a foreach statement
+//! (qore#7270)
+/** Counts the reads of \c $# in the code (QoreParseContext::implicit_element_reads); when the scope ends, they are
+    not counted for the code around it, as a \c $# in the code reads the index of the code's own statement or
+    operator.  Code that uses no such scope counts its reads for the code around it.
+*/
+class QoreParseImplicitElementScope {
+public:
+    DLLLOCAL QoreParseImplicitElementScope(QoreParseContext& parse_context) : parse_context(parse_context),
+            reads(parse_context.implicit_element_reads) {
+    }
+
+    DLLLOCAL ~QoreParseImplicitElementScope() {
+        parse_context.implicit_element_reads = reads;
+    }
+
+    //! returns true if a \c $# parsed in the scope so far reads the index of the statement or operator
+    DLLLOCAL bool readsImplicitElement() const {
+        assert(parse_context.implicit_element_reads >= reads);
+        return parse_context.implicit_element_reads != reads;
+    }
+
+private:
+    QoreParseContext& parse_context;
+    //! the number of reads when the scope started
+    unsigned reads;
+};
+
 //! Sets one parse flag while in scope and restores only that flag: unlike QoreParseContextFlagHelper, it keeps the
 //! flags that the code parsed in its scope sets for the code around it (ex: PF_NARROWED_TYPE)
 class QoreParseContextFlagScope {
@@ -459,10 +488,24 @@ private:
 //! returns -1 = error, 0 = OK
 DLLLOCAL int parse_init_value(QoreValue& val, QoreParseContext& parse_context);
 
-//! The stack that parse initialization keeps free above the thread's stack limit
-/** Parse initialization recurses with the nesting of the code; each check leaves room for a few levels of nesting
+//! The largest stack that parse initialization keeps free above a thread's stack limit: its parse stack reserve
+/** Parse initialization recurses with the nesting of the code; each check leaves room for a few levels of nesting.
+    A thread's parse stack reserve depends on the stack that the thread can use (see qore_parse_stack_reserve())
 */
 constexpr size_t QORE_PARSE_STACK_RESERVE = 64 * 1024;
+
+//! The smallest parse stack reserve of a thread
+/** The stack of a level of parse initialization and of the parse error raised when the reserve is reached; a thread
+    that cannot use this much stack above its stack limit parses no code
+*/
+constexpr size_t QORE_PARSE_STACK_MIN_RESERVE = 8 * 1024;
+
+//! The least stack below the position where a parse stops: the parse stack reserve and the stack guard together
+/** The stack that the native code that runs between two checks of a parse (a module's initialization, for example)
+    can use; where the stack guard is smaller than this less QORE_PARSE_STACK_MIN_RESERVE, the reserve is larger (see
+    qore_parse_stack_reserve())
+*/
+constexpr size_t QORE_PARSE_STACK_MIN_MARGIN = 88 * 1024;
 
 //! The error code of the parse error raised for code that cannot be parsed within the stack of the parsing thread
 /** Distinct from the other parse errors, as it depends on the thread that parses the code and not on the code: a
@@ -474,12 +517,12 @@ constexpr size_t QORE_PARSE_STACK_RESERVE = 64 * 1024;
 //! The description of the parse error QORE_PARSE_STACK_ERR
 #define QORE_PARSE_STACK_DESC "the code is nested too deeply to be parsed within the stack of this thread"
 
-//! Raises a parse error and returns -1 if the thread's stack has reached QORE_PARSE_STACK_RESERVE, otherwise 0
+//! Raises a parse error and returns -1 if the thread's stack has reached its parse stack reserve, otherwise 0
 /** Called before parse initialization recurses into a nested expression or statement: the parser accepts nesting
     that a thread with a small stack cannot initialize, which would otherwise overflow the stack
 
     The error is QORE_PARSE_STACK_ERR.  Inline, so that the common case, with enough stack, is a comparison (see
-    q_thread_stack_reserve_exceeded()); defined after qore_thread_intern.h is included below.
+    q_thread_parse_stack_reserve_exceeded()); defined after qore_thread_intern.h is included below.
 
     @param loc the location of the code being initialized, if known
 */
@@ -535,6 +578,89 @@ DLLLOCAL q_method_t qore_get_lexical_program_method(q_method_t method);
 // returns true if the node needs to be scanned for recursive references or not
 DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
+//! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
+DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
+//! returns true if the list or hash \a n gives a local variable that it is stored in a copy (out of line; see
+//! qore_weak_shared_local())
+DLLLOCAL bool qore_weak_shared_local_container(const AbstractQoreNode* n);
+//! returns true if \a n is a list or hash that a weak reference designates, whatever holds it (qore#7342)
+DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
+//! the number of the weak references to lists and hashes in the process (qore#7419)
+/** A list or hash that a weak reference designates counts it (its weak holders), and this count is raised before and
+    released after each container's (qore_weak_holder()); while it is zero, no container is weakly designated, and the
+    share tests (qore_weak_shared(), qore_weak_shared_local()) are false without reading the container.  Relaxed
+    ordering is enough: a thread that gets a container from another gets it through something that orders the
+    creation of a weak reference to it before (a lock of an lvalue, a queue)
+*/
+DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
+
+//! returns true if \a v is a list or hash that a new holder other than a local variable takes as a copy of its own: a
+//! weak reference designates it (David, qore#7342: every share point copies it, also when nothing else holds it); the
+//! tag and the type are tested inline
+static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared(const QoreValue& v) {
+    // QoreValue::getType() is not inline
+    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const AbstractQoreNode* n = v.getPtr();
+    qore_type_t t = n->getType();
+    return (t == NT_HASH || t == NT_LIST) && qore_weak_shared_container(n);
+}
+
+//! returns true if \a v is a list or hash that a local variable that it is stored in takes as a copy of its own: a
+//! weak reference designates it and another strong holder holds it; one that nothing else holds is moved, and the
+//! weak references follow it (David, qore#7342)
+static QORE_INTERN_ALWAYS_INLINE bool qore_weak_shared_local(const QoreValue& v) {
+    if (!v.isPlainPointer() || !qore_weak_container_holders.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const AbstractQoreNode* n = v.getPtr();
+    qore_type_t t = n->getType();
+    return (t == NT_HASH || t == NT_LIST) && qore_weak_shared_local_container(n);
+}
+//! takes \a v, a list or hash that qore_weak_shared() is true for, and returns a copy of its own (qore#7342); the
+//! values in it are shared
+DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) QoreValue qore_weak_share_copy(QoreValue v, ExceptionSink* xsink);
+//! the value that a new holder stores: a list or hash that qore_weak_shared() is true for is replaced by a copy of its
+//! own (qore#7342); returns true if the value stored needs a scan
+/** A container that qore_weak_shared() is true for needs a scan (a weak reference pins it), so the test is made only
+    for such a value
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_store_needs_scan(QoreValue& v) {
+    // needs_scan() with the tags tested inline: only a node held as an ordinary reference, or an enum value, whose
+    // member's value can be a node, can need a scan; an opaque reference and every other inline value cannot
+    if (v.isPlainPointer()) {
+        if (!needs_scan(v.getPtr())) {
+            return false;
+        }
+    } else if (!v.isEnum() || !needs_scan(v)) {
+        return false;
+    }
+    if (qore_weak_shared(v)) [[unlikely]] {
+        v = qore_weak_share_copy(v, nullptr);
+        return needs_scan(v);
+    }
+    return true;
+}
+//! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the list or hash
+//! \a n (qore#7342)
+DLLLOCAL void qore_weak_holder(const AbstractQoreNode* n, int dt);
+//! pins a list or hash that a weak reference designates (qore#7318); another value is left as it is
+/** The caller makes sure that the holders of the container count it as needing a scan: the container is held by
+    nothing but a variable, or the lvalue helper whose path holds it writes the change up the path
+*/
+DLLLOCAL void qore_weak_target_pin(const QoreValue& v);
+//! returns the list or hash that a weak assignment of \a v designates (qore#7318), with a reference of its own
+/** \a v itself if a weak reference pins it (the source of the assignment was made unique through a path or in a
+    variable), otherwise a copy of \a v, which is pinned: the container of an expression can have holders that a
+    pin would not count right, and a weak reference made from an expression designates a value of its own.  A value
+    of another type is returned with a new reference.
+*/
+DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v);
+//! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318)
+DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy);
+//! Whether retaining a replaced return could postpone an object destructor (#5992, #7022).
+DLLLOCAL bool qore_return_release_observable(const QoreValue& value);
 
 //! returns the node that a call reference value holds and that is scanned for recursive references, or nullptr
 /** the callback of a sandbox-bound callback, or the value of a reference to a pseudo-method (issue #995)
@@ -582,7 +708,9 @@ DLLLOCAL int64 q_get_list_create_count();
 
 //! Returns the number of cancellation checks (qore_check_cancel()) that the current thread has made
 /** Code that checks for cancellation at a fixed interval of the work it does makes a number of checks that grows
-    with that work, so tests use the count to verify how the work grows; see dbg_get_cancel_check_count().
+    with that work, so tests use the count to verify how the work grows; see dbg_get_cancel_check_count().  The
+    inline polls of native loops are not counted, only the full checks they make (see "Inline polls of native code"
+    in design/cooperative-cancellation.md).
 */
 DLLLOCAL int64 q_get_cancel_check_count();
 
@@ -1102,6 +1230,33 @@ DLLLOCAL QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* co
 */
 DLLLOCAL QoreValue qore_value_copy_on_write(QoreValue& v);
 
+//! Returns a borrowed RHS for an ordinary hash key or list element assignment
+/** The source keeps its reference and registration. The store takes its own reference to the target. */
+inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
+    return value.isOpaque() ? QoreValue(value.getInternalNode()) : value;
+}
+
+//! Returns the value that a weak assignment holds of its source while it resolves its target (qore#7405)
+/** A list or a hash, which an lvalue holds, is held through a weak reference: a strong reference of the assignment's
+    own would make the container shared, so that a copy-on-write step of the target's path, which can pass through it
+    (h.w := h), copied it, and the weak reference assigned, as every weak reference to the containers below it, would
+    designate the original, which nothing holds.  The store locks the weak reference after the path is resolved (see
+    LValueHelper::assign()).  A weak reference to an object is returned as its target, as the source is read in the
+    other execution modes; any other value is returned as it is.
+
+    @param v the value read from the source, with a reference that the call takes over
+*/
+DLLLOCAL QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink);
+
+//! qore_weak_assignment_source() for the value that a local with IR storage holds, which the caller keeps
+/** The value returned has a reference of its own.  A weak reference to a list or a hash is given as it is; a
+    reference, which the local holds in its slot, is resolved, and the lvalue that it designates is read as the unique
+    step of the source reads a variable: a shared list or hash is made unique first (qore#5756, qore#7405).
+
+    @return the operand of the weak assignment; NOTHING if an exception was raised
+*/
+DLLLOCAL QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink* xsink);
+
 #ifndef HAVE_ATOLL
 #ifdef HAVE_STRTOIMAX
 static inline long long atoll(const char* str) {
@@ -1357,6 +1512,10 @@ static inline bool q_yaml_block_value(qore_type_t t) {
     return t == NT_HASH || t == NT_LIST || t == NT_OBJECT;
 }
 
+//! returns true if the given value is an empty hash or an empty list, which the YAML long format (\c "%Y") writes
+//! inline (\c "{}", \c "[]") wherever it is, also as a list element or the value of a hash in a list (qore#7997)
+DLLLOCAL bool q_yaml_empty_container(const QoreValue v);
+
 //! concatenates the value of a YAML long format (\c "%Y") block-mapping entry to the given string
 /** the key and its \c ':' must already have been written to \a str; container values are written on their own
     indented lines, all other values are written inline after a space in the YAML short format
@@ -1492,7 +1651,7 @@ public:
 #include "qore/intern/qore_thread_intern.h"
 
 DLLLOCAL inline int parse_check_stack(const QoreProgramLocation* loc) {
-    return q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE) ? parse_raise_stack_error(loc) : 0;
+    return q_thread_parse_stack_reserve_exceeded() ? parse_raise_stack_error(loc) : 0;
 }
 #include "qore/intern/Function.h"
 #include "qore/intern/CallReferenceCallNode.h"
@@ -1606,6 +1765,26 @@ DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, i
 */
 DLLLOCAL void print_node(FILE* fp, const QoreValue qv, ExceptionSink* xsink);
 
+//! raises ILLEGAL-EXPRESSION and returns -1 if the calling code is restricted from terminal I/O (qore#7140)
+/** the check of the builtins that use the process's terminal (the standard output and error files, print(),
+    printf() and vprintf(), the standard output and error streams, TermIOS::getWindowSize()) for the code that library
+    code serves: a module is a capability, but the terminal is not lent to code that is restricted from it; see
+    SandboxManager::isTerminalIoAllowed()
+*/
+DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink);
+
+//! Raises SHARED-OBJECT-ERROR and returns -1 if code that a sandbox governs, or that acts for sandboxed code, calls a
+//! method that changes the state of a process-wide standard I/O object (qore#7670)
+/** The objects stdin, stdout and stderr are shared by every Program of the process, so they behave like an object that
+    trusted code marked with SandboxManager::shareObject(): sandboxed code, also code that may use terminal I/O, can read
+    and write through them but cannot change them (reopen, close, redirect, change their encoding, position, locks,
+    terminal attributes, owner or event queue).  Fails closed: the check refuses if the governing sandbox cannot be
+    resolved.
+
+    @param what the method that changes the object, such as \c "File::open"
+*/
+DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink);
+
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
     about 2 GiB at once; a longer read or write is made in parts of this size
@@ -1632,6 +1811,13 @@ DLLLOCAL void print_node(FILE* fp, const QoreValue qv, ExceptionSink* xsink);
 DLLLOCAL int qore_fd_wait_ready(int fd, bool read, ExceptionSink* xsink, const char* operation);
 
 #ifdef DEBUG
+//! Debug-only: holds the reads of the per-Program cache that find a value, after the lookup, while \a hold is true
+//! (see dbg_program_cache_hold_reads())
+DLLLOCAL void qore_dbg_program_cache_hold_reads(bool hold);
+
+//! Debug-only: waits until \a count reads of the per-Program cache are held; false if not after \a timeout_ms
+DLLLOCAL bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms);
+
 //! Debug-only: reports that a read or write of the descriptor starts waiting for it (see dbg_fd_wait_notify())
 DLLLOCAL void qore_dbg_fd_wait(int fd);
 
@@ -1694,6 +1880,14 @@ DLLLOCAL int qore_fd_write_all(int fd, const void* data, size_t len, ExceptionSi
 */
 DLLLOCAL int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsink, const char* operation);
 DLLLOCAL void delete_global_variables();
+//! tags the strings of ARGV and QORE_ARGV with the default encoding once it is set (qore#7045)
+/** qore_setup_argv() makes them from the command line before the library is initialized, when the default encoding is
+    not set yet; the bytes of the command line are in the default encoding of the process
+*/
+DLLLOCAL void qore_tag_argv_encoding();
+//! releases ARGV and QORE_ARGV, which qore_setup_argv() makes before qore_init(), before a startup error ends the
+//! process with exit() (qore#7000)
+DLLLOCAL void qore_release_argv();
 DLLLOCAL void init_lib_intern(char* env[]);
 //! runs the one-time initializations of the network code when the library is initialized (see QoreForkHandlers.h)
 DLLLOCAL void qore_network_init_once();
@@ -1710,6 +1904,20 @@ DLLLOCAL void qore_aot_runtime_init_once();
     This calls the exported SystemEnvironment::isSet(), so that inline functions of internal headers that use it
     also link in the executables and modules that include them.
 */
+//! the number of lookups of single environment variables by the library (SystemEnvironment::isSet() and
+//! QoreEnvironmentValue), for tests (dbg_environment_lookups(); qore#7086)
+DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
+
+//! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests
+//! (dbg_aot_instanceof_resolves(); qore#7416)
+DLLLOCAL extern std::atomic<uint64_t> qore_aot_instanceof_resolve_count;
+
+#ifdef DEBUG
+//! debug builds: maps every type path to one set of the AOT instanceof type cache, so that tests can make paths share
+//! a set whatever the layout of the compiled code (dbg_aot_instanceof_one_set(); qore#7416)
+DLLLOCAL extern std::atomic<bool> qore_aot_instanceof_one_set;
+#endif
+
 static inline bool q_env_is_set(const char* name) {
     return SystemEnvironment::isSet(name);
 }
@@ -1751,6 +1959,22 @@ private:
     //! -1 = not read yet, 0 = not set, 1 = set
     mutable std::atomic<int> state{-1};
 };
+
+//! true if the environment variable is set (even to an empty value), read once for the call site (qore#7086)
+/** For a check in code that runs often, such as a pass of the IR optimizer that runs for each instruction:
+    q_env_is_set() scans the whole environment each time, so the cost of such code would depend on the size of the
+    environment.  Each call site has a QoreEnvFlag of its own, read the first time the site runs; \a name must be a
+    string literal.
+    @code{.cpp}
+    if (QORE_ENV_IS_SET("QORE_DISABLE_X")) {
+        return;
+    }
+    @endcode
+*/
+#define QORE_ENV_IS_SET(name) ([]() -> bool { \
+        static constinit QoreEnvFlag qore_env_flag_(name); \
+        return qore_env_flag_.get(); \
+    }())
 
 //! a value computed the first time it is needed, without a static initialization guard
 /** For settings computed from the environment; see QoreEnvFlag.  Declare it \c constinit:
@@ -1812,15 +2036,205 @@ DLLLOCAL QoreHashNode* statvfs_to_hash(const struct statvfs& statvfs);
 // only called in stage 1 parsing: true means node requires run-time evaluation
 //DLLLOCAL bool needsEval(AbstractQoreNode* n);
 
-//! gets the string value of the given key, if any; raises \a err if the value is not a string or contains a NUL
-/** @param secret if true, the value is a secret (ex: a password) and is not shown in the exception raised for a NUL
+//! gets the string value of the given key, if any, in the default encoding; raises \a err if the value is not a string
+//! or contains a NUL, and \c ENCODING-CONVERSION-ERROR if the default encoding cannot represent it
+/** The value is converted to the default encoding, in which datasources keep their connection values (see
+    q_ds_value_to_default(), which raises another exception of the conversion as it is)
+
+    @param secret if true, the value is a secret (ex: a password) and is not shown in the exception raised for a NUL
     character
 
-    @return true if the key has a string value with no NUL character, false if not, in which case an exception may
-    have been raised
+    @return true if the key has a string value with no NUL character that could be converted, false if not, in which
+    case an exception may have been raised
 */
 DLLLOCAL bool check_hash_key(const QoreHashNode* h, const char* key, const char* err, std::string& value,
         ExceptionSink* xsink, bool secret = false);
+
+//! converts a datasource value to the default encoding
+/** A datasource keeps its connection values (user name, password, database name, database encoding name and
+    hostname) as bytes in the default encoding: the C++ API takes them as C strings (ex:
+    Datasource::setPendingDBName()), returns them tagged with the default encoding (ex:
+    Datasource::getPendingDBName()), and drivers read them in it; a datasource string is parsed into strings in the
+    default encoding (parseDatasource()).  A value given in another encoding (ex: a UTF-8 string literal while the
+    default encoding is ISO-8859-1) is therefore converted before its bytes are used; a value that the default
+    encoding cannot represent raises \c ENCODING-CONVERSION-ERROR instead of being kept as bytes that its encoding tag
+    would misdescribe.  The exception does not show the value, which can be a password or a datasource string with a
+    password.  Another exception of the conversion (ex: \c THREAD-CANCELLED, where the conversion validates its input
+    and is a cancellation point) is raised as it is.
+
+    @param value set to \a str in the default encoding
+    @param str the value
+    @param what the description of the value for the exception (ex: \c "user name")
+    @param xsink for the exception
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int q_ds_value_to_default(TempEncodingHelper& value, const QoreString* str, const char* what,
+        ExceptionSink* xsink);
+
+//! parses a datasource string given in any encoding and returns a hash of its component parts in the default encoding
+/** The string is converted to the default encoding (see q_ds_value_to_default()) and checked for a NUL character,
+    which raises \c DATASOURCE-PARSE-ERROR without showing the string, as it can contain a password; then it is parsed
+    with parseDatasource()
+
+    @return the hash of the component parts, or nullptr if an exception was raised
+*/
+DLLLOCAL QoreHashNode* q_parse_datasource_string(const QoreString& ds, ExceptionSink* xsink);
+
+//! the text that replaces the user name, the password and the database name of a datasource in messages (qore#6961)
+#define QORE_DS_MASK "****"
+
+//! returns true if the given string can be the name of a DBI driver (qore#6961)
+/** A DBI driver name has only ASCII letters, digits, \c '_' and \c '-', and is not empty; any other string, such as a
+    datasource string, which can contain a user name, a password and a database name, or a path, is never looked up
+    as a driver or loaded as a module, and is never shown in an exception
+*/
+DLLLOCAL bool q_dbi_valid_driver_name(const char* name);
+
+//! raises \a err for a DBI driver name that is not valid (see q_dbi_valid_driver_name()), without showing it
+/** @return -1
+*/
+DLLLOCAL int q_dbi_raise_invalid_driver_name(ExceptionSink* xsink, const char* err);
+
+//! appends the description of a datasource for a message, with its user name, password and database name masked
+/** The description has the form <tt>driver:****</tt><tt>&#47;****</tt><tt>\@****[%host[:port]]</tt>, as in the database
+    test helpers (qore#6934): the user name, the password and the database name are always replaced with
+    \ref QORE_DS_MASK, whether they are set or not, so that a message shows none of them, and not whether they are set;
+    the driver name is shown only if it is a valid driver name (see q_dbi_valid_driver_name()), as otherwise it can be
+    a datasource string; the host and port are shown if set (qore#6961)
+
+    @param str the string to append the description to
+    @param driver the driver name, if any
+    @param host the host name, if any
+    @param port the port, if any
+*/
+DLLLOCAL void q_ds_append_masked(QoreString& str, const char* driver, const char* host, int port);
+
+//! appends the description of a datasource for a message, with its user name, password and database name masked
+/** See q_ds_append_masked(QoreString&, const char*, const char*, int); \a host_len is the byte length of \a host,
+    so that a host with a NUL character is not shown (qore#6988)
+*/
+DLLLOCAL void q_ds_append_masked(QoreString& str, const char* driver, const char* host, size_t host_len, int port);
+
+//! appends the description of a datasource for a message, with its user name, password and database name masked
+/** See q_ds_append_masked(QoreString&, const char*, const char*, int); the values in use of the datasource are read,
+    so the caller must be able to read them (as for Datasource::getUsernameStr())
+*/
+DLLLOCAL void q_ds_append_masked(QoreString& str, const Datasource& ds);
+
+//! appends the description of a datasource for a message with its pending host and port, read together (qore#6988)
+/** See q_ds_append_masked(QoreString&, const char*, const char*, int); the pending host and port are read in one
+    critical section, so that the description never pairs the host with a port set for another; never raises an
+    exception
+*/
+DLLLOCAL void q_ds_append_masked_pending(QoreString& str, const Datasource& ds);
+
+//! appends the description of a datasource string that cannot be parsed for a message, with no part that can contain a credential
+/** The string is described as <tt>driver:****</tt> if it starts with a valid driver name followed by \c ':', or as
+    \c "****" otherwise (qore#6961)
+*/
+DLLLOCAL void q_ds_append_masked_string(QoreString& str, const char* ds);
+
+//! appends the masked description of a datasource string for a message (qore#6988)
+/** The string is parsed as with parse_datasource(); the description of a string that can be parsed is made with
+    q_ds_append_masked(QoreString&, const char*, const char*, int) from its driver name, host and port, and that of a
+    string that cannot be parsed with q_ds_append_masked_string(); never raises an exception
+*/
+DLLLOCAL void q_ds_append_masked_string_desc(QoreString& str, const QoreString& ds);
+
+//! returns a copy of the options of a datasource with the value of each option that cannot be shown masked (qore#7070)
+/** The value of an option is shown only as in q_ds_masked_hash(): if \a driver is a driver already loaded that
+    registers the option with option flags without \ref QDBI_OPT_SENSITIVE, if its name names no credential, and only
+    as a string, if it can be shown in a datasource string; every other value is replaced with \ref QORE_DS_MASK
+    (fail-closed: an option of a driver that is not loaded, or that the driver registers without flags or does not
+    register, is masked); no module is loaded;
+    never raises an exception
+
+    @param driver the driver name, if any
+    @param opts the options, if any
+
+    @return a new hash with the keys of \a opts, owned by the caller
+*/
+DLLLOCAL QoreHashNode* q_dbi_mask_options(const char* driver, const QoreHashNode* opts);
+
+//! appends the masked description of a datasource hash for a message (qore#6988)
+/** The description is made with q_ds_append_masked(QoreString&, const char*, const char*, int) from the \c "type",
+    \c "host" and \c "port" keys of the hash (as in a datasource hash returned by parse_datasource()); a \c "type" or
+    \c "host" value that is not a string is ignored, as is a \c "port" value that is not an integer or a string with
+    an integer; never raises an exception
+*/
+DLLLOCAL void q_ds_append_masked_hash(QoreString& str, const QoreHashNode* h);
+
+//! the database name is shown in a masked datasource (see q_ds_masked_hash()); a db:// safe URL shows it (qore#7017)
+#define QDS_MASK_SHOW_DB (1 << 0)
+//! the character encoding and the option names are shown in a masked datasource, with the option values that can be shown
+/** See q_ds_masked_hash(); a db:// safe URL and serialized SqlUtil data show them (qore#7016, qore#7017); only the
+    value of an option that the driver, already loaded, registers with option flags without declaring it sensitive,
+    and whose name names no credential, is shown (qore#7070)
+*/
+#define QDS_MASK_SHOW_OPTIONS (1 << 1)
+
+//! returns the masked form of a datasource hash as a hash (qore#7016, qore#7017)
+/** The hash has the keys of a datasource hash, with the masking of q_ds_append_masked_flags():
+    - \c "type": the driver name, or \ref QORE_DS_MASK if it is not a valid driver name
+    - \c "user": always \ref QORE_DS_MASK, whether a user is set or not
+    - \c "db": the database name in UTF-8 with \ref QDS_MASK_SHOW_DB if it can be only a database name (valid in its
+      encoding, with no control or bidirectional formatting character, no separator of a datasource string, and no
+      \c "=", \c ";" or \c "://", as a connection string with credentials has), otherwise always \ref QORE_DS_MASK
+    - \c "charset": the encoding, with \ref QDS_MASK_SHOW_OPTIONS only, if it is a valid encoding name
+    - \c "host" and \c "port": as in q_ds_append_masked()
+    - \c "options": with \ref QDS_MASK_SHOW_OPTIONS only: the option names, each with the value
+      \ref QORE_DS_MASK, except an option that the driver, if it is already loaded, registers with option flags
+      without \ref QDBI_OPT_SENSITIVE and whose name names no credential, whose value is shown as a string if it is a
+      string, a number or a boolean whose string form has only printable ASCII characters and no separator of a
+      datasource string or of its option block (q_dbi_shown_option(); qore#7070; fail-closed: every option of a driver
+      that is not loaded, an option registered without flags or not registered, an option whose name names a
+      credential and a sensitive option are masked, and the driver is never loaded); if a name is not a valid option
+      name, the value of \c "options" is \ref QORE_DS_MASK instead
+
+    The password is never in the hash.  Never raises an exception; values are read with QoreStringDataHelper, so
+    inline short strings are read as well.
+
+    @param h the datasource hash, if any
+    @param flags a combination of QDS_MASK_* flags
+*/
+DLLLOCAL QoreHashNode* q_ds_masked_hash(const QoreHashNode* h, unsigned flags);
+
+//! appends the masked description of a datasource hash with the given flags (qore#7016, qore#7017)
+/** The description has the form
+    <tt>driver:****</tt><tt>/</tt><tt>****</tt><tt>\@db[(charset)][%host[:port]][{opt=value,...}]</tt>, made from
+    q_ds_masked_hash(); with no flags, it is identical to the description of q_ds_append_masked_hash().  A separate
+    name, so that a call with flags never resolves to an overload of q_ds_append_masked().
+*/
+DLLLOCAL void q_ds_append_masked_flags(QoreString& str, const QoreHashNode* h, unsigned flags);
+
+//! appends the masked description of a datasource string with the given flags (qore#7016, qore#7017)
+/** As q_ds_append_masked_string_desc() with no flags: a string that cannot be parsed, or whose option block has an
+    \c '@', is described by its driver name only
+*/
+DLLLOCAL void q_ds_append_masked_string_flags(QoreString& str, const QoreString& ds, unsigned flags);
+
+//! returns the masked form of a datasource string as a hash (qore#7016, qore#7017)
+/** As q_ds_masked_hash(); a string that cannot be parsed, or whose option block has an \c '@', gives a hash with
+    only \c "type": the driver name, or \ref QORE_DS_MASK
+*/
+DLLLOCAL QoreHashNode* q_ds_masked_string_hash(const QoreString& ds, unsigned flags);
+
+//! sets the name of the connection that a datasource was created for, once (qore#7016)
+/** @return 0 for OK, -1 if \c DATASOURCE-CONNECTION-NAME-ERROR was raised (an empty name, or another name is set)
+*/
+DLLLOCAL int q_ds_set_connection_name(Datasource& ds, const QoreString& name, ExceptionSink* xsink);
+
+//! returns the name of the connection that a datasource was created for with a reference, or nullptr (qore#7016)
+DLLLOCAL QoreStringNode* q_ds_get_connection_name(const Datasource& ds);
+
+//! returns the QDS_MASK_* flags for the options of mask_datasource() and mask_datasource_hash()
+/** The options are \c "show_db" (\ref QDS_MASK_SHOW_DB) and \c "show_options" (\ref QDS_MASK_SHOW_OPTIONS), each
+    taken as a boolean value.
+
+    @return 0 for OK, -1 if \c DATASOURCE-MASK-ERROR was raised for an unknown option (whose name is not shown)
+*/
+DLLLOCAL int q_ds_mask_flags(const QoreHashNode* opts, unsigned& flags, ExceptionSink* xsink);
 
 //! checks that a secret string (a password, a datasource or URL string with a password) has no NUL character
 /** Like q_check_no_nul(const char*, size_t, const char*, const char*, const char*, ExceptionSink*), except that the
@@ -2554,6 +2968,149 @@ DLLLOCAL size_t q_find_last_path_sep(const QoreString& path);
 
 // reutrns the given file's mode or 0 if the stat() call fails
 DLLLOCAL int q_get_mode(const QoreString& path);
+
+class QoreSandboxManager;
+
+//! gets the canonical path of an open file and verifies that the path names that file now
+/** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
+    opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
+    descriptor cannot be asked (no F_GETPATH and no procfs).
+
+    @param fd the descriptor of the open file
+    @param sbuf the status of the open file (fstat())
+    @param opened_path the path the file was opened with, or nullptr
+    @param canon the canonical path of the file
+
+    @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
+    or it does not name the open file (it was replaced or moved)
+*/
+DLLLOCAL int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_path, std::string& canon);
+
+//! checks the sandbox filesystem policy for the file actually opened by a name that the policy allowed
+/** The policy is checked for the canonical path of the open descriptor (q_get_open_file_path()) unless it is the name
+    that was checked before it was opened.  The exception names the file as given, not the file reached.
+
+    @param sm the sandbox manager whose policy applies
+    @param fd the descriptor opened
+    @param name the name it was opened with, which the policy allowed
+    @param access_mode the QSEC_* access requested
+    @param xsink exceptions are raised here: FILESYSTEM-ACCESS-DENIED if the file cannot be identified, or the error
+    of the policy check
+
+    @return 0 if the policy allows the access to the file opened, -1 if not (an exception has been raised)
+*/
+DLLLOCAL int q_check_opened_file_policy(QoreSandboxManager& sm, int fd, const char* name, int access_mode,
+        ExceptionSink* xsink);
+
+//! opens a file descriptor (close-on-exec) for a name that the sandbox filesystem policy, if any, allowed
+/** With a policy, the file actually opened is checked too (q_check_opened_file_policy()), and O_TRUNC is applied only
+    once it is allowed; for code that opens a file by name outside of QoreFile
+
+    @param xsink a denial is raised here; if nullptr, the open fails with errno EACCES
+
+    @return the descriptor, or -1 for an error: errno is set, or an exception has been raised in xsink
+*/
+DLLLOCAL int q_open_policy_checked(const char* fn, int flags, int mode, ExceptionSink* xsink);
+
+//! returns true if the file-system policy of a sandbox applies to the sources that the code on this thread reads by
+//! name (\c %include, modules loaded by path): a sandbox governs the code, and no library module is being loaded
+DLLLOCAL bool q_source_read_policy_applies();
+
+//! opens a source for reading with the file-system policy of the calling code (qore#7518)
+/** The file opened is the file that the policy checked; it must be a regular file
+
+    @return the stream, or nullptr: an exception has been raised (a denial), or errno is set
+*/
+DLLLOCAL FILE* q_open_policy_checked_source(const char* fn, ExceptionSink* xsink);
+
+//! reads a source with the file-system policy of the calling code into \a out (see q_open_policy_checked_source())
+/** @return 0 for OK, -1 for an error: an exception has been raised (a denial), or errno is set
+*/
+DLLLOCAL int q_read_policy_checked_source(const char* fn, std::string& out, ExceptionSink* xsink);
+
+//! the directory of a path that the sandbox filesystem policy allowed, pinned for a name-based operation (qore#7518)
+/** The operation acts relative to dirfd on leaf with the *at() functions without following a link, so that it reaches
+    the object that the policy checked even if a component of the path is replaced afterwards
+*/
+struct QoreSandboxPinnedPath {
+    //! the descriptor of the directory holding the object
+    int dirfd = -1;
+    //! the name of the object in the directory
+    std::string leaf;
+    //! the canonical path of the object, which the policy allowed
+    std::string canon;
+    //! true if the name requires a directory: for an entry operation, the leaf keeps the trailing '/' for it; for an
+    //! operation on the object, the object was checked to be a directory
+    bool dir_required = false;
+    //! true for a descriptor alias (/dev/fd/N on macOS) read through a duplicate of its descriptor (dirfd; the leaf is
+    //! empty)
+    bool alias = false;
+
+    DLLLOCAL QoreSandboxPinnedPath() = default;
+    DLLLOCAL ~QoreSandboxPinnedPath();
+    QoreSandboxPinnedPath(const QoreSandboxPinnedPath&) = delete;
+    QoreSandboxPinnedPath& operator=(const QoreSandboxPinnedPath&) = delete;
+};
+
+//! resolves and pins a path for a name-based operation that the sandbox filesystem policy allows (qore#7518)
+/** The canonical path is resolved (for an entry operation, the directory holding the entry, whose last component is
+    not followed; otherwise the object that the name reaches), the directory holding it is opened without following
+    any link (a component that has become a link denies the operation), and the policy is checked for the canonical
+    path again with the access given
+
+    @param sm the sandbox manager whose policy applies; the caller has checked the name with it
+    @param name the name given, which errors name
+    @param mode the QSEC_* access of the operation
+    @param entry true for an operation on the directory entry itself (unlink, rmdir, rename, mkdir, symlink, lchown),
+    false for one on the object that the name reaches (chmod, chown); in the second case, a name that requires a
+    directory (it ends with '/', '.' or '..') must reach one (otherwise the error is ENOTDIR)
+    @param pin the pinned path
+    @param xsink for exceptions
+    @param lookup true for an entry operation that looks the name up as lstat() does: a name that requires a
+    directory, or '/', reaches the object that it names, which is pinned as for an operation on the object
+
+    @return 0 for OK, -1 if an exception has been raised, -2 for an error of the operating system (errno is set)
+*/
+//! a flag for the mode of q_sandbox_pin_path(): the operation only queries the object, whatever access is checked
+#define QSEC_PIN_QUERY (1 << 30)
+
+DLLLOCAL int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry,
+        QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false);
+
+//! gets the status of a path that the sandbox policy allows, pinned against a concurrent change (qore#7518)
+/** @param follow true for the object that the name reaches (stat()), false for the entry itself (lstat())
+
+    @return 0 for OK, -1 for an error (an exception is raised, or errno is set)
+*/
+DLLLOCAL int q_sandbox_pinned_stat(QoreSandboxManager& sm, const char* name, bool follow, struct stat& sbuf,
+        ExceptionSink* xsink);
+
+#ifdef Q_HAVE_STATVFS
+//! gets the file system status of a path that the sandbox policy allows, pinned against a concurrent change
+/** @return 0 for OK, -1 for an error (an exception is raised, or errno is set)
+*/
+DLLLOCAL int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct statvfs& vfs,
+        ExceptionSink* xsink);
+#endif
+
+//! checks the access of a path that the sandbox policy allows, pinned against a concurrent change
+/** @param mode the QSEC_* access checked by the policy
+    @param amode the access checked for the object (R_OK, W_OK)
+
+    @return 0 for access, -1 for no access or an error (an exception is raised, or errno is set)
+*/
+DLLLOCAL int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode,
+        ExceptionSink* xsink);
+
+//! changes the mode of an entry of a pinned directory without following a link (see q_sandbox_pin_path())
+/** @return 0 for OK, -1 for an error (errno is set; ELOOP for a link)
+*/
+DLLLOCAL int q_fchmodat_nofollow(int dirfd, const char* leaf, int mode);
+
+//! test hook: a place where a concurrent change of the file system can replace the given name (see
+//! dbg_fs_swap_on_open() in a debug build; does nothing in other builds; qore#7498)
+DLLLOCAL void q_dbg_fs_swap_point(const char* name);
 //! returns the byte length of the next UTF-8 character, 0 for an invalid character (RFC 3629: also an overlong form,
 //! a surrogate or a code point above U+10FFFF) or minus the length of the character if the valid_len bytes are a
 //! valid start of it (qore#6604)
@@ -2567,6 +3124,13 @@ DLLLOCAL int64 get_ms_zero(const QoreValue& v);
 
 DLLLOCAL AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n);
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n);
+
+//! applies the element type of a list whose element type has no type (untyped or auto) to a pointer value
+/** as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment()): an untyped element (list, softlist,
+    list<any>) strips the complex type of a container, an auto element (list<auto>) keeps it; used by the IR
+    interpreter and native code, out of line so that a store of another value costs one test (qore#7573)
+*/
+DLLLOCAL void strip_untyped_list_element(const QoreTypeInfo* vti, QoreValue& entry, ExceptionSink* xsink);
 
 // for IPv4/v6 only
 DLLLOCAL void* qore_get_in_addr(struct sockaddr *sa);
@@ -2608,5 +3172,9 @@ public:
 private:
     bool old;
 };
+
+// the inline check of the state of a list or hash that the fast path of parameters makes (QoreTypeInfo.h): the
+// private data of lists and hashes is complete here (qore#7760)
+#include "qore/intern/QoreContainerFreed.h"
 
 #endif

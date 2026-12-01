@@ -45,7 +45,10 @@ public hashdecl HttpClientRequestPollOptions {
     #! handed over to the caller
     /** The output has no body; the body received with the headers is returned by
         @ref HttpClientRequestPollOperation::getInitialBody(), and the rest of the body is read from the stream
-        returned by @ref HttpClientRequestPollOperation::getStream()
+        returned by @ref HttpClientRequestPollOperation::getStream().  After a \c 101 response to an HTTP/1.1
+        request that asked for a protocol upgrade, the connection belongs to the caller, as with
+        @ref HttpClientConnectionManager::acquireAndStartStreaming(): it is closed when the stream is released (with
+        the operation) unless the caller took its socket over (since HttpClientIo 1.0, qore#7500)
     */
     bool keep_stream = False;
 
@@ -183,6 +186,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         bool auth_retry = False;
         #! True once a proxy authentication challenge for a CONNECT request was answered
         bool proxy_connect_answered = False;
+        #! the transport error of the last connection attempt that was retried, which a timeout of the connection then
+        #! reports (qore#6849)
+        *hash<auto> retried_error;
         #! The deadline for the response, if any, as a wall-clock date: only for subclasses that set it (deprecated)
         /** The operation keeps its deadline on the monotonic clock (@ref deadline_us), so that a change of the system
             clock does not end the request early or late (#6455).  A subclass that sets this member, as subclasses of
@@ -381,7 +387,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     #! Continues the operation
     /** @return a poll hash while the operation needs more I/O, @ref nothing once the output is available
 
-        @throw HTTPCLIENT-TIMEOUT the response was not received in time
+        @throw HTTPCLIENT-TIMEOUT the response was not received in time; a timeout while connecting after a retried
+        connection attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as
+        \c url)
         @throw HTTPCLIENT-CONNECT-ERROR the connection could not be established
         @throw SOCKET-SSL-ERROR certificate verification failed; certificate refusals are not retried
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies a connection; denials are not retried
@@ -410,6 +418,10 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                         && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
                     cancelStream();
                     resendRequest();
+                    # a request resent for a connection error gives it if its next connection times out
+                    if (HttpClientConnectionManager::isConnectionErrorStatic(ex.err)) {
+                        retried_error = ex;
+                    }
                     continue;
                 }
                 cancelStream();
@@ -444,7 +456,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         *hash<SocketPollInfo> info = continuePoll();
         if (info) {
-            mgr.getController().submit(<SocketPollOperationInfo>{
+            mgr.submitPollOperation(<SocketPollOperationInfo>{
                 "sock": info.socket,
                 "spop": self,
                 # the operation raises its own timeout errors first; a negative value means no timeout
@@ -597,7 +609,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     checkDeadline();
                     self_signaled = False;
                     string origin = rf.getOrigin();
-                    *EventNotifier notifier = mgr.acquireConnectionAsync(origin, \tracked);
+                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked);
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -622,8 +634,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                         stream.setRequestDeadline(getDeadlineUs());
                         # the cookie jar supplies the cookies for each target
                         # the body is decoded unless the stream is handed over
-                        stream.startStreaming(rf.getMethod(), target, mgr.prepareRequestHeaders(rf, auth,
-                            \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
+                        stream.startStreaming(rf.getMethod(), target, HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf,
+                            auth, \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "HTTPCLIENT-NOT-READY") {
                             # the connection reported itself ready and refused the request; retry the acquisition
@@ -730,9 +742,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         response.processed = True;
         # cookies set by a response are stored before a redirect is followed
-        mgr.storeStateCookies(auth_state, rf, response.headers);
+        HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
         # an authentication challenge is answered once for each request; the body of the response is discarded
-        if (mgr.processAuthChallenge(response.status_code, response.headers, auth, \auth_state)) {
+        if (HttpClientIoSocketAccess::processAuthChallenge(mgr, response.status_code, response.headers, auth,
+                \auth_state)) {
             redirecting = True;
             auth_retry = True;
             body_chunks = ();
@@ -750,6 +763,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             complete(buildOutput(getResponseInfo()));
             # the response body is not read
             cancelStream(True);
+            endSwitchedConnection();
             return False;
         }
         if (opts.keep_stream) {
@@ -786,12 +800,46 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 resp.body = bin;
             }
         }
+        endSwitchedConnection();
         complete(buildOutput(resp));
         return True;
     }
 
+    #! Ends the connection after a 101 response, unless the stream is handed over with the \c keep_stream option
+    /** A 101 response, to a request that asked for a protocol upgrade, has no content, and the stream ends with it;
+        the connection is no longer HTTP after it, and is kept for the caller of the stream (see
+        @ref HttpClientConnectionManager::acquireAndStartStreaming()), which a request that returns its response
+        is not: the connection is closed, as the cancellation of the request closes it (qore#7487)
+    */
+    private endSwitchedConnection() {
+        if (response.status_code != 101 || opts.keep_stream || !stream) {
+            return;
+        }
+        *int sid = stream.getStreamId();
+        if (!exists sid) {
+            return;
+        }
+        try {
+            HttpClientConnection stream_conn = HttpClientIoSocketAccess::connectionOf(stream);
+            stream_conn.cancelRequest(sid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection is already closed
+        }
+    }
+
+    #! Marks the request's stream as ended, unless the stream is handed over to the caller (qore#7570)
+    /** The pool may give the connection to other requests from now on, so code that a sandbox restricts and that does
+        not own the connection manager acts on it no more (see @ref HttpClientConnectionView)
+    */
+    private endStream() {
+        if (stream && !opts.keep_stream) {
+            HttpClientIoSocketAccess::markStreamEnded(stream);
+        }
+    }
+
     #! Makes the output available
     private complete(auto output) {
+        endStream();
         self.output = output;
         done = True;
         state = ST_COMPLETE;
@@ -803,6 +851,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Rejects the Future of an operation started with @ref startAsync()
     private rejectIntern(hash<ExceptionInfo> ex) {
+        endStream();
         if (promise && !promise_done) {
             promise_done = True;
             promise.setError(ex.err, ex.desc, ex.arg);
@@ -821,7 +870,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             "headers_raw": response.headers_raw,
             "content_type": ct.typeCode() == NT_LIST ? ct[0] : ct,
             "stream_id": stream.getStreamId() ?? 0,
-            "protocol": response.protocol ?? stream.getConnection().getProtocol(),
+            "protocol": response.protocol ?? (HttpClientIoSocketAccess::connectionOf(stream)).getProtocol(),
             "effective_url": rf.getRequestUrl(),
         });
         list<hash<HttpRedirectInfo>> redirects = rf.getRedirects();
@@ -850,6 +899,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         redirecting = False;
         auth_retry = False;
         failures = 0;
+        # a new request has no attempt before it, unless its caller records the error that it resends for
+        remove retried_error;
         state = ST_CONNECTING;
     }
 
@@ -858,8 +909,21 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     private checkDeadline() {
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
-            throw "HTTPCLIENT-TIMEOUT", sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
+            string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
                 ? "connection" : "response", opts.connect_only ? rf.getOrigin() : rf.getRequestUrl());
+            # a connection that was not established after a retried attempt gives the error of that attempt
+            if (state == ST_CONNECTING && retried_error) {
+                throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
+                    retried_error.err ?? "UNKNOWN", retried_error.desc ?? "unknown"), {
+                    "url": rf.getOrigin(),
+                    "last_attempt_error": {
+                        "err": retried_error.err,
+                        "desc": retried_error.desc,
+                        "arg": retried_error.arg,
+                    },
+                };
+            }
+            throw "HTTPCLIENT-TIMEOUT", desc;
         }
         timeout io_timeout = mgr.getIoTimeout();
         if (io_timeout > 0 && state == ST_RECEIVING && stream
@@ -891,11 +955,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         # a proxy authentication challenge of a CONNECT request is answered once with a new connection
         if (!proxy_connect_answered
-                && mgr.processProxyConnectFailure(rf.getOrigin(), err)) {
+                && HttpClientIoSocketAccess::processProxyConnectFailure(mgr, rf.getOrigin(), err)) {
             proxy_connect_answered = True;
             return;
         }
         if (++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {
+            retried_error = err;
             return;
         }
         throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err ?? "UNKNOWN",

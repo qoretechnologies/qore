@@ -1,9 +1,32 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
 
 %modern
 %no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-aot-dynamic-string-consumer-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+#! runs a qcc executable and returns its output (qore#7805)
+/** @return the output on stdout followed by the output on stderr, apart from the module loader's
+    warnings and the native compilation trace, which are not output of the program (see
+    ExecModeHarness::run_command()); the executable runs in its default environment, which only
+    traces native compilation
+*/
+string sub run_executable(string cmd) {
+    return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+}
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
@@ -71,7 +94,7 @@ string consumer_code = "int sub main() {
 }
 ";
 
-string root = "/tmp/qore-aot-dynamic-string-consumer-" + string(getpid());
+string root = tmp.path + "/dynamic-string-consumer";
 string provider_dir = root + "/provider";
 string enabled_dir = root + "/enabled";
 string disabled_dir = root + "/disabled";
@@ -94,9 +117,9 @@ file.open2(combined_path, O_WRONLY | O_CREAT | O_TRUNC);
 file.write("%modern\n\n" + provider_code + consumer_code + "\nmain();\n");
 file.close();
 
-string ast = backquote(sprintf(
-    "LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s 2>&1",
-    libqore_dir, qore_bin, combined_path));
+string ast = ExecModeHarness::run_command(sprintf(
+    "LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s",
+    libqore_dir, qore_bin, combined_path), NOTHING, "QORE_JIT_TIMING=1").out;
 string provider_compile = backquote(sprintf(
     "LD_LIBRARY_PATH=%s QORE_IR_OPT_STATS=1"
         + " %s -O3 -c --output-dir=%s %s 2>&1",
@@ -104,12 +127,12 @@ string provider_compile = backquote(sprintf(
 string provider_qo = provider_dir + "/provider.qo";
 if (!is_file(provider_qo)) {
     printf("provider compile failed:\n%s", provider_compile);
-    exit(2);
+    test_exit(2);
 }
 if (provider_compile !~ /string-consumers=1/) {
     printf("implicit-self dynamic string consumer fusion mismatch:\n%s",
         provider_compile);
-    exit(2);
+    test_exit(2);
 }
 
 string enabled_compile = backquote(sprintf(
@@ -125,12 +148,12 @@ string disabled_qo = disabled_dir + "/consumer.qo";
 if (!is_file(enabled_qo) || !is_file(disabled_qo)) {
     printf("consumer compile failed:\nenabled:\n%sdisabled:\n%s",
         enabled_compile, disabled_compile);
-    exit(2);
+    test_exit(2);
 }
 if (enabled_compile !~ /string-consumers=6/) {
     printf("dynamic string consumer fusion mismatch:\n%s",
         enabled_compile);
-    exit(2);
+    test_exit(2);
 }
 
 string enabled_undefined = backquote(sprintf("nm -u %s 2>&1", enabled_qo));
@@ -140,7 +163,7 @@ if (enabled_undefined !~ /qore_rt_string_concat_multi_search/
         || disabled_undefined =~ /qore_rt_string_concat_multi_(search|substr)/) {
     printf("dynamic string helper mismatch:\nenabled:\n%sdisabled:\n%s",
         enabled_undefined, disabled_undefined);
-    exit(2);
+    test_exit(2);
 }
 
 string enabled_exe = root + "/enabled-aot";
@@ -154,15 +177,15 @@ string disabled_link = backquote(sprintf(
 if (!is_file(enabled_exe) || !is_file(disabled_exe)) {
     printf("link failed:\nenabled:\n%sdisabled:\n%s",
         enabled_link, disabled_link);
-    exit(2);
+    test_exit(2);
 }
 
-string enabled = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1",
+string enabled = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
     libqore_dir, enabled_exe));
-string disabled = backquote(sprintf("LD_LIBRARY_PATH=%s %s 2>&1",
+string disabled = run_executable(sprintf("LD_LIBRARY_PATH=%s %s",
     libqore_dir, disabled_exe));
 if (ast != enabled || ast != disabled) {
     printf("execution mismatch:\nAST:\n%sEnabled:\n%sDisabled:\n%s",
         ast, enabled, disabled);
-    exit(2);
+    test_exit(2);
 }

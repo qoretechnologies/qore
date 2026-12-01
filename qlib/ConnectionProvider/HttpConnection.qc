@@ -72,6 +72,11 @@ public namespace ConnectionProvider {
     \c RestConnection, \c RestClient, or \c RestClientIo for Kerberos/SPNEGO HTTP Negotiate authentication.
 */
 public class HttpConnection inherits AbstractConnectionWithInfo {
+    #! The connection's clients connect to a network host (qore#6981)
+    private final int getConnectionDomainsImpl() {
+        return DOM_NETWORK;
+    }
+
     public {
         #! HTTP Negotiate delegation modes
         const list<hash<AllowedValueInfo>> NegotiateDelegationModeAllowedValues = (
@@ -484,11 +489,15 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
         # to avoid circular dependencies, this object loads the HttpClientDataProvider module and creates the data
         # provider object dynamically
+        # for restricted code that was lent the connection: its creator's file path options, and no data provider
+        # options that name files (qore#7327)
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
         load_module("HttpClientDataProvider");
-        hash<auto> req_opts = (map {$1: opts{$1}}, DataProviderRequestOptions, exists opts{$1}) ?? {};
-        if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
-            req_opts.username = opts.username;
-            req_opts.password = opts.password;
+        hash<auto> req_opts = (map {$1: src.opts{$1}}, DataProviderRequestOptions, exists src.opts{$1}) ?? {};
+        if (src.opts.username.val() && src.opts.password.val()
+                && (!src.urlh.username.val() || !src.urlh.password.val())) {
+            req_opts.username = src.opts.username;
+            req_opts.password = src.opts.password;
         }
         if (constructor_options.headers) {
             req_opts.headers = (req_opts.headers ?? {}) + constructor_options.headers;
@@ -589,14 +598,42 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     /** @param connect if @ref True "True" then a connection is made by calling @ref Qore::HTTPClient::connect() before returning the object
         @param rtopts this connection type does not accept any runtime option, so this parameter is ignored
     */
+    #! Returns @ref True: the clients of the connection are bound to its creator's target by its creator proof
+    /** The HTTP client that the connection creates for restricted code that was lent it is the creator's, bound to its
+        origin and proxy (qore#7262), so AbstractConnection::getLentTargetSource() does not confine such code to the
+        members that the connection's creator set (qore#7327)
+    */
+    private bool hasCreatorBoundClients() {
+        return True;
+    }
+
     private Qore::HTTPClient getImpl(bool connect = True, *hash<auto> rtopts) {
         checkRawHttpNegotiateUnsupported();
         HTTPClient sc(getConnectionOptions());
+        # the client connects outside HttpClientIo: code restricted from NETWORK that was lent the connection may
+        # connect only to the connection's own target, also if it changed the connection's members (qore#7262)
+        # the target only (scheme, host and port): the credentials and path, which the calling code can set, are not
+        # given to the check (qore#7236)
+        checkLentNetworkTarget(sc.getURL(UC_TARGET), sc.getProxyURL(UC_TARGET));
         if (connect) {
             sc.connect();
         }
 
         return sc;
+    }
+
+    #! Checks the target and the proxy that the async client is created for for a restricted borrower (qore#7862)
+    /** The connection's members, which a restricted borrower can change, name the target; the manager that the
+        connection creates for it is bound to the creator's, as the synchronous client is (see getImpl())
+
+        @throw PERMISSION-DENIED the target or the proxy is not the one that the connection's creator gave
+    */
+    private checkLentAsyncTarget() {
+        # the target only (scheme, host and port): the credentials and path, which the calling code can set, are not
+        # given to the check (qore#7236); the manager is created from the url and the proxy option (see
+        # getAsyncImpl()), which are checked, and no client is created from the connection's options here (qore#7499)
+        *string proxy = opts.proxy.val() ? getLentTargetUrl(opts.proxy) : NOTHING;
+        checkBorrowerTarget(getLentTargetUrl(url), proxy);
     }
 
     #! Returns an async HTTP connection manager
@@ -617,7 +654,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     private HttpClientIo::HttpClientConnectionManager getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
         checkRawHttpNegotiateUnsupported();
-        return HttpConnection::getAsyncConnectionManager(opts, logger);
+        return HttpConnection::getAsyncConnectionManager(opts, logger, url);
     }
 
     #! Returns an async HTTP connection manager for the given HTTP connection options
@@ -632,6 +669,11 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @param opts @ref HttpConnection options
         @param logger an optional logger for the connection manager
+        @param url the URL of the target, if known: a connection object that creates the manager in
+        @ref ConnectionProvider::AbstractConnection::get() "get()" or
+        @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()" grants it the proof of the code that
+        created the connection only for the connection's target (see
+        @ref HttpClientIo::HttpClientCreatorProof::forClient() "HttpClientCreatorProof::forClient()")
 
         @return a new @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"; connections are
         established on demand
@@ -641,7 +683,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @since ConnectionProvider 3.1
     */
     static HttpClientIo::HttpClientConnectionManager getAsyncConnectionManager(*hash<auto> opts,
-            *Logger::LoggerInterface logger) {
+            *Logger::LoggerInterface logger, *string url) {
         *string protocol = AsyncHttpVersionMap{opts.http_version ?? "auto"};
         if (!protocol) {
             throw "HTTPCLIENT-OPTION-ERROR", sprintf("invalid http_version %y; expecting one of: %y",
@@ -686,7 +728,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             async_opts.client_pk = key;
         }
 
-        return new HttpClientIo::HttpClientConnectionManager(async_opts);
+        # the manager of a connection is the creator's, bound to its target, also when restricted code that was lent
+        # the connection uses it (see AbstractConnection::getAsync(), qore#7262)
+        *HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::forClient(url,
+            {"proxy": opts.proxy});
+        return proof
+            ? new HttpClientIo::HttpClientConnectionManager(async_opts, proof)
+            : new HttpClientIo::HttpClientConnectionManager(async_opts);
     }
 
     #! Loads the configured client certificate for HttpClientIo

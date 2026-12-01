@@ -32,6 +32,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/ql_misc.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QC_Program.h"
@@ -49,6 +50,7 @@
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #if defined(__linux__) && defined(HAVE_IO_URING)
 #include "qore/intern/QoreIoUring.h"
@@ -60,10 +62,71 @@
 #include <ctime>
 #include <vector>
 
+// returns the arguments of call_function() from \a offset to give to the call, or nullptr if there are none
+/* The values are taken from the argument list when nothing else holds it, as a direct call takes its evaluated
+   arguments, so that the called code moves the ones that it has no parameter for into $argv and releases them with its
+   frame (qore#6052); otherwise they are copied
+*/
+static QoreListNode* qore_take_call_function_args(const QoreListNode* args, size_t offset, ExceptionSink* xsink) {
+    size_t n = num_args(args);
+    if (n <= offset) {
+        return nullptr;
+    }
+    if (!args->is_unique()) {
+        return args->copyListFrom(offset);
+    }
+    qore_list_private* lp = qore_list_private::get(*const_cast<QoreListNode*>(args));
+    QoreListNode* rv = lp->getCopy();
+    qore_list_private* rp = qore_list_private::get(*rv);
+    rp->reserve(n - offset);
+    for (size_t i = offset; i < n; ++i) {
+        rp->pushIntern(lp->takeExists(i));
+    }
+    return rv;
+}
+
+// returns the list of arguments of call_function_args() if the call can take it over, else nullptr
+/* The list is taken from the argument list when nothing else holds either of them, so that the called code moves the
+   arguments that it has no parameter for into $argv, as a direct call does, and releases them in the same order
+   (qore#6052); the entry is compared and taken without the exported accessors, as this is done on every call
+*/
+static QoreListNode* qore_take_call_function_args_list(const QoreListNode* args, const QoreListNode* arguments) {
+    if (!arguments || !arguments->is_unique() || !args->is_unique()) {
+        return nullptr;
+    }
+    qore_list_private* lp = qore_list_private::get(*const_cast<QoreListNode*>(args));
+    if (lp->length < 2 || !lp->entry[1].isPointer() || lp->entry[1].getPtr() != arguments) {
+        return nullptr;
+    }
+    // the reference of the argument list is taken over
+    lp->takeExists(1);
+    return const_cast<QoreListNode*>(arguments);
+}
+
 #ifndef WARN_MODULES
 // needed so that the Qore default argument value in sinatures below will match a C++ value
 #define WARN_MODULES QP_WARN_MODULES
 #endif
+
+// Returns the path of the module being loaded as the calling code may see it: the location of the module on the
+// host is external information, so code restricted with PO_NO_EXTERNAL_INFO (the code of a module loaded by such
+// code has its restrictions) gets the last component of the path, the file name of the module, which identifies it
+// as well while it is loaded; also the code of a host Program called for a borrower restricted from it (qore#7693)
+static QoreStringNode* q_module_context_path_for_caller(const char* path) {
+    if (!(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info()) {
+        return new QoreStringNode(path);
+    }
+    const char* end = path + strlen(path);
+    while (end > path + 1 && (end[-1] == '/' || end[-1] == '\\')) {
+        --end;
+    }
+    const char* last = end;
+    while (last > path && last[-1] != '/' && last[-1] != '\\') {
+        --last;
+    }
+    return last == end ? new QoreStringNode(path, end - path, QCS_DEFAULT)
+        : new QoreStringNode(last, end - last, QCS_DEFAULT);
+}
 
 // the hardening options of the compilation of the library, from the macros that the compiler defined for it
 static QoreHashNode* qore_get_library_hardening_info() {
@@ -117,15 +180,23 @@ static const QoreFunction* get_builtin_func(const QoreStringNode* str, Exception
 
 static const char* tlist[] = { "OPTION", "ALGORITHM", "FUNCTION" };
 
-// raises an exception and returns -1 if code governed by a sandbox manager calls a module parse option mask API;
+// raises an exception and returns -1 if sandboxed code, or code acting for it, calls a module parse option mask API;
 // the APIs change what modules may do in the whole process: they carry the PROCESS functional domain, so code with
-// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either
+// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either: code that a sandbox manager
+// governs, and the code of a Program that is sandboxed without a manager (qore#7872), as qore_caller_is_sandboxed()
+// decides; a sandbox manager on the thread refuses the call also under a module initialization barrier
 static int q_check_module_parse_option_mask_caller(const char* func, ExceptionSink* xsink) {
-    QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
-    if (sm) {
-        sm->deref();
-        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that has a sandbox "
-            "manager", func);
+    bool sandboxed = qore_caller_is_sandboxed();
+    if (!sandboxed) {
+        QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
+        if (sm) {
+            sm->deref();
+            sandboxed = true;
+        }
+    }
+    if (sandboxed) {
+        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that is sandboxed or "
+            "acts for sandboxed code: the mask applies to the modules of every Program in the process", func);
         return -1;
     }
     return 0;
@@ -868,6 +939,9 @@ const SignalToName = (
     @param signal The signal number to process, see @ref signal_constants for possible values
     @param handler The code to execute when the signal is caught; this should accept an integer argument giving the signal number
 
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set a signal handler,
+    which is process-wide (see @ref sandbox_process_wide_registries)
+
     @note Called by the code of a @ref Qore::Program "Program" whose data is being destroyed (a destructor run when
     the Program is deleted, for example), this function has no effect; see @ref signal_handler_program_lifetime
 
@@ -879,6 +953,12 @@ set_signal_handler(SIGINT, \signal_handler());
     @see @ref signal_handling for more information
 */
 nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAMED_ARGS] {
+    // signal handlers are process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the handler runs for every later signal: it must not record the provenance of a sandbox (qore#7745)
+    QoreValue registered(const_cast<ResolvedCallReferenceNode*>(handler));
+    if (qore_check_process_wide_registration_of("set a signal handler", &registered, 1, xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SIGNAL_HANDLING
     // the handlers are indexed by the signal, and the platform must have it (issue #5829)
     if (signal <= 0 || signal >= QORE_SIGNAL_MAX || !QoreSignalManager::isValidSignal((int)signal))
@@ -902,6 +982,9 @@ nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAME
 
     @param signal The signal number to process, see @ref signal_constants for possible values
 
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot remove a signal
+    handler, which is process-wide (see @ref sandbox_process_wide_registries)
+
     @par Example:
     @code{.py}
 remove_signal_handler(SIGINT);
@@ -910,6 +993,10 @@ remove_signal_handler(SIGINT);
     @see @ref signal_handling for more information
 */
 nothing remove_signal_handler(softint signal) [dom=PROCESS;flags=NAMED_ARGS] {
+    // signal handlers are process-wide: refused to restricted code (issue #6743, qore#7745)
+    if (qore_check_process_wide_registration_of("remove a signal handler", nullptr, 0, xsink)) {
+        return QoreValue();
+    }
 #ifdef HAVE_SIGNAL_HANDLING
     if (signal <= 0 || signal >= QORE_SIGNAL_MAX || !QoreSignalManager::isValidSignal((int)signal)) {
         return xsink->raiseException("REMOVE-SIGNAL-HANDLER-ERROR", "" QLLD " is not a valid signal", (int64)signal);
@@ -946,9 +1033,20 @@ set_async_io_logger(logger);
 
     @param logger a @ref Qore::LoggerInterfaceBase "LoggerInterfaceBase" object, or @ref nothing "NOTHING" to clear
 
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set or clear the
+    logger, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs cannot set a
+    logger that records the provenance of a sandbox (create it in @ref Qore::SandboxManager::callDetached()
+    "SandboxManager::callDetached()")
+
     @since %Qore 3.0
 */
 nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAMED_ARGS] {
+    // the logger is process-wide: refused to restricted code (issue #6743, qore#7745)
+    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745)
+    QoreValue registered(const_cast<QoreObject*>(logger));
+    if (qore_check_process_wide_registration_of("set the async I/O logger", &registered, 1, xsink)) {
+        return QoreValue();
+    }
     qore_set_async_io_logger(const_cast<QoreObject*>(logger), xsink);
 }
 
@@ -958,11 +1056,17 @@ nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAME
 *object logger = get_async_io_logger();
     @endcode
 
-    @return the logger object or @ref nothing "NOTHING"
+    @return the logger object, or @ref nothing "NOTHING" if none is set or if the caller is code that is restricted or
+    acts for restricted code, which does not get the logger of the process (see @ref sandbox_process_wide_registries
+    and @ref sandbox_manager_classes)
 
     @since %Qore 3.0
 */
 *object get_async_io_logger() [flags=CONSTANT;dom=PROCESS] {
+    // the logger is process-wide and configured by the host: not handed to restricted code (issue #6836, qore#7737)
+    if (qore_caller_is_restricted()) {
+        return QoreValue();
+    }
     return qore_get_async_io_logger_object();  // already referenced
 }
 ///@}
@@ -1000,13 +1104,19 @@ auto call_function(string name, ...) {
     if (q_check_no_nul(name->c_str(), name->size(), "function name", "function names", "NO-FUNCTION", xsink)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreListNode> vargs(xsink);
-    // if there are arguments to pass, create argument list by copying current list
-    if (num_args(args) > 1) {
-        vargs = args->copyListFrom(1);
+    // the arguments are given to the call, as call_function() with a call reference gives them (qore#6052); an
+    // argument list that nothing else holds is given itself, without the name, which the holder keeps
+    QoreProgram* call_pgm = q_get_runtime_call_program(runtime_cfg);
+    if (num_args(args) > 1 && args->is_unique()) {
+        QoreListNode* l = const_cast<QoreListNode*>(args);
+        ValueHolder name_holder(l->shift(), xsink);
+        return qore_program_private::get(*call_pgm)->callFunctionGivenArgs(name->c_str(), l, xsink);
     }
-
-    return q_get_runtime_call_program(runtime_cfg)->callFunction(name->c_str(), *vargs, xsink);
+    ReferenceHolder<QoreListNode> vargs(qore_take_call_function_args(args, 1, xsink), xsink);
+    if (!vargs) {
+        return call_pgm->callFunction(name->c_str(), nullptr, xsink);
+    }
+    return qore_program_private::get(*call_pgm)->callFunctionGivenArgs(name->c_str(), *vargs, xsink);
 }
 
 //! Calls the given @ref call_reference "call reference" or @ref closure "closure" and returns the result, passing the remaining arguments to the @ref call_reference "call reference" or @ref closure "closure"
@@ -1019,7 +1129,12 @@ auto call_function(string name, ...) {
 auto result = call_function(call_ref, arg1, arg2);
     @endcode
 
-    @note The @ref call_reference "call reference" or @ref closure "closure" called could also throw other exceptions
+    @note
+    - The @ref call_reference "call reference" or @ref closure "closure" called could also throw other exceptions
+    - The arguments are given to the call: the arguments that the code called has no parameter for are moved into its
+      \c argv variable (see @ref implicit_arguments) and released when its frame ends, as for a direct call of the
+      code; when an exception leaves the call after a return statement, they are therefore released before the value
+      returned and before the arguments of the parameters (since %Qore 3.0)
 
     @see
     - call_function_args()
@@ -1029,14 +1144,22 @@ auto result = call_function(call_ref, arg1, arg2);
     - call_object_method_args()
 */
 auto call_function(code callable, ...) {
-    ReferenceHolder<QoreListNode> vargs(xsink);
-    // if there are arguments to pass, create argument list by copying current list
-    if (num_args(args) > 1) {
-        vargs = args->copyListFrom(1);
+    // the arguments to pass: the call takes them over, and the called code moves the ones that it has no parameter for
+    // into $argv, as a direct call does, so that they are released in the same order (qore#6052); an argument list
+    // that nothing else holds is given to the call itself, without the code to call, which the holder keeps
+    if (num_args(args) > 1 && args->is_unique()) {
+        QoreListNode* l = const_cast<QoreListNode*>(args);
+        ValueHolder callable_holder(l->shift(), xsink);
+        ProgramCallContextHelper pch(callable->getProgram());
+        return qore_invoke_call_ref_given_args(callable, l, xsink);
     }
+    ReferenceHolder<QoreListNode> vargs(qore_take_call_function_args(args, 1, xsink), xsink);
 
     ProgramCallContextHelper pch(callable->getProgram());
-    return callable->invoke(*vargs, xsink);
+    if (!vargs) {
+        return callable->invoke(nullptr, xsink);
+    }
+    return qore_invoke_call_ref_given_args(callable, *vargs, xsink);
 }
 
 //! Returns @ref True if the given code is a closure that the initialization of its library module created
@@ -1154,7 +1277,14 @@ auto call_function_args(string name, *softlist<auto> arguments) [flags=NAMED_ARG
     if (q_check_no_nul(name->c_str(), name->size(), "function name", "function names", "NO-FUNCTION", xsink)) {
         return QoreValue();
     }
-    return q_get_runtime_call_program(runtime_cfg)->callFunction(name->c_str(), arguments, xsink);
+    QoreProgram* call_pgm = q_get_runtime_call_program(runtime_cfg);
+    // a list of arguments that nothing else holds is given to the call, as call_function() gives its arguments
+    // (qore#6052)
+    if (QoreListNode* given = qore_take_call_function_args_list(args, arguments)) {
+        ReferenceHolder<QoreListNode> vargs(given, xsink);
+        return qore_program_private::get(*call_pgm)->callFunctionGivenArgs(name->c_str(), *vargs, xsink);
+    }
+    return call_pgm->callFunction(name->c_str(), arguments, xsink);
 }
 
 //! Calls the given @ref call_reference "call reference" or @ref closure "closure" and returns the result, using the optional second argument as a list of arguments to the @ref call_reference "call reference" or @ref closure "closure"
@@ -1167,7 +1297,10 @@ auto call_function_args(string name, *softlist<auto> arguments) [flags=NAMED_ARG
 auto result = call_function_args(call_ref, (arg1, arg2));
     @endcode
 
-    @note The @ref call_reference "call reference" or @ref closure "closure" called could also throw other exceptions
+    @note
+    - The @ref call_reference "call reference" or @ref closure "closure" called could also throw other exceptions
+    - A list of arguments that nothing else holds, such as a list given as a literal, is given to the call, which
+      releases its values as call_function() does (since %Qore 3.0)
 
     @see
     - call_function()
@@ -1178,6 +1311,13 @@ auto result = call_function_args(call_ref, (arg1, arg2));
 */
 auto call_function_args(code callable, *softlist<auto> arguments) [flags=NAMED_ARGS] {
     ProgramCallContextHelper pch(callable->getProgram());
+    // a list of arguments that nothing else holds is taken over by the call, and the called code moves the arguments
+    // that it has no parameter for into $argv, as a direct call does, so that they are released in the same order
+    // (qore#6052)
+    if (QoreListNode* given = qore_take_call_function_args_list(args, arguments)) {
+        ReferenceHolder<QoreListNode> vargs(given, xsink);
+        return qore_invoke_call_ref_given_args(callable, *vargs, xsink);
+    }
     return callable->invoke(arguments, xsink);
 }
 
@@ -1841,6 +1981,7 @@ data decode_http_body(*string content_type, binary body, string assumed_encoding
     }
     SimpleRefHolder<SimpleValueQoreNode> rv(qore_decode_http_body(ct, body, assumed));
     if (rv->getType() == NT_STRING) {
+        // note: safe; rv is the node made by qore_decode_http_body()
         const QoreStringNode* str = static_cast<const QoreStringNode*>(*rv);
         // the check of <string>::isEncodingValid() and of the "latin1" mode: also a byte that is not a character of
         // a single-byte encoding (ex: 0x81 in windows-1252) is not valid
@@ -2066,7 +2207,10 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
 //! Executes a process and returns a string of the output (stdout only)
 /**
     @param command The shell command to execute as a subprocess
-    @param return_code an optional reference to an integer to return the return code of the process
+    @param return_code an optional reference to an integer that receives the exit status of the command; for a command
+    that a signal ended, 128 + the number of the signal, as a shell reports it, whatever \c /bin/sh runs it (some
+    shells, such as busybox \c sh, run the last command in their own process, which the signal then ends); -1 if the
+    process could not be waited for, or if the wait was cancelled
 
     @return The stdout of the shell command that was executed
 
@@ -2099,6 +2243,8 @@ string files = backquote("ls", \rc);
     - %Qore 0.8.8 the \a rc argument was added
     - %Qore 3.0 a command with a NUL character raises \c BACKQUOTE-ERROR; previously the command was cut at the NUL
       character
+    - %Qore 3.0 a command that a signal ended gives 128 + the number of the signal in \a return_code also where
+      \c /bin/sh runs the last command in its own process (busybox \c sh); previously -1 there
 */
 string backquote(string command, *reference<int> return_code) [dom=EXTERNAL_PROCESS;flags=NAMED_ARGS] {
     // the command is passed to the shell as a C string, which would be cut at a NUL character
@@ -2421,8 +2567,10 @@ string parse_base64_url_string_to_string(string base64_url_string, *string encod
 
 //! Returns a list of hashes describing the currently-loaded %Qore modules
 /** @return a list of hashes describing the currently-loaded %Qore modules; each element in the list is a hash with the following keys:
-    - \c filename: the path to the module's primary file
-    - \c path: the path to the module itself (different from \c filename with split user modules)
+    - \c filename: the path to the module's primary file (not present in code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    - \c path: the path to the module itself (different from \c filename with split user modules; not present in
+      code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
     - \c name: the name of the module
     - \c desc: the description of the module
     - \c version: the version of the module
@@ -2440,6 +2588,20 @@ string parse_base64_url_string_to_string(string base64_url_string, *string encod
       - \c err: (only with \c "failed") the exception error string
       - \c desc: (only with \c "failed" and \c "skipped") the exception description or the reason the
         child module was not attached
+    - \c reexported-modules: (only present if the module reexports modules) a list of the names of the modules
+      that the module's @ref requires "%requires(reexport)" and @ref try-reexport-module "%try-reexport-module"
+      directives loaded, in the order of the directives; the same for a module loaded from its source and from its
+      compiled (AOT) form
+    - \c required-modules: (only present if the module requires modules; since %Qore 3.0) a list of the names of
+      the modules that the module requires directly, in the order of its directives: for a user module, loaded from
+      its source or from its compiled (AOT) form, the modules that its own @ref requires "%requires",
+      @ref try-module "%try-module" and @ref try-reexport-module "%try-reexport-module" directives loaded, including
+      the reexported modules; a @ref try-module "%try-module" request that failed (when the module was compiled, for
+      a compiled module) is not a requirement, nor is a module that the required modules require, nor one that the
+      module's code loads at run time; for a binary module, the dependencies that its module description declares
+      (\c QoreModuleInfo::dependencies); for an AOT module compiled by a qcc that did not record its direct
+      requirements, the list is approximate: it is the module's recorded dependencies, which can include modules
+      that it requires only through other modules
 
     @note this function is not flagged with @ref CONSTANT since its value could change at runtime
 
@@ -2453,8 +2615,10 @@ list<hash<auto>> getModuleList() [flags=DEPRECATED] {
 
 //! Returns a list of hashes describing the currently-loaded %Qore modules
 /** @return a list of hashes describing the currently-loaded %Qore modules; each element in the list is a hash with the following keys:
-    - \c filename: the path to the module
-    - \c path: the path to the module itself (different from \c filename with split user modules)
+    - \c filename: the path to the module (not present in code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    - \c path: the path to the module itself (different from \c filename with split user modules; not present in
+      code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
     - \c name: the name of the module
     - \c desc: the description of the module
     - \c version: the version of the module
@@ -2472,6 +2636,20 @@ list<hash<auto>> getModuleList() [flags=DEPRECATED] {
       - \c err: (only with \c "failed") the exception error string
       - \c desc: (only with \c "failed" and \c "skipped") the exception description or the reason the
         child module was not attached
+    - \c reexported-modules: (only present if the module reexports modules) a list of the names of the modules
+      that the module's @ref requires "%requires(reexport)" and @ref try-reexport-module "%try-reexport-module"
+      directives loaded, in the order of the directives; the same for a module loaded from its source and from its
+      compiled (AOT) form
+    - \c required-modules: (only present if the module requires modules; since %Qore 3.0) a list of the names of
+      the modules that the module requires directly, in the order of its directives: for a user module, loaded from
+      its source or from its compiled (AOT) form, the modules that its own @ref requires "%requires",
+      @ref try-module "%try-module" and @ref try-reexport-module "%try-reexport-module" directives loaded, including
+      the reexported modules; a @ref try-module "%try-module" request that failed (when the module was compiled, for
+      a compiled module) is not a requirement, nor is a module that the required modules require, nor one that the
+      module's code loads at run time; for a binary module, the dependencies that its module description declares
+      (\c QoreModuleInfo::dependencies); for an AOT module compiled by a qcc that did not record its direct
+      requirements, the list is approximate: it is the module's recorded dependencies, which can include modules
+      that it requires only through other modules
 
     @par Example:
     @code{.py}
@@ -2490,8 +2668,10 @@ list<hash<auto>> get_module_list() {
 
 //! Returns a hash of hashes describing the currently-loaded %Qore modules; the top-level hash keys are the module names
 /** @return a hash of hashes describing the currently-loaded %Qore modules; the top-level hash keys are the module names; the values are hashes with the following keys:
-    - \c filename: the path to the module
-    - \c path: the path to the module itself (different from \c filename with split user modules)
+    - \c filename: the path to the module (not present in code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    - \c path: the path to the module itself (different from \c filename with split user modules; not present in
+      code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
     - \c name: the name of the module
     - \c desc: the description of the module
     - \c version: the version of the module
@@ -2509,6 +2689,20 @@ list<hash<auto>> get_module_list() {
       - \c err: (only with \c "failed") the exception error string
       - \c desc: (only with \c "failed" and \c "skipped") the exception description or the reason the
         child module was not attached
+    - \c reexported-modules: (only present if the module reexports modules) a list of the names of the modules
+      that the module's @ref requires "%requires(reexport)" and @ref try-reexport-module "%try-reexport-module"
+      directives loaded, in the order of the directives; the same for a module loaded from its source and from its
+      compiled (AOT) form
+    - \c required-modules: (only present if the module requires modules; since %Qore 3.0) a list of the names of
+      the modules that the module requires directly, in the order of its directives: for a user module, loaded from
+      its source or from its compiled (AOT) form, the modules that its own @ref requires "%requires",
+      @ref try-module "%try-module" and @ref try-reexport-module "%try-reexport-module" directives loaded, including
+      the reexported modules; a @ref try-module "%try-module" request that failed (when the module was compiled, for
+      a compiled module) is not a requirement, nor is a module that the required modules require, nor one that the
+      module's code loads at run time; for a binary module, the dependencies that its module description declares
+      (\c QoreModuleInfo::dependencies); for an AOT module compiled by a qcc that did not record its direct
+      requirements, the list is approximate: it is the module's recorded dependencies, which can include modules
+      that it requires only through other modules
 
     @note this function is not flagged with @ref CONSTANT since its value could change at runtime
 
@@ -2522,8 +2716,10 @@ hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
 
 //! Returns a hash of hashes describing the currently-loaded %Qore modules; the top-level hash keys are the module names
 /** @return a hash of hashes describing the currently-loaded %Qore modules; the top-level hash keys are the module names; the values are hashes with the following keys:
-    - \c filename: the path to the module
-    - \c path: the path to the module itself (different from \c filename with split user modules)
+    - \c filename: the path to the module (not present in code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    - \c path: the path to the module itself (different from \c filename with split user modules; not present in
+      code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
     - \c name: the name of the module
     - \c desc: the description of the module
     - \c version: the version of the module
@@ -2532,6 +2728,9 @@ hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
     - \c api_minor: the minor number of the %Qore module API version the module support
     - \c url: the module's URL
     - \c license: the module's license
+    - \c library: (since %Qore 3.0) @ref True "True" if the module is library code: one found in a directory of
+      library code (see @ref module_parse_option_masks); a module loaded by its path from elsewhere, from source
+      text, or found in a directory added at run time is not
     - \c child-modules: (only present if the module declares child modules with
       @ref try-child-module "%try-child-module") a hash keyed by child module name in declaration order,
       where each value is a hash with the following keys:
@@ -2541,6 +2740,20 @@ hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
       - \c err: (only with \c "failed") the exception error string
       - \c desc: (only with \c "failed" and \c "skipped") the exception description or the reason the
         child module was not attached
+    - \c reexported-modules: (only present if the module reexports modules) a list of the names of the modules
+      that the module's @ref requires "%requires(reexport)" and @ref try-reexport-module "%try-reexport-module"
+      directives loaded, in the order of the directives; the same for a module loaded from its source and from its
+      compiled (AOT) form
+    - \c required-modules: (only present if the module requires modules; since %Qore 3.0) a list of the names of
+      the modules that the module requires directly, in the order of its directives: for a user module, loaded from
+      its source or from its compiled (AOT) form, the modules that its own @ref requires "%requires",
+      @ref try-module "%try-module" and @ref try-reexport-module "%try-reexport-module" directives loaded, including
+      the reexported modules; a @ref try-module "%try-module" request that failed (when the module was compiled, for
+      a compiled module) is not a requirement, nor is a module that the required modules require, nor one that the
+      module's code loads at run time; for a binary module, the dependencies that its module description declares
+      (\c QoreModuleInfo::dependencies); for an AOT module compiled by a qcc that did not record its direct
+      requirements, the list is approximate: it is the module's recorded dependencies, which can include modules
+      that it requires only through other modules
 
     @par Example:
     @code{.py}
@@ -3187,7 +3400,8 @@ list<auto> l = splice(l2, 5);
     @see the @ref splice "splice operator"
 */
 list<auto> splice(list<auto> value, softint start) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreListNode> lst(value->copy(), xsink);
+    // a new value, which can be changed also when the list was freed under a weak reference (qore#7199)
+    ReferenceHolder<QoreListNode> lst(qore_list_private::get(*value)->copyValue(), xsink);
     ReferenceHolder<> holder(lst->splice(start), xsink);
     return *xsink ? QoreValue() : lst.release();
 }
@@ -3209,7 +3423,8 @@ list<auto> l = splice(l2, 5, 7);
     @see the @ref splice "splice operator"
 */
 list<auto> splice(list<auto> value, softint start, softint length) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreListNode> lst(value->copy(), xsink);
+    // a new value, which can be changed also when the list was freed under a weak reference (qore#7199)
+    ReferenceHolder<QoreListNode> lst(qore_list_private::get(*value)->copyValue(), xsink);
     ReferenceHolder<> holder(lst->splice(start, length), xsink);
     return *xsink ? QoreValue() : lst.release();
 }
@@ -3232,7 +3447,8 @@ list<auto> l = splice(l2, 5, 7, "hello");
     @see the @ref splice "splice operator"
 */
 list<auto> splice(list<auto> value, softint start, softint length, softlist<auto> replacement) [flags=NAMED_ARGS] {
-    ReferenceHolder<QoreListNode> lst(value->copy(), xsink);
+    // a new value, which can be changed also when the list was freed under a weak reference (qore#7199)
+    ReferenceHolder<QoreListNode> lst(qore_list_private::get(*value)->copyValue(), xsink);
     ReferenceHolder<> holder(lst->splice(start, length, replacement, xsink), xsink);
     return *xsink ? QoreValue() : lst.release();
 }
@@ -3553,7 +3769,8 @@ set_module_parse_option_mask(new ParseOptions(("no-thread-control", "no-thread-c
     @endcode
 
     @throw MODULE-PARSE-OPTION-MASK-ERROR a mask contains an option that is not a restriction (an explicitly-allowed,
-    language, style or module option), or an option in both masks; the calling code has a sandbox manager
+    language, style or module option), or an option in both masks; the calling code is sandboxed or acts for
+    sandboxed code
     @throw PARSE-OPTION-ERROR a module loaded afterwards cannot be parsed because the restrictions that the mask adds
     complete @ref modern "%modern" while the module uses a compatibility option that %modern does not allow (the
     message names the restrictions that the mask adds)
@@ -3762,16 +3979,25 @@ load_user_module_with_program("MyModule", p);
 
     @throw LOAD-MODULE-ERROR module cannot be loaded: binary modules cannot be loaded in @ref Qore::Program "Program" containers, module defines symbols already defined in the target object, etc
     @throw LOAD-MODULE-ERROR the module name contains a NUL character; see @ref path_nul_characters
+    @throw SANDBOX-OBJECT-ACCESS-ERROR sandboxed code cannot take over a @ref Qore::Program "Program" object that its sandbox did not create; see @ref sandbox_object_ownership
+    @throw SANDBOX-ISOLATION-ERROR in a trusted build that sandboxed code called, the container is a %Program of another
+    @ref sandbox_isolation_domains "isolation domain"; its object is not deleted then
 
     @since %Qore 0.8.12
  */
-nothing load_user_module_with_program(string name, !Qore::Program[QoreProgram] program) [dom=MODULES;flags=NAMED_ARGS] {
-    if (QoreModuleManager::checkModuleName(*name, xsink)) {
-        // the Program container has been taken from its object and is owned by this call
-        ReferenceHolder<QoreProgram> holder(program, xsink);
+nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES;flags=NAMED_ARGS] {
+    // the container is taken from its object, which is deleted, only if it is not another tenant's Program
+    // (qore#6536)
+    QoreProgram* container = qore_take_module_container(obj_program, *program, xsink);
+    if (!container) {
         return QoreValue();
     }
-    QMM.runTimeLoadModule(*xsink, *xsink, name->c_str(), q_get_runtime_call_program(runtime_cfg), program);
+    // the Program container is owned by this call
+    ReferenceHolder<QoreProgram> holder(container, xsink);
+    if (*xsink || QoreModuleManager::checkModuleName(*name, xsink)) {
+        return QoreValue();
+    }
+    QMM.runTimeLoadModule(*xsink, *xsink, name->c_str(), q_get_runtime_call_program(runtime_cfg), holder.release());
 }
 
 //! Reloads an already-loaded %Qore module subject to code injection at run-time into %Qore; the module's code is not imported into the current Program object
@@ -3971,6 +4197,10 @@ string encode_uri_request(string url) [flags=CONSTANT,NAMED_ARGS] {
     @code{.py}
 *string str = get_script_path();
     @endcode
+
+    @note for code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", this function returns the
+    path that the host set for the Program, unchanged, while the locations of code that such code is given name the
+    files without their directories (see @ref no-external-info "%no-external-info")
 */
 *string get_script_path() {
    return q_get_runtime_call_program(runtime_cfg)->getScriptPath();
@@ -3983,6 +4213,10 @@ string encode_uri_request(string url) [flags=CONSTANT,NAMED_ARGS] {
     @code{.py}
 *string str = get_script_dir();
     @endcode
+
+    @note for code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", this function returns the
+    directory that the host set for the Program, unchanged, while the locations of code that such code is given name
+    the files without their directories (see @ref no-external-info "%no-external-info")
 */
 *string get_script_dir() {
    return q_get_runtime_call_program(runtime_cfg)->getScriptDir();
@@ -4086,6 +4320,9 @@ hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
       \c "x86_64-linux-gnu", which names the C library (since %Qore 3.0)
     - \c InterproceduralOptimization: @ref True if the %Qore library was built with link-time optimization (since
       %Qore 3.0)
+    - \c TlsDescriptors: @ref True if the %Qore library accesses its thread-local variables through TLS descriptors
+      (<tt>-mtls-dialect=gnu2</tt>, the \c QORE_TLS_DESCRIPTORS build option, which applies to x86_64 Linux; since
+      %Qore 3.0)
     - \c Hardening: The hardening options in effect when the %Qore library was compiled, as the compiler defines
       them, many of them by default (since %Qore 3.0):
       - \c stack_protector: \c 0 none, \c 1 <tt>-fstack-protector</tt>, \c 2 <tt>-fstack-protector-strong</tt>,
@@ -4098,8 +4335,22 @@ hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
     @code{.py}
 hash<auto> h = get_qore_library_info();
     @endcode
+
+    @note this function reports the module directories, the build host and the compiler and linker flags of the
+    host's installation of the library, so it is external information: code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" cannot call it (since %Qore 3.0); the version and platform
+    of the library are also available as @ref system_and_build_constants "system and build constants" such as
+    @ref Qore::VersionString "VersionString" and @ref Qore::PlatformOS "PlatformOS", and the build constants
+    @ref Qore::BuildHost "BuildHost", @ref Qore::Compiler "Compiler", @ref Qore::CFLAGS "CFLAGS" and
+    @ref Qore::LDFLAGS "LDFLAGS" require the same @ref function_domains "functional domain" as this function
+
+    @note the \c init and \c del closures of a user module's declaration have the restrictions of the module header,
+    which include @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", so a closure that calls this function needs
+    the module to declare the domain in its header (<tt>domains = "EXTERNAL_INFO";</tt>, see
+    @ref user_module_declarations "User Module Declarations"), as for the other external information functions;
+    code of the module after its declaration has the options of the module's own %Program
 */
-hash<auto> get_qore_library_info() [flags=CONSTANT] {
+hash<auto> get_qore_library_info() [flags=CONSTANT;dom=EXTERNAL_INFO] {
    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
 
    h->setKeyValue("PlatformOS", new QoreStringNode(qore_target_os), xsink);
@@ -4127,6 +4378,7 @@ hash<auto> get_qore_library_info() [flags=CONSTANT] {
    h->setKeyValue("SingleCompilationUnit", (bool)QORE_LIB_SINGLE_COMPILATION_UNIT, xsink);
    h->setKeyValue("Target", new QoreStringNode(QORE_LIB_TARGET), xsink);
    h->setKeyValue("InterproceduralOptimization", (bool)QORE_LIB_IPO, xsink);
+   h->setKeyValue("TlsDescriptors", (bool)QORE_LIB_TLS_DESCRIPTORS, xsink);
    h->setKeyValue("Hardening", qore_get_library_hardening_info(), xsink);
 
    return h;
@@ -4336,13 +4588,25 @@ auto val = get_module_option(mod, opt);
     @param module the name of the module
     @param option the name of the option
 
-    @return the value of the given module option
+    @return the value of the given module option, or @ref nothing "NOTHING" if it is not set or if the calling code
+    is the code of a restricted %Program, which does not get the module options of the process (see
+    @ref sandbox_process_wide_registries; the code of a %Program that a trusted, governed, sandbox governs gets them,
+    see @ref sandbox_manager_classes)
+
+    @note module options are process-wide and set by trusted code (see set_module_option()); the C++ code of a module
+    reads its own options with \c qore_get_module_option()
 
     @see set_module_option()
 
     @since %Qore 0.9
+    @since %Qore 3.0 the code of a sandboxed %Program gets no value
 */
-auto get_module_option(string module, string option) [flags=CONSTANT,NAMED_ARGS;dom=PROCESS] {
+auto get_module_option(string module, string option) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] {
+    // module options are process-wide and configured by the host: not handed to restricted code (qore#6749,
+    // qore#7737)
+    if (qore_calling_code_is_restricted()) {
+        return QoreValue();
+    }
     TempEncodingHelper mod_str(module, QCS_DEFAULT, xsink);
     if (*xsink) {
         return QoreValue();
@@ -4357,6 +4621,8 @@ auto get_module_option(string module, string option) [flags=CONSTANT,NAMED_ARGS;
 
 //! set the given module option
 /** @par Example:
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the registry,
+        which is process-wide (see @ref sandbox_process_wide_registries)
     @code
 set_module_option(mod, opt, val);
     @endcode
@@ -4370,6 +4636,10 @@ set_module_option(mod, opt, val);
     @since %Qore 0.9
  */
 nothing set_module_option(string module, string option, auto value) [dom=PROCESS;flags=NAMED_ARGS] {
+    // module options are process-wide: restricted code cannot change them (qore#6744, qore#7745)
+    if (qore_check_process_wide_registration_of("change the module options", &value, 1, xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper mod_str(module, QCS_DEFAULT, xsink);
     if (*xsink) {
         return QoreValue();
@@ -4383,9 +4653,10 @@ nothing set_module_option(string module, string option, auto value) [dom=PROCESS
 }
 
 //! sets a value in the application registry
-/** The application registry is a simple key-value store for sharing data between
-    privileged and unprivileged code.  Writing requires the \c PROCESS functional
-    domain; reading via @ref get_app_registry() has no domain restriction.
+/** The application registry is a simple key-value store in which the host publishes data for the library modules
+    that serve every caller, such as the custom expressions of the \c DataProvider module.  Writing and reading
+    require the \c PROCESS functional domain; code that is sandboxed cannot change the registry, and the code of a
+    sandboxed %Program does not get its values (see @ref get_app_registry()).
 
     @par Example:
     @code
@@ -4395,11 +4666,19 @@ set_app_registry("custom-expressions", expression_map);
     @param key the registry key
     @param value the value to store; @ref nothing removes the key
 
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the registry,
+    which is process-wide (see @ref sandbox_process_wide_registries)
+
     @see get_app_registry()
 
     @since %Qore 3.0
  */
 nothing set_app_registry(string key, auto value) [dom=PROCESS;flags=NAMED_ARGS] {
+    // the registry is process-wide, and the callbacks that it can hold run for every Program: refused to sandboxed
+    // code (issue #6743)
+    if (qore_check_process_wide_registration_of("change the application registry", &value, 1, xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper key_str(key, QCS_DEFAULT, xsink);
     if (*xsink) {
         return QoreValue();
@@ -4416,13 +4695,26 @@ nothing set_app_registry(string key, auto value) [dom=PROCESS;flags=NAMED_ARGS] 
 
     @param key the registry key
 
-    @return the value stored under the given key, or @ref nothing if not set
+    @return the value stored under the given key, or @ref nothing if not set or if the calling code is the code of a
+    restricted %Program, which does not get the values that the host published for the whole process (see
+    @ref sandbox_process_wide_registries; the code of a %Program that a trusted, governed, sandbox governs gets them,
+    see @ref sandbox_manager_classes)
+
+    @note library module code still gets the values when it serves sandboxed code, as the \c DataProvider module
+    does for the custom expressions that the host registers; such code is responsible for what it returns to its
+    caller
 
     @see set_app_registry()
 
     @since %Qore 3.0
  */
-auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] {
+    // the registry is process-wide and holds the host's data and callbacks: not handed to the code of a sandboxed
+    // Program, while the library modules that read it to serve such code still get it (qore#6749); the code of a
+    // Program that a trusted (governed) sandbox governs gets it (qore#7737)
+    if (qore_calling_code_is_restricted()) {
+        return QoreValue();
+    }
     TempEncodingHelper key_str(key, QCS_DEFAULT, xsink);
     if (*xsink) {
         return QoreValue();
@@ -4478,7 +4770,9 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 }
 
 //! Returns the path of the module currently being loaded, if any
-/** @return the path of the module currently being loaded, if any
+/** @return the path of the module currently being loaded, if any; for code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (since %Qore 3.0), only the last component of the path (the
+    file name of the module), as the location of the module on the host is external information
 
     @see
     - @ref Qore::get_module_context_path_ex()
@@ -4490,7 +4784,7 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (!str) {
         return QoreValue();
     }
-    return new QoreStringNode(str);
+    return q_module_context_path_for_caller(str);
 }
 
 //! Returns the name of the module currently being loaded
@@ -4513,7 +4807,9 @@ string get_module_context_name_ex() [flags=CONSTANT] {
 }
 
 //! Returns the path of the module currently being loaded
-/** @return the path of the module currently being loaded
+/** @return the path of the module currently being loaded; for code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (since %Qore 3.0), only the last component of the path (the
+    file name of the module), as the location of the module on the host is external information
 
     @throw NO-MODULE-CONTEXT Thrown if there is no module context
 
@@ -4528,7 +4824,7 @@ string get_module_context_path_ex() [flags=CONSTANT] {
         xsink->raiseException("NO-MODULE-CONTEXT", "no module context is currently set");
         return QoreValue();
     }
-    return new QoreStringNode(str);
+    return q_module_context_path_for_caller(str);
 }
 
 //! Returns the approximate memory size in bytes of any Qore value
@@ -4609,7 +4905,7 @@ static QoreValue q_call_function_lexical(const QoreListNode* args, RuntimeConfig
     if constexpr (ByReference) {
         const ResolvedCallReferenceNode* callable = get_param_value(args, 0).get<const ResolvedCallReferenceNode>();
         ProgramCallContextHelper pch(callable->getProgram());
-        return callable->invokeLexical(forwarded_args, xsink, policy);
+        return qore_resolved_call_reference_node_ops(callable).invokeLexical(forwarded_args, xsink, policy);
     } else {
         QoreStringNodeValueHelper name_holder(get_param_value(args, 0));
         const QoreStringNode* name = *name_holder;

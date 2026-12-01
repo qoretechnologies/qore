@@ -431,14 +431,8 @@ public class QLSServer {
         #! Process-local cache for immutable standard module URI lists and lazily built symbol indexes
         static hash<auto> stdModuleIndexCache = {};
 
-        #! Lock protecting standard module index cache initialization
-        static Mutex stdModuleIndexCacheMutex();
-
         #! Process-local cache for immutable builtin metadata and lookup indexes
         static hash<auto> builtinMetadataCache = {};
-
-        #! Lock protecting builtin metadata cache initialization
-        static Mutex builtinMetadataCacheMutex();
 
         #! Whether files are indexed between requests instead of before responding to requests; set by main()
         bool backgroundIndexing = False;
@@ -518,6 +512,12 @@ public class QLSServer {
     }
 
     private:internal {
+        #! Lock protecting standard module index cache initialization
+        static Mutex stdModuleIndexCacheMutex();
+
+        #! Lock protecting builtin metadata cache initialization
+        static Mutex builtinMetadataCacheMutex();
+
         #! The log file; a File object can be written from any thread, unlike a stream
         *File logFh;
     }
@@ -2232,6 +2232,13 @@ public class QLSServer {
         }
         string path = Document::getFilePath(uri);
         if (!QLSServer::isStandaloneScript(path)) {
+            return;
+        }
+        # the check runs an external program with the module's access: not for code restricted from running external
+        # processes, for which the syntax errors of the syntax tree are kept (qore#6943)
+        if (SandboxManager::isLentToRestricted(DOM_EXTERNAL_PROCESS)) {
+            log(0, "WARNING: not checking %s: the calling code is restricted from the EXTERNAL_PROCESS functional "
+                "domain", path);
             return;
         }
         # the Windows command shell expands %name% even in quoted arguments, so such paths cannot be passed safely

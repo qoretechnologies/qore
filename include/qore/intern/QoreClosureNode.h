@@ -133,6 +133,12 @@ struct QoreClosureTypeContext {
 
 class QoreClosureBase : public ResolvedCallReferenceNode {
 public:
+    //! returns true if the closure's own Program is not the one that compiled its code (qore#7202); the closure then
+    //! runs in the Program that compiled it (see UserClosureFunction::evalForeignClosure())
+    DLLLOCAL bool runsForeign() const {
+        return runs_foreign;
+    }
+
     QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override = 0;
 
     //! calls the closure with a temporary argument list, whose values its parameters take over, as the AST
@@ -148,11 +154,33 @@ public:
         return dispatchValue(args, xsink);
     }
 
+    //! Returns the class context of the code that created the closure, or nullptr if it has none
+    DLLLOCAL const qore_class_private* getClassContext() const {
+        return class_ctx;
+    }
+
+    //! Marks the closure as used for the update of a shared object; returns false if it was used already
+    /** A closure is run in an update scope once only (see SandboxManager::updateSharedObject()), so that code that
+        obtains it cannot run the update again (qore#6843)
+    */
+    DLLLOCAL bool takeSharedUpdate() const {
+        return !shared_update_used.exchange(true);
+    }
+
     // A closure is user code; its declaration owns the argument filters, and its body owns its operations.
     QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override {
         return dispatchValue(args, xsink);
     }
+
+    //! Gives references to the values that the closure captured (and the object that it is bound to), for the
+    //! value-aware registration checks (qore#7745)
+    /** The caller releases the values given, also when it fails.
+
+        @return 0 for OK, -1 if a captured variable cannot be read safely now, holds a reference, or an allocation
+        failed (fails closed)
+    */
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values) const;
 
 protected:
     const QoreClosureParseNode* closure;
@@ -169,6 +197,11 @@ protected:
         the closure is created and never changed
     */
     bool module_init;
+    //! true if the closure's own Program is not the one that compiled its code (qore#7202); set when the closure is
+    //! created and never changed (see qore_closure_note_execution_program())
+    bool runs_foreign = false;
+    //! true once the closure has been run in an update scope of a shared object (see takeSharedUpdate())
+    mutable std::atomic<bool> shared_update_used{false};
 
     //! copies the type arguments and the receiver type of the code that creates the closure
     DLLLOCAL void captureTypeContext();
@@ -327,6 +360,9 @@ private:
     // tests ctx
     const QoreTypeParamInstantiation* old_inst;
     const QoreTypeInfo* old_receiver_type_info;
+    //! true if the closure runs with type arguments or a receiver type of its own: a frame that holds types read
+    //! through derived types (issue #6419; see QoreTypeUnsafeFrameHelper)
+    bool type_unsafe_frame;
 
     DLLLOCAL void set();
     DLLLOCAL void restore();
@@ -349,6 +385,7 @@ public:
         pgm->depRef();
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
         qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        runs_foreign = qore_closure_note_execution_program(this, pgm);
     }
 
     DLLLOCAL virtual ~QoreClosureNode() {
@@ -408,6 +445,7 @@ public:
         }
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
         qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        runs_foreign = qore_closure_note_execution_program(this, obj->getProgram());
     }
 
     DLLLOCAL ~QoreObjectClosureNode() {
@@ -423,6 +461,9 @@ public:
     DLLLOCAL virtual QoreProgram* getProgram() const {
         return obj->getProgram();
     }
+
+    //! The captured values, and the object that the closure is bound to (qore#7745)
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values) const override;
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
 
