@@ -8523,6 +8523,62 @@ static QoreParseOptions qore_restricting_domain_options();
 
 std::atomic<bool> qore_program_restrictions_seen{false};
 
+//! the domains that a host grant lends: those of the system resources that trusted code uses for a restricted caller
+//! (qore#6844)
+/** A grant does not lend the other domains: native code (whose loading checks \c UNCONTROLLED_API) is never chosen by
+    a restricted caller through a grant, and neither are the processes, threads, databases or other domains of the
+    trusted code that it calls
+*/
+static constexpr int64 QORE_GRANT_LENT_DOMAINS = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO;
+
+bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po) {
+    return po.hasAny(QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+}
+
+bool qore_program_restricts_lent_domain(const QoreProgram* pgm) {
+    assert(pgm);
+    return qore_parse_options_restrict_lent_domain(qore_program_private::getParseOptions(*pgm));
+}
+
+std::shared_ptr<std::atomic<bool>> qore_program_lent_gate(const QoreProgram* pgm) {
+    if (!pgm) {
+        return nullptr;
+    }
+    std::shared_ptr<std::atomic<bool>> gate = qore_program_private::getLentGate(*pgm);
+    // a class whose code is subject to the owner rules opens their process-wide gate before it can be used
+    // (qore#8007)
+    if (gate && gate->load(std::memory_order_acquire)) {
+        qore_open_owner_rules_gate();
+    }
+    return gate;
+}
+
+void qore_open_owner_rules_gate() {
+    if (!qore_owner_rules_present.load(std::memory_order_relaxed)) {
+        qore_owner_rules_present.store(true, std::memory_order_release);
+    }
+}
+
+bool qore_owner_rules_active_for_context() {
+    // while code is sandboxed, the rules apply to the code of every class
+    if (qore_sandboxed_code_present.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    // else to the code of a class whose source Program restricted a lent domain (qore#8007); no class context has no
+    // access to the non-public members and methods of another object, nor has a thread without Qore thread data
+    // (whose checks would find no class context either)
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    const qore_class_private* class_ctx = td->current_class;
+    if (!class_ctx) {
+        return false;
+    }
+    const std::atomic<bool>* gate = class_ctx->lent_gate.get();
+    return gate && gate->load(std::memory_order_relaxed);
+}
+
 //! true once a lent Program call was recorded (QoreLentProgramInfoHelper): before, no thread has one to look up
 static std::atomic<bool> qore_lent_program_info_used{false};
 
@@ -11107,14 +11163,6 @@ bool qore_runtime_under_library_init_barrier() {
     ThreadData* td = thread_data.get();
     return td && qore_get_caller_module_init_barrier(td);
 }
-
-//! the domains that a host grant lends: those of the system resources that trusted code uses for a restricted caller
-//! (qore#6844)
-/** A grant does not lend the other domains: native code (whose loading checks \c UNCONTROLLED_API) is never chosen by
-    a restricted caller through a grant, and neither are the processes, threads, databases or other domains of the
-    trusted code that it calls
-*/
-static constexpr int64 QORE_GRANT_LENT_DOMAINS = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO;
 
 //! returns the functional-domain restrictions of the calling code with the given barrier and grant
 /** @param td the current thread's data
