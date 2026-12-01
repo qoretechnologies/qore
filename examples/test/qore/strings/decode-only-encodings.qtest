@@ -16,6 +16,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires json
+%requires ../../EncodingCapability.qm
 
 %exec-class DecodeOnlyEncodingsTest
 
@@ -46,6 +47,7 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
             addTestCase(sprintf("%s invalid text", c[0]), \invalidText(), c);
         }
         addTestCase("parse_json() of Big5 and GBK", \parseJson());
+        addTestCase("the characters of the definitions", \definitions());
         set_return_value(main());
     }
 
@@ -89,6 +91,33 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
         string s = binary_to_string(bytes.substr(0, 2), enc);
         assertFalse(s.isEncodingValid(), "a lead byte at the end");
         assertThrows("INVALID-ENCODING", \length(), (s,));
+    }
+
+    #! such an encoding gets the characters of its definition, as where iconv can encode it (the definitions of
+    #! qore#6796): the byte 80 is a character of EUC-KR (a C1 control character) and GBK (the euro sign), but not of
+    #! CP949 (UHC), Big5, GB2312 (EUC-CN) or GB18030, on every platform
+    definitions() {
+        # the encodings that the iconv library of the platform cannot decode (KSC5601 with glibc)
+        list<string> skipped;
+        foreach list<auto> c in ((("EUC-KR", "a가b", <61b0a162>, True), ("KSC5601", "a가b", <61b0a162>, True),
+                ("GBK", "a丂b", <61814062>, True), ("CP949", "a갂b", <61814162>, False),
+                ("Big5", "a功b", <61a55c62>, False), ("BIGFIVE", "a一b", <61a44062>, False),
+                ("GB2312", "a中b", <61d6d062>, False), ("GB18030", "a😀b", <619439fc3662>, False))) {
+            *string reason = encoding_cannot_decode(c[0], c[2], c[1]);
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string s = binary_to_string(<618062>, c[0]);
+            if (c[3]) {
+                assertEq(3, s.length(), c[0] + " 80");
+            } else {
+                assertThrows("INVALID-ENCODING", \length(), (s,), c[0] + " 80");
+            }
+        }
+        if (skipped.size() == 8) {
+            testSkip(skipped.join("; "));
+        }
     }
 
     #! parse_json() reads the text in its encoding: a trail byte that is "\\" (Big5 "功" a5 5c) or "@" (GBK "丂"
