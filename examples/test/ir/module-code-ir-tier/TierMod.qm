@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 #! module for module-code-ir-tier.qtest: module code that calls other module code (qore#5719)
-/** Its functions and methods are lowered to IR when the module's Program is committed, as a script's own code is
-    when its Program is committed, so that every call runs on the IR tier from the first call
+/** Its functions and methods are lowered to IR on their first call, so that every call runs on the IR tier from the
+    first call, as a script's own code, which is lowered when its Program is committed
 */
 
 %modern
@@ -60,6 +60,11 @@ public namespace TierMod {
             s = d.om(s);
         }
         return s;
+    }
+
+    #! a function whose first calls two threads make at the same time (pair.q)
+    public int sub pair_f(int x) {
+        return x * 3;
     }
 
     #! a public class of the module, whose method the script calls

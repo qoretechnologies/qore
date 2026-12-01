@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 #! module for module-code-ir-tier.qtest: module code that cannot be lowered to IR (qore#5719)
-/** A function whose body has a part parsed without %modern runs only on the AST tier: the module's Program leaves it
-    there when it is committed and reports it only as an IR fallback, so that the module loads and runs in every
-    execution mode, as it does in the AST interpreter
+/** A function whose body has a part parsed without %modern runs only on the AST tier: its first call fails to lower
+    it, leaves it there and reports it only as an IR fallback, and no later call tries again, so that the module loads
+    and runs in every execution mode, as it does in the AST interpreter
 */
 
 %modern
