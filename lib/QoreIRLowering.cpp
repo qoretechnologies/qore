@@ -21870,6 +21870,184 @@ static std::vector<QoreIRValue> qore_ir_fold_exit_values(const QoreIRFunction& f
     return values;
 }
 
+//! Releases the Phis of a fold's expression (just lowered) that give its accumulator or its element before the loop
+//! takes its next element
+/** \a accum_phis and \a element_phis are given by qore_ir_fold_phis(); the releases are inserted in \a block before
+    \a next, the instruction that takes the next element (the loop's IteratorNext), after the accumulator's Phi has
+    taken the next accumulator, which releases the replaced accumulator's slot.
+
+    The AST interpreter releases its argument list, the accumulator and then the element, when the expression has
+    given its value, before it takes the next element.  The IR interpreter holds the value of such a Phi
+    (<tt>($3 ?? $1).n</tt>) with a reference of its own in the Phi's slot until the Phi is set again for the next
+    element, which kept the accumulator after the element, and the element after the next one was taken
+    (qore#8075).  Released here, the Phis that can hold the accumulator end it (in the order of qore_ir_fold_phis()),
+    and then those that give only the element end it where its own slot no longer holds it (the fold's implicit
+    argument list takes it over at its last use), before the IteratorNext releases the element's slot.  Before the
+    first element they hold nothing.  The Phis that the next accumulator can be (\a fold_results, the values of the
+    expression, and the Phis that they are made of: <tt>foldl (($3 ?? $2) ?? $1)</tt>) are left to the
+    accumulator, and a Phi that always gives one value (<tt>($1 ?? $1)</tt>) to the optimizer, which replaces it with
+    that value.
+
+    Native code holds the value of such a Phi in the slots of its incoming values (see
+    qore_ir_create_value_releases()), except a Phi that owns its value in a cleanup slot of its own, as a Phi that
+    gives the element takes over the slot of the element's IteratorNext: the release empties that slot, which the
+    loop's header, lowered before the Phi, makes for it (see QoreIRToLLVM::getPhiTempCleanupSlot()), so that the
+    element is released before the next one is taken there too
+*/
+static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, QoreIRBasicBlock* block,
+        const QoreIRInstruction* next, const std::vector<QoreIRValue>& accum_phis,
+        const std::vector<QoreIRValue>& element_phis, const std::vector<QoreIRValue>& fold_results,
+        const QoreProgramLocation* loc) {
+    if (accum_phis.empty() && element_phis.empty()) {
+        return;
+    }
+    // the Phis of the function, by their values
+    std::unordered_map<uint32_t, const QoreIRPhiInstruction*> phi_defs;
+    for (const auto& b : func.blocks) {
+        for (const auto& i : b->instructions) {
+            if (i->opcode == QoreIROpcode::Phi && i->result.isValid()) {
+                phi_defs.emplace(i->result.id, static_cast<const QoreIRPhiInstruction*>(i.get()));
+            }
+        }
+    }
+    // the Phis whose values the next accumulator can be: the values of the expression and the Phis that they are made
+    // of
+    std::unordered_set<uint32_t> result_phis;
+    std::vector<QoreIRValue> pending = fold_results;
+    while (!pending.empty()) {
+        QoreIRValue v = pending.back();
+        pending.pop_back();
+        if (!v.isValid() || !result_phis.insert(v.id).second) {
+            continue;
+        }
+        auto i = phi_defs.find(v.id);
+        if (i != phi_defs.end()) {
+            for (const auto& inc : i->second->incoming) {
+                pending.push_back(inc.value);
+            }
+        }
+    }
+    // returns the one value that a Phi always gives, directly or through such Phis (<tt>($1 ?? $1)</tt>), the Phi
+    // itself if it can give more than one, or an invalid value if it gives only the values of the Phis being resolved
+    // (a cycle of Phis, which gives the values that come into it from outside): the optimizer replaces a Phi that
+    // gives one value with it (qore_ir_eliminate_redundant_phis(), also over several rounds for a cycle), which would
+    // make its release a release of that value, such as the accumulator that the loop still holds.  Only the results
+    // that do not depend on a cycle being resolved are kept
+    std::unordered_map<uint32_t, QoreIRValue> single_values;
+    std::function<QoreIRValue(QoreIRValue, std::unordered_set<uint32_t>&)> single_value =
+            [&](QoreIRValue v, std::unordered_set<uint32_t>& visiting) -> QoreIRValue {
+        auto d = phi_defs.find(v.id);
+        // a value that is not a Phi, or a Phi whose incoming values are not known yet, is its own value
+        if (d == phi_defs.end() || d->second->incoming.empty()) {
+            return v;
+        }
+        auto known = single_values.find(v.id);
+        if (known != single_values.end()) {
+            return known->second;
+        }
+        if (!visiting.insert(v.id).second) {
+            // a Phi of the cycle being resolved: its values are those of the cycle
+            return QoreIRValue();
+        }
+        QoreIRValue single;
+        bool one = true;
+        for (const auto& inc : d->second->incoming) {
+            if (!inc.value.isValid()) {
+                one = false;
+                break;
+            }
+            if (inc.value.id == v.id) {
+                continue;
+            }
+            QoreIRValue iv = single_value(inc.value, visiting);
+            // a value of the cycle being resolved, or a Phi that gives only such values
+            if (!iv.isValid() || iv.id == v.id) {
+                continue;
+            }
+            if (single.isValid() && single.id != iv.id) {
+                one = false;
+                break;
+            }
+            single = iv;
+        }
+        visiting.erase(v.id);
+        QoreIRValue result = !one ? v : single;
+        if (visiting.empty()) {
+            single_values.emplace(v.id, result);
+        }
+        return result;
+    };
+    auto pos = std::find_if(block->instructions.begin(), block->instructions.end(),
+        [next](const std::unique_ptr<QoreIRInstruction>& i) { return i.get() == next; });
+    assert(pos != block->instructions.end());
+    for (const std::vector<QoreIRValue>* phis : {&accum_phis, &element_phis}) {
+        for (const QoreIRValue& phi : *phis) {
+            std::unordered_set<uint32_t> visiting;
+            // a Phi that gives one value, or only the values of a cycle of Phis, is left to the optimizer
+            if (result_phis.count(phi.id) || single_value(phi, visiting).id != phi.id) {
+                continue;
+            }
+            auto release = std::make_unique<QoreIRInstruction>(QoreIROpcode::ReleaseOwnedTemp);
+            release->operands.push_back(phi);
+            release->loc = loc;
+            release->temp_scope_id = next->temp_scope_id;
+            release->stmt_loc = next->stmt_loc;
+            pos = block->instructions.insert(pos, std::move(release)) + 1;
+        }
+    }
+}
+
+//! Removes from \a phis the Phis that a temp scope of the fold's expression releases
+/** The expression is \a body_block and the blocks from \a body_block_count on: a Phi recorded in a temp scope that the
+    expression closes (a DiscardTemps or DiscardTempsKeep of the scope in the expression, as for the scope of a
+    <tt>?:</tt> operator) is released there, before the expression gives its value, so that its release before the
+    next element would release nothing
+*/
+static void qore_ir_drop_scoped_fold_phis(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, std::vector<QoreIRValue>& phis) {
+    if (phis.empty()) {
+        return;
+    }
+    std::unordered_set<uint32_t> closed_scopes;
+    std::unordered_map<uint32_t, uint32_t> phi_scopes;
+    auto add_block = [&](const QoreIRBasicBlock* b) {
+        for (const auto& inst : b->instructions) {
+            if ((inst->opcode == QoreIROpcode::DiscardTemps || inst->opcode == QoreIROpcode::DiscardTempsKeep)
+                    && inst->temp_scope_id) {
+                closed_scopes.insert(inst->temp_scope_id);
+            } else if (inst->opcode == QoreIROpcode::Phi && inst->result.isValid()) {
+                phi_scopes.emplace(inst->result.id, inst->temp_scope_id);
+            }
+        }
+    };
+    add_block(body_block);
+    for (size_t i = body_block_count; i < func.blocks.size(); ++i) {
+        if (func.blocks[i].get() != body_block) {
+            add_block(func.blocks[i].get());
+        }
+    }
+    if (closed_scopes.empty()) {
+        return;
+    }
+    phis.erase(std::remove_if(phis.begin(), phis.end(), [&](const QoreIRValue& phi) {
+        auto i = phi_scopes.find(phi.id);
+        return i != phi_scopes.end() && closed_scopes.count(i->second);
+    }), phis.end());
+}
+
+//! Releases the Phis of a fold's expression that give its accumulator or its element (see qore_ir_fold_phis() and
+//! the function above)
+static void qore_ir_insert_fold_phi_releases(QoreIRFunction& func, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, const std::vector<QoreIRValue>& accum, QoreIRValue element, QoreIRValue fold_result,
+        QoreIRBasicBlock* block, const QoreIRInstruction* next, const QoreProgramLocation* loc) {
+    std::vector<QoreIRValue> accum_phis;
+    std::vector<QoreIRValue> element_phis;
+    qore_ir_fold_phis(func, body_block, body_block_count, accum, element, accum_phis, element_phis);
+    qore_ir_drop_scoped_fold_phis(func, body_block, body_block_count, accum_phis);
+    qore_ir_drop_scoped_fold_phis(func, body_block, body_block_count, element_phis);
+    qore_ir_insert_fold_phi_releases(func, block, next, accum_phis, element_phis, {fold_result}, loc);
+}
+
 //! The block that an exception leaving the loop of a functional operator goes to before the handler
 /** The AST interpreter releases the element being processed, the list that the operator built so far and the
     operator's functional iterator, which holds the source, in this order, when an exception unwinds the operator; the
@@ -24695,6 +24873,11 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // AST interpreter holds no reference of its own to, are released with them (qore#8050)
     std::vector<QoreIRValue> fold_values = qore_ir_fold_exit_values(*builder.getFunction(), body_block,
         body_block_count, first_val, accum_val, element_val);
+    // and on the normal path before the loop takes the next element, when the accumulator's Phi has taken the next
+    // accumulator, as the AST interpreter releases its argument list when the expression has given its value
+    // (qore#8075)
+    qore_ir_insert_fold_phi_releases(*builder.getFunction(), body_block, body_block_count, {first_val, accum_val},
+        element_val, fold_result, header_block, next_inst, foldl->loc);
     // the temporaries of the fold's expression, which the AST interpreter releases while an exception unwinds the
     // expression (the source of an inner fold, a temporary that a method is called on), before the fold's argument
     // list, when it evaluates the expression in a temp scope of the element (qore#7976); taken before the exception
@@ -25000,6 +25183,11 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         skip.push_back(fold_result);
         exit_release_temps = qore_ir_fold_body_temps(*builder.getFunction(), body_block, body_block_count, skip);
     }
+    // the Phis of the expression that give the accumulator and the element are released on the normal path too,
+    // before the loop takes the next element (see lowerFoldlNative(), qore#8075); found before the loop's exception
+    // cleanup adds its blocks
+    qore_ir_insert_fold_phi_releases(*builder.getFunction(), body_block, body_block_count, {first_val, accum_val},
+        element_val, fold_result, header_block, next_inst, foldr->loc);
     loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldr->loc, fold_values,
         {first_val, accum_val});
     // with no exception cleanup of its own, the frame's exit releases the argument list, the accumulator and then the
@@ -26949,6 +27137,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // fold's exception paths release with them (see qore_ir_fold_exit_values(), qore#8050)
     std::vector<QoreIRValue> fold_expr_accum_phis;
     std::vector<QoreIRValue> fold_expr_element_phis;
+    // the values of the fold's expression (the next accumulator), whose Phis are not released before the next element
+    // (see qore_ir_insert_fold_phi_releases())
+    std::vector<QoreIRValue> fold_expr_results;
+    // the Phis of fold_expr_accum_phis and fold_expr_element_phis that are released before the next element
+    std::vector<QoreIRValue> fold_expr_release_accum_phis;
+    std::vector<QoreIRValue> fold_expr_release_element_phis;
 
     // \a kept_value: if not null, the predicate's value is not released but returned there, for the caller to
     // release when the element has been decided on: a map-select stage, whose functional iterator in the AST
@@ -27802,6 +27996,16 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
                 fold_expr_temps = qore_ir_fold_body_temps(*builder.getFunction(), fold_expr_block,
                     fold_expr_block_count, skip);
             }
+            // on the normal path, they are released before the next element, except those that give the next
+            // accumulator and those that a temp scope of the expression releases (see below, qore#8075)
+            fold_expr_results.push_back(fold_result);
+            qore_ir_drop_scoped_fold_phis(*builder.getFunction(), fold_expr_block, fold_expr_block_count, accum_phis);
+            qore_ir_drop_scoped_fold_phis(*builder.getFunction(), fold_expr_block, fold_expr_block_count,
+                element_phis);
+            fold_expr_release_accum_phis.insert(fold_expr_release_accum_phis.end(), accum_phis.begin(),
+                accum_phis.end());
+            fold_expr_release_element_phis.insert(fold_expr_release_element_phis.end(), element_phis.begin(),
+                element_phis.end());
             fold_exit_block = builder.getBlock();
         }
         builder.createBranch(fold_cont_block, loc);
@@ -27994,6 +28198,11 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             fold_accum_phi->incoming.push_back({path.state.fold_accum, path.block});
             fold_accum_phi->operands.push_back(path.state.fold_accum);
         }
+        // the Phis of the fold's expression that give its accumulator or its element are released before the loop
+        // takes its next element, when the accumulator's Phi has taken the next accumulator (see lowerFoldlNative(),
+        // qore#8075); its incoming values are known now
+        qore_ir_insert_fold_phi_releases(*builder.getFunction(), next_block, next_inst, fold_expr_release_accum_phis,
+            fold_expr_release_element_phis, fold_expr_results, loc);
     }
     if (fold_has_accum_phi) {
         fold_has_accum_phi->incoming.push_back({fold_initial_has_accum, preheader_block});

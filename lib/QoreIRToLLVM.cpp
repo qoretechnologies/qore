@@ -9236,6 +9236,40 @@ void QoreIRToLLVM::emitConvertedStoreResult(llvm::Value* converted, const QoreIR
     builder->CreateCall(decref_fn, {converted, xsink_arg});
 }
 
+// documented in QoreIRToLLVM.h
+llvm::AllocaInst* QoreIRToLLVM::getPhiTempCleanupSlot(uint32_t phi_id, llvm::Function* llvm_func) {
+    auto i = invoke_alloca_map.find(phi_id);
+    if (i != invoke_alloca_map.end() && i->second) {
+        assert(llvm::isa<llvm::AllocaInst>(i->second));
+        return llvm::cast<llvm::AllocaInst>(i->second);
+    }
+    llvm::IRBuilder<> alloca_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+    llvm::AllocaInst* temp_cleanup = alloca_builder.CreateAlloca(i64_type, nullptr, "phi_temp_cleanup");
+    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), temp_cleanup);
+    registerInvokeCleanupAlloca(temp_cleanup);
+    setInvokeAlloca(phi_id, temp_cleanup);
+    return temp_cleanup;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isQoreValuePhiWithSlot(const QoreIRPhiInstruction* phi) const {
+    if (phi->value_kind != QoreIRPhiValueKind::QoreValue
+            || (!consumable_phis.count(phi->result.id) && !owning_phis.count(phi->result.id))) {
+        return false;
+    }
+    // a Phi of native call results, which AOT code gives a native kind (see the lowering of Phi), has no slot
+    if (aot_mode && !phi->incoming.empty() && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_CALL_PHI")) {
+        for (const auto& incoming : phi->incoming) {
+            auto kind = native_call_result_kinds.find(incoming.value.id);
+            if (kind == native_call_result_kinds.end() || kind->second == BatchCalleeReturnKind::Boxed) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 bool QoreIRToLLVM::trackResultForCleanup(llvm::Value* result, uint32_t result_id,
         llvm::Function* llvm_func, llvm::BasicBlock* defer_to) {
     const QoreIRValueFacts* facts = current_ir_func
@@ -25963,12 +25997,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::AllocaInst* temp_cleanup = nullptr;
             if (phi_value_kind == QoreIRPhiValueKind::QoreValue && (consumable_phis.count(inst->result.id)
                     || owning_phis.count(inst->result.id))) {
-                llvm::IRBuilder<> alloca_builder(&llvm_func->getEntryBlock(),
-                    llvm_func->getEntryBlock().begin());
-                temp_cleanup = alloca_builder.CreateAlloca(i64_type, nullptr, "phi_temp_cleanup");
-                alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), temp_cleanup);
-                registerInvokeCleanupAlloca(temp_cleanup);
-                setInvokeAlloca(inst->result.id, temp_cleanup);
+                temp_cleanup = getPhiTempCleanupSlot(inst->result.id, llvm_func);
             }
             // Store for fixup pass after all blocks are lowered (incoming values
             // may not be lowered yet due to forward edges).
@@ -43167,8 +43196,22 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     promoteSsaEntryToAlloca(value_id, module, llvm_func);
                     alloca_it = invoke_alloca_map.find(value_id);
                 }
-                if (alloca_it == invoke_alloca_map.end() || !alloca_it->second || !nanboxed_values.count(value_id)
-                        || weak_load_result_ids.count(value_id)) {
+                // a Phi that owns its value in a cleanup slot of its own and is lowered after the release (the
+                // release of a fold's Phis in the loop's header before the next element, qore#8075) gets the slot
+                // that the Phi's lowering then uses
+                bool phi_slot = false;
+                if (alloca_it == invoke_alloca_map.end() && inst->operands.size() == 1
+                        && inst->opcode == QoreIROpcode::ReleaseOwnedTemp && !values.count(value_id)) {
+                    auto phi_def = value_definitions.find(value_id);
+                    if (phi_def != value_definitions.end() && phi_def->second->opcode == QoreIROpcode::Phi
+                            && isQoreValuePhiWithSlot(static_cast<const QoreIRPhiInstruction*>(phi_def->second))) {
+                        getPhiTempCleanupSlot(value_id, llvm_func);
+                        alloca_it = invoke_alloca_map.find(value_id);
+                        phi_slot = true;
+                    }
+                }
+                if (alloca_it == invoke_alloca_map.end() || !alloca_it->second
+                        || (!phi_slot && (!nanboxed_values.count(value_id) || weak_load_result_ids.count(value_id)))) {
                     return true;
                 }
                 slot = alloca_it->second;

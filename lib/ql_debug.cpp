@@ -32539,6 +32539,73 @@ static void ut_jit_debug_flow_block_fail_closed(UnitTestCounters& c) {
     }
 }
 
+//! the elimination of a redundant Phi drops the releases of the Phi instead of rewriting them into releases of the
+//! value that replaces it (qore#8075)
+/** A fold releases the Phis of its expression that give its accumulator or its element in the loop's header, before the
+    next element, after the accumulator's Phi has taken the next accumulator.  A Phi that gives one value
+    (<tt>($1 ?? $1)</tt>, or one left with a single incoming value) is replaced with that value by
+    qore_ir_eliminate_redundant_phis() (qore_ir_optimize()); had its release been rewritten, the header would release
+    the live accumulator.  The lowering leaves out the release of a Phi that it can see gives one value, but a pass
+    order that reached a Phi only made redundant by another pass would not: the elimination itself drops it.  The IR
+    here is a Phi of one value used by a return and released after it; the return must name the value, and no release
+    of the value may be left
+*/
+static void ut_ir_redundant_phi_release_dropped(UnitTestCounters& c) {
+    QoreIRFunction func("redundant_phi_release_dropped");
+    QoreIRBuilder builder(&func);
+    QoreIRBasicBlock* entry = func.createBlock("entry");
+    QoreIRBasicBlock* left = func.createBlock("left");
+    QoreIRBasicBlock* right = func.createBlock("right");
+    QoreIRBasicBlock* merge = func.createBlock("merge");
+    builder.setBlock(entry);
+    // a value that holds a reference, defined in the block that dominates the Phi
+    QoreIRValue value = builder.createConstString("redundant phi release", nullptr)->result;
+    QoreIRValue cond = builder.createConstBool(true, nullptr)->result;
+    builder.createBranchIf(cond, left, right);
+    builder.setBlock(left);
+    builder.createBranch(merge);
+    builder.setBlock(right);
+    builder.createBranch(merge);
+    builder.setBlock(merge);
+    QoreIRValue phi = builder.createPhi({{value, left}, {value, right}})->result;
+    builder.createReleaseOwnedTemp(phi);
+    builder.createReturn(phi);
+
+    qore_ir_optimize(func);
+
+    size_t phis = 0;
+    size_t value_releases = 0;
+    size_t phi_uses = 0;
+    bool returns_value = false;
+    for (const auto& b : func.blocks) {
+        for (const auto& i : b->instructions) {
+            if (i->opcode == QoreIROpcode::Phi && i->result.id == phi.id) {
+                ++phis;
+            }
+            for (const QoreIRValue& op : i->operands) {
+                if (op.id == phi.id) {
+                    ++phi_uses;
+                }
+            }
+            if (i->opcode == QoreIROpcode::ReleaseOwnedTemp && i->operands.size() == 1
+                    && i->operands.front().id == value.id) {
+                ++value_releases;
+            }
+            if (const QoreIRReturnInstruction* ret = qore_ir_inst_cast<const QoreIRReturnInstruction*>(i.get())) {
+                if (ret->has_value && ret->value.id == phi.id) {
+                    ++phi_uses;
+                } else if (ret->has_value && ret->value.id == value.id) {
+                    returns_value = true;
+                }
+            }
+        }
+    }
+    UT_ASSERT_EQ(c, (size_t)0, phis, "the redundant Phi is removed");
+    UT_ASSERT_EQ(c, (size_t)0, phi_uses, "no instruction names the removed Phi");
+    UT_ASSERT(c, returns_value, "the return names the value that replaces the Phi");
+    UT_ASSERT_EQ(c, (size_t)0, value_releases, "the Phi's release is dropped, not made a release of the value");
+}
+
 static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_qorevalue_operator_bool_null(c);
@@ -32565,6 +32632,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_debug_step_folded_statements(c, rc.getProgram());
     ut_ir_fold_debug_statements_exception_target(c);
     ut_jit_debug_flow_block_fail_closed(c);
+    ut_ir_redundant_phi_release_dropped(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());

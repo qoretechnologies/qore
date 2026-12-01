@@ -1167,6 +1167,13 @@ private:
     //! qore_ir_build_exception_release_groups())
     std::vector<uint32_t> exception_release_groups;
 
+    //! Returns the cleanup slot of a Phi that owns its value (see consumable_phis and owning_phis), made on its
+    //! first use: the Phi's lowering, or a release lowered before the Phi (qore#8075)
+    llvm::AllocaInst* getPhiTempCleanupSlot(uint32_t phi_id, llvm::Function* llvm_func);
+    //! Returns true if \a phi is lowered as a Phi of QoreValues with a cleanup slot of its own (see
+    //! getPhiTempCleanupSlot())
+    bool isQoreValuePhiWithSlot(const QoreIRPhiInstruction* phi) const;
+
     //! Records the cleanup alloca of a value
     void setInvokeAlloca(uint32_t id, llvm::Value* alloca) {
         invoke_alloca_map[id] = alloca;
