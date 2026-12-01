@@ -202,7 +202,8 @@ foreach string line in (results) {
     printf("%s\n", line);
 }
 
-if (ENV.OMC_COUNT == "1") {
+# the counter is a debug builtin: the debug library only
+if (ENV.OMC_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
     # the method lookups of a loop of calls of a site that has resolved the class
     A c();
     class_name(c);
