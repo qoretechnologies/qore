@@ -88,7 +88,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 447,
+static_assert(QORE_IR_MAX_OPCODE == 451,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -1489,6 +1489,9 @@ private:
 QORE_IR_POINTER_SLOT_TYPE_CHECK(FunctionalOperatorInterface);
 
 //! Raises the exception for an object whose address an IR value slot cannot hold (see ir_pointer_fits())
+// the slot of the handle of a loop's implicit-argument context holds its address (qore#7917)
+QORE_IR_POINTER_SLOT_TYPE_CHECK(QoreImplicitLoopContext);
+
 static void ir_pointer_raise(const void* p, ExceptionSink* xsink) {
     xsink->raiseException("IR-POINTER-ERROR", "the address %p of an object of the IR interpreter is not 8-byte "
         "aligned or is above 2^50, which the interpreter cannot keep in a value slot", p);
@@ -2000,6 +2003,27 @@ static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const Qo
             continue;
         }
         if (push->restore_on_exception_exit != when) {
+            continue;
+        }
+        // the element of a loop's implicit-argument context is cleared, and the context of the loop ended
+        // (qore#7917): the handle is the result of the begin, and operand 0 of the set
+        if (push->opcode == QoreIROpcode::SetImplicitLoopElement
+                || push->opcode == QoreIROpcode::PushImplicitLoopContext) {
+            uint32_t handle_id = push->opcode == QoreIROpcode::SetImplicitLoopElement ? push->operands[0].id
+                : push->result.id;
+            if (handle_id >= values.size()) {
+                continue;
+            }
+            QoreImplicitLoopContext* ctx = ir_value_pointer<QoreImplicitLoopContext>(values[handle_id]);
+            if (!ctx) {
+                continue;
+            }
+            if (push->opcode == QoreIROpcode::SetImplicitLoopElement) {
+                thread_implicit_loop_clear(*ctx, xsink);
+            } else {
+                thread_implicit_loop_end(*ctx);
+                thread_implicit_loop_free(ctx);
+            }
             continue;
         }
         uint32_t id = push->result.id;
@@ -20030,6 +20054,47 @@ load_local_done:
             case QoreIROpcode::PopImplicitElement: {
                 QoreValue old_val = getIRValue(values, inst->operands[0]);
                 save_implicit_element(static_cast<int>(old_val.getAsBigInt()));
+                ++ip;
+                break;
+            }
+            // the implicit-argument context of a loop (qore#7917): the slot of the handle holds the address of the
+            // context, which the thread's pool gives (thread_implicit_loop_alloc()) and the end gives back
+            case QoreIROpcode::PushImplicitLoopContext: {
+                QoreImplicitLoopContext* ctx = thread_implicit_loop_alloc();
+                if (!ir_pointer_fits(ctx)) {
+                    thread_implicit_loop_free(ctx);
+                    ir_pointer_raise(ctx, xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
+                thread_implicit_loop_begin(*ctx);
+                setValueSlotDirect(values, inst->result.id, ir_pointer_value(ctx));
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::SetImplicitLoopElement: {
+                QoreImplicitLoopContext* ctx = ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]);
+                QoreValue val = getIRValue(values, inst->operands[1]);
+                int64 element = getIRValue(values, inst->operands[2]).getAsBigInt();
+                // the list takes a reference of its own, as PushImplicitArg's does
+                thread_implicit_loop_set(*ctx, val.refSelf(), element, true, xsink);
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::ClearImplicitLoopElement: {
+                QoreImplicitLoopContext* ctx = ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]);
+                thread_implicit_loop_clear(*ctx, xsink);
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::PopImplicitLoopContext: {
+                QoreImplicitLoopContext* ctx = ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]);
+                thread_implicit_loop_end(*ctx);
+                thread_implicit_loop_free(ctx);
                 ++ip;
                 break;
             }

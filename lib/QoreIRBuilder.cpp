@@ -1231,6 +1231,38 @@ QoreIRInstruction* QoreIRBuilder::createPopImplicitElement(QoreIRValue old_eleme
     return inst;
 }
 
+QoreIRInstruction* QoreIRBuilder::createPushImplicitLoopContext(const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::PushImplicitLoopContext);
+    inst->loc = loc;
+    // the handle of the context
+    inst->result = func->createValue();
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createSetImplicitLoopElement(QoreIRValue ctx, QoreIRValue element, QoreIRValue index,
+        const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::SetImplicitLoopElement);
+    inst->loc = loc;
+    inst->operands.push_back(ctx);
+    inst->operands.push_back(element);
+    inst->operands.push_back(index);
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createClearImplicitLoopElement(QoreIRValue ctx, const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::ClearImplicitLoopElement);
+    inst->loc = loc;
+    inst->operands.push_back(ctx);
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createPopImplicitLoopContext(QoreIRValue ctx, const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::PopImplicitLoopContext);
+    inst->loc = loc;
+    inst->operands.push_back(ctx);
+    return inst;
+}
+
 QoreIRInstruction* QoreIRBuilder::createSetImplicitElement(QoreIRValue index, QoreIRValue saved,
         const QoreProgramLocation* loc) {
     assert(index.isValid() && saved.isValid());

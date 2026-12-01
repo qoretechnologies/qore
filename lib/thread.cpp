@@ -1532,6 +1532,9 @@ public:
     //! the number of lists in spare_implicit_argv
     unsigned spare_implicit_argv_count = 0;
 
+    //! the implicit-argument contexts of loops that the IR interpreter allocated and that are free for reuse (qore#7917)
+    std::vector<QoreImplicitLoopContext*> implicit_loop_ctx_pool;
+
     //! returns true if a spare implicit argument list can be kept
     DLLLOCAL bool canKeepSpareImplicitArgv() const {
         return spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV;
@@ -1982,6 +1985,12 @@ public:
             argv->deref(&xsink);
             assert(!xsink);
         }
+        // the free contexts of loops hold no list (see thread_implicit_loop_free())
+        for (QoreImplicitLoopContext* ctx : implicit_loop_ctx_pool) {
+            assert(!ctx->list);
+            delete ctx;
+        }
+        implicit_loop_ctx_pool.clear();
         // the program call stack and the thread resource list hold no Qore code to run, and the members destroyed
         // after this body run none either, so no QoreThreadLocalObject is first used after the cleanups above; one
         // that were would register a release that never runs
@@ -6650,6 +6659,110 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
 }
 
 // documented in qore_thread_intern.h
+//! the number of free implicit-argument contexts of loops that a thread keeps for reuse (see thread_implicit_loop_free())
+static constexpr size_t QORE_THREAD_IMPLICIT_LOOP_CTX_POOL = 8;
+
+// documented in qore_thread_intern.h
+QoreImplicitLoopContext* thread_implicit_loop_alloc() {
+    ThreadData* td = thread_data.get();
+    if (!td->implicit_loop_ctx_pool.empty()) {
+        QoreImplicitLoopContext* ctx = td->implicit_loop_ctx_pool.back();
+        td->implicit_loop_ctx_pool.pop_back();
+        return ctx;
+    }
+    return new QoreImplicitLoopContext;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_free(QoreImplicitLoopContext* ctx) {
+    assert(!ctx->list);
+    ThreadData* td = thread_data.get();
+    if (td->implicit_loop_ctx_pool.size() < QORE_THREAD_IMPLICIT_LOOP_CTX_POOL) {
+        // the vector's storage grows to the size of the pool once; a failure to grow it frees the context instead
+        try {
+            td->implicit_loop_ctx_pool.push_back(ctx);
+            return;
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    delete ctx;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx) {
+    ThreadData* td = thread_data.get();
+    ctx.old_argv = td->current_implicit_arg;
+    // the current arguments are never a list whose free has started (see thread_pop_implicit_args())
+    assert(!ctx.old_argv || ctx.old_argv->reference_count());
+    ctx.old_element = get_implicit_element();
+    ctx.list = nullptr;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    // the element is set before the arguments, as PushImplicitElement precedes PushImplicitArg
+    save_implicit_element(static_cast<int>(element));
+    // a value of NOTHING gives no list, as SingleArgvContextHelper gives none, so that $$ is NOTHING (qore#5804); NULL
+    // is a value
+    if (val.isNothing()) {
+        td->current_implicit_arg = nullptr;
+        return;
+    }
+    // the list of the loop is empty and released between elements; its storage is charged again as a new list's
+    if (ctx.list) {
+        qore_list_private::prepareReuse(*ctx.list);
+    } else {
+        ctx.list = thread_take_implicit_argv(td);
+    }
+    if (canonical) {
+        qore_list_private::pushCanonical(*ctx.list, val, xsink);
+    } else {
+        // preserves the complex type of the value (ex: hash<string, bool>)
+        qore_list_private::get(*ctx.list)->pushIntern(val);
+    }
+    td->current_implicit_arg = ctx.list;
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreListNode* argv = td->current_implicit_arg;
+    // the arguments of the code around the loop are restored before the value is released, as by
+    // thread_pop_implicit_args(): destructors that the release runs see them and cannot take a reference to the list
+    td->current_implicit_arg = ctx.old_argv;
+    if (argv) {
+        assert(argv == ctx.list);
+        // the value is released while the implicit element is still the element's index (PopImplicitArg precedes
+        // PopImplicitElement); a list that code kept stays that code's (copy on write): the next element takes
+        // another list
+        if (!qore_list_private::releaseForReuse(*argv, xsink)) {
+            ctx.list = nullptr;
+            argv->deref(xsink);
+        }
+    }
+    save_implicit_element(ctx.old_element);
+}
+
+// documented in qore_thread_intern.h
+void thread_implicit_loop_end(QoreImplicitLoopContext& ctx) {
+    QoreListNode* argv = ctx.list;
+    if (!argv) {
+        return;
+    }
+    ctx.list = nullptr;
+    // the list is empty and released (see thread_implicit_loop_clear()): it holds no value, and freeing it runs no code
+    assert(argv->empty());
+    assert(argv->reference_count() == 1);
+    ThreadData* td = thread_data.get();
+    if (td->canKeepSpareImplicitArgv()) {
+        td->keepSpareImplicitArgv(argv);
+        return;
+    }
+    argv->deref(nullptr);
+}
+
 void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     QoreListNode* argv = td->current_implicit_arg;

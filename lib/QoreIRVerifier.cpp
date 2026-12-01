@@ -465,6 +465,24 @@ QoreIRVerifyStackEffect qore_ir_verify_stack_effect(const QoreIRInstruction& ins
             e.push = true;
             e.id = inst.result.id;
             break;
+        // the implicit-argument context of a loop (qore#7917) is an entry of the implicit arguments by its handle, and
+        // so is each element that it sets: a clear pops the element (the innermost entry with the handle), the end
+        // pops the context, and the code of the element (a nested loop, a push of a single value) is balanced inside
+        case QoreIROpcode::PushImplicitLoopContext:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.push = true;
+            e.id = inst.result.id;
+            break;
+        case QoreIROpcode::SetImplicitLoopElement:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.push = true;
+            e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            break;
+        case QoreIROpcode::ClearImplicitLoopElement:
+        case QoreIROpcode::PopImplicitLoopContext:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            break;
         case QoreIROpcode::PopImplicitElement:
             e.stack = QORE_IR_VERIFY_ELEMENTS;
             // with a second operand, the set of the next element of a foreach statement (qore#7379): the push that
@@ -497,6 +515,8 @@ bool qore_ir_verify_pop_without_exception_edge(const QoreIRInstruction& inst) {
     switch (inst.opcode) {
         case QoreIROpcode::PopImplicitArg:
         case QoreIROpcode::PopImplicitElement:
+        case QoreIROpcode::ClearImplicitLoopElement:
+        case QoreIROpcode::PopImplicitLoopContext:
         case QoreIROpcode::ContextDestroy:
             return true;
         default:

@@ -1226,6 +1226,39 @@ enum class QoreIROpcode : uint16_t {
     */
     HandlerAbandonReturn = 447,
 
+    // The implicit-argument context of a loop, set once for the loop and changed only in its element for each element
+    // (qore#7917): the per-element PushImplicitElement, PushImplicitArg, PopImplicitArg and PopImplicitElement of a
+    // map, select, map-select or streaming loop whose body needs the implicit arguments become one
+    // SetImplicitLoopElement and one ClearImplicitLoopElement (see QoreImplicitLoopContext)
+
+    //! Begins the implicit-argument context of a loop, in its preheader (thread_implicit_loop_begin())
+    /** No operands.  The result is the handle of the context (the address of its QoreImplicitLoopContext, a raw value
+        that is never released), which the other three opcodes take as operand 0.  The thread's implicit arguments and
+        element are unchanged.  restore_on_exception_exit is BeforeHandlers: an exception that leaves the frame while
+        the context is open ends it (PopImplicitLoopContext).
+    */
+    PushImplicitLoopContext = 448,
+
+    //! Sets an element of a loop (thread_implicit_loop_set()): where PushImplicitElement and PushImplicitArg are for a
+    //! loop without the context
+    /** Operands: the handle, the element (taken over: the instruction takes a reference of its own, as
+        PushImplicitArg does), and the index (an int).  No result.  restore_on_exception_exit is BeforeHandlers: an
+        exception that leaves the frame while the element is set clears it (ClearImplicitLoopElement).
+    */
+    SetImplicitLoopElement = 449,
+
+    //! Clears the element of a loop (thread_implicit_loop_clear()): where PopImplicitArg and PopImplicitElement are
+    //! for a loop without the context
+    /** Operand: the handle.  No result.  The value is released as PopImplicitArg releases it; a destructor's exception
+        is raised.
+    */
+    ClearImplicitLoopElement = 450,
+
+    //! Ends the implicit-argument context of a loop at each of its exits (thread_implicit_loop_end())
+    /** Operand: the handle.  No result.  The element is cleared; the instruction runs no code.
+    */
+    PopImplicitLoopContext = 451,
+
     // NOTE: When adding new opcodes, assign the next sequential ID (448, 449, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
@@ -1235,8 +1268,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::HandlerAbandonReturn);
-static_assert(QORE_IR_MAX_OPCODE == 447, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::PopImplicitLoopContext);
+static_assert(QORE_IR_MAX_OPCODE == 451, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
