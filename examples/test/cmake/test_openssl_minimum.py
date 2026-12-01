@@ -58,9 +58,31 @@ _CONDITION = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|elifdef|elifndef)\b")
 _SWAPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "==": "==", "!=": "!="}
 
 
+# a single token in parentheses (ex: (0x30000000L) or (OPENSSL_VERSION_MAJOR)), which the preprocessor reads as the
+# token itself
+_PARENTHESIZED = re.compile(r"\(\s*([A-Za-z_]\w*|(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)\s*\)")
+
+
+def _unparenthesize(line):
+    """Returns the line with the parentheses around single tokens removed, also when nested"""
+    while True:
+        unwrapped = _PARENTHESIZED.sub(r"\1", line)
+        if unwrapped == line:
+            return line
+        line = unwrapped
+
+
 def _int(literal):
-    # a decimal with leading zeros is read as a decimal: only the value matters here
-    return int(literal, 16) if literal[:2] in ("0x", "0X") else int(literal, 10)
+    """Returns the value of an integer literal as the C preprocessor reads it (a leading 0 means octal), or None for
+    an invalid octal literal"""
+    if literal[:2] in ("0x", "0X"):
+        return int(literal, 16)
+    if len(literal) > 1 and literal[0] == "0":
+        try:
+            return int(literal, 8)
+        except ValueError:
+            return None
+    return int(literal, 10)
 
 
 def _fixed(op, value, low):
@@ -77,12 +99,14 @@ def dead_version_checks(line):
     has to check (or which are written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()); checks that tell
     supported versions apart (ex: OpenSSL 4) are allowed"""
     found = []
+    line = _unparenthesize(line)
     for m in _COMPARISON.finditer(line):
         if m.group(1):
             macro, op, value = m.group(1), m.group(2), _int(m.group(3))
         else:
             macro, op, value = m.group(6), _SWAPPED[m.group(5)], _int(m.group(4))
-        if _fixed(op, value, MIN_VERSION[macro]):
+        # an invalid literal is reported for a human to check
+        if value is None or _fixed(op, value, MIN_VERSION[macro]):
             found.append(m.group(0))
     for m in _PREREQ.finditer(line):
         # OPENSSL_VERSION_PREREQ(maj, min) is true for every version >= maj.min
@@ -217,8 +241,14 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
                      "#if OPENSSL_VERSION_NUMBER >= 0x10101000UL", "#if OPENSSL_VERSION_NUMBER < 0x30000000U",
                      "#if OPENSSL_VERSION_NUMBER >= 0x10101000LL", "#if OPENSSL_VERSION_NUMBER >= 0x10101000ULL",
                      "#if OPENSSL_VERSION_NUMBER >= 0x10101000ul", "#if 0x10100000LU <= OPENSSL_VERSION_NUMBER",
-                     # decimals with leading zeros
+                     # literals with a leading 0 are octal: 01000000000 is 0x8000000, below 3.5; 08 is invalid and
+                     # is reported for a human to check
                      "#if OPENSSL_VERSION_MAJOR >= 03", "#if OPENSSL_VERSION_MAJOR < 003",
+                     "#if OPENSSL_VERSION_NUMBER < 01000000000", "#if OPENSSL_VERSION_MAJOR >= 08",
+                     # single tokens in parentheses, also nested
+                     "#if OPENSSL_VERSION_NUMBER >= (0x10101000L)", "#if (OPENSSL_VERSION_MAJOR) >= 3",
+                     "#if ((OPENSSL_VERSION_NUMBER)) < ( 0x30000000UL )",
+                     "#if defined(DEBUG) && (OPENSSL_VERSION_NUMBER >= (0x10101000L))",
                      # the minor and patch versions only mean something with the major version: they are reported
                      # for a human to check, or to be written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()
                      "#if OPENSSL_VERSION_MAJOR == 3 && OPENSSL_VERSION_MINOR < 5", "#if OPENSSL_VERSION_MINOR >= 5",
@@ -236,7 +266,10 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
                      "#if OPENSSL_VERSION_NUMBER >= 0x30600000LU",
                      # the major version tells 3.x from 4.x
                      "#if OPENSSL_VERSION_MAJOR == 3", "#if OPENSSL_VERSION_MAJOR != 3",
-                     "#if OPENSSL_VERSION_MAJOR >= 04", "#if OPENSSL_VERSION_MAJOR < 04"):
+                     "#if OPENSSL_VERSION_MAJOR >= 04", "#if OPENSSL_VERSION_MAJOR < 04",
+                     # parenthesized operands of checks that tell supported versions apart
+                     "#if (OPENSSL_VERSION_MAJOR) >= (4)", "#if OPENSSL_VERSION_NUMBER >= (0x40000000L)",
+                     "#if OPENSSL_VERSION_PREREQ((3), (6))"):
             with self.subTest(line=line):
                 self.assertEqual([], dead_version_checks(line))
 
