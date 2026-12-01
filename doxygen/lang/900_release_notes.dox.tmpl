@@ -2328,7 +2328,7 @@
     The Program that created a pool can set callbacks that the pool calls, with the task's cancel data, for each task
     that it cancels (@ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()") and
     for each task that raises an exception, which the callback can handle
-    (@ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()").
+    (@ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()", <a href="https://github.com/qoretechnologies/qore/issues/8116">issue 8116</a>).
 
     @par Binary Modules Report the Errors of Their Program Data
     The %Program data of a binary module derived from the new C++ class \c AbstractQoreProgramExternalDataEx reports
