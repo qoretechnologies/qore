@@ -5830,6 +5830,13 @@ public:
         */
         // the source Program releases itself before its reference in data_refs, so that the Program that releases the
         // last one, possibly in another thread, does not release it again
+#ifdef DEBUG
+        if (pgm && spgm.load() == pgm) {
+            if (dbg_class_release_t hook = dbg_class_release.load()) {
+                hook(this, pgm);
+            }
+        }
+#endif
         if (pgm && spgm.load() == pgm) {
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
@@ -6151,6 +6158,12 @@ public:
     */
     typedef void (*dbg_source_program_taken_t)(const qore_class_private* cls, QoreProgram* pgm, bool referenced);
     DLLLOCAL static std::atomic<dbg_source_program_taken_t> dbg_source_program_taken;
+
+    //! debug-only hook called when the source Program of the class releases it while it is deleted, before the
+    //! release is stored (deleteClassData()); called without locks; tests call the class's code in another thread at
+    //! this point (qore#8162)
+    typedef void (*dbg_class_release_t)(const qore_class_private* cls, const QoreProgram* pgm);
+    DLLLOCAL static std::atomic<dbg_class_release_t> dbg_class_release;
 #endif
 
     //! Keeps the source Program of the class while the thread evaluates member initializers declared in the class
@@ -6343,6 +6356,17 @@ public:
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
+    //! runs \a f in the context of a method lookup of getMethodForEval(), with its checks: with the class's source
+    //! Program held and entered, unless the class's Program cannot be used (deleted, released to another Program,
+    //! refused to the calling code: an exception is raised in \a xsink and \a f is not called) (qore#8162); defined
+    //! and used in QoreClass.cpp only, where it is kept the same as the block of getMethodForEval()
+    template <typename F>
+    DLLLOCAL void inMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink, F&& f) const;
+
+    //! makes the checks of the context of a method lookup of getMethodForEval() (inMethodEvalContext()) for a call
+    //! whose method a call site's cache resolved; returns false with an exception raised if the call cannot be made
+    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink) const;
 
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
