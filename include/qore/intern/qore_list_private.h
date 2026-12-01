@@ -486,6 +486,9 @@ struct qore_list_private {
         reused (see prepareReuse()); its type is reset to that of a new list (\c autoTypeInfo), which the values pushed
         to it change as they change a new list's.
 
+        @param max_allocated the largest storage, in entries, of a list that is kept: that of a new list's
+        (LIST_PAD + 1) by default; a list that code grew beyond it is freed (qore#8056)
+
         @return true if the list was emptied for reuse; false if it cannot be reused, and the caller releases it: it
         is left unchanged, or it was emptied and code that a destructor ran while its values were released took a
         reference to it
@@ -493,13 +496,16 @@ struct qore_list_private {
     /*  Always inlined: it is on the path of each call that a thread's spare argument lists serve, and GCC stopped
         inlining it into thread_release_call_args() when it got a third caller (qore#7917; tools/hot-inlining.txt)
     */
-    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink,
+            size_t max_allocated = LIST_PAD + 1) {
         qore_list_private* p = list.priv;
         if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
                 || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
                 || p->weakRefs.hasHolders() || p->eval_pos_map
-                // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
-                || p->allocated > LIST_PAD + 1) {
+                // only storage of the size of a new list's is kept (a list that code kept and grew is freed), or of
+                // the size given (the larger spare list of a thread for calls of many arguments, see
+                // thread_take_call_args())
+                || p->allocated > max_allocated) {
             return false;
         }
         // a list whose values the last release would leave to the loop of free_nested_containers() is released by it,

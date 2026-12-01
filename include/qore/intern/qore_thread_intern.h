@@ -4961,17 +4961,33 @@ DLLLOCAL void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, Exception
 //! the thread or freed, which runs no code
 DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
 
-//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
-/** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
-    that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the
-    code that it calls.  The caller releases it with thread_release_call_args() when the call has returned.
+//! the largest storage (in entries) of the argument list of a call with many arguments that a thread keeps for reuse
+/** A thread keeps one such list (thread_take_call_args()), whose storage takes up to 256 * sizeof(QoreValue) = 2 KB.
+    A call of n arguments reuses it when its storage is more than n entries, which a call of n arguments grows a new list
+    to (n + max(n / 4, LIST_PAD) entries): the list of a call of up to 205 arguments is kept, so a call of up to 205
+    arguments allocates no argument list once one has run, and a call of more allocates its list unless an earlier
+    call left a larger list (qore#8056).  A call that reuses the list is charged to the sandbox for all of its storage, which an
+    idle list is not charged for (see qore_list_private::prepareReuse()).
 */
-DLLLOCAL QoreListNode* thread_take_call_args();
+#define QORE_THREAD_CALL_ARGS_LARGE_MAX 256
+
+//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
+/** For a call of up to LIST_PAD arguments, the list is one of the thread's spare implicit argument lists if it has
+    one (see thread_pop_implicit_args()); for a call of more, it is the thread's larger spare list of arguments if it
+    has one; so that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit
+    arguments of the code that it calls.  The caller reserves storage for \a nargs values, and releases the list with
+    thread_release_call_args() when the call has returned.
+
+    @param nargs the number of arguments of the call
+*/
+DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
 
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds
     alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being
-    freed; a list that code kept stays that code's, with its values (qore#8056).
+    freed: as one of the spare implicit argument lists if it has the storage of LIST_PAD + 1 values, or as the larger
+    spare list of arguments if it has storage for up to QORE_THREAD_CALL_ARGS_LARGE_MAX; a list that code kept stays
+    that code's, with its values, and a larger list is freed (qore#8056).
 */
 DLLLOCAL void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink);
 

@@ -14623,9 +14623,9 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to bypass checkVal/stripVal which strips complex types
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
-    // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
-    // back to them when the call has returned if the called code kept no reference to it (qore#8056)
-    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
+    // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
+    // them when the call has returned if the called code kept no reference to it (qore#8056)
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args(nargs) : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
@@ -15352,7 +15352,7 @@ enum class QoreRtReturnCheck {
 //! Returns the AST-visible (filtered) body locals of a variant for the JIT fast call path (excludes the IR-only
 //! locals that AST callbacks never access); the variant has a cached AOT context or IR
 /** Always inlined into execJITWithDeopt(), its only caller: as an out-of-line member of UserVariantBase, GCC stopped
-    inlining it into qore_rt_call_fast_with_target() when qore#7936 made the body of execJITWithDeopt() larger
+    inlining it into the JIT's call helpers when their translation unit grew (qore#7936, #8032)
 */
 static QORE_INTERN_ALWAYS_INLINE const std::vector<LocalVar*>& qore_rt_ast_visible_body_locals(
         const UserVariantBase* uvb) {
