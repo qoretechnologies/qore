@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class NoPartialArgsTest
+
+#! A call that gives some but not all of the parameters of a builtin variant with QCF_NO_PARTIAL_ARGS does not match it
+/** The debug builds of the library have the functions used here (lib/ql_debug.cpp):
+    - dbg_partial_args(auto a) returns "one"; dbg_partial_args(int i, auto a), with the flag, returns "two": the second
+      parameter of the second variant accepts no value, so without the flag a call with one argument matched it and
+      won over the variant with one parameter (as a Java method add(E) and its overload add(int, E) mapped by the jni
+      module, qore#7990)
+    - dbg_partial_args_only(*int i, *int j), with the flag, returns the number of arguments given: a call with no
+      arguments or with both matches it, a call with one does not
+*/
+class NoPartialArgsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("NoPartialArgs", "1.0", \ARGV) {
+%ifdef QoreDebug
+        addTestCase("parse time: a call that gives some parameters takes another variant", \parseTimeTest());
+        addTestCase("run time: a call that gives some parameters takes another variant", \runTimeTest());
+        addTestCase("no arguments and all of them match; one does not", \onlyVariantTest());
+        addTestCase("a call site called with all the arguments, then with some of them", \sameSiteTest());
+        addTestCase("a variant chosen before the call is not called with some of its parameters",
+            \chosenVariantTest());
+        addTestCase("methods, static methods and constructors that take all their parameters or none",
+            \classTest());
+        addTestCase("negative: a variant without the flag still matches a call that gives some parameters",
+            \withoutFlagTest());
+%else
+        addTestCase("requires a debug build", \testRequiresDebugBuild());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    parseTimeTest() {
+        # the variant is chosen at parse time
+        assertEq("one", dbg_partial_args(1));
+        assertEq("two", dbg_partial_args(1, 2));
+        # an argument given as NOTHING is given
+        assertEq("two", dbg_partial_args(1, NOTHING));
+        assertEq(2, dbg_partial_args_only(1, 2));
+        # the zero-argument call still matches (each parameter is given no value)
+        assertEq(0, dbg_partial_args_only());
+        # a call that gives one of the two parameters does not parse
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching.*dbg_partial_args_only", \p.parse(), ("int sub t() { "
+            "return dbg_partial_args_only(1); }", "t"));
+    }
+
+    runTimeTest() {
+        # the variant is chosen at run time
+        assertEq("one", call_function("dbg_partial_args", 1));
+        assertEq("two", call_function("dbg_partial_args", 1, 2));
+        assertEq("two", call_function("dbg_partial_args", 1, NOTHING));
+        code c = \dbg_partial_args();
+        assertEq("one", c(1));
+        assertEq("two", c(1, 2));
+    }
+
+    onlyVariantTest() {
+        assertEq(0, call_function("dbg_partial_args_only"));
+        assertEq(2, call_function("dbg_partial_args_only", 1, 2));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "dbg_partial_args_only", \call_function(),
+            ("dbg_partial_args_only", 1));
+        code c = \dbg_partial_args_only();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "dbg_partial_args_only", c, (1,));
+    }
+
+    sameSiteTest() {
+        # one call site is given two arguments, then one: a call with an argument list is the only way for a call site
+        # to have a varying number of arguments (the call-site caches are keyed on the number of arguments or take
+        # only calls with all of them), and its variant is searched for each call; repeated in every execution mode
+        for (int i = 0; i < 200; ++i) {
+            assertEq("two", NoPartialArgsTest::callArgs((1, 2)), "two arguments, iteration " + i);
+            assertEq("one", NoPartialArgsTest::callArgs((1,)), "one argument, iteration " + i);
+            assertEq(2, NoPartialArgsTest::callOnly((1, 2)), "dbg_partial_args_only, iteration " + i);
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \NoPartialArgsTest::callOnly(), ((1,),));
+        }
+    }
+
+    chosenVariantTest() {
+        # the variant is chosen first (reflection), then called: no search runs for the call
+        FunctionVariant v = Function::forName("dbg_partial_args_only").getVariants()[0];
+        assertEq(2, v.callArgs((1, 2)));
+        assertEq(0, v.callArgs());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "takes all its parameters without a default value or none",
+            \v.callArgs(), ((1,),));
+        # the variant of dbg_partial_args() with two parameters, called with one
+        FunctionVariant two;
+        foreach FunctionVariant fv in (Function::forName("dbg_partial_args").getVariants()) {
+            if (fv.numParams() == 2) {
+                two = fv;
+            }
+        }
+        assertEq("two", two.callArgs((1, 2)));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "takes all its parameters without a default value or none",
+            \two.callArgs(), ((1,),));
+    }
+
+    classTest() {
+        # parse time
+        DbgPartialArgs o();
+        DbgPartialArgs o2(1, 2);
+        assertEq(0, o.dbg_partial_args_m());
+        assertEq(2, o.dbg_partial_args_m(1, 2));
+        assertEq(0, DbgPartialArgs::dbg_partial_args_sm());
+        assertEq(2, DbgPartialArgs::dbg_partial_args_sm(1, 2));
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \p.parse(),
+            ("int sub t1() { return DbgPartialArgs::dbg_partial_args_sm(1); }", "t1"));
+        Program p2(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \p2.parse(),
+            ("int sub t2() { DbgPartialArgs o(); return o.dbg_partial_args_m(1); }", "t2"));
+        Program p3(PO_NEW_STYLE);
+        assertThrows("PARSE-TYPE-ERROR", "no variant matching", \p3.parse(),
+            ("sub t3() { DbgPartialArgs o(1); }", "t3"));
+        # run time
+        assertEq(2, call_object_method(o, "dbg_partial_args_m", 1, 2));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \call_object_method(), (o, "dbg_partial_args_m", 1));
+        assertEq(2, call_static_method("DbgPartialArgs", "dbg_partial_args_sm", 1, 2));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \call_static_method(), ("DbgPartialArgs", "dbg_partial_args_sm", 1));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \create_object(), ("DbgPartialArgs", 1));
+        # variants chosen before the call (reflection)
+        Class cls = Class::forName("DbgPartialArgs");
+        NormalMethodVariant m = cls.getNormalMethod("dbg_partial_args_m").getVariants()[0];
+        assertEq(2, m.call(o, 1, 2));
+        assertEq(0, m.call(o));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "takes all its parameters", \m.call(), (o, 1));
+        StaticMethodVariant sm = cls.getStaticMethod("dbg_partial_args_sm").getVariants()[0];
+        assertEq(2, sm.call(1, 2));
+        assertEq(0, sm.call());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "takes all its parameters", \sm.call(), (1,));
+        ConstructorMethodVariant c = cls.getConstructorMethod().getVariants()[0];
+        assertEq("DbgPartialArgs", c.call(1, 2).className());
+        assertEq("DbgPartialArgs", c.call().className());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "takes all its parameters", \c.call(), (1,));
+    }
+
+    withoutFlagTest() {
+        # a user variant without the flag: a call that gives one of its two parameters matches it
+        assertEq(1, NoPartialArgsTest::twoParams(1));
+        # a builtin variant without the flag: dbg_partial_args() has a variant with one parameter, and the call of the
+        # variant without the flag with fewer arguments is unchanged for user code, as twoParams() above shows
+    }
+
+    static string callArgs(list<auto> args) {
+        return call_function_args("dbg_partial_args", args);
+    }
+
+    static int callOnly(list<auto> args) {
+        return call_function_args("dbg_partial_args_only", args);
+    }
+
+    static int twoParams(int i, *int j) {
+        return i;
+    }
+%else
+    testRequiresDebugBuild() {
+        testSkip("the dbg_partial_args() functions are only in debug builds of the library");
+    }
+%endif
+}

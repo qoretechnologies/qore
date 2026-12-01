@@ -89,6 +89,24 @@ class QoreFunction;
 //! Returns true if a variant with the given number of parameters can take a call with the given number of arguments
 //! at run time under strict arguments: it has no more arguments than parameters, or takes extra arguments (qore#6152)
 DLLLOCAL bool qore_variant_takes_call_arity(unsigned num_args, unsigned nparams, bool uses_extra_args);
+
+//! Returns true if a call that gives the first \a nargs parameters of the signature gives some but not all of its
+//! parameters without a default value (see QCF_NO_PARTIAL_ARGS); called only for variants with that flag
+DLLLOCAL bool qore_partial_call_args(const AbstractFunctionSignature* sig, size_t nargs);
+
+//! Returns true if a named call that fills the given parameter positions gives some but not all of the parameters of
+//! the signature without a default value (see QCF_NO_PARTIAL_ARGS); called only for variants with that flag
+DLLLOCAL bool qore_partial_named_call_args(const AbstractFunctionSignature* sig, const std::vector<bool>& supplied);
+
+//! Raises RUNTIME-OVERLOAD-ERROR and returns -1 if the variant, which the caller chose without a variant search (an
+//! explicit variant of the C++ API or of reflection), has QCF_NO_PARTIAL_ARGS and the arguments give some but not all
+//! of its parameters without a default value (qore#7990); returns 0 otherwise, also for no variant
+/** The calls of variants chosen by the parse-time or run-time searches are not checked: the searches skip a variant
+    with the flag for such a call, so a call that a variant was chosen for always gives it the arguments it was chosen
+    with (no check runs on that path)
+*/
+DLLLOCAL int qore_check_chosen_variant_args(const AbstractQoreFunctionVariant* variant, const QoreListNode* args,
+        const char* class_name, const char* name, ExceptionSink* xsink);
 class qore_class_private;
 class qore_ns_private;
 class QoreClosureBase;

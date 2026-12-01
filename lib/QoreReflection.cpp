@@ -512,6 +512,11 @@ unsigned QoreExternalFunction::numVariants() const {
 
 QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant, const QoreListNode* args,
         QoreProgram* pgm, ExceptionSink* xsink) const {
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return reinterpret_cast<const QoreFunction*>(this)->evalFunction(
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink
@@ -590,6 +595,11 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // a caller that the boundary applies to can be given a public variant whose arguments only another variant
     // accepts: the variant is then selected among the public variants as well
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            external.getName(), xsink)) {
+        return QoreValue();
+    }
     if constexpr (Lexical) {
         return f->evalFunction(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink,
             nullptr, QCEF_DEFER_DOMAIN_PO | (limited ? QRFV_EXPORTED_ONLY : 0), policy);

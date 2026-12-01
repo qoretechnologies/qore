@@ -4577,7 +4577,10 @@ static QoreAOTContext* buildContextFromSlotMap(
                     if (call.method && !call.variant) {
                         // A single local variant is the only candidate if no inherited variant can match.
                         auto* variants = qore_method_private::get(*call.method)->getFunction();
-                        if (variants && variants->numVariants() == 1 && !variants->hasInheritedVariants()) {
+                        // a variant that takes all its parameters or none is not bound without a search: the call
+                        // can give some of them, and the search, not the call, refuses it (qore#7990)
+                        if (variants && variants->numVariants() == 1 && !variants->hasInheritedVariants()
+                                && !(variants->first()->getFlags() & QCF_NO_PARTIAL_ARGS)) {
                             call.check_variant = call.variant = variants->first();
                         }
                     }
@@ -6900,7 +6903,10 @@ static QoreAOTContext* buildContextFromSlotMap(
                         const AbstractQoreFunctionVariant* v = mc->getVariant();
                         if (v) {
                             ctx->call_targets[i].variant = v;
-                        } else if (!mfb->hasInheritedVariants()) {
+                        } else if (!mfb->hasInheritedVariants()
+                                && !(mfb->first()->getFlags() & QCF_NO_PARTIAL_ARGS)) {
+                            // (a variant that takes all its parameters or none is left to the search, which refuses
+                            // a call that gives some of them: qore#7990)
                             ctx->call_targets[i].variant = mfb->first();
                         }
                     }

@@ -175,6 +175,26 @@ typedef std::vector<int> sig_vec_t;
 #define QCF_OWN_PROGRAM_STATE      (1 << 12) //!< code changes or reads only the state that the Program running it keeps for the current thread, so module code running in its own Program checks its functional domain without the restrictions it inherits from its caller
 #define QCF_CURRENT_THREAD_ONLY    (1 << 13) //!< code affects or reads only the calling thread (it waits, yields, or reads the thread's own state), so module code running in its own Program checks its functional domain without the restrictions it inherits from its caller
 #define QCF_MODULE_OWNED           (1 << 14) //!< code runs code passed to it asynchronously or with thread cancellation deferred, or acts on timers; module code running in its own Program for a caller with restrictions checks its functional domain without them, and the variant accepts only code of a Program that allows what the caller may not, and timers created for the same application
+#define QCF_NO_PARTIAL_ARGS        (1 << 15) //!< a call that gives some but not all of the variant's parameters without a default value does not match the variant (see below)
+
+//! QCF_NO_PARTIAL_ARGS is available
+/** @par QCF_NO_PARTIAL_ARGS
+    A builtin variant with this flag is not a candidate for a call that gives some, but not all, of the parameters of
+    the variant that have no default value: a parameter after the last argument is otherwise given no value, so a
+    call with fewer arguments can match a variant whose missing parameters accept no value, and win over a variant
+    with as many parameters as the call has arguments.  A call with no arguments still matches the variant (each
+    parameter is given no value), as does one that gives all of them; an argument given explicitly as @ref NOTHING
+    counts as given (but a call whose only argument is the literal @ref NOTHING is parsed as a call without
+    arguments).  The flag is checked by the parse-time and run-time variant searches, which never choose the
+    variant for such a call, and when a variant chosen explicitly by the caller (reflection, the explicit-variant calls of
+    the C++ API) is called.  An AOT module compiled before a variant had the flag keeps the variants its calls were
+    bound to; it is to be compiled again.  Modules that map methods of another language, whose
+    parameters accept no value to pass a null, set it so that a call with fewer arguments is not taken as a call of an
+    overload with more parameters (qore#7990)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_QCF_NO_PARTIAL_ARGS 1
 
 // composite flags
 
