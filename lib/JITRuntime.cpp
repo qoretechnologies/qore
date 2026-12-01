@@ -16010,7 +16010,8 @@ int64 qore_rt_dbg_method_fast_entry_count() {
     @param qc the class of the call: the receiver must be an object of exactly this class
     @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
 */
-static int qore_rt_try_enter_native_method_object_jit(void* storage, QoreObject* obj, const QoreClass* qc,
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_enter_native_method_object_jit(void* storage, QoreObject* obj,
+        const QoreClass* qc,
         const AbstractQoreFunctionVariant* variant, bool exact_class, ExceptionSink* xsink) {
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     const MethodVariantBase* method = variant ? variant->getMethodVariantBase() : nullptr;
