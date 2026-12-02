@@ -166,8 +166,6 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
     warning_callback(nullptr),
     config(ndsl, user, pass, db, charset, hostname, port, opts, q, a),
     valid(false) {
-    //assert(mn > 0);
-    //assert(mx > min);
     //assert(db != 0 && db[0]);
 
     assert(!(a && !q));

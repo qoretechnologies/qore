@@ -454,12 +454,6 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown; passing @ref nothing will clear any event queue
     @param argument an optional argument to be included in the \c arg key of datasource events
 
-    @par Example:
-    @code{.py}
-Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
-    @endcode
-
-    @throw DATASOURCEPOOL-UNSUPPORTED-DATABASE DBI driver cannot be loaded, or the \c "type" key is not a valid driver name (since %Qore 3.0): a driver name has only ASCII letters, digits, \c "_" and \c "-"; such a value is not looked up, not loaded as a module and not shown in the exception
     @anchor datasourcepool_min_max
     @par DatasourcePool Minimum and Maximum Connections
     A \c "min" option that is missing or zero means the default minimum: 3, or the maximum if a \c "max" option below 3
@@ -477,6 +471,12 @@ Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "d
     |\c "min": 0, \c "max": 2|2|2
     |\c "min": 3, \c "max": 2|error|error
 
+    @par Example:
+    @code{.py}
+Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
+    @endcode
+
+    @throw DATASOURCEPOOL-UNSUPPORTED-DATABASE DBI driver cannot be loaded, or the \c "type" key is not a valid driver name (since %Qore 3.0): a driver name has only ASCII letters, digits, \c "_" and \c "-"; such a value is not looked up, not loaded as a module and not shown in the exception
     @throw DATASOURCEPOOL-CONSTRUCTOR-ERROR missing or invalid \c "driver" key, other key name not assigned to a string; \c "port" value is \<= 0; invalid \c "min" or \c "max" keys, or a string value contains a NUL character (since %Qore 3.0); the values of the \c "type", \c "user", \c "pass" and \c "db" keys are not shown in the exception
     @throw DBI-OPTION-ERROR unknown or unsupported option passed to driver
     @throw ENCODING-CONVERSION-ERROR a string value of the hash cannot be converted to the @ref default_encoding
