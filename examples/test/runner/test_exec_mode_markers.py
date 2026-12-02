@@ -293,9 +293,12 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   processes that set their own execution modes
         # - frame-boundary-alloc-failure (#8106): its checks run in child processes that set their own --exec-mode, as
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
+        # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
+        #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
+                                 "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
