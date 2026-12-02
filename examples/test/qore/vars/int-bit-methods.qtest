@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class IntBitMethodsTest
+
+const CONST_ZERO_LEN = 0.bitLength();
+const CONST_ZERO_CNT = 0.bitCount();
+const CONST_POS_LEN = 7.bitLength();
+const CONST_POS_CNT = 7.bitCount();
+const CONST_NEG_LEN = (-8).bitLength();
+const CONST_NEG_CNT = (-8).bitCount();
+const CONST_NEG1_LEN = (-1).bitLength();
+const CONST_NEG1_CNT = (-1).bitCount();
+const CONST_MAX_LEN = MAXINT.bitLength();
+const CONST_MAX_CNT = MAXINT.bitCount();
+const CONST_MIN_LEN = MININT.bitLength();
+const CONST_MIN_CNT = MININT.bitCount();
+
+#! Tests for <int>::bitLength() and <int>::bitCount() (qore#874)
+class IntBitMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("IntBitMethodsTest", "1.0", \ARGV) {
+        addTestCase("zero and small positive values", \positiveValuesTest());
+        addTestCase("negative values and two's-complement semantics", \negativeValuesTest());
+        addTestCase("MININT and MAXINT boundary values", \boundaryValuesTest());
+        addTestCase("powers of two and adjacent values", \powersOfTwoTest());
+        addTestCase("complement symmetry and bit-width invariants", \invariantsTest());
+        addTestCase("results of module-level constant expressions", \constantExpressionResultsTest());
+        addTestCase("dynamic dispatch, const receivers, and reflection metadata", \dispatchAndReflectionTest());
+        addTestCase("negative tests", \negativeTests());
+        set_return_value(main());
+    }
+
+    positiveValuesTest() {
+        list<list<int>> cases = (
+            # (value, expected bitLength, expected bitCount)
+            (0, 0, 0),
+            (1, 1, 1),
+            (2, 2, 1),
+            (3, 2, 2),
+            (4, 3, 1),
+            (5, 3, 2),
+            (6, 3, 2),
+            (7, 3, 3),
+            (8, 4, 1),
+            (15, 4, 4),
+            (16, 5, 1),
+            (127, 7, 7),
+            (128, 8, 1),
+            (255, 8, 8),
+            (256, 9, 1),
+            (65535, 16, 16),
+            (65536, 17, 1),
+            (0x5555555555555555, 63, 32),
+            (0x2aaaaaaaaaaaaaaa, 62, 31),
+        );
+        foreach list<int> c in (cases) {
+            int v = c[0];
+            assertEq(c[1], v.bitLength(), sprintf("%d.bitLength()", v));
+            assertEq(c[2], v.bitCount(), sprintf("%d.bitCount()", v));
+        }
+    }
+
+    negativeValuesTest() {
+        # Two's-complement semantics: bitLength() excludes the sign bit (~v for v < 0),
+        # and bitCount() counts bits differing from the sign bit (0-bits for v < 0).
+        list<list<int>> cases = (
+            # (value, expected bitLength, expected bitCount)
+            (-1, 0, 0),
+            (-2, 1, 1),
+            (-3, 2, 1),
+            (-4, 2, 2),
+            (-5, 3, 1),
+            (-6, 3, 2),
+            (-7, 3, 2),
+            (-8, 3, 3),
+            (-9, 4, 1),
+            (-16, 4, 4),
+            (-17, 5, 1),
+            (-128, 7, 7),
+            (-129, 8, 1),
+            (-256, 8, 8),
+            (-257, 9, 1),
+            (-65536, 16, 16),
+            (-65537, 17, 1),
+            (~0x5555555555555555, 63, 32),
+            (~0x2aaaaaaaaaaaaaaa, 62, 31),
+        );
+        foreach list<int> c in (cases) {
+            int v = c[0];
+            assertEq(c[1], v.bitLength(), sprintf("(%d).bitLength()", v));
+            assertEq(c[2], v.bitCount(), sprintf("(%d).bitCount()", v));
+        }
+    }
+
+    boundaryValuesTest() {
+        assertEq(63, MAXINT.bitLength(), "MAXINT.bitLength()");
+        assertEq(63, MAXINT.bitCount(), "MAXINT.bitCount()");
+        assertEq(63, (MAXINT - 1).bitLength(), "(MAXINT - 1).bitLength()");
+        assertEq(62, (MAXINT - 1).bitCount(), "(MAXINT - 1).bitCount()");
+
+        assertEq(63, MININT.bitLength(), "MININT.bitLength()");
+        assertEq(63, MININT.bitCount(), "MININT.bitCount()");
+        assertEq(63, (MININT + 1).bitLength(), "(MININT + 1).bitLength()");
+        assertEq(62, (MININT + 1).bitCount(), "(MININT + 1).bitCount()");
+
+        # Largest negative power of two that fits in 63 signed bits (-(2^62)) vs -(2^62) - 1
+        int neg_p62 = -(1 << 62);
+        assertEq(62, neg_p62.bitLength(), "(-(1 << 62)).bitLength()");
+        assertEq(62, neg_p62.bitCount(), "(-(1 << 62)).bitCount()");
+        assertEq(63, (neg_p62 - 1).bitLength(), "(-(1 << 62) - 1).bitLength()");
+        assertEq(1, (neg_p62 - 1).bitCount(), "(-(1 << 62) - 1).bitCount()");
+    }
+
+    powersOfTwoTest() {
+        for (int k = 0; k <= 62; ++k) {
+            int p = 1 << k;
+            # 2^k has bit k set -> bitLength = k + 1, bitCount = 1
+            assertEq(k + 1, p.bitLength(), sprintf("(1 << %d).bitLength()", k));
+            assertEq(1, p.bitCount(), sprintf("(1 << %d).bitCount()", k));
+
+            # 2^k - 1 has bits 0..k-1 set -> bitLength = k, bitCount = k
+            int pm1 = p - 1;
+            assertEq(k, pm1.bitLength(), sprintf("((1 << %d) - 1).bitLength()", k));
+            assertEq(k, pm1.bitCount(), sprintf("((1 << %d) - 1).bitCount()", k));
+
+            # -2^k: ~(-2^k) = 2^k - 1 -> bitLength = k, bitCount = k
+            int np = -p;
+            assertEq(k, np.bitLength(), sprintf("(-(1 << %d)).bitLength()", k));
+            assertEq(k, np.bitCount(), sprintf("(-(1 << %d)).bitCount()", k));
+
+            # -2^k - 1: ~(-2^k - 1) = 2^k -> bitLength = k + 1, bitCount = 1
+            int npm1 = -p - 1;
+            assertEq(k + 1, npm1.bitLength(), sprintf("(-(1 << %d) - 1).bitLength()", k));
+            assertEq(1, npm1.bitCount(), sprintf("(-(1 << %d) - 1).bitCount()", k));
+        }
+    }
+
+    invariantsTest() {
+        list<int> samples = (
+            0, 1, -1, 2, -2, 3, -3, 7, -7, 8, -8, 42, -42,
+            127, -128, 32767, -32768, 0x7fffffff, -0x80000000,
+            0x123456789abcdef, -0x123456789abcdef,
+            MAXINT, MININT, MAXINT - 1, MININT + 1
+        );
+        foreach int x in (samples) {
+            int bl = x.bitLength();
+            int bc = x.bitCount();
+            assertTrue(bl >= 0 && bl <= 63, sprintf("bitLength range for %d", x));
+            assertTrue(bc >= 0 && bc <= bl, sprintf("bitCount <= bitLength for %d", x));
+            assertEq(bl, (~x).bitLength(), sprintf("complement symmetry bitLength for %d", x));
+            assertEq(bc, (~x).bitCount(), sprintf("complement symmetry bitCount for %d", x));
+
+            # Minimal (n + 1)-bit signed two's-complement representation check
+            if (bl <= 62) {
+                int bound = 1 << bl;
+                assertTrue(x >= -bound && x <= bound - 1,
+                    sprintf("%d fits in (%d + 1)-bit signed int", x, bl));
+            }
+            if (bl > 0) {
+                int smaller = 1 << (bl - 1);
+                assertTrue(x < -smaller || x > smaller - 1,
+                    sprintf("%d does not fit in %d-bit signed int", x, bl));
+            }
+        }
+    }
+
+    constantExpressionResultsTest() {
+        assertEq(0, CONST_ZERO_LEN);
+        assertEq(0, CONST_ZERO_CNT);
+        assertEq(3, CONST_POS_LEN);
+        assertEq(3, CONST_POS_CNT);
+        assertEq(3, CONST_NEG_LEN);
+        assertEq(3, CONST_NEG_CNT);
+        assertEq(0, CONST_NEG1_LEN);
+        assertEq(0, CONST_NEG1_CNT);
+        assertEq(63, CONST_MAX_LEN);
+        assertEq(63, CONST_MAX_CNT);
+        assertEq(63, CONST_MIN_LEN);
+        assertEq(63, CONST_MIN_CNT);
+
+        # Literal calls evaluated directly
+        assertEq(3, 7.bitLength());
+        assertEq(3, 7.bitCount());
+        assertEq(0, 0.bitLength());
+        assertEq(0, 0.bitCount());
+        assertEq(0, (-1).bitLength());
+        assertEq(0, (-1).bitCount());
+    }
+
+    dispatchAndReflectionTest() {
+        # Dynamic dispatch on auto values (0x105 = 0b100000101 -> bitLength 9, bitCount 3)
+        auto a = 0x105;
+        assertEq(9, a.bitLength());
+        assertEq(3, a.bitCount());
+        assertEq(9, call_pseudo_args(a, "bitLength"));
+        assertEq(3, call_pseudo_args(a, "bitCount"));
+
+        # Const receiver
+        const int cv = -9;
+        assertEq(4, cv.bitLength());
+        assertEq(1, cv.bitCount());
+
+        # Reflection metadata: const, int return type, 0 parameters, pure/total code flags
+        foreach string name in (("bitLength", "bitCount")) {
+            AbstractMethod m = IntPseudoClass.getMethod(name);
+            list<AbstractMethodVariant> variants = m.getVariants();
+            assertEq(1, variants.size(), sprintf("<int>::%s() has 1 variant", name));
+            AbstractMethodVariant v = variants[0];
+            assertTrue(v.isConstMethod(), sprintf("<int>::%s() is const", name));
+            assertEq("int", v.getReturnType().getName(), sprintf("<int>::%s() returns int", name));
+            assertEq(0, v.getParamTypes().size(), sprintf("<int>::%s() takes 0 parameters", name));
+            int flags = v.getCodeFlags();
+            assertTrue((flags & CF_RET_VALUE_ONLY) != 0,
+                sprintf("<int>::%s() carries RET_VALUE_ONLY (via TOTAL)", name));
+            # Reflection exposes these QoreLib.h flags as bits without named constants.
+            assertTrue((flags & (1 << 9)) != 0, sprintf("<int>::%s() carries DETERMINISTIC", name));
+            assertTrue((flags & (1 << 10)) != 0, sprintf("<int>::%s() carries NO_DOMAIN_THROW", name));
+            assertTrue((flags & (1 << 11)) != 0, sprintf("<int>::%s() carries HOST_PORTABLE", name));
+        }
+    }
+
+    negativeTests() {
+        # Passing arguments is rejected at parse time under %modern (PO_STRICT_ARGS)
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("int sub f(int x) { return x.bitLength(1); }", "neg1"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("int sub f(int x) { return x.bitCount(1); }", "neg2"));
+        }
+        # Calling on non-int types is rejected
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("int sub f(string s) { return s.bitLength(); }", "neg3"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), ("int sub f(float f) { return f.bitCount(); }", "neg4"));
+        }
+        {
+            auto s = "not an int";
+            assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", \call_pseudo_args(), (s, "bitLength"));
+            assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", \call_pseudo_args(), (s, "bitCount"));
+        }
+    }
+}

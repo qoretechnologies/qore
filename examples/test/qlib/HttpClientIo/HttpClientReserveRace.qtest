@@ -150,8 +150,10 @@ class HttpClientReserveRaceTest inherits QUnit::Test {
             throw reserve_ex.err, reserve_ex.desc;
         }
 
-        # the first request is submitted: its stream is counted as active and its reservation is released
+        # the first request is submitted: its stream is counted as active, and its reservation is released after the
+        # submit by the code that took it (qore#7309)
         hash<auto> submitted = conn.submitRequest("GET", "/block");
+        conn.releaseStreamReservation();
         handler.blocked.waitForZero();
         assertEq(0, conn.getPendingStreamCount(), "the submitted request released its reservation");
         assertEq(1, conn.getActiveStreamCount(), "the submitted request's stream is active");

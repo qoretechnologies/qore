@@ -1,0 +1,133 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires cppapiuser
+
+#! a library module for cpp-call-context.qtest (qore#8158): the module's code captures the context of its callers
+#! with get_call_context() and with the C++ API (QoreCallContext, through the cppapiuser test module), and a worker
+#! thread that the host starts in the module's Program applies them with with_call_context() and the C++ API
+module CppCtxLib {
+    version = "1.0";
+    desc = "test library module that captures and applies call contexts with the language and the C++ API";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+public namespace CppCtxLib {
+public class Lib {
+    private:internal {
+        #! the requests of the worker thread
+        static Queue requests();
+    }
+
+    #! starts the worker thread; called by the host, so that the thread has no restrictions
+    static startWorker() {
+        background Lib::worker();
+    }
+
+    #! stops the worker thread
+    static stopWorker() {
+        Queue r();
+        requests.push({"op": "stop", "reply": r});
+        r.get(60s);
+    }
+
+    #! returns the ID of the module's Program
+    static int programId() {
+        return cc_probe().pgm;
+    }
+
+    #! captures the context of this call with both APIs: \c h, the handle of a QoreCallContext; \c ctx, a CallContext
+    static hash<auto> capture() {
+        return {"h": cc_capture(), "ctx": get_call_context()};
+    }
+
+    #! has the worker thread run an operation with a context captured in this call (or with \a c given); returns its
+    #! result, or the error that it raised
+    static auto inWorker(string op, *hash<auto> c, *string path, *code work) {
+        Queue r();
+        bool captured = !c;
+        if (captured) {
+            c = Lib::capture();
+        }
+        on_exit if (captured) {
+            cc_free(c.h);
+        }
+        requests.push({"op": op, "c": c, "path": path, "work": work, "reply": r});
+        hash<auto> h = r.get(60s);
+        return h.hasKey("error") ? h.error : h.result;
+    }
+
+    #! applies the context of \a h with QoreCallContextHelper in this call; returns the probe in it, or the error
+    static auto helperHere(int h, *string path) {
+        try {
+            return cc_helper_probe(h, path).in;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! runs the module's code in \a ctx with with_call_context() in this call; returns the probe in it, or the error
+    static auto withHere(CallContext ctx, *string path) {
+        try {
+            return with_call_context(ctx, \cc_probe(), path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns code of the module that returns whether the code is restricted from locale control
+    static code restrictedWork() {
+        return bool sub () { return SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL); };
+    }
+
+    #! returns code of the module that adds a timer of the async I/O controller
+    static code timerWork() {
+        return int sub () { return AsyncIoController::addTimerDelay(1D, True); };
+    }
+
+    #! the worker thread
+    private:internal static worker() {
+        while (True) {
+            hash<auto> r = requests.get();
+            if (r.op == "stop") {
+                r.reply.push({"result": True});
+                return;
+            }
+            try {
+                r.reply.push({"result": Lib::runOp(r)});
+            } catch (hash<ExceptionInfo> ex) {
+                r.reply.push({"error": ex.err});
+            }
+        }
+    }
+
+    #! runs an operation of the worker thread
+    private:internal static auto runOp(hash<auto> r) {
+        switch (r.op) {
+            # the probe of the native code of the module in the context, with each API
+            case "probe-qore":
+                return with_call_context(r.c.ctx, \cc_probe(), r.path);
+            case "probe-cpp-run":
+                return cc_run(r.c.h, \cc_probe(), r.path);
+            case "probe-cpp-helper":
+                return cc_helper_probe(r.c.h, r.path).in;
+            # the module's Qore code in the context, with each API
+            case "restricted-qore":
+                return with_call_context(r.c.ctx, Lib::restrictedWork());
+            case "restricted-cpp":
+                return cc_run(r.c.h, Lib::restrictedWork());
+            # the code of the submitting call in the context, with each API
+            case "work-qore":
+                return with_call_context(r.c.ctx, r.work);
+            case "work-cpp":
+                return cc_run(r.c.h, r.work);
+            # the worker's own context, after the operations
+            case "own":
+                return cc_probe(r.path);
+        }
+        throw "TEST-ERROR", sprintf("unknown operation %y", r.op);
+    }
+}
+}

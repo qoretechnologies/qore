@@ -33,6 +33,16 @@
 
 #define _QORE_QORESSLPRIVATEKEY_H
 
+class QoreString;
+
+class BinaryNode;
+class QoreStringNode;
+class QoreHashNode;
+class ExceptionSink;
+
+#include <qore/QoreSSLBase.h>
+#include <qore/AbstractPrivateData.h>
+
 #include <openssl/ssl.h>
 #include <openssl/evp.h>
 

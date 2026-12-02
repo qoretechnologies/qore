@@ -337,7 +337,11 @@ result = repl.eval("File::readTextFile('/etc/passwd')");
     - @c /save - Shows "filesystem access is restricted (PO_NO_FILESYSTEM)"
 
     Under a restricting @ref Qore::SandboxManager "SandboxManager", @c /cd reports \c PROCESS-ACCESS-DENIED: the
-    working directory is shared by every %Program of the process (see @ref sandbox_process_control).
+    working directory is shared by every %Program of the process (see @ref sandbox_process_control).  For the same
+    reason, code that calls the REPL and is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or
+    @ref Qore::PO_NO_FILESYSTEM cannot run @c /cd: the command returns an \c INVALID-FUNCTION-ACCESS error before the
+    directory is changed (a REPL that such code creates has its restrictions, so its @c /cd reports the restriction
+    from the file system as above).
 
     All other REPL commands continue to work normally in sandboxed mode, including
     introspection commands (/vars, /functions, /classes, etc.) and session commands

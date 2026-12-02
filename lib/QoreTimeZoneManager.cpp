@@ -56,6 +56,7 @@
 #include <vector>
 #include <sys/param.h>
 #include <openssl/evp.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #ifndef _Q_WINDOWS
 #include <dirent.h>
 #include <strings.h>
@@ -2828,6 +2829,7 @@ static int read_zone_fd(int fd, std::string& data, struct stat& sbuf) {
 
 //! computes the SHA-256 digest of zoneinfo data; returns 0 for OK
 static int zone_digest(const std::string& data, QoreTimeZoneManager::ZoneDigest& digest) {
+    QoreOpenSSLErrorScope err_scope;
     unsigned digest_len = 0;
     return (EVP_Digest(data.data(), data.size(), digest.data(), &digest_len, EVP_sha256(), nullptr)
         && digest_len == digest.size()) ? 0 : -1;

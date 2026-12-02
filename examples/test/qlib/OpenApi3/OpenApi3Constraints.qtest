@@ -17,6 +17,7 @@ class OpenApi3ConstraintsTest inherits QUnit::Test {
 
     constructor() : Test("OpenAPI type constraints", "1.0", \ARGV) {
         addTestCase("schema constraints are described and enforced", \constraintTest());
+        addTestCase("declared constraints are checked even with no value", \declaredConstraintTest());
         addTestCase("union alternatives convert like their schemas", \unionTest());
         addTestCase("discriminators are described", \discriminatorTest());
         set_return_value(main());
@@ -90,6 +91,19 @@ class OpenApi3ConstraintsTest inherits QUnit::Test {
             checkRestored(type, ("A", "AB", "abc", "ABCDE", 0, 1, 10, 11, 0.25, 0.3, "red", "blue", (), ("a", "a"),
                 ("a", "b")));
         }
+    }
+
+    declaredConstraintTest() {
+        # A caller can pass a parsed hash with a keyword explicitly set to NOTHING.
+        hash<auto> schema = {"type": "string", "pattern": "[", "maxLength": NOTHING};
+        hash<auto> document = {
+            "openapi": "3.1.0", "info": {"title": "Constraints", "version": "1"}, "paths": {},
+            "components": {"schemas": {"Code": schema}},
+        };
+        # maxLength is checked before pattern, regardless of the declaration order.
+        assertThrows("INVALID-FIELD-TYPE", "maxLength", sub () { new OpenApi3Schema("inline", document); });
+        document.components.schemas.Code = {"type": "string", "examples": NOTHING};
+        assertThrows("INVALID-FIELD-TYPE", "examples", sub () { new OpenApi3Schema("inline", document); });
     }
 
     unionTest() {

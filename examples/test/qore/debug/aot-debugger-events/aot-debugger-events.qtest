@@ -22,13 +22,6 @@
 class AotDebuggerEventsTest inherits QUnit::Test {
     public {
         const Workers = ("function-debugger", "override-debugger", "fused-call-debugger");
-
-        #! the event counts of the phases of the fused worker that attach the debugger while native code runs a loop
-        /** At -O3, calls fused with the expressions that consume their results, replaced by projections or by inline
-            object-method bodies give no events in a frame that already ran native code when the debugger attached
-            (qore#7697); their values are still compared
-        */
-        const KnownGapCounts = "^(during|kernel|batch) (entry|exit) counts: ";
     }
 
     private {
@@ -47,10 +40,6 @@ class AotDebuggerEventsTest inherits QUnit::Test {
             addTestCase(name, sub () { checkWorker(name); });
         }
         addTestCase("calls of a Program that cannot be debugged", \noDebuggingTest());
-        addTestCase("fused-call-debugger: events in running native frames", sub () {
-            testSkip("known gap qore#7697: -O3 fused, projected and inline object-method calls give no events in "
-                "frames that ran native code when the debugger attached");
-        });
         set_return_value(main());
     }
 
@@ -85,16 +74,6 @@ class AotDebuggerEventsTest inherits QUnit::Test {
             .find("qore_rt_aot_direct_call_mode"), "a Program that cannot be debugged does not");
     }
 
-    private static string withoutKnownGapCounts(string output) {
-        list<string> lines = ();
-        foreach string line in (output.split("\n")) {
-            if (!line.regex(KnownGapCounts)) {
-                lines += line;
-            }
-        }
-        return lines.join("\n");
-    }
-
     private static string quote(string value) {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
@@ -117,12 +96,7 @@ class AotDebuggerEventsTest inherits QUnit::Test {
             ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -g -o " + quote(exe) + " " + quote(worker));
             assertTrue(is_file(exe), name + opt + ": qcc produced the executable");
             string output = ExecModeHarness::run_any(prefix + quote(exe) + " -b");
-            if (name == "fused-call-debugger" && opt == "-O3") {
-                assertEq(withoutKnownGapCounts(ast), withoutKnownGapCounts(output), name + ": AOT " + opt
-                    + " (without the event counts of qore#7697)");
-            } else {
-                assertEq(ast, output, name + ": AOT " + opt);
-            }
+            assertEq(ast, output, name + ": AOT " + opt);
         }
     }
 }

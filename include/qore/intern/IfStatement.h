@@ -72,6 +72,19 @@ public:
         return lvars;
     }
 
+    //! Returns true if the condition is a boolean constant of the parse and declares no locals, with \a taken the
+    //! branch that it takes (nullptr for none): the other branch never runs (qore#8129)
+    /** Ex: <tt>if (Option::HAVE_LIBRARY_DEBUGGING)</tt>.  The compiled modes then lower only the branch taken, and
+        the locals of the other branch are not locals of the function
+    */
+    DLLLOCAL bool getConstantBranch(const StatementBlock*& taken) const {
+        if ((lvars && lvars->size()) || cond.getType() != NT_BOOLEAN) {
+            return false;
+        }
+        taken = cond.getAsBool() ? if_code : else_code;
+        return true;
+    }
+
 protected:
     template <bool StrictBoolean>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE int execCommon(QoreValue& return_value, ExceptionSink* xsink);

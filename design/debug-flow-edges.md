@@ -76,8 +76,12 @@ Measured AST results are in section 9.
 ### 2.2 JIT (lib/QoreIRToLLVM.cpp, lib/JITRuntime.cpp)
 
 - `QoreIRToLLVM::emitDebugStepHook()` (~13021) emits a gated cold block. The gate is an atomic load of
-  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step` or
-  `qore_rt_dbg_synthetic_block_step` (JITRuntime.cpp ~1422/1434), then `emitExceptionCheck()`, then `br cont`.
+  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step_event` or
+  `qore_rt_dbg_synthetic_block_step_event` (JITRuntime.cpp), which store the event's location and the frame's
+  statement, call `qore_rt_dbg_step` or `qore_rt_dbg_synthetic_block_step` and return whether an exception is
+  pending; the block branches on the result (`emitExceptionBranch()`), restores the code's location and ends with
+  `br cont` (qore#8186).  Where the check is deferred or skipped right after an invoke, the block calls the step
+  function itself and makes the stores and `emitExceptionCheck()` inline, as before.
 - Both runtime functions returned void, dropping the rc.
 - On the 6200 branch the return is handled; break and continue are still dropped.
 
@@ -654,6 +658,16 @@ Why:
   debugger attached to a Program into which such code is registered gets one warning for the Program
   (`qore_aot_note_code_without_debugging()`; module code runs in the module's own Program, so the modules of a
   debugger itself give none).
+- code compiled with debugging (`AOTDebuggerChecks::All`) keeps every call of a function or method that a debugger
+  can step into at every optimization level (qore#7697): a call that the guard of qore#7676 could report is gone once
+  native code folds it into its consumer, replaces it with a projection of the value that it returns or inlines the
+  summary of an object method, and a debugger attached while the caller runs then misses its events.  The fusion and
+  projection passes of `compileNamespaceFunctions()` (`keep_calls_for_debugger`: fresh list size and hash key folds,
+  aggregate and object scalar projections, boxed return parameter fold, collection, int-to-string measure and string
+  producer/consumer fusions) and the getter, set-get, compound-get and method summary imports of the lowering
+  (`QoreIRToLLVM.cpp`) are not made for it, so only code compiled with `-g` pays for them; code compiled without `-g`
+  is unchanged.  `aot-debugger-events.qtest` compares the events of `fused-call-debugger.qr` at every level with the
+  AST interpreter's.
 
 A request at a step event of code without paths:
 | Code | Return | Break or continue |

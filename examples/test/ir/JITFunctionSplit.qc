@@ -49,8 +49,9 @@ class JITFunctionSplitBase inherits QUnit::Test {
         const MaxCoordinatorGrowth = 2000;
 
         #! the LLVM budget of testLlvmBudget(): the whole function of 50 catch blocks has about 69300 LLVM instructions,
-        #! the largest function of its split about 36200
-        const LlvmBudgetSplit = 50000;
+        #! the largest function of its split about 36200; the compile cost of the whole function is over that of one
+        #! function of this size, and the sum of the costs of the functions of its split under it (qore#8296)
+        const LlvmBudgetSplit = 60000;
 
         #! the LLVM budget of testLlvmBudgetSplitFails(): under the largest function of the split
         const LlvmBudgetTooSmall = 15000;
@@ -279,7 +280,7 @@ printf(\"rv:%%d\\n\", t);
                 "again: " + trace);
             assertEq((), traceLines(r.trace, "big", " and promoted to JIT tier"), mode + ": not promoted");
             assertEq(1, (select r.trace, regex($1, "^\\[JIT\\] skipped native compilation of 'big@[^']*' "
-                "\\(LLVM budget exceeded; [0-9]+ LLVM instructions in a function; ")).size(), mode + ": the split is "
+                "\\(LLVM budget exceeded; [0-9]+ LLVM instructions in its split; ")).size(), mode + ": the split is "
                 "over the budget: " + trace);
         }
     }
@@ -409,7 +410,10 @@ printf(\"rv:%d\\n\", t);
         string ast = runScript(path, "ast").out;
         # 7507 IR instructions, under the IR budget; a handler cost of about 24000, over this budget, and of at most
         # about 6000 in each of its functions (the coordinator counts all the locals of the function)
-        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000");
+        # without the LLVM budget, which the compile cost of its split is over by default (qore#8296): the handler
+        # budget is tested
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000 "
+            "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
         assertEq(ast, r.out, "results");
         assertTrue(exists getSplit(r.trace, "big"), "split: " + r.trace.join("\n"));
         assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size(),
@@ -455,9 +459,10 @@ printf(\"rv:%d\\n\", t);
                 $1 =~ /^\[BG-JIT\] skipped native promotion of 'big@.*compilation budget exceeded/).size(),
                 env + ": the function stays on the IR tier");
         }
-        # under the IR budget, the default does not split the function: it is compiled whole
+        # under the IR budget, the default does not split the function: it is compiled whole (without the LLVM budget,
+        # which it is over whole: that split is testLlvmBudget()'s)
         path = write(tmp, "big-100.qr", getCode(100, 100, 3));
-        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit");
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
         assertEq(runScript(path, "ast").out, r.out, "under the IR budget");
         assertEq(NOTHING, getSplit(r.trace, "big"), "under the IR budget: the function is not split");
         assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size(),

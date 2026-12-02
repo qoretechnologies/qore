@@ -226,9 +226,14 @@ override.  Builtin base methods are not covered (their class domain is inherited
 
 ## Module opt-in (`domains` module key)
 
-A module Program inherits the loader's restriction options, so module code using a tagged API (or a builtin of a
-domain) cannot be loaded by a restricted Program.  `module X { ...; domains = "PROCESS_CONTROL"; }`
-(`QoreModuleDefContext::setDomains()`):
+A module Program that is not library code inherits the loader's restriction options, so module code using a tagged
+API (or a builtin of a domain) cannot be loaded by a restricted Program.  Since qore#6874 a library module inherits no
+options from its loader (`design/module-parse-option-masks.md`), so it loads in a restricted Program whatever loads it
+first, and the declaration no longer decides whether a restricted Program can load it; it still documents the domains
+of the module's own code, relieves its `init`/`del` closures of the header's lockdown, lets its code use the declared
+builtin domains for a sandboxed caller and for calls resolved at run time (C2, `module_trusted_dom`), and the public
+members that hand such a capability to callers declare it (`[dom=...]`) or check the caller (qore#6954).
+`module X { ...; domains = "PROCESS_CONTROL"; }` (`QoreModuleDefContext::setDomains()`):
 
 - only restriction domains (not `INJECTION`, `DEBUGGER`, `IN_MODULE`);
 - recorded always (`qore_program_private_base::module_own_dom`, written to the AOT `MODULE_DOMAINS` section);
@@ -284,7 +289,9 @@ A declaration must not turn the module's public API into a bypass, so for each m
   code, and `background` in module code is checked against the module's options, see `222_sandboxing.dox.tmpl`),
   thread data it keeps, waits between retries or polls (`usleep()`, `sleep()`: these let a caller wait, as
   `Counter::waitForZero()` with a timeout already does; decided (David, 2026-11-12): modules that wait declare `PROCESS`;
-  a module loaded from outside a process-wide module directory inherits the loader's restrictions (C1);
+  a module loaded from outside a process-wide module directory inherits the loader's restrictions (C1); since
+  qore#6874 a library module inherits none, so the modules left undeclared below load in restricted Programs too,
+  and only their members that declare a domain are refused to restricted callers;
 - **guard** module code that would use a capability for its caller: QUnit exits the process for a usage error and
   installs its `SIGUSR1` handler only if no Program in the call stack restricts process control
   (`QUnit::Priv::callersMayControlProcess()`), as `ConnectionSchemeCache::deregisterScheme()` and
@@ -325,6 +332,24 @@ A declaration must not turn the module's public API into a bypass, so for each m
   (its listener) with the handlers that require them (A2aServerHandler, GraphQLHandler, McpServerHandler,
   ServerSentEventHandler, DebugHandler, DebugMcpServer), UrlDownloader (its public `cancel()` cancels the thread running a download with `cancel_thread()`),
   and QoreMLUtils, whose searches reseed the process-wide random number generator with `srand()`.
+  Since qore#6874 such a module, found by the module search, is parsed with its own options and loads in a restricted
+  Program, so its members that reach a domain for the caller declare it (qore#8205): the language server's transport
+  and file searches, the REPL's interactive loop and thread cancellation, the debugger's output capture, command
+  files, sessions, program control and debug sessions, and the downloader's cancellation.  A member that reaches a
+  domain only for some of its arguments or commands does so through a private member that declares the domain, so
+  that the entry check refuses a restricted caller before anything is done and the other uses stay available: the
+  debugger's session load reads its file this way (it loads nothing without a file), the creation of a debugged
+  program reads its script from a file or standard input this way, before the program is created (a script given as
+  text needs neither; a local debug session creates the program before it captures the process's output), the
+  debugger gives the source of a program that it created from that text and reads the files of other programs, which
+  the code that parses a program names, this way, for the commands of its clients and for the stops of its threads
+  (so a debugger restricted from the file system gets no source of such a file, and the same refusal for a missing
+  one; a trusted debugger reads them for its stops and sends the source to all its clients, which it trusts), the
+  debug adapter looks for and reads the files of sources this way, and the
+  REPL's `/cd` command changes the process's working directory this way and reports the refusal as the error of the
+  command (a REPL that restricted code creates has its restrictions, which refuse the command first for a caller
+  restricted from the file system).
+  `examples/test/qore/security/LibraryMemberRefusal-*.qtest` calls each such member by every route.
 
 The audit loads every qlib module, with its own header removed, in a Program restricted with each of the two
 options, in a process of its own (so that no earlier load hides a use), and lists the uses in the module's own files.

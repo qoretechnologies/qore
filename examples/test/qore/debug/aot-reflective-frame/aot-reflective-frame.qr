@@ -91,6 +91,41 @@ auto sub directBodyLocal(auto v) {
     return payload;
 }
 
+# Replace a typed list with either a plain list of integers or a list of the wrong element type.
+# The next indexed update and append must use the installed value, or the original after a refusal.
+bool sub typedList(list replacement, bool accepted) {
+    list<int> values = (17,);
+    list<int> alias = values;
+    bool wrote = False;
+    try {
+        call_function("replaceLocal", "values", replacement);
+        wrote = True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "RUNTIME-TYPE-ERROR") {
+            rethrow;
+        }
+    }
+    bool typed = values.fullType() == "list<int>";
+    values[0] += 2;
+    push values, 3;
+    return wrote == accepted && typed && values.fullType() == "list<int>"
+        && alias.size() == 1 && alias[0] == 17 && values.size() == 2
+        && values[0] == (accepted ? 43 : 19) && values[1] == 3;
+}
+
+# A refused write to a read-only parameter leaves the original value visible.
+bool sub readOnlyParam(const int payload) {
+    try {
+        call_function("replaceLocal", "payload", 7);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "RUNTIME-READONLY-VIOLATION") {
+            rethrow;
+        }
+        return payload == 5;
+    }
+    return False;
+}
+
 sub run(string name, code c) {
     try {
         printf("%s: %y\n", name, c());
@@ -106,3 +141,6 @@ run("bodyLocal", auto sub () { return call_function("bodyLocal", "x"); });
 run("param", auto sub () { return call_function("param", "initial", 5); });
 run("objectParam", auto sub () { return call_function("objectParam", new Base()); });
 run("directBodyLocal", auto sub () { return directBodyLocal("x"); });
+run("typedListConverted", auto sub () { return call_function("typedList", (41,), True); });
+run("typedListRefused", auto sub () { return call_function("typedList", ("x",), False); });
+run("readOnlyParam", auto sub () { return call_function("readOnlyParam", 5); });

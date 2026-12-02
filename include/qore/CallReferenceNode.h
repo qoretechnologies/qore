@@ -33,6 +33,8 @@
 
 #define _QORE_FUNCTIONREFERENCENODE_H
 
+#include <qore/AbstractQoreNode.h>
+
 class RuntimeConfig;
 class ResolvedCallReferenceNode;
 

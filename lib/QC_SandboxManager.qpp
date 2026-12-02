@@ -687,7 +687,10 @@ hashdecl ImmediateCallerInfo {
         %Program, or of a module that is not library code (loaded by its path) whose %Program has one; or any code if,
         while it or the running code ran, a closure or call reference that restricted or sandboxed code created was
         called, or a method of an object that code restricted from the file system, the network or external
-        information created (an object of code that only a sandbox governs does not count)
+        information created (an object of code that only a sandbox governs does not count); or code other than library
+        module code of a thread that restricted or sandboxed code (also code of a sandbox that trusts it with
+        uncontrolled APIs) started, or of a task or operation callback of such code that the thread runs, which runs
+        for that code; library module code is the same code on any thread, as in a synchronous call
     */
     bool restricted;
     //! the number of the immediate caller's frame
@@ -3596,7 +3599,12 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     counts for the code that calls it, not for the code that it reaches: library code that restricted code reaches
     through a call reference is that library's code, as when restricted code calls it directly
     (isImmediateCallerModule() returns @ref True for it), while the run of trusted code (\c trusted_frame) ends at the
-    code that called the reference.
+    code that called the reference.  The code of a thread that restricted or sandboxed code started (also code of a
+    sandbox that trusts it with uncontrolled APIs), and of a task or an operation callback of such code that a thread
+    runs, runs for that code, which is below the start of the thread or of the work: its immediate caller is
+    restricted too, also when it is the code of the host's own closure that the restricted code had the thread run,
+    unless it is library module code, which is the same code on any thread, as when restricted code calls it
+    synchronously (so that a handover between library code works on such a thread as in a call).
 
     The frames are the calls between the code of different %Programs, which every execution mode records, also for
     the code of AOT-compiled modules; calls within a %Program are not frames, so the method costs the calls nothing.

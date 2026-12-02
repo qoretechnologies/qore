@@ -18,15 +18,15 @@
 /** The IR instruction budget (QORE_JIT_MAX_IR_INSTRUCTIONS) did not tell how large the native code of a function is:
     an instruction on an untyped value lowers to about three times the LLVM code of one on a typed value, and a
     function of untyped locals within the IR budget took 40 s and 0.9 GB to compile.  The lowered module is checked
-    against QORE_JIT_MAX_LLVM_INSTRUCTIONS (default 150000, 0 for no limit, and no limit when it is not set and
-    QORE_JIT_MAX_IR_INSTRUCTIONS is 0) before it is optimized; a function over it stays on the IR tier, with the
-    results of the AST.
+    against QORE_JIT_MAX_LLVM_INSTRUCTIONS (by default 52000 at the default JIT optimization level 3, 0 for no limit,
+    and no limit when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0) before it is optimized, by its compile cost
+    (qore#8296): a function over it stays on the IR tier, with the results of the AST.
 */
 class JITLLVMBudgetTest inherits QUnit::Test {
     public {
         #! the trace line of a compilation of big() skipped for its lowered size, which gives the size
         const SkippedSizePattern = "^\\[JIT\\] skipped native compilation of 'big@[^']*' \\(LLVM budget exceeded; "
-            "([0-9]+) LLVM instructions";
+            "(?:at least )?([0-9]+) LLVM instructions";
     }
 
     private {
@@ -35,7 +35,11 @@ class JITLLVMBudgetTest inherits QUnit::Test {
 
     #! an explicit QORE_JIT_SPLIT_MIN_INSTS under the size of the function: the default (one more than the IR
     #! budget) splits the functions over the IR and handler budgets, not those over only the LLVM budget (qore#6379)
-    const QoreJitSplitMinInsts = 3000;
+    const QoreJitSplitMinInsts = 1000;
+
+    #! the size of a part of the split of testSplit(), in IR instructions: parts of about 19000 LLVM instructions, whose
+    #! compile costs sum to less than that of one function at the default budget (qore#8296)
+    const QoreJitSplitTargetInsts = 500;
 
     constructor() : QUnit::Test("JIT LLVM instruction budget", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
@@ -63,9 +67,12 @@ class JITLLVMBudgetTest inherits QUnit::Test {
     #! the function that the default LLVM budget keeps on the IR tier is split and compiled with an explicit split
     #! threshold (qore#6379)
     testSplit() {
-        string code = getCode(300, False);
+        # 100 statements lower to about 72000 LLVM instructions: over the default budget whole; the compile costs of
+        # the parts of its split sum to less than that of one function at the budget (qore#8296)
+        string code = getCode(100, False);
         # QORE_JIT_SPLIT_MIN_INSTS is set after the 0 of run(), and the last assignment of the variable is taken
-        hash<auto> r = run(code, "QORE_JIT_SPLIT_MIN_INSTS=" + QoreJitSplitMinInsts);
+        hash<auto> r = run(code, "QORE_JIT_SPLIT_MIN_INSTS=" + QoreJitSplitMinInsts + " QORE_JIT_SPLIT_TARGET_INSTS="
+            + QoreJitSplitTargetInsts);
         assertFalse(overBudget(r), "not skipped: " + r.trace.join("\n"));
         assertTrue(compiledNatively(r), "compiled: " + r.trace.join("\n"));
         assertEq(1, (select r.trace, $1 =~ /^\[JIT\] split 'big@/).size(), "split: " + r.trace.join("\n"));
@@ -73,18 +80,19 @@ class JITLLVMBudgetTest inherits QUnit::Test {
     }
 
     testTyped() {
-        string code = getCode(200, True);
+        # 150 statements of typed locals lower to about 45000 LLVM instructions
+        string code = getCode(150, True);
         hash<auto> r = run(code, "");
         assertFalse(overBudget(r), "not skipped: " + r.trace.join("\n"));
         assertTrue(compiledNatively(r), "compiled: " + r.trace.join("\n"));
         int size = loweredSize(code);
-        assertTrue(size > 0 && size <= 150000, "lowered size within the default budget: " + size);
+        assertTrue(size > 0 && size <= 52000, "lowered size within the default budget of level 3: " + size);
         assertEq(getAstOutput(code), r.stdout, "results");
     }
 
     testSettings() {
         string code = getCode(20, False);
-        int size = loweredSize(code);
+        int size = measuredSize(code);
         assertTrue(size > 0, "the lowered size is reported");
         # a budget under the function's size keeps it on the IR tier, one at its size compiles it
         hash<auto> r = run(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + (size - 1));
@@ -134,6 +142,24 @@ class JITLLVMBudgetTest inherits QUnit::Test {
     #! returns True if big() was compiled to native code
     private static bool compiledNatively(hash<auto> r) {
         return (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size() == 1;
+    }
+
+    #! the size that the budget is checked on: that of the size reference lowering of a function whose lowered size
+    #! is between a quarter of the budget and the budget, with its lowered size as the budget (qore#8186)
+    private int measuredSize(string code) {
+        int size = loweredSize(code);
+        if (!size) {
+            return 0;
+        }
+        hash<auto> r = run(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + size);
+        foreach string line in (r.trace) {
+            *list<*string> m = regex_extract(line, "^\\[JIT\\] size reference lowering of 'big@[^']*': ([0-9]+) LLVM "
+                + "instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+        return size;
     }
 
     #! returns the lowered size of big() in \a code, which a compilation skipped for it reports, or 0

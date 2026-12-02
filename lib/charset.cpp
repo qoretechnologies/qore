@@ -1769,6 +1769,77 @@ const multibyte_family* get_named_multibyte_family(const std::string& code) {
     return nullptr;
 }
 
+// a multi-byte encoding that an iconv can decode but not encode, by its name: the name of its definition in
+// named_multibyte_families, and a character of the encoding that confirms it: its bytes and its UTF-8 text
+struct decode_only_family {
+    // the name, matched in any spelling (normalize_multibyte_family_name())
+    const char* name;
+    // the name of its definition in named_multibyte_families
+    const char* definition;
+    const char* bytes;
+    const char* utf8;
+};
+
+// the encodings that musl's iconv can only decode (EUC-KR, GBK, GB2312, GB18030 and Big5) and their aliases, and the
+// other names of these families (CP936 is the built-in WINDOWS-936); each character is a multi-byte one of the
+// family
+const decode_only_family decode_only_families[] = {
+    // EUC: the bytes of a multi-byte character are all above 0x7f
+    {"EUC-KR", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},         // 가
+    {"csEUCKR", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},
+    {"KSC5601", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},        // musl's names of its EUC-KR decoder
+    {"KSX1001", "EUC-KR", "\xb0\xa1", "\xea\xb0\x80"},
+    {"EUC-JP", "EUC-JP", "\xc6\xfc", "\xe6\x97\xa5"},         // 日
+    {"EUC-CN", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},         // 中
+    {"GB2312", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},
+    {"csGB2312", "EUC-CN", "\xd6\xd0", "\xe4\xb8\xad"},
+    // DBCS: the second byte of a double-byte character can be an ASCII byte
+    {"GBK", "GBK", "\x81\x40", "\xe4\xb8\x82"},               // 丂
+    {"CP949", "UHC", "\x81\x41", "\xea\xb0\x82"},             // 갂
+    {"UHC", "UHC", "\x81\x41", "\xea\xb0\x82"},
+    {"Big5", "Big5", "\xa4\x40", "\xe4\xb8\x80"},             // 一
+    {"csBig5", "Big5", "\xa4\x40", "\xe4\xb8\x80"},
+    {"BIGFIVE", "Big5", "\xa4\x40", "\xe4\xb8\x80"},          // musl's name of its Big5 decoder
+    {"CP950", "CP950", "\xa4\x40", "\xe4\xb8\x80"},
+    {"Big5-HKSCS", "Big5-HKSCS", "\xa4\x40", "\xe4\xb8\x80"},
+    // GB18030: four-byte characters
+    {"GB18030", "GB18030", "\x81\x30\x81\x30", "\xc2\x80"},   // U+0080
+};
+
+// returns the multi-byte family of the definition of an encoding that the iconv can decode but not encode, by its
+// name, if the decoder confirms it: every ASCII byte is the same character, and a multi-byte character of the family
+// is decoded as one character; returns nullptr otherwise
+template <typename F>
+const multibyte_family* get_decode_only_family(const std::string& code, F& decode) {
+    // the name in any spelling, without any conversion flags after "//" (ex: "Big5//TRANSLIT")
+    std::string name = normalize_multibyte_family_name(code);
+    for (const decode_only_family& f : decode_only_families) {
+        if (name != normalize_multibyte_family_name(f.name)) {
+            continue;
+        }
+        std::string out;
+        // the printable ASCII characters and the white space of text
+        for (int c = 0x20; c < 0x7f; ++c) {
+            std::string in(1, static_cast<char>(c));
+            if (!decode(in, out) || out != in) {
+                return nullptr;
+            }
+        }
+        for (const char* ws : {"\t", "\n", "\r"}) {
+            if (!decode(std::string(ws), out) || out != ws) {
+                return nullptr;
+            }
+        }
+        if (!decode(std::string(f.bytes), out) || out != f.utf8) {
+            return nullptr;
+        }
+        const multibyte_family* family = get_named_multibyte_family(f.definition);
+        assert(family);
+        return family;
+    }
+    return nullptr;
+}
+
 // sample characters for the multi-byte encodings: Japanese (kanji, hiragana, katakana, half-width katakana, JIS X 0212
 // in EUC-JP), Chinese (GB2312, GBK, Big5, and a character outside the Basic Multilingual Plane, four bytes in
 // GB18030), Korean (KS X 1001 and UHC), and Latin characters
@@ -1956,6 +2027,11 @@ void qore_encoding_private::setCharFunctions(const form_functions& f) {
     MacPorts, a name whose flags are empty), so that the encoding has the same
     properties on every platform; see qore_encoding_private::iconvCodeWithoutFlags().
 
+    If iconv can decode the encoding but not encode it (musl's for EUC-KR, GBK, GB2312, GB18030 and Big5), the sample
+    text cannot be converted to it: a known name gets the characters of its definition in named_multibyte_families,
+    as where iconv can encode it, once decoding confirms the family (get_decode_only_family()); another such encoding
+    keeps the properties below (qore#6812).
+
     If iconv does not know the encoding, the properties are not changed: no text can be converted to or from the
     encoding, so its strings are handled as single-byte, ASCII-compatible text, as before, rather than raising an
     error when the encoding is named (ex: in a string tagged with an encoding only for information).
@@ -1963,10 +2039,14 @@ void qore_encoding_private::setCharFunctions(const form_functions& f) {
 void qore_encoding_private::probe() {
     // a name with conversion flags that iconv does not accept is given to iconv without them (musl; GNU libiconv for
     // empty flags)
+    // a name that iconv can only decode is known too (musl's EUC-KR, GBK, GB2312, GB18030 and Big5), so that such an
+    // encoding named with flags (ex: "Big5//TRANSLIT") is given to iconv without them where they are not accepted
+    // (qore#6812)
     iconv_code = iconvCodeWithoutFlags(code, [](const std::string& name) -> bool {
         ProbeConverter to(name.c_str(), "UTF-8");
+        bool no_encoder = !to.valid() && errno == EINVAL;
         ProbeConverter from("UTF-8", name.c_str());
-        return to.valid() && from.valid();
+        return from.valid() && (to.valid() || no_encoder);
     });
     // Select the named Shift_JIS forms directly. A probe of the platform converter can accept malformed
     // pairs or identify the extended Windows repertoire as Shift_JIS.  The name is matched as iconv implementations
@@ -1990,6 +2070,26 @@ void qore_encoding_private::probe() {
     if (!to.valid() || !from.valid()) {
         // Resource errors do not make an encoding an opaque tag.
         opaque_single_byte = no_encoder && !from.valid() && errno == EINVAL;
+        // an iconv that can decode a multi-byte encoding but not encode it (musl's for EUC-KR, GBK, GB2312, GB18030
+        // and Big5): the sample text cannot be converted to the encoding, so its family is taken from its name and
+        // confirmed by decoding; its text was handled as single-byte text (qore#6812)
+        if (no_encoder && from.valid()) {
+            probe_convert_t decode = [&from](const std::string& in, std::string& out) -> bool {
+                return from.convert(in, out);
+            };
+            const multibyte_family* f = get_decode_only_family(code, decode);
+            if (f) {
+                fcharlen = f->charlen;
+                flength = f->length;
+                fend = f->end;
+                fpos = f->pos;
+                minwidth = 1;
+                maxwidth = f->maxwidth;
+                needs_boundary_check = true;
+                // the characters of its definition, as where iconv can encode it (qore#6796)
+                defined_multibyte = true;
+            }
+        }
         return;
     }
 

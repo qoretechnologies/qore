@@ -55,7 +55,9 @@ class JitCodeReleaseTest inherits QUnit::Test {
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
             ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
-        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        # the debug objects that the checks count are registered only with JIT debug information (qore#8142)
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_DEBUG_INFO=1", libqore_dir,
+            libqore_dir, libqore_dir);
         script = get_script_dir() + "/JitCodeRelease.qr";
 
         addTestCase("execution modes", \modesTest());

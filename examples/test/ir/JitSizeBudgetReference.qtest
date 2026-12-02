@@ -1,0 +1,381 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class JitSizeBudgetReferenceTest
+
+#! The JIT's size budget is measured on the code before the reductions of its size (qore#8186)
+/** A function whose lowered code is larger than QORE_JIT_MAX_LLVM_INSTRUCTIONS stays on the IR tier.  The lowering
+    makes the code of most functions smaller than it did (the step events of a debugger in one runtime call, the locals
+    of a function with many exit edges released with the cleanup table), which made functions just over the budget
+    compile natively, at a compile cost that the budget is there to avoid.  The budget is now checked on the code of
+    the size reference mode, without those reductions (qore_jit_budget_module() in QoreJIT.cpp): a function whose
+    lowering made no reduction is checked as it is lowered; one whose only reductions are step events, which record
+    bounds of the instructions that they save, is checked as it is lowered when the bounds decide it; any other is
+    lowered again in the size reference mode, which QORE_JIT_TIMING reports as a size reference lowering.
+
+    The tests set the budget around the sizes that the traces report: the reduced size and the size of the reference
+    lowering.  A top-level function, a function compiled with a callee as a batch and a split function are checked.
+*/
+class JitSizeBudgetReferenceTest inherits QUnit::Test {
+    public {
+        #! the statements of the large fixtures: each assigns a local of its own, as the flat cases of qore#8143
+        const Statements = 120;
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir dir("qore-jit-size-budget-reference-");
+    }
+
+    constructor() : QUnit::Test("JIT size budget reference", "1.0", \ARGV) {
+        addTestCase("a top-level function between the reduced and the reference size stays on the IR tier",
+            \testTopLevel());
+        addTestCase("a batch between the reduced and the reference size stays on the IR tier", \testBatch());
+        addTestCase("a function whose lowering made no reduction is not lowered again", \testNoReduction());
+        addTestCase("a small function with a table release is lowered again", \testSmallTable());
+        addTestCase("a small function with step events only is decided by their bounds", \testSmallStepEvents());
+        addTestCase("a split function reports the effective sizes of its split", \testSplit());
+        addTestCase("a batch whose owning fast entries copy reduced bodies is lowered again", \testOwningEntryBatch());
+        set_return_value(main());
+    }
+
+    #! the top-level fixture: Statements distinct locals each assigned once
+    private static string topLevelCode(int n = Statements, *string directive) {
+        list<string> l = ("%modern",);
+        if (directive) {
+            l += directive;
+        }
+        l += "int x = 1;";
+        for (int i = 0; i < n; ++i) {
+            l += sprintf("int y%d;", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            l += sprintf("y%d = x + %d;", i, i);
+        }
+        l += sprintf("printf(\"%%d\\n\", y%d);", n - 1);
+        return l.join("\n") + "\n";
+    }
+
+    #! the batch fixture: the same body in a function that calls a small function, called twice
+    private static string batchCode() {
+        list<string> l = ("%modern", "int sub g(int v) { return v + 1; }", "int sub big(int x) {");
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("    int y%d;", i);
+        }
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("    y%d = g(x) + %d;", i, i);
+        }
+        l += sprintf("    return y%d;", Statements - 1);
+        l += "}";
+        l += "printf(\"%d\\n\", big(1));";
+        l += "printf(\"%d\\n\", big(2));";
+        return l.join("\n") + "\n";
+    }
+
+    #! a small function with few locals: its only reductions are the step events of a debugger
+    private static string smallCode(*string directive) {
+        list<string> l = ("%modern",);
+        if (directive) {
+            l += directive;
+        }
+        l += ("int sub f(int x) {", "    int t = x + 1;", "    if (t > 1) {", "        t += 2;", "    }",
+            "    return t;", "}", "printf(\"%d\\n\", f(1));");
+        return l.join("\n") + "\n";
+    }
+
+    #! a small function whose locals (8) and exit edges (62) take the cleanup table with the JIT's exit budget
+    private static string smallTableCode() {
+        list<string> l = ("%modern", "class Marker {", "    private { string name; }",
+            "    constructor(string n) { name = n; }", "}", "int sub small(int seed) {", "    int acc = seed;");
+        for (int i = 0; i < 4; ++i) {
+            l += sprintf("    Marker m%d(\"m%d\");", i, i);
+            l += sprintf("    string s%d = sprintf(\"%%d\", acc + %d);", i, i);
+            l += sprintf("    acc += s%d.size();", i);
+            l += sprintf("    if (acc %% 7 == 0) { acc += %d; } else { acc -= %d; }", i, i);
+        }
+        l += ("    return acc;", "}", "printf(\"%d\\n\", small(1));");
+        return l.join("\n") + "\n";
+    }
+
+    #! a function with try blocks that the split can outline (the fixture of JITLLVMBudget.qtest), whose 300
+    #! statements lower to more code than the default budget allows, called three times
+    private static string splitCode() {
+        list<string> l = ("%modern", "string log;", "class D {", "    private { string n; }",
+            "    constructor(string n) { self.n = n; }", "    destructor() { log += \"~\" + n; }",
+            "    string get() { return n; }", "}",
+            "int sub may_throw(int i) { if (i < 0) { throw \"NEG\", \"negative\"; } return i + 1; }",
+            "string sub big(int n) {", "    auto r = 0;", "    *D keep;");
+        for (int i = 0; i < 10; ++i) {
+            l += sprintf("    auto l%d = 0;", i);
+            l += "    try {";
+            l += sprintf("        r += may_throw(n - %d);", i % 7 == 3 ? 1000 : 0);
+            l += sprintf("        keep = new D(\"t%d\");", i);
+            l += "    } catch (hash<ExceptionInfo> ex) {";
+            l += sprintf("        l%d = r + %d;", i, i);
+            l += "    }";
+        }
+        for (int i = 0; i < 300; ++i) {
+            l += sprintf("    l%d += may_throw(r + %d) + (\"x\" + string(r)).size();", i % 10, i);
+        }
+        l += ("    return sprintf(\"%d:%s %s\", r, keep.get(), log);", "}", "for (int c = 0; c < 3; ++c) {",
+            "    log = \"\";", "    printf(\"rv%d:%s\\n\", c, big(c));", "}");
+        return l.join("\n") + "\n";
+    }
+
+    private string writeFixture(string name, string code) {
+        string path = dir.path + "/" + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    #! runs a fixture in jit mode with a size budget; returns the result
+    private hash<ExecModeHarness::ModeRunResult> runWith(string path, *int budget, *string env) {
+        string e = ExecModeHarness::TraceEnv;
+        if (exists budget) {
+            e += " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + budget;
+        }
+        if (env) {
+            e += " " + env;
+        }
+        return ExecModeHarness::run_command(sprintf("%s --exec-mode=jit %s", qore_bin, path), NOTHING, e);
+    }
+
+    #! the LLVM instructions of \a func in a trace line that reports that the budget was exceeded, or NOTHING
+    private static *int skippedSize(list<string> trace, string func) {
+        foreach string line in (trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] skipped native compilation of '" + func
+                + "@[^']*' \\(LLVM budget exceeded; (?:at least )?([0-9]+) LLVM instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+    }
+
+    #! true if the skipped compilation of \a func reports a lower bound of its size ("at least"; qore#8296)
+    private static bool skippedLowerBound(list<string> trace, string func) {
+        foreach string line in (trace) {
+            if (line.regex("^\\[JIT\\] skipped native compilation of '" + func
+                    + "@[^']*' \\(LLVM budget exceeded; at least ")) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! the sizes of \a func in its first reference lowering trace line (reference, as lowered), or NOTHING
+    private static *list<int> referenceSizes(list<string> trace, string func) {
+        foreach string line in (trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] size reference lowering of '" + func
+                + "@[^']*': ([0-9]+) LLVM instructions, ([0-9]+) as lowered");
+            if (m) {
+                return (m[0].toInt(), m[1].toInt());
+            }
+        }
+    }
+
+    #! the number of reference lowerings of \a func in the trace
+    private static int referenceLowerings(list<string> trace, string func) {
+        string prefix = "[JIT] size reference lowering of '" + func + "@";
+        return (select trace, $1.equalPartial(prefix)).size();
+    }
+
+    #! true if \a func was compiled natively according to the trace
+    private static bool compiled(list<string> trace, string func) {
+        # a background compile, or the synchronous compile of top-level code
+        string bg_prefix = "[BG-JIT] compiled '" + func + "@";
+        string sync_prefix = "[JIT] compiled '" + func + "@";
+        foreach string line in (trace) {
+            if (line.equalPartial(bg_prefix) || line.equalPartial(sync_prefix)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! the reduced size of \a func with a budget of 1, which every function exceeds: from its reference lowering if it
+    #! is lowered again over the budget, otherwise from the trace of the skipped compilation
+    private static *int reducedSize(hash<ExecModeHarness::ModeRunResult> r, string func) {
+        *list<int> sizes = referenceSizes(r.trace, func);
+        return exists sizes ? sizes[1] : skippedSize(r.trace, func);
+    }
+
+    #! checks that \a func of the fixture stays on the IR tier with a budget between its reduced and its reference size
+    private checkWindow(string name, string code, string func) {
+        string path = writeFixture(name, code);
+        string expected = trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path)));
+
+        # the reduced size, over the budget
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
+        *int reduced = reducedSize(r, func);
+        assertTrue(exists reduced, name + ": the reduced size is reported: " + r.trace.join("\n"));
+        if (!exists reduced) {
+            return;
+        }
+        assertEq(expected, trim(r.stdout), name + ": result on the IR tier");
+
+        # with the reduced size as the budget, the function is lowered again and stays on the IR tier
+        r = runWith(path, reduced);
+        *list<int> sizes = referenceSizes(r.trace, func);
+        assertTrue(exists sizes, name + ": lowered again in the window: " + r.trace.join("\n"));
+        if (!exists sizes) {
+            return;
+        }
+        int reference = sizes[0];
+        assertEq(reduced, sizes[1], name + ": the size as lowered");
+        assertGt(reduced, reference, name + ": the reductions make the code smaller");
+        assertEq(reference, skippedSize(r.trace, func), name + ": skipped at the reference size");
+        assertFalse(compiled(r.trace, func), name + ": stays on the IR tier");
+        assertEq(expected, trim(r.stdout), name + ": result with the reduced size as the budget");
+
+        # with the reference size as the budget, it compiles natively
+        r = runWith(path, reference);
+        assertTrue(compiled(r.trace, func), name + ": compiled with the reference size as the budget: "
+            + r.trace.join("\n"));
+        assertEq(expected, trim(r.stdout), name + ": result compiled natively");
+    }
+
+    testTopLevel() {
+        checkWindow("toplevel", topLevelCode(), "_toplevel");
+    }
+
+    testBatch() {
+        checkWindow("batch", batchCode(), "big");
+    }
+
+    #! a function whose lowering made no reduction (no step events in a program that cannot be debugged, few
+    #! locals) is the code of the size reference mode: it is never lowered again, and its size decides the budget
+    testNoReduction() {
+        string path = writeFixture("noreduction", smallCode("%no-debugging"));
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
+        *int size = skippedSize(r.trace, "f");
+        assertTrue(exists size, "the size is reported: " + r.trace.join("\n"));
+        if (!exists size) {
+            return;
+        }
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again over the budget");
+        # code without reductions is the reference code: its size is exact (qore#8296)
+        assertFalse(skippedLowerBound(r.trace, "f"), "the size is exact");
+        r = runWith(path, size - 1);
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again under its size");
+        assertEq(size, skippedSize(r.trace, "f"), "skipped under its size");
+        r = runWith(path, size);
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again at its size");
+        assertTrue(compiled(r.trace, "f"), "compiled at its size");
+        r = runWith(path);
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again with the default budget");
+        assertTrue(compiled(r.trace, "f"), "compiled with the default budget");
+    }
+
+    #! a small function whose locals take the cleanup table is lowered again, however far under the budget it is
+    testSmallTable() {
+        string path = writeFixture("smalltable", smallTableCode());
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path);
+        *list<int> sizes = referenceSizes(r.trace, "small");
+        assertTrue(exists sizes, "lowered again with the default budget: " + r.trace.join("\n"));
+        assertEq(1, referenceLowerings(r.trace, "small"), "lowered again once");
+        if (exists sizes) {
+            assertGt(sizes[1], sizes[0], "the table makes the code smaller");
+            assertGt(sizes[0] * 4, 150000, "far under the default budget");
+        }
+        assertTrue(compiled(r.trace, "small"), "compiled");
+        assertEq(trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path))), trim(r.stdout), "result");
+    }
+
+    #! a small function whose only reductions are step events is decided by their bounds: not lowered again with
+    #! the default budget, nor over a budget under its size; the step events are in a program that can be debugged
+    testSmallStepEvents() {
+        string path = writeFixture("smallsteps", smallCode());
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
+        *int size = skippedSize(r.trace, "f");
+        assertTrue(exists size, "the reduced size is reported: " + r.trace.join("\n"));
+        # the code as lowered decides the budget: its size is reported as a lower bound of the reference size
+        # (qore#8296)
+        assertTrue(skippedLowerBound(r.trace, "f"), "the reduced size is reported as a lower bound: "
+            + r.trace.join("\n"));
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again over the budget");
+        r = runWith(path);
+        assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again with the default budget");
+        assertTrue(compiled(r.trace, "f"), "compiled with the default budget");
+        if (!exists size) {
+            return;
+        }
+        # at its reduced size, the bounds do not decide: it is lowered again, and stays on the IR tier, as the step
+        # events save instructions
+        r = runWith(path, size);
+        *list<int> sizes = referenceSizes(r.trace, "f");
+        assertTrue(exists sizes, "lowered again at its reduced size: " + r.trace.join("\n"));
+        if (exists sizes) {
+            assertEq(size, sizes[1], "the size as lowered");
+            assertGt(size, sizes[0], "the step events make the code smaller");
+            assertEq(sizes[0], skippedSize(r.trace, "f"), "skipped at the reference size");
+        }
+        assertFalse(compiled(r.trace, "f"), "stays on the IR tier at its reduced size");
+    }
+
+    #! a batch whose owning fast entries are copies of fast entries with step events (the batch of firstCaller() in
+    #! fast-entry-take-over/jit-cross-batch.q) is lowered again at any budget under its reference size: a copy repeats
+    #! the reductions of its body, which the bounds of the step events then do not bound
+    testOwningEntryBatch() {
+        string path = get_script_dir() + "/fast-entry-take-over/jit-cross-batch.q";
+        # no table releases, and the code generation of level 0, as the reproduction of the review
+        string env = "QORE_JIT_OPT_LEVEL=0 QORE_JIT_CLEANUP_PHI_BUDGET=0";
+        string expected = trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path)));
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1, env);
+        *int reduced = reducedSize(r, "firstCaller");
+        assertTrue(exists reduced, "the reduced size is reported: " + r.trace.join("\n"));
+        if (!exists reduced) {
+            return;
+        }
+        r = runWith(path, reduced, env);
+        *list<int> sizes = referenceSizes(r.trace, "firstCaller");
+        assertTrue(exists sizes, "lowered again at its reduced size: " + r.trace.join("\n"));
+        if (!exists sizes) {
+            return;
+        }
+        int reference = sizes[0];
+        assertGt(reduced, reference, "the reductions make the code smaller");
+        # one instruction under the reference size: the batch stays on the IR tier
+        r = runWith(path, reference - 1, env);
+        assertEq(1, referenceLowerings(r.trace, "firstCaller"), "lowered again under its reference size");
+        assertEq(reference, skippedSize(r.trace, "firstCaller"), "skipped at its reference size");
+        assertFalse(compiled(r.trace, "firstCaller"), "stays on the IR tier under its reference size: "
+            + r.trace.join("\n"));
+        assertEq(expected, trim(r.stdout), "result on the IR tier");
+        # at the reference size it compiles
+        r = runWith(path, reference, env);
+        assertTrue(compiled(r.trace, "firstCaller"), "compiled at its reference size: " + r.trace.join("\n"));
+        assertEq(expected, trim(r.stdout), "result compiled natively");
+    }
+
+    #! a function split after it was over the budget whole is checked on its largest function, which the trace
+    #! of its reference lowering reports with the sizes of the modules
+    testSplit() {
+        string path = writeFixture("split", splitCode());
+        # a budget that the function is over whole (it lowers to about 229000 LLVM instructions), but that the sum of
+        # the compile costs of the parts of its split is within (qore#8296; the default budget keeps it on the IR tier,
+        # as even the sum of the sizes of its parts is over the cost of one function at the default)
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 150000, "QORE_JIT_SPLIT_MIN_INSTS=3000");
+        assertTrue(compiled(r.trace, "big"), "compiled split: " + r.trace.join("\n"));
+        # the effective sizes of the split (the size of one function of the same compile cost; qore#8296), and the
+        # sizes of its modules
+        list<string> split_lines = select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@[^']*': [0-9]+ LLVM instructions, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\)$/;
+        assertEq(True, split_lines.size() > 0, "the reference lowering of the split function reports its effective "
+            + "sizes and its modules: " + r.trace.join("\n"));
+        assertEq(trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path))), trim(r.stdout), "result");
+    }
+}

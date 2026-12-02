@@ -1,0 +1,369 @@
+# Oracle Instant Client 23, Linux x86-64 (qore#6714).
+# Reproduced by examples/test/valgrind-repro/oracle-ic23/open.c with no Qore code.
+# Use --keep-debuginfo=yes --num-callers=36 for the legacy provider unloaded at exit.
+# See the README next to the reproducer for qualification and usage.
+{
+   oracle-ic23-addr16-naconnect-nsnadoconn-nsnaconn
+   Memcheck:Addr16
+   fun:naconnect
+   fun:nsnadoconn
+   fun:nsnaconn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-addr4-naconnect-nsnadoconn-nsnaconn
+   Memcheck:Addr4
+   fun:naconnect
+   fun:nsnadoconn
+   fun:nsnaconn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-addr8-naconnect-nsnadoconn-nsnaconn
+   Memcheck:Addr8
+   fun:naconnect
+   fun:nsnadoconn
+   fun:nsnaconn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-CONF_modules_load-nzlp_osl_InitLibrary-nzdsilibctx
+   Memcheck:Cond
+   fun:CONF_modules_load
+   fun:nzlp_osl_InitLibrary
+   fun:nzdsilibctx
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-CONF_modules_load-ztca_osl_LoadConfig-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:CONF_modules_load
+   fun:ztca_osl_LoadConfig
+   fun:ztca_osl_DefaultLoad
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcat-nzdcpig_init_global-nzgblinitialize
+   Memcheck:Cond
+   fun:__intel_sse2_strcat
+   fun:nzdcpig_init_global
+   fun:nzgblinitialize
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcat-slgfn-dbgrgad_get_adrbase_directory
+   Memcheck:Cond
+   fun:__intel_sse2_strcat
+   fun:slgfn
+   fun:dbgrgad_get_adrbase_directory
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strchr-ossl_namemap_add_names-construct_evp_method-ztca_osl_RNGBytes
+   Memcheck:Cond
+   fun:__intel_sse2_strchr
+   fun:ossl_namemap_add_names
+   fun:construct_evp_method
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_RNGBytes
+}
+{
+   oracle-ic23-cond-__intel_sse2_strchr-provider_conf_init-CONF_modules_load-nzdsilibctx
+   Memcheck:Cond
+   fun:__intel_sse2_strchr
+   fun:provider_conf_init
+   fun:CONF_modules_load
+   obj:*/libnnz.so
+   fun:nzdsilibctx
+}
+{
+   oracle-ic23-cond-__intel_sse2_strchr-provider_conf_init-CONF_modules_load-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:__intel_sse2_strchr
+   fun:provider_conf_init
+   fun:CONF_modules_load
+   obj:*/libnnz.so
+   fun:ztca_osl_DefaultLoad
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-CONF_modules_load-nzdsilibctx
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:CONF_modules_load
+   obj:*/libnnz.so
+   fun:nzdsilibctx
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-CONF_modules_load-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:CONF_modules_load
+   obj:*/libnnz.so
+   fun:ztca_osl_DefaultLoad
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-ossl_namemap_add_name-ztca_osl_RNGBytes
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:ossl_namemap_add_name
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_RNGBytes
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-ossl_namemap_add_names-ztca_osl_RNGBytes
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:ossl_namemap_add_names
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_RNGBytes
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-ossl_namemap_add_names-ztca_osl_SetSymOpParam
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:ossl_namemap_add_names
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_SetSymOpParam
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-ossl_provider_info_add_parameter-ztca_osl_LoadConfig
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:ossl_provider_info_add_parameter
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_LoadConfig
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-ossl_provider_new-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:ossl_provider_new
+   obj:*/legacy.so
+   ...
+   fun:ztca_osl_DefaultLoad
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-CRYPTO_strdup-provider_conf_init-ztca_osl_LoadConfig
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:CRYPTO_strdup
+   fun:provider_conf_init
+   obj:*/libnnz.so
+   fun:ztca_osl_LoadConfig
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-dlfcn_merger-provider_init-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:dlfcn_merger
+   fun:provider_init
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_DefaultLoad
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-lfvLoadPkg-lfvSetShlMode
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:lfvLoadPkg
+   fun:lfvSetShlMode
+   obj:*/libclntshcore.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-slfidp-lfiopn
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:slfidp
+   fun:lfiopn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-slfiop-lfiopn
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:slfiop
+   fun:lfiopn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strcpy-slpmadp-lpmapd
+   Memcheck:Cond
+   fun:__intel_sse2_strcpy
+   fun:slpmadp
+   fun:lpmapd
+   obj:*/libclntshcore.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strncmp-CONF_modules_load-nzlp_osl_InitLibrary
+   Memcheck:Cond
+   fun:__intel_sse2_strncmp
+   fun:CONF_modules_load
+   fun:nzlp_osl_InitLibrary
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-__intel_sse2_strncmp-CONF_modules_load-ztca_osl_LoadConfig
+   Memcheck:Cond
+   fun:__intel_sse2_strncmp
+   fun:CONF_modules_load
+   fun:ztca_osl_LoadConfig
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-__intel_sse2_strncmp-lxlchkobj-lxlfrd
+   Memcheck:Cond
+   fun:__intel_sse2_strncmp
+   fun:lxlchkobj
+   fun:lxlfrd
+   obj:*/libclntshcore.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strrchr-skgpgettid-skgpinit
+   Memcheck:Cond
+   fun:__intel_sse2_strrchr
+   fun:skgpgettid
+   fun:skgpinit
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-__intel_sse2_strrchr-skgpstime-skgpinit
+   Memcheck:Cond
+   fun:__intel_sse2_strrchr
+   fun:skgpstime
+   fun:skgpinit
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-dlfcn_name_converter-DSO_convert_filename-provider_init-ztca_osl_DefaultLoad
+   Memcheck:Cond
+   fun:dlfcn_name_converter
+   fun:DSO_convert_filename
+   fun:provider_init
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_DefaultLoad
+}
+{
+   oracle-ic23-cond-kpu_trim_blanks-kpu_gtz-kpu8lgn
+   Memcheck:Cond
+   fun:kpu_trim_blanks
+   fun:kpu_gtz
+   fun:kpu8lgn
+   obj:*/libclntsh.so.23.1
+}
+{
+   oracle-ic23-cond-ossl_namemap_add_names-construct_evp_method-ossl_method_construct_this-ztca_osl_RNGBytes
+   Memcheck:Cond
+   fun:ossl_namemap_add_names
+   fun:construct_evp_method
+   fun:ossl_method_construct_this
+   obj:*/libnnz.so
+   ...
+   fun:ztca_osl_RNGBytes
+}
+{
+   oracle-ic23-cond-provider_conf_init-CONF_modules_load-nzlp_osl_InitLibrary
+   Memcheck:Cond
+   fun:provider_conf_init
+   fun:CONF_modules_load
+   fun:nzlp_osl_InitLibrary
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-provider_conf_init-CONF_modules_load-ztca_osl_LoadConfig
+   Memcheck:Cond
+   fun:provider_conf_init
+   fun:CONF_modules_load
+   fun:ztca_osl_LoadConfig
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-cond-snlinIsHostname-nlad_expand_hst-nlad_expand_hst
+   Memcheck:Cond
+   fun:snlinIsHostname
+   fun:nlad_expand_hst
+   fun:nlad_expand_hst
+   obj:*/libclntsh.so.23.1
+}
+# The bundled legacy provider allocates in its own OpenSSL initialization and teardown.
+# Match its allocator caller and the handoff to Oracle's libnnz provider manager.
+{
+   oracle-ic23-legacy-teardown-malloc
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/legacy.so
+   ...
+   fun:legacy_teardown
+   fun:ossl_provider_free
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-legacy-teardown-realloc
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:realloc
+   obj:*/legacy.so
+   ...
+   fun:legacy_teardown
+   fun:ossl_provider_free
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-legacy-teardown-posix_memalign
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:posix_memalign
+   obj:*/legacy.so
+   ...
+   fun:legacy_teardown
+   fun:ossl_provider_free
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-legacy-init
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/legacy.so
+   ...
+   fun:OSSL_LIB_CTX_new_child
+   fun:OSSL_provider_init
+   fun:provider_init
+   obj:*/libnnz.so
+}
+{
+   oracle-ic23-legacy-add
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/legacy.so
+   ...
+   fun:ossl_provider_new
+   fun:provider_create_child_cb
+   fun:ossl_provider_add_to_store
+   obj:*/libnnz.so
+}
+# Additional logons lose a protocol-selection allocation in the client (also with OCILogon2 alone).
+{
+   oracle-ic23-session-protocol-selection
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:malloc
+   fun:kpuSetMatchingProtocol
+   fun:ttcdrv
+   fun:nioqwa
+   obj:*/libclntsh.so.23.1
+}

@@ -33,8 +33,14 @@
 
 #define _QORE_QORESSLBASE_H
 
+#include <qore/common.h>
+
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
+
+class QoreHashNode;
+class DateTimeNode;
+class QoreStringNode;
 
 //! offers static functions to help with translating openssl data structures to Qore data structures
 class QoreSSLBase {

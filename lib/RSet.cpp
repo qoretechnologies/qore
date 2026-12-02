@@ -343,15 +343,27 @@ ScanSlot scan_slots[MAX_QORE_THREADS];
 std::atomic<uint64_t> scan_id_seq{0};
 
 //! the lock and condition of the threads waiting for scans to complete; only taken when a thread waits
+/** The fork handler makes them usable in a child process created with fork() (see QoreForkHandlers.h): a child would
+    otherwise inherit the lock held by a thread that does not exist in it, or the condition with the waiters of such
+    threads, which a broadcast waits for forever (glibc).
+*/
 struct ScanDoneWait {
     std::mutex lock;
     std::condition_variable cond;
+#ifdef DEBUG
+    //! the threads in q_dbg_wait_scan_done_waiters(), which a thread that starts waiting wakes
+    unsigned dbg_watchers = 0;
+#endif
+    QoreForkStdMutex fork_handler{lock, QFLR_LEAF, "scan_done_wait", QFLM_ACQUIRE, {&cond}};
 };
 
-//! Returns the lock and condition, created once and never destroyed, as scans run during process exit
+// Constructed and registered before threads start, without a function-local static initialization guard that a
+// forked child could inherit from another thread; never destroyed, as scans run during process exit
+ScanDoneWait* const scan_done_wait_state = new ScanDoneWait;
+
+//! Returns the process-lifetime lock and condition, both reinitialized by the fork handler in a child
 ScanDoneWait& scan_done_wait() {
-    static ScanDoneWait* wait = new ScanDoneWait;
-    return *wait;
+    return *scan_done_wait_state;
 }
 
 //! Returns the slot of a thread, or nullptr for a TID that has none
@@ -471,6 +483,11 @@ bool wait_scan_complete(int owner_tid, uint64_t owner_scan, uint64_t id) {
     self->wait_tid = owner_tid;
     self->wait_scan = owner_scan;
     target->waiters.fetch_add(1, std::memory_order_seq_cst);
+#ifdef DEBUG
+    if (w.dbg_watchers) {
+        w.cond.notify_all();
+    }
+#endif
     while (target->scan.load(std::memory_order_seq_cst) == owner_scan
         && !target->release_waiting.load(std::memory_order_seq_cst)) {
         w.cond.wait(l);
@@ -539,6 +556,30 @@ bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid
     }
     restore();
     return rv;
+}
+
+
+bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms) {
+    ScanSlot* slot = get_scan_slot(tid);
+    if (!slot) {
+        return false;
+    }
+    ScanDoneWait& w = scan_done_wait();
+    std::unique_lock<std::mutex> l(w.lock);
+    // counted while this waits, also if the wait throws; the lock is held whenever the count changes
+    struct WatchHelper {
+        unsigned& watchers;
+        WatchHelper(unsigned& watchers) : watchers(watchers) {
+            ++watchers;
+        }
+        ~WatchHelper() {
+            --watchers;
+        }
+    } wh(w.dbg_watchers);
+    // a waiter counts itself under the lock and releases it only in the wait on the condition
+    return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot, n]() {
+        return slot->waiters.load(std::memory_order_seq_cst) >= n;
+    });
 }
 #endif
 

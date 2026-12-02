@@ -32,6 +32,22 @@
 
 #define _QORE_QOREREFLECTION_H
 
+#include <qore/QoreParseOptions.h>
+
+class QoreExternalProgramLocation;
+class QoreClass;
+class QoreNamespace;
+class QoreProgram;
+class QoreTypeInfo;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 //! external wrapper class for function and call variants
 /** @since %Qore 0.9
 */
@@ -427,6 +443,17 @@ public:
         @since %Qore 0.9.5
     */
     DLLEXPORT int64 getCodeFlags() const;
+
+    //! returns flags common to the variants that a caller may see
+    /** As getCodeFlags(), but a user variant that a user module does not export is excluded when the export
+        boundary of \a pgm applies to \a caller (see QoreReflectionCaller::canSeeVariant()).
+
+        @param pgm the Program where the function is defined
+        @param caller the code inspecting the function
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 getCodeFlags(const QoreProgram* pgm, const class QoreReflectionCaller& caller) const;
 
 private:
     //! not implemented

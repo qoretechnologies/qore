@@ -33,6 +33,8 @@
 
 #define _QORE_QOREXSINKEXCEPTION_H
 
+#include <qore/AbstractException.h>
+
 /** @file QoreXSinkException.h
     Defines a class for C++ exception based on an ExceptionSink object
 */
