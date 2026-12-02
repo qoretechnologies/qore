@@ -464,6 +464,12 @@ struct QoreAOTContext {
     bool uses_argv = true;
     bool uses_self = true;
 
+    //! the native entry of a method of one int parameter returning int that a call of the method made by the runtime
+    //! takes in place of its normal body (#5578 step 5a-4): published by the normal body at its first call
+    //! (qore_rt_bind_method_int_unary_v1()), in memory only (no AOT format change)
+    using NativeIntUnaryMethodEntry = int64_t (*)(int64_t, QoreAOTContext*, ExceptionSink*);
+    std::atomic<NativeIntUnaryMethodEntry> native_int_unary_method_entry{nullptr};
+
     //! True if this context owns the regex_cases (created by buildContextFromSlotMap).
     //! False when regex_cases are borrowed pointers from the IR function (buildAOTContext).
     bool owns_regex_cases = true;

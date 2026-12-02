@@ -15356,6 +15356,67 @@ static llvm::Value* qore_llvm_emit_no_debugger_attached(llvm::IRBuilder<>& b, ll
 }
 
 // documented in QoreIRToLLVM.h
+void QoreIRToLLVM::emitNativeMethodBinding(llvm::Module& module, llvm::Function* llvm_func) {
+    if (!aot_mode || !fast_entry_name.empty() || !current_ir_func || !batch_callees
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+        return;
+    }
+    const AbstractQoreFunctionVariant* variant = current_ir_func->source_variant;
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
+    const BatchCalleeInfo* info = variant ? getBatchCallee(variant) : nullptr;
+    if (!info || !method_variant || method_variant->method()->isStatic()
+            || !method_variant->isStaticallyFastMethodCallEligible() || !info->approach_b_eligible
+            || !info->implicit_self_method || !info->context_independent_fast_entry || info->preloaded_fast_entry
+            || info->generic_specialized_fast_entry || info->cross_module || info->num_params != 1
+            || info->return_kind != BatchCalleeReturnKind::NativeInt
+            || getFastEntryParamKind(*info, 0) != BatchCalleeParamKind::NativeInt) {
+        return;
+    }
+    const UserSignature* sig = variant->getUserVariantBase()->getUserSignature();
+    if (sig->getParamTypeInfo(0) != bigIntTypeInfo || sig->getReturnTypeInfo() != bigIntTypeInfo) {
+        return;
+    }
+    llvm::Function* fast = module.getFunction(info->fast_name);
+    if (!fast || fast->getFunctionType() != llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false)) {
+        return;
+    }
+    // weak: a runtime without the helper keeps the normal body
+    llvm::FunctionCallee bind = module.getOrInsertFunction("qore_rt_bind_method_int_unary_v1",
+        llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
+    auto* bind_fn = llvm::cast<llvm::Function>(bind.getCallee());
+    bind_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    // in the block before the entry of the code (locals_entry), which is split at its branch to the entry: the code of
+    // the entry block is lowered later into that block
+    if (!locals_entry || !locals_entry->getTerminator()) {
+        return;
+    }
+    llvm::BasicBlock* cont_bb = locals_entry->splitBasicBlock(locals_entry->getTerminator(),
+        "native_method_bound_cont");
+    llvm::BasicBlock* bind_bb = llvm::BasicBlock::Create(ctx, "native_method_bind", llvm_func, cont_bb);
+    // the flag of the image: set once the entry has been published
+    auto* flag = new llvm::GlobalVariable(module, llvm::Type::getInt8Ty(ctx), false,
+        llvm::GlobalValue::PrivateLinkage, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0),
+        llvm_func->getName() + ".native_method_bound");
+    {
+        // splitBasicBlock() left an unconditional branch to the continuation, which is replaced
+        llvm::Instruction* br = locals_entry->getTerminator();
+        llvm::IRBuilder<> b(br);
+        llvm::LoadInst* bound = b.CreateLoad(llvm::Type::getInt8Ty(ctx), flag, "native_method_bound");
+        bound->setAtomic(llvm::AtomicOrdering::Monotonic);
+        bound->setAlignment(llvm::Align(1));
+        b.CreateCondBr(b.CreateAnd(b.CreateICmpEQ(bound, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0)),
+            b.CreateIsNotNull(bind_fn)), bind_bb, cont_bb, llvm::MDBuilder(ctx).createBranchWeights(1, 999));
+        br->eraseFromParent();
+    }
+    llvm::IRBuilder<> b(bind_bb);
+    b.CreateCall(bind, {aot_ctx_arg, fast});
+    llvm::StoreInst* set = b.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 1), flag);
+    set->setAtomic(llvm::AtomicOrdering::Monotonic);
+    set->setAlignment(llvm::Align(1));
+    b.CreateBr(cont_bb);
+}
+
+// documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::isRetainedReceiverLocal(const LocalVar* local) const {
     // see the stable receiver of emitAotBatchFastEntryOrFallback() (qore#7631): only a local whose entry value the
     // function holds until it exits (its entry cleanup), whose storage no handler run out of line releases and that
@@ -19573,6 +19634,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     scope_catch_counts.clear();
     if (!func.blocks.empty()) {
         builder->SetInsertPoint(block_map[func.blocks.front().get()]);
+        emitNativeMethodBinding(module, llvm_func);
         emitLocalInstantiation(module);
         preCreateLocalAllocas(module, llvm_func);
 

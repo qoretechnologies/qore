@@ -2626,6 +2626,16 @@ const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext*
 */
 const void* qore_rt_get_object_status_view_v1(uint64_t value);
 
+//! Publishes the native entry of a method of one int parameter returning int in the context of its normal body
+/** Called by the normal body of an eligible method at its first call (#5578 step 5a-4); a call of the method that the
+    runtime makes (the method dispatch of AOT code, try_dispatch_method_fast_t()) then calls the entry in place of the
+    body.  Idempotent and thread-safe; weak in generated code.
+
+    @param ctx the context of the method's normal body
+    @param entry the native entry of the same body: (int argument, context, exception sink) -> int
+*/
+void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx, int64_t (*entry)(int64_t, QoreAOTContext*, ExceptionSink*));
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);

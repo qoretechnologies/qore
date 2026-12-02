@@ -37,7 +37,8 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         #! the fixture's output
         const Expected = "OiBase:8:8:8:4.0:17\nOiA:9:9:9:2.0:18\nOiB:21:21:21:4.0:19\nOiC:2:2:2:2.0:20\n"
             "OiD:8:8:8:4.0:21\nloop:30:100\nrebind:45\ndelete-in-loop:2:OBJECT-ALREADY-DELETED\n"
-            "deleted:OBJECT-ALREADY-DELETED\noverload:7\nthrowing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "deleted:OBJECT-ALREADY-DELETED\noverload:7\nwide:107,108,109,110,DIVISION-BY-ZERO:OiD::wide\n"
+            "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
             "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
             "override-inlining: ok\n";
 
@@ -53,7 +54,7 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
-        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal");
+        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal", "oiWide");
     }
 
     constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
@@ -65,6 +66,7 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         addTestCase("results in every mode", \modes());
         addTestCase("guards in the generated code and results of qcc executables", \executables());
         addTestCase("per-file objects import no override", \perFileObjects());
+        addTestCase("native entries of methods that the runtime dispatches", \nativeEntries());
         set_return_value(main());
     }
 
@@ -162,6 +164,29 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             "the receiver class helper is declared weak");
         assertRegex("extern_weak[^\n]*@qore_rt_get_aot_override_class_v1", ir,
             "the override class helper is declared weak");
+    }
+
+    #! #5578 step 5a-4: the normal body of a method of one int parameter returning int publishes its native entry,
+    #! which a call that the runtime dispatches (a method with more overrides than inlined) takes in place of the body
+    nativeEntries() {
+        TmpDir dir("qore-aot-native-entries-");
+        foreach string prefix in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+            string exe = dir.path + "/fixture";
+            string ir = compile("-O0 --strip-source", exe, fixture, prefix);
+            foreach string cls in (("OiBase", "OiA", "OiB", "OiC", "OiD")) {
+                assertEq(!prefix, regex(body(ir, cls + "__wide"), "call void @qore_rt_bind_method_int_unary_v1"),
+                    cls + "::wide(): native entry publication: " + prefix);
+            }
+            if (!prefix) {
+                assertRegex("extern_weak[^\n]*@qore_rt_bind_method_int_unary_v1", ir, "the publication is weak");
+            }
+            # the native entries are taken unless disabled when the code runs too
+            foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s", runtime, env(), quote(exe)),
+                    NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(Expected, r.out, prefix + runtime);
+            }
+        }
     }
 
     #! a separated module compiled from per-file objects: the objects' code has no guard of the overrides, and the

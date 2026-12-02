@@ -807,6 +807,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_get_live_aot_override_receiver_class_v1) },
     { "qore_rt_get_object_status_view_v1",
         reinterpret_cast<void*>(&qore_rt_get_object_status_view_v1) },
+    { "qore_rt_bind_method_int_unary_v1",
+        reinterpret_cast<void*>(&qore_rt_bind_method_int_unary_v1) },
     { "qore_rt_load_object_getter_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
@@ -24616,6 +24618,18 @@ extern "C" DLLEXPORT const QoreClass* qore_rt_get_live_aot_override_receiver_cla
 }
 
 // documented in JITRuntime.h
+extern "C" DLLEXPORT void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx,
+        int64_t (*entry)(int64_t, QoreAOTContext*, ExceptionSink*)) {
+    if (!ctx || !entry) {
+        return;
+    }
+    // concurrent first calls publish the same entry: a published entry is never replaced
+    QoreAOTContext::NativeIntUnaryMethodEntry expected = nullptr;
+    ctx->native_int_unary_method_entry.compare_exchange_strong(expected, entry, std::memory_order_release,
+        std::memory_order_relaxed);
+}
+
+// documented in JITRuntime.h
 extern "C" DLLEXPORT const void* qore_rt_get_object_status_view_v1(uint64_t value) {
     QoreValue receiver = fromBits(value);
     if (receiver.getType() != NT_OBJECT) {
@@ -26242,6 +26256,42 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     // was defined so private:internal member access has the correct context.
     // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
     ObjectSubstitutionHelper osh(o, METHV_const(variant)->getClassPriv(), QoreSetCallProgramContext(), xsink);
+
+    // a method of one int parameter returning int whose normal body published its native entry (#5578 step 5a-4) is
+    // called through that entry with the int argument: no parameter is bound, as its body uses neither self nor argv;
+    // the call keeps the frame and the return check of the normal body's call
+    if (QoreAOTContext* aot_ctx = (nargs == 1 && num_params == 1 && !use_specialized_ir && uvb->hasCachedAOT())
+            ? uvb->getCachedAOTContext() : nullptr) {
+        QoreAOTContext::NativeIntUnaryMethodEntry entry
+            = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
+        QoreValue arg = fromBits(args[0]);
+        if (entry && !aot_ctx->uses_self && !aot_ctx->uses_argv && arg.getType() == NT_INT
+                && sig->getParamTypeInfo(0) == bigIntTypeInfo && sig->getReturnTypeInfo() == bigIntTypeInfo
+                && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+            int64 value = arg.getAsBigInt();
+            if constexpr (CONSUME) {
+                // the argument is an int: its slot holds no reference, but it is cleared as the call consumes it
+                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    result = toBits(QoreValue());
+                    return true;
+                }
+            }
+            const std::string& call_name = uvb->getCallName();
+            std::optional<QoreJITStackLocation> frame;
+            QoreValue val{};
+            {
+                qore_rt_assert_own_program_code(exec_pgm, uvb);
+                QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
+                execJITWithDeopt<false, QoreRtReturnCheck::Method>(frame, uvb, call_name,
+                        [&](ExceptionSink* xs, bool& invalidated) -> uint64_t {
+                    invalidated = false;
+                    return toBits(QoreValue(entry(value, aot_ctx, xs)));
+                }, val, xsink, caller_pgm, receiver_type_info, exec_pgm);
+            }
+            result = toBits(qore_release_value_with_exception(val, xsink));
+            return true;
+        }
+    }
 
     // Check if callee IR supports direct param passing (bypass TLS entirely)
     bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
