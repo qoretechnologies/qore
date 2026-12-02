@@ -886,6 +886,12 @@ sub init() {
         assertEq(DebugEventCmd::Breakpoint, e.cmd);
 
         Counter done(1);
+        bool resumed;
+        on_exit if (!resumed) {
+            # a failed assertion must not leave the thread stopped: without a client, it does not stop again
+            d.unregisterConnection(CX);
+            assertFalse(done.waitForZero(60s), "the debugged thread ends");
+        }
         background sub () {
             on_exit done.dec();
             pgm.callFunction("run_it");
@@ -894,12 +900,6 @@ sub init() {
         e = nextDataEvent(d, bool sub (hash<auto> e) { return e.cmd == DebugEventCmd::Interrupt && exists e.bkptid; });
         int tid = e.tid;
         assertEq(5, e.line);
-        bool resumed;
-        on_exit if (!resumed) {
-            # a failed assertion must not leave the thread stopped: without a client, it does not stop again
-            d.unregisterConnection(CX);
-            done.waitForZero();
-        }
 
         # a variable is checked without a data breakpoint, and without an event
         hash<auto> r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"local": "x"}});

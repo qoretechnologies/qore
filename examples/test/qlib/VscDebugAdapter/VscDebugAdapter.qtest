@@ -1455,6 +1455,11 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(r.success, r.message);
         assertEq("gh.b", r.body.description);
         assertEq(Type::String, r.body.dataId.type());
+        # a variablesReference of 0 is no container
+        r = dap.request("dataBreakpointInfo", {"variablesReference": 0, "name": "gh.b", "frameId": frame.id});
+        assertTrue(r.success, r.message);
+        assertEq("gh.b", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
 
         # what cannot be watched: the member of an object, a variable that does not exist, an invalid reference, a
         # path without a frame

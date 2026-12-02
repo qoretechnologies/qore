@@ -299,10 +299,11 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     The adapter supports source, function and exception breakpoints with conditions, hit conditions and log messages,
     breakpoints on any statement of a line (column breakpoints), stepping, also into a chosen call of a statement
     (step-in targets), pausing, all threads stopping together, call stacks, variables as trees whose values can be set,
-    and expressions for watches, hovers and the debug console, data breakpoints on variables and on the elements and
-    keys of their values (see @ref debugging_data_breakpoints), where a line whose first word is a \c qdbg command is
+    and expressions for watches, hovers and the debug console, where a line whose first word is a \c qdbg command is
     processed as the command; the shortcuts and aliases of \c qdbg, such as \c n and \c backtrace, are not commands
-    there, as they can be the names of variables, and a line that starts with \c $ is always an expression.
+    there, as they can be the names of variables, and a line that starts with \c $ is always an expression.  It also
+    supports data breakpoints on variables and on the elements and keys of their values (see
+    @ref debugging_data_breakpoints).
 
     Stopping a launched program ends it, also its threads that wait, as for a lock or for input: they end with a
     \c THREAD-CANCELLED exception; disconnecting from an attached program leaves it running.  Restarting ends a

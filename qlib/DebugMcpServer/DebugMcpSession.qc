@@ -406,8 +406,9 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
     /** @param variable the variable, with an optional path into its value, as \c "h.lines[1]" (see
         @ref DebugCmdLine::DebugCommandLine::parseVariablePath() "DebugCommandLine::parseVariablePath()"): a local
         variable of the frame, or a global variable
-        @param tid the thread; the current thread if not given; a global variable is also watched when the thread is
-        not paused
+        @param tid the thread, which becomes the current thread; the current thread if not given; when neither
+        \a tid nor \a frame is given and the current thread is not paused, a global variable is watched without a
+        thread
         @param frame the frame, as given by getStack(); the current frame of the thread if not given
 
         @return the report (see makeReport()) with \c dataBreakpoint, the number of the data breakpoint, which

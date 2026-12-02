@@ -96,7 +96,9 @@ module VscDebugAdapter {
       supported
     - data breakpoints watch only changes (the \c write access type; \c read and \c readWrite are not verified), not
       the members of objects, and have no conditions or hit conditions; they are not kept for another session
-      (\c canPersist is \c false)
+      (\c canPersist is \c false); a data breakpoint that the IDE disables is deleted, as the IDE leaves it out of
+      \c setDataBreakpoints, and one of a local variable can only be added again at a stop in the frame of the
+      variable
     - in AOT-compiled code, whose calls have no columns, stepping into a call matches the functions that the
       statement calls with the name of the call and the number of its calls before it; when an operand of a
       conditional operator, such as <tt>?:</tt>, <tt>&&</tt> or <tt>||</tt>, is not evaluated, a later call with the
@@ -2163,7 +2165,8 @@ vda.run();
     /** @throw VSC-DATA-BREAKPOINT-ERROR the value cannot be watched
     */
     private:internal hash<auto> getDataBreakpointTarget(hash args) {
-        if (!exists args.variablesReference) {
+        # a client can give 0 for no container
+        if (!(args.variablesReference > 0)) {
             # the path of a variable, with a frame
             if (!exists args.frameId) {
                 throw "VSC-DATA-BREAKPOINT-ERROR", "a variable is watched with a frame of a stopped thread; select a "

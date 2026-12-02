@@ -202,7 +202,7 @@ public namespace DebugCmdLine {
   bt, locals             show the call stack and the local variables
   print <expression>     show the value of an expression
   watch <variable>       pause the thread that changes a variable, or an element or key of it
-  quit                  end the debugger
+  quit                   end the debugger
 Commands can be shortened while they stay unique, such as \"br cr 10\" for \"break create 10\".
 ";
         }
@@ -1372,7 +1372,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                         },
                         'desc': 'Commands for data breakpoints, which pause the thread that changes the value of a '
                             'variable. Start with: watch <name>[.key|[index]|{key}...]; a variable whose name '
-                            'starts a subcommand, as "list", is watched with "watch create <name>".',
+                            'is the start of a subcommand, as "list" or "c", is watched with "watch create <name>".',
                     ),
 
                     'exception': (
