@@ -337,6 +337,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local_raw", reinterpret_cast<void*>(&qore_rt_load_local_raw) },
     { "qore_rt_value_is_reference", reinterpret_cast<void*>(&qore_rt_value_is_reference) },
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
+    { "qore_rt_strip_plain_container_param", reinterpret_cast<void*>(&qore_rt_strip_plain_container_param) },
     { "qore_rt_read_access_base", reinterpret_cast<void*>(&qore_rt_read_access_base) },
     { "qore_rt_read_reference_local", reinterpret_cast<void*>(&qore_rt_read_reference_local) },
     { "qore_rt_read_element_local_held", reinterpret_cast<void*>(&qore_rt_read_element_local_held) },
@@ -3488,6 +3489,22 @@ extern "C" DLLEXPORT uint64_t qore_rt_strip_any_param(uint64_t value) {
     ExceptionSink xsink;
     QoreTypeInfo::acceptInputParam(anyTypeInfo, 0, nullptr, val, &xsink);
     // stripping a plain list or hash raises nothing
+    assert(!xsink);
+    xsink.clear();
+    return toBits(val);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list) {
+    QoreValue val = fromBits(value);
+    const QoreTypeInfo* ti = is_list ? listTypeInfo : hashTypeInfo;
+    if (!QoreTypeInfo::mayRequireFilter(ti, val)) {
+        return value;
+    }
+    // the conversion that the binding of a parameter of the plain type makes (map_get_plain_hash(),
+    // map_get_plain_list()): it consumes the reference of the value and gives a copy that has none of the complex
+    // types, which can fail only by running out of memory
+    ExceptionSink xsink;
+    QoreTypeInfo::acceptInputParam(ti, 0, nullptr, val, &xsink);
     assert(!xsink);
     xsink.clear();
     return toBits(val);

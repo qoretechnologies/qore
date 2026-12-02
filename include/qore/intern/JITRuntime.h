@@ -782,6 +782,11 @@ uint8_t qore_rt_value_is_reference(uint64_t value);
 */
 uint64_t qore_rt_strip_any_param(uint64_t value);
 
+//! Takes the reference of \a value and returns a reference: a hash (\a is_list zero) or list given to a parameter of the
+//! plain type hash (list) is bound as binding on the runtime stack binds it, which copies a container with a complex type
+//! (also a hashdecl) with a plain one at every level of nesting; any other value is returned as it is (qore#8015)
+uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list);
+
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
 

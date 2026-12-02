@@ -1158,6 +1158,26 @@ static bool qore_ir_fast_entry_container_param_unreached(const UserVariantBase* 
         && callee_ir->unreferenced_param_locals.count(reinterpret_cast<const void*>(param));
 }
 
+//! Returns true if a parameter of the plain type hash (list) takes an argument of another hash (list) type, which the
+//! prologue of its fast entry binds as the binding on the runtime stack does (qore#8015)
+/** The prologue of a fast entry copies a container with a complex type (also a hashdecl) given to a parameter of the
+    plain type hash or list without it, at every level of nesting (qore_rt_strip_plain_container_param(), the
+    conversion of QoreTypeInfo::acceptInputParam()), so that the body reads the value that the binding gives it and the
+    facts that follow from the declared type of the parameter hold, whatever the type of the argument; the argument
+    must be of the kind (a hash for hash, a list for list, not optional).  Only code compiled with that prologue can
+    take it: a function of another module was compiled against the entry that its module registered, which a compiler
+    without the prologue made (see qore_ir_fast_entry_args_need_no_binding(), \a module_local)
+*/
+static bool qore_ir_fast_entry_plain_container_param_accepts(const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti,
+        bool module_local) {
+    if (!module_local || !arg_ti || !q_type_binds_plain_container(param_ti)
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY")) {
+        return false;
+    }
+    qore_type_t arg_type = QoreTypeInfo::getSingleType(arg_ti);
+    return (param_ti == hashTypeInfo && arg_type == NT_HASH) || (param_ti == listTypeInfo && arg_type == NT_LIST);
+}
+
 //! Returns true if an \c object parameter takes an argument of a class type unchanged (qore#8015)
 /** An \c object parameter accepts the object of every class, and binding does no conversion for it (the value is the
     same object, and its class check is true for the type of the argument): the argument is not accepted by
@@ -1252,7 +1272,8 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
                     || (unreached_containers
                         && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))
-                    || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti)) {
+                    || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti)
+                    || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
@@ -4281,6 +4302,11 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 // value that the parameter owns: it is not borrowed (qore#6032); the variable of an `auto!` parameter
                 // has the type `auto`, its lvalue type is `auto!` (qore#6059)
                 const bool strip_any = q_type_strips_complex_type(var->getTypeInfoForLValue());
+                // a parameter of the plain type hash or list is bound as the binding on the runtime stack binds it: a
+                // container with a complex type is copied without it (also a hashdecl), so that the declared-type
+                // facts of the body hold for the value that it reads, whatever the call-site type of the argument
+                // (qore#8015); the entry then owns the value, as for a parameter that strips
+                const bool strip_plain = q_type_binds_plain_container(var->getTypeInfo());
                 // a parameter that can be given a list or a hash binds a weakly designated container as a copy of its
                 // own, as LocalVar::instantiateIntern() does (qore#7342)
                 const QoreTypeInfo* param_ti = var->getTypeInfo();
@@ -4292,7 +4318,8 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                 // goes with, so the borrowed form (no reference of its own, nothing to release at the exit) is not
                 // used for it
                 const bool object_param = QoreTypeInfo::getBaseType(get_or_nothing_base_type(param_ti)) == NT_OBJECT;
-                if (!strip_any && !object_param && fast_entry_borrowed_args && fast_entry_borrowed_args->count(key)) {
+                if (!strip_any && !strip_plain && !object_param && fast_entry_borrowed_args
+                        && fast_entry_borrowed_args->count(key)) {
                     if (may_be_container) {
                         // the copy is owned by the frame, which releases it at its exit with the parameters; the
                         // borrowed argument is not
@@ -4347,6 +4374,11 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         auto strip_fn = module.getOrInsertFunction("qore_rt_strip_any_param",
                                 llvm::FunctionType::get(i64_type, {i64_type}, false));
                         arg_val = init.CreateCall(strip_fn, {arg_val});
+                    } else if (strip_plain) {
+                        auto strip_fn = module.getOrInsertFunction("qore_rt_strip_plain_container_param",
+                                llvm::FunctionType::get(i64_type, {i64_type, i32_type}, false));
+                        arg_val = init.CreateCall(strip_fn, {arg_val,
+                            llvm::ConstantInt::get(i32_type, var->getTypeInfo() == listTypeInfo ? 1 : 0)});
                     }
                     if (may_be_container) {
                         auto share_fn = module.getOrInsertFunction("qore_rt_weak_share_param",

@@ -192,7 +192,9 @@ static bool qore_aot_fast_entry_param_takes_ref(const BatchCalleeInfo& info, con
         return false;
     }
     if (i < info.param_noescape.size() && info.param_noescape[i]) {
-        return sig && i < sig->numParams() && q_type_strips_complex_type(sig->lv[i]->getTypeInfoForLValue());
+        return sig && i < sig->numParams()
+            && (q_type_strips_complex_type(sig->lv[i]->getTypeInfoForLValue())
+                || q_type_binds_plain_container(sig->lv[i]->getTypeInfo()));
     }
     return true;
 }
