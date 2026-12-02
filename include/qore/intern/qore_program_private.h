@@ -7258,6 +7258,12 @@ public:
     */
     DLLLOCAL QoreValue callFunctionGivenArgs(const char* name, QoreListNode* args, ExceptionSink* xsink);
 
+    //! Returns true if callFunction() with the same name and lexical policy finds a function (qore#8293)
+    /** An unqualified name, a name with a namespace path and the name of an imported function are resolved as
+        callFunction() resolves them; false if the Program cannot be accessed
+    */
+    DLLLOCAL bool existsFunction(const char* name, LexicalSemanticPolicy policy);
+
     template <bool LexicalInvocation>
     DLLLOCAL QoreValue callFunctionImpl(const char* name, const QoreListNode* args, ExceptionSink* xsink,
             LexicalSemanticPolicy policy, bool given_args = false);

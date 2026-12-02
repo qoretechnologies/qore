@@ -5733,13 +5733,18 @@ int QoreProgram::getWarningMask() const {
 }
 
 bool QoreProgram::existsFunction(const char* name) {
+    // the lookup of callFunction(), with the same policy (qore#8293)
+    return priv->existsFunction(name, {});
+}
+
+bool qore_program_private::existsFunction(const char* name, LexicalSemanticPolicy policy) {
     ExceptionSink xsink;
-    ProgramRuntimeParseAccessHelper pah(&xsink, this);
+    ProgramRuntimeParseAccessHelper pah(&xsink, pgm);
     if (xsink) {
         xsink.clear();
         return false;
     }
-    return qore_root_ns_private::runtimeExistsFunction(*priv->RootNS, name) ? true : false;
+    return qore_root_ns_private::runtimeExistsFunction(*RootNS, name, policy);
 }
 
 void QoreProgram::parseSetParseOptions(const QoreParseOptions& po) {
