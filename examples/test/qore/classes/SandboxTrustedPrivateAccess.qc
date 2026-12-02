@@ -70,8 +70,8 @@ class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
         self.part = part;
         if (part == 6 || part == 7) {
             # the driver is loaded in a child process, as library-hooks.q loads it
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b -l sqlite3 -e 'exit(0);'",
-                qore_bin));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s -b -l sqlite3 -e 'exit(0);'", qore_bin));
             if (r.rc) {
                 sqlite3_missing = sprintf("the sqlite3 driver cannot be loaded (%s): %y are not run",
                     trim(r.out) ?: sprintf("exit status %d", r.rc), Sqlite3Programs);
@@ -87,10 +87,12 @@ class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
         addPartCase(2, "public-hooks: AST interpreter prints the expected output", \testAst(), (("public-hooks",),));
         addPartCase(2, "public-hooks: IR, JIT, tiered and IR-tier execution print the output of the AST",
             \testModes(), (("public-hooks",),));
-        addPartCase(2, "public-hooks: qcc executables print the output of the AST", \testCompiled(), (("public-hooks",),));
+        addPartCase(2, "public-hooks: qcc executables print the output of the AST", \testCompiled(),
+            (("public-hooks",),));
 
         # Part 3: stream-request (loads HttpServerUtil, HttpServer, reflection) — interpreted/JIT modes
-        addPartCase(3, "stream-request: AST interpreter prints the expected output", \testAst(), (("stream-request",),));
+        addPartCase(3, "stream-request: AST interpreter prints the expected output", \testAst(),
+            (("stream-request",),));
         addPartCase(3, "stream-request: IR, JIT, tiered and IR-tier execution print the output of the AST",
             \testModes(), (("stream-request",),));
 
@@ -102,7 +104,8 @@ class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
         addPartCase(5, "final-hooks: AST interpreter prints the expected output", \testAst(), (("final-hooks",),));
         addPartCase(5, "final-hooks: IR, JIT, tiered and IR-tier execution print the output of the AST",
             \testModes(), (("final-hooks",),));
-        addPartCase(5, "final-hooks: qcc executables print the output of the AST", \testCompiled(), (("final-hooks",),));
+        addPartCase(5, "final-hooks: qcc executables print the output of the AST", \testCompiled(),
+            (("final-hooks",),));
 
         # Part 6: library-hooks (loads DataProvider, Schema, Sqlite3SqlUtil, RestHandler)
         addPartCase(6, "library-hooks: AST interpreter prints the expected output", \testAst(), (("library-hooks",),));
@@ -112,8 +115,8 @@ class SandboxTrustedPrivateAccessBase inherits QUnit::Test {
             (("library-hooks",),));
 
         # Part 7: stale AOT module fallback check with library-hooks
-        addPartCase(7, "a module loaded from its source in place of its out-of-date AOT module refuses the same accesses",
-            \testStaleModule());
+        addPartCase(7, "a module loaded from its source in place of its out-of-date AOT module refuses the same "
+            "accesses", \testStaleModule());
         set_return_value(main());
     }
 
