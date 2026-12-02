@@ -1135,7 +1135,13 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     (acceptsInputUnchecked()) guaranteed: a narrower container (hash<auto> h = {"a": 1}; g(h), of type
     hash<string, int>) breaks that where the body reads the parameter (a copy into a hash<auto!> local was compiled
     without the strip of the type).  A body that never reaches the parameter (QoreIRFunction::unreferenced_param_locals)
-    cannot observe the value, so the argument is passed as it is
+    cannot observe the value, so the argument is passed as it is.
+
+    The call skips the conversion that binding makes, which for a plain hash or list parameter copies the narrower
+    container without its complex types (map_get_plain_hash(), copy_strip_complex_types()): the only way that
+    conversion can fail is an allocation failure, so the difference is not observable by a program except where an
+    allocation fails (dbg_fail_allocation() can tell the two calls apart).  A hash<auto> or list<auto> parameter is
+    accepted unchanged by binding as well
 */
 static bool qore_ir_fast_entry_container_param_unreached(const UserVariantBase* uvb, const LocalVar* param,
         const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
@@ -1158,7 +1164,7 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
         const QoreValue& expr, int arg_start, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation,
         const QoreTypeInfo* receiver_type_info, std::vector<uint8_t>* date_kind_guards,
-        bool runtime_reference_params) {
+        bool runtime_reference_params, bool unreached_containers) {
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     if (!uvb || arg_start < 0 || nargs < 0 || qore_ir_fast_entry_refuses_given_args(call_gives_args, variant)) {
         return false;
@@ -1220,7 +1226,8 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                 return false;
             }
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
-                    || qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti)) {
+                    || (unreached_containers
+                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
@@ -1256,18 +1263,27 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
 */
 /** With \a runtime_reference_params, the arguments of parameters of a reference type are not checked: the caller of a
     reference parameter fast entry binds them (BatchCalleeInfo::ref_fast_entry)
+
+    With \a unreached_containers false, a container argument is not accepted for a container parameter that the callee
+    never reaches (see qore_ir_fast_entry_container_param_unreached(), qore#8015): the call of a function of another
+    module (BatchCalleeInfo::cross_module) is made through the fast entry that the provider registered, which the
+    consumer's code was compiled against without the provider's body, and the contract of the entry (its hash) records
+    no fact about a parameter's use, so a provider rebuilt so that it reads the parameter keeps the entry, and the
+    consumer, which was not rebuilt, would pass the argument as it is to a body that depends on its type
 */
 static bool qore_ir_fast_entry_args_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
         const QoreValue& expr, int arg_start, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation =
             nullptr, const QoreTypeInfo* receiver_type_info = nullptr,
-        std::vector<uint8_t>* date_kind_guards = nullptr, bool runtime_reference_params = false) {
+        std::vector<uint8_t>* date_kind_guards = nullptr, bool runtime_reference_params = false,
+        bool unreached_containers = true) {
     if (date_kind_guards) {
         date_kind_guards->clear();
     }
     if (qore_ir_fast_entry_args_need_no_binding_impl(call_gives_args, variant, expr, arg_start, nargs,
-            explicit_type_param_instantiation, receiver_type_info, date_kind_guards, runtime_reference_params)) {
+            explicit_type_param_instantiation, receiver_type_info, date_kind_guards, runtime_reference_params,
+            unreached_containers)) {
         return true;
     }
     // an ineligible call needs no checks
@@ -29872,7 +29888,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && (qore_ir_fast_entry_args_need_no_binding(call_gives_args && !aot_take_over,
                                 aot_direct_variant, direct_inst->expr, arg_start,
-                                nargs, concrete_inst, nullptr, date_kind_guards_out)
+                                nargs, concrete_inst, nullptr, date_kind_guards_out, false,
+                                !it->second.cross_module)
                             || (fused_aggregate_projection
                                 && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                                     aot_direct_variant, direct_inst->expr,

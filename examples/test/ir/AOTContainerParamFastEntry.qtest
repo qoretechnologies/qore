@@ -18,7 +18,15 @@
     observe the value, and the call takes the fast entry; a callee that reaches it (reads, writes, copies it into a
     no-narrow local, captures it, takes a reference of it, or uses it in an on_exit block) must still be given the
     value as binding gives it.  The fixture prints the result of each case and, in debug builds, the number of calls
-    that bound parameters on the stack (dbg_aot_stack_bound_calls())
+    that bound parameters on the stack (dbg_aot_stack_bound_calls()).
+
+    The results and the exceptions of the cases are the same in every mode.  The one difference that this
+    optimization makes is not observable by a program: binding a narrower container to a plain hash or list
+    parameter copies it without its complex types (map_get_plain_hash(), copy_strip_complex_types()), a conversion that
+    can fail only by running out of memory; a call that takes the fast entry for a parameter that the callee never
+    reaches does not make it, so it cannot raise that allocation failure (dbg_fail_allocation() can tell the two
+    apart).  A function of another module is not given the fast entry for such a parameter (see
+    AOTContainerParamCrossModule.qtest).
 */
 class AOTContainerParamFastEntryTest inherits QUnit::Test {
     public {
@@ -49,15 +57,30 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! the environment that makes the loader find the library of the build, for qore, qcc and the executables that
+    #! qcc makes (the variable of the platform: DYLD_LIBRARY_PATH on macOS, LD_LIBRARY_PATH elsewhere)
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
     #! runs a program and returns its output on stdout; it must succeed and write nothing to stderr
     private string run(list<string> args, string prefix = "") {
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
-            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + loaderEnv()
             + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
             + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, r.out);
         assertEq("", r.stderr, "stderr: " + r.out);
         return r.stdout;
+    }
+
+    #! compiles the fixture with qcc and returns the path of the executable; \a prefix sets environment variables for qcc
+    private string compile(TmpDir dir, string level, string prefix = "") {
+        string executable = dir.path + "/fixture" + level;
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(prefix + loaderEnv()
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        return executable;
     }
 
     #! returns the results of the cases, each as a hash with the result and the number of calls that bound
@@ -103,8 +126,16 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         hash<string, hash<auto>> actual = parse(run((qore, "--exec-mode=jit", source),
             "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 "));
         foreach string name in (FastCases) {
-            assertEq(expected{name}.result, actual{name}.result, name);
-            assertTrue(actual{name}.bound > 0, sprintf("%s is bound without the rule", name));
+            assertEq(expected{name}.result, actual{name}.result, "jit: " + name);
+            assertTrue(actual{name}.bound > 0, sprintf("jit: %s is bound without the rule", name));
+        }
+        # compiled: the switch is read when qcc compiles the calls
+        TmpDir dir("qore-aot-container-param-off-");
+        string executable = compile(dir, "-O3", "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 ");
+        actual = parse(run((executable,)));
+        foreach string name in (FastCases) {
+            assertEq(expected{name}.result, actual{name}.result, "qcc: " + name);
+            assertTrue(actual{name}.bound > 0, sprintf("qcc: %s is bound without the rule", name));
         }
     }
 
@@ -119,11 +150,7 @@ class AOTContainerParamFastEntryTest inherits QUnit::Test {
         }
         TmpDir dir("qore-aot-container-param-");
         foreach string level in (("-O0", "-O3")) {
-            string executable = dir.path + "/fixture" + level;
-            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(
-                sprintf("LD_LIBRARY_PATH=%s %s %s --strip-source -o %s %s", quote(libdir), quote(qcc), level,
-                    quote(executable), quote(source)), NOTHING, "QORE_JIT_TIMING=1");
-            assertEq(0, c.rc, c.out);
+            string executable = compile(dir, level);
             check("qcc " + level, expected, parse(run((executable,))), counts);
         }
     }
