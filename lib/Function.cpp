@@ -9583,10 +9583,9 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     // UserSignature::parseInitPushLocalVars()), so the variable's existence is not the test: it made the direct
     // parameters of no parsed function eligible (qore#8300).
     // Direct params eligible: all params ir_only, all have slot IDs, none need TLS lvalue semantics, and argv not
-    // used; QORE_DISABLE_IR_DIRECT_PARAMS turns them off, for comparisons
+    // used
     func->direct_params_eligible = all_params_ir_only && all_params_have_slots
-        && all_params_direct_safe && !getIRContextFlags(func).uses_argv
-        && !QORE_ENV_IS_SET("QORE_DISABLE_IR_DIRECT_PARAMS");
+        && all_params_direct_safe && !getIRContextFlags(func).uses_argv;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
     if (func->has_throw_dismissal) {
