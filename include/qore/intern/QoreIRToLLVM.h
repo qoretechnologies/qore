@@ -534,6 +534,10 @@ private:
     llvm::AllocaInst* cross_module_call_state_storage = nullptr;
     // Calls in the same activation reuse the buffer after the preceding method returns.
     llvm::AllocaInst* native_method_context_storage = nullptr;
+    // Per-function IR value definition map, lazily populated once per function when needed by AOT call-site proofs.
+    std::unordered_map<uint32_t, const QoreIRInstruction*> ir_value_defs;
+    bool ir_value_defs_built = false;
+    bool ir_value_defs_cancelled = false;
 
     // Exact-class checks for receivers in locals that the code does not write, made once in the logical function
     // entry for the value of the local there; set_local_var_value() can still replace the value (of a parameter, for

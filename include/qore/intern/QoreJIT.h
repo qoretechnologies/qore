@@ -632,6 +632,9 @@ struct BatchCalleeInfo {
     bool generic_specialized_fast_entry = false; //!< Fast entry is valid only for specialization_key
     bool local_method_takes_args = false; //!< A locally lowered method with a parameter that takes its argument over
     bool guarded_method_entry = false; //!< Local owning entry that requires the declaring method context
+    //! Final static same-Program owning method whose body cannot observe the method context when its arguments
+    //! are proven destructor-free at the call site (qore#7043)
+    bool context_unobservable_owning_static = false;
     bool implicit_self_method = false;   //!< Fast entry reuses the caller's self/class context
     bool receiver_context_fast_entry = false; //!< Exact-class dot calls install the receiver and use the method's AOT context
     bool context_independent_fast_entry = false; //!< True if fast entry does not require its own AOT context

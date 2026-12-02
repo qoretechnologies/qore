@@ -16641,8 +16641,80 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
             qore_llvm_emit_no_debugger_attached(*builder, module));
     }
+    bool omit_guarded_method_context = false;
+    if (take_over && callee_info.guarded_method_entry && callee_info.context_unobservable_owning_static
+            && !object_base && !cross_module && current_ir_func && raw_arg_ids.size() == callee_info.num_params) {
+        // Prove every argument passed to this final static owning call is destructor-free (either scalar-only
+        // or a freshly constructed MakeList whose elements are all scalar-only), so neither the callee body
+        // nor the release of any overwritten parameter can invoke user code or observe the method context (#7043).
+        // Requiring raw_arg_ids.size() == callee_info.num_params also ensures no extra arguments are released
+        // by endAotInlineCallFrame() without the method context.
+        auto ensure_defs = [&]() -> bool {
+            if (ir_value_defs_built) {
+                return !ir_value_defs_cancelled;
+            }
+            ir_value_defs_built = true;
+            ir_value_defs_cancelled = false;
+            size_t n = 0;
+            for (const auto& blk : current_ir_func->blocks) {
+                for (const auto& ip : blk->instructions) {
+                    if (++n > 100 && !(n % 100)
+                            && qore_check_cancel(nullptr, "AOT owning-static argument analysis")) {
+                        ir_value_defs.clear();
+                        ir_value_defs_cancelled = true;
+                        return false;
+                    }
+                    if (ip->result.isValid()) {
+                        ir_value_defs[ip->result.id] = ip.get();
+                    }
+                }
+            }
+            return true;
+        };
+        auto value_is_scalar_only = [&](uint32_t vid) -> bool {
+            if (!ensure_defs()) {
+                return false;
+            }
+            return qore_aot_value_is_scalar_only(*current_ir_func, QoreIRValue{vid}, ir_value_defs);
+        };
+        auto arg_is_destructor_free = [&](uint32_t vid) -> bool {
+            if (value_is_scalar_only(vid)) {
+                return true;
+            }
+            if (!ensure_defs()) {
+                return false;
+            }
+            auto it = ir_value_defs.find(vid);
+            if (it == ir_value_defs.end() || it->second->opcode != QoreIROpcode::MakeList) {
+                return false;
+            }
+            const auto* ml = static_cast<const QoreIRMakeListInstruction*>(it->second);
+            if (ml->typeInfo && ml->typeInfo != autoTypeInfo && ml->typeInfo != listTypeInfo
+                    && ml->typeInfo != autoListTypeInfo) {
+                const QoreTypeInfo* elem_ti = QoreTypeInfo::getComplexListValueType(ml->typeInfo);
+                if (!elem_ti || (elem_ti != autoTypeInfo && !QoreTypeInfo::returnsOnlyScalars(elem_ti))) {
+                    return false;
+                }
+            }
+            for (QoreIRValue op : ml->operands) {
+                if (!value_is_scalar_only(op.id)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        bool all_destructor_free = true;
+        for (uint32_t arg_id : raw_arg_ids) {
+            if (!arg_is_destructor_free(arg_id)) {
+                all_destructor_free = false;
+                break;
+            }
+        }
+        omit_guarded_method_context = all_destructor_free;
+    }
     llvm::AllocaInst* method_context = nullptr;
-    if ((take_over && callee_info.guarded_method_entry) || (object_base && callee_info.receiver_context_fast_entry)) {
+    if ((take_over && callee_info.guarded_method_entry && !omit_guarded_method_context)
+            || (object_base && callee_info.receiver_context_fast_entry)) {
         auto try_enter = module.getOrInsertFunction("qore_rt_try_enter_native_method_v1",
             llvm::FunctionType::get(i32_type, {ptr_type, ptr_type, i32_type, ptr_type, i64_type, ptr_type}, false));
         auto leave = module.getOrInsertFunction("qore_rt_leave_native_method_v1",
@@ -20418,6 +20490,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     aot_cross_module_targets.clear();
     cross_module_call_state_storage = nullptr;
     native_method_context_storage = nullptr;
+    ir_value_defs.clear();
+    ir_value_defs_built = false;
+    ir_value_defs_cancelled = false;
     aot_exact_class_guards.clear();
     stable_exact_receiver_loads.clear();
     aot_helper_written_locals.clear();

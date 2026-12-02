@@ -6483,4 +6483,9 @@ inline bool qore_ir_is_list_join_function_form(const QoreIRInstruction* inst) {
     return t == NT_FUNCTION_CALL || t == NT_PROGRAM_FUNC_CALL;
 }
 
+//! Returns true if \a value is proven to be a scalar-only value in \a ir_func (using \a defs when value facts alone
+//! do not establish it)
+DLLLOCAL bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs);
+
 #endif

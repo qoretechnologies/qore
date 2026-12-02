@@ -225,6 +225,20 @@ public:
         FrameMarkerRecord rec = frame_marker_stack.back();
         frame_marker_stack.pop_back();
 
+        // Fast path: the frame left no uninstantiated locals above the boundary marker.
+        // pushFrameBoundary() only set frame_boundary/frame_marker_id on an already-empty slot,
+        // so popping it needs no LocalVarValue::del() call.
+        if (__builtin_expect(curr == rec.block && curr->pos == rec.pos + 1, 1)) {
+            curr->pos = rec.pos;
+            assert(curr->var[rec.pos].frame_boundary);
+            assert(curr->var[rec.pos].frame_marker_id == frame_count);
+            assert(!curr->var[rec.pos].val.assigned);
+            assert(!curr->var[rec.pos].val.static_assignment);
+            curr->var[rec.pos].frame_boundary = false;
+            --frame_count;
+            return;
+        }
+
         // Navigate back to the marker position, cleaning up any variables that
         // weren't properly uninstantiated by the function.
         //

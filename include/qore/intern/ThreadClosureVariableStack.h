@@ -304,6 +304,12 @@ public:
         assert(frame_count >= 0);
         --frame_count;
         //printd(5, "ThreadClosureVariableStack::popFrameBoundary(): fc:%d\n", frame_count);
+        if (__builtin_expect(curr->pos > 0 && !curr->var[curr->pos - 1].cvv, 1)) {
+            assert(!curr->var[curr->pos - 1].decl_order);
+            assert(!curr->var[curr->pos - 1].owner);
+            --curr->pos;
+            return;
+        }
         while (curr->prev || curr->pos) {
             uninstantiateIntern();
             ClosureStackEntry& entry = curr->var[curr->pos];

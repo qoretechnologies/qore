@@ -8441,6 +8441,289 @@ bool qore_ir_body_is_context_free(const AbstractQoreFunctionVariant* variant, co
         &BatchCalleeInfo::context_free_body);
 }
 
+//! Returns true if \a type_info is a plain, auto, or scalar-element list type whose construction/coercion
+//! cannot inspect class access, run user code, or hold objects when populated with scalar values.
+static bool qore_aot_is_scalar_or_auto_list_type(const QoreTypeInfo* type_info) {
+    if (!type_info || type_info == autoTypeInfo || type_info == listTypeInfo || type_info == autoListTypeInfo
+            || type_info == listOrNothingTypeInfo || type_info == autoListOrNothingTypeInfo
+            || type_info == softListTypeInfo || type_info == softAutoListTypeInfo) {
+        return true;
+    }
+    const QoreTypeInfo* elem_ti = QoreTypeInfo::getComplexListValueType(type_info);
+    return elem_ti && (elem_ti == autoTypeInfo || QoreTypeInfo::returnsOnlyScalars(elem_ti));
+}
+
+//! Returns true if \a value is proven to be a scalar-only value in \a ir_func.
+bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs) {
+    if (const auto* facts = ir_func.getValueFacts(value)) {
+        if (facts->type_info && QoreTypeInfo::returnsOnlyScalars(facts->type_info)) {
+            return true;
+        }
+    }
+    auto it = defs.find(value.id);
+    if (it == defs.end()) {
+        return false;
+    }
+    switch (it->second->opcode) {
+        case QoreIROpcode::ConstInt:
+        case QoreIROpcode::ConstFloat:
+        case QoreIROpcode::ConstBool:
+        case QoreIROpcode::ConstBoolBoxed:
+        case QoreIROpcode::ConstNothing:
+        case QoreIROpcode::ConstNull:
+        case QoreIROpcode::ConstChar:
+        case QoreIROpcode::ConstString:
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! Proves that a final static same-Program method body cannot observe the method execution context (Program,
+//! restrictions, self/class, closure env, local-variable frame, argv, receiver type info) and cannot throw or
+//! invoke any user code or destructor, provided the caller proves at the call site that all arguments passed
+//! to the method are destructor-free (qore#7043).
+static bool qore_aot_owning_static_is_context_unobservable(const AbstractQoreFunctionVariant* variant,
+        const QoreIRFunction& ir_func, const QoreProgram* pgm) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const MethodVariantBase* mvb = variant ? variant->getMethodVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    if (!uvb || !mvb || !sig || !pgm || uvb->pgm != pgm || uvb->usesArgv()
+            || mvb->isMethodSynchronized() || !uvb->isStaticallyFastCallEligible()
+            || sig->needsTypeParameterSubstitution()) {
+        return false;
+    }
+    const QoreMethod* qm = mvb->method();
+    const QoreClass* qc = qm ? qm->getClass() : nullptr;
+    const qore_class_private* qcp = qc ? qore_class_private::get(*qc) : nullptr;
+    if (!qm || !qm->isStatic() || !qcp || !qcp->isSourceProgram(pgm)) {
+        return false;
+    }
+    if (!QoreTypeInfo::returnsOnlyScalars(ir_func.specializeType(sig->getReturnTypeInfo()))) {
+        return false;
+    }
+
+    const QoreIRCodeBlocks code_blocks(ir_func);
+
+    std::unordered_set<const void*> initially_assigned_locals;
+    std::unordered_set<const LocalVar*> param_locals;
+    std::unordered_set<const LocalVar*> allowed_locals;
+    initially_assigned_locals.reserve(sig->numParams());
+    param_locals.reserve(sig->numParams());
+    allowed_locals.reserve(sig->numParams() + ir_func.all_body_locals.size());
+    for (unsigned i = 0; i < sig->numParams(); ++i) {
+        if (!sig->lv[i] || sig->lv[i]->closureUse() || QoreTypeInfo::isReference(sig->lv[i]->getTypeInfo())) {
+            return false;
+        }
+        initially_assigned_locals.insert(reinterpret_cast<const void*>(sig->lv[i]));
+        param_locals.insert(sig->lv[i]);
+        allowed_locals.insert(sig->lv[i]);
+    }
+    const std::unordered_set<const void*> native_unsafe_locals =
+        qore_ir_get_native_unsafe_locals(ir_func, initially_assigned_locals);
+
+    for (const LocalVar* local : ir_func.all_body_locals) {
+        const void* key = reinterpret_cast<const void*>(local);
+        if (!local || local->closureUse() || QoreTypeInfo::isReference(local->getTypeInfo())
+                || !ir_func.ir_only_locals.count(key) || native_unsafe_locals.count(key)
+                || qore_ir_get_scalar_local_kind(local) == BatchCalleeParamKind::Boxed) {
+            return false;
+        }
+        allowed_locals.insert(local);
+    }
+
+    // Build SSA definition map and classify safe MakeList values (empty or scalar-only elements).
+    std::unordered_map<uint32_t, const QoreIRInstruction*> defs;
+    for (const auto& block : code_blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (inst_ptr->result.isValid()) {
+                defs[inst_ptr->result.id] = inst_ptr.get();
+            }
+        }
+    }
+
+    std::unordered_set<uint32_t> safe_empty_lists;
+    std::unordered_set<uint32_t> safe_scalar_lists;
+    for (const auto& block : code_blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (inst->opcode != QoreIROpcode::MakeList) {
+                continue;
+            }
+            const auto* ml = static_cast<const QoreIRMakeListInstruction*>(inst);
+            if (!qore_aot_is_scalar_or_auto_list_type(ml->typeInfo)) {
+                return false;
+            }
+            if (ml->operands.empty()) {
+                safe_empty_lists.insert(ml->result.id);
+                safe_scalar_lists.insert(ml->result.id);
+                continue;
+            }
+            const QoreTypeInfo* elem_ti = ml->typeInfo ? QoreTypeInfo::getComplexListValueType(ml->typeInfo) : nullptr;
+            bool all_ok = true;
+            for (QoreIRValue op : ml->operands) {
+                if (!qore_aot_value_is_scalar_only(ir_func, op, defs)) {
+                    all_ok = false;
+                    break;
+                }
+                if (elem_ti && elem_ti != autoTypeInfo) {
+                    const auto* op_facts = ir_func.getValueFacts(op);
+                    if (!op_facts || !op_facts->type_info
+                            || QoreTypeInfo::parseAccepts(elem_ti, op_facts->type_info) != QTI_IDENT) {
+                        all_ok = false;
+                        break;
+                    }
+                }
+            }
+            if (!all_ok) {
+                return false;
+            }
+            safe_scalar_lists.insert(ml->result.id);
+        }
+    }
+
+    // Verify every instruction is context-unobservable and non-throwing.
+    for (const auto& block : code_blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            const QoreIRInstruction* inst = inst_ptr.get();
+            switch (inst->opcode) {
+                case QoreIROpcode::ConstInt:
+                case QoreIROpcode::ConstFloat:
+                case QoreIROpcode::ConstBool:
+                case QoreIROpcode::ConstBoolBoxed:
+                case QoreIROpcode::ConstNothing:
+                case QoreIROpcode::ConstNull:
+                case QoreIROpcode::ConstChar:
+                case QoreIROpcode::AddInt:
+                case QoreIROpcode::AddFloat:
+                case QoreIROpcode::SubInt:
+                case QoreIROpcode::SubFloat:
+                case QoreIROpcode::MulInt:
+                case QoreIROpcode::MulFloat:
+                case QoreIROpcode::MulAssignInt:
+                case QoreIROpcode::AndInt:
+                case QoreIROpcode::OrInt:
+                case QoreIROpcode::XorInt:
+                case QoreIROpcode::ShlInt:
+                case QoreIROpcode::ShrInt:
+                case QoreIROpcode::EqInt:
+                case QoreIROpcode::EqFloat:
+                case QoreIROpcode::NeInt:
+                case QoreIROpcode::NeFloat:
+                case QoreIROpcode::LtInt:
+                case QoreIROpcode::LtFloat:
+                case QoreIROpcode::LeInt:
+                case QoreIROpcode::LeFloat:
+                case QoreIROpcode::GtInt:
+                case QoreIROpcode::GtFloat:
+                case QoreIROpcode::GeInt:
+                case QoreIROpcode::GeFloat:
+                case QoreIROpcode::CmpInt:
+                case QoreIROpcode::CmpFloat:
+                case QoreIROpcode::ToInt:
+                case QoreIROpcode::ToFloat:
+                case QoreIROpcode::ToBool:
+                case QoreIROpcode::Not:
+                case QoreIROpcode::IsNullOrNothing:
+                case QoreIROpcode::UnaryMinusInt:
+                case QoreIROpcode::UnaryMinusFloat:
+                case QoreIROpcode::Phi:
+                case QoreIROpcode::Br:
+                case QoreIROpcode::BrIf:
+                case QoreIROpcode::Return:
+                case QoreIROpcode::ReturnNothing:
+                case QoreIROpcode::DebugBlock:
+                case QoreIROpcode::DebugStatement:
+                case QoreIROpcode::CheckException:
+                case QoreIROpcode::PushTempMark:
+                case QoreIROpcode::PushTempMarkPair:
+                case QoreIROpcode::DiscardTemps:
+                case QoreIROpcode::MakeList:
+                    break;
+                case QoreIROpcode::LoadLocal: {
+                    const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
+                    if (!linst->local || linst->is_closure || linst->is_ref
+                            || !allowed_locals.count(linst->local)
+                            || native_unsafe_locals.count(reinterpret_cast<const void*>(linst->local))) {
+                        return false;
+                    }
+                    break;
+                }
+                case QoreIROpcode::UninstantiateLocal: {
+                    const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
+                    if (!linst->local || linst->is_closure || linst->is_ref
+                            || !allowed_locals.count(linst->local)
+                            || native_unsafe_locals.count(reinterpret_cast<const void*>(linst->local))) {
+                        return false;
+                    }
+                    break;
+                }
+                case QoreIROpcode::StoreLocal: {
+                    const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
+                    if (!linst->local || linst->is_closure || linst->is_ref
+                            || linst->mode != AssignmentMode::Normal
+                            || !allowed_locals.count(linst->local)
+                            || native_unsafe_locals.count(reinterpret_cast<const void*>(linst->local))) {
+                        return false;
+                    }
+                    if (linst->operands.size() != 1) {
+                        return false;
+                    }
+                    const QoreTypeInfo* local_ti = ir_func.specializeType(linst->local->getTypeInfo());
+                    QoreIRValue rhs = linst->operands[0];
+                    if (qore_ir_get_scalar_local_kind(linst->local) == BatchCalleeParamKind::Boxed) {
+                        if (!param_locals.count(linst->local)) {
+                            return false;
+                        }
+                        bool rhs_safe = false;
+                        if (safe_empty_lists.count(rhs.id) && qore_aot_is_scalar_or_auto_list_type(local_ti)) {
+                            rhs_safe = true;
+                        } else if (safe_scalar_lists.count(rhs.id)
+                                && (!local_ti || local_ti == autoTypeInfo || local_ti == listTypeInfo
+                                    || local_ti == autoListTypeInfo || local_ti == listOrNothingTypeInfo
+                                    || local_ti == autoListOrNothingTypeInfo || local_ti == softListTypeInfo
+                                    || local_ti == softAutoListTypeInfo)) {
+                            rhs_safe = true;
+                        } else if (qore_aot_value_is_scalar_only(ir_func, rhs, defs)) {
+                            if (!local_ti || local_ti == autoTypeInfo) {
+                                rhs_safe = true;
+                            } else if (const auto* rhs_facts = ir_func.getValueFacts(rhs)) {
+                                rhs_safe = rhs_facts->type_info
+                                    && QoreTypeInfo::parseAccepts(local_ti, rhs_facts->type_info) == QTI_IDENT;
+                            }
+                        }
+                        if (!rhs_safe) {
+                            return false;
+                        }
+                    } else {
+                        // Even for a native scalar local, verify the RHS needs no runtime coercion that could throw.
+                        const auto* rhs_facts = ir_func.getValueFacts(rhs);
+                        if (!qore_aot_value_is_scalar_only(ir_func, rhs, defs) || !rhs_facts || !rhs_facts->type_info
+                                || (local_ti && QoreTypeInfo::parseAccepts(local_ti, rhs_facts->type_info) != QTI_IDENT)) {
+                            return false;
+                        }
+                    }
+                    break;
+                }
+                case QoreIROpcode::IncrementLocalInt: {
+                    const auto* local_inst = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst);
+                    if (!local_inst->local || local_inst->local->closureUse()
+                            || QoreTypeInfo::isReference(local_inst->local->getTypeInfo())
+                            || !allowed_locals.count(local_inst->local)
+                            || native_unsafe_locals.count(reinterpret_cast<const void*>(local_inst->local))) {
+                        return false;
+                    }
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool qore_ir_function_runs_without_context(const QoreIRFunction& ir_func) {
     const AbstractQoreFunctionVariant* variant = ir_func.source_variant;
     return variant && variant->getUserVariantBase() && !dynamic_cast<const UserClosureVariant*>(variant)
@@ -18592,6 +18875,13 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
         if (info.implicit_self_method && !info.context_independent_fast_entry) {
             info.receiver_context_fast_entry = qore_aot_fast_entry_is_context_independent(variant, *ir,
                 aot_batch_callee_map, nullptr, &BatchCalleeInfo::context_independent_fast_entry, true);
+        } else if (!info.implicit_self_method && !info.context_independent_fast_entry
+                && !info.cross_module && !info.preloaded_fast_entry) {
+            auto exact_it = method_requires_exact_class.find(variant);
+            if (exact_it != method_requires_exact_class.end() && !exact_it->second) {
+                info.context_unobservable_owning_static = qore_aot_owning_static_is_context_unobservable(
+                    variant, *ir, pgm);
+            }
         }
     }
     size_t exact_method_i = 0;
