@@ -38,6 +38,15 @@ class DateCalendarAddLocalTimeTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! returns True if the zone data of Europe/Dublin is in the vanguard form
+    /** In the vanguard form (ex: Linux distributions that ship it), the standard offset is +01:00 (IST) and winter
+        time (GMT) is a negative daylight saving time, so a winter date is in daylight saving time; in the rearguard
+        form (ex: macOS), the standard offset is +00:00 (GMT) and summer time (IST) is daylight saving time.
+    */
+    private static bool dublin_vanguard(TimeZone dublin) {
+        return date_info(dublin.date("2026-01-15T12:00:00")).dst;
+    }
+
     #! returns the date in the given format
     private static string fmt(date d) {
         return d.format(Fmt);
@@ -130,14 +139,20 @@ class DateCalendarAddLocalTimeTest inherits QUnit::Test {
         assertEq("2023-03-26T01:00:00.000000-04:00", fmt(asuncion.date("2023-03-27T01:00:00") - 1D));
         assertEq("2023-10-01T02:00:00.000000-03:00", fmt(asuncion.date("2023-09-01T02:00:00") + 1M));
 
-        # Europe/Dublin: winter time is a negative daylight saving time; the gap 2026-03-29 01:00 GMT -> 02:00 IST,
-        # the overlap 2026-10-25 02:00 IST -> 01:00 GMT
+        # Europe/Dublin: the gap 2026-03-29 01:00 GMT -> 02:00 IST, the overlap 2026-10-25 02:00 IST -> 01:00 GMT;
+        # winter time is a negative daylight saving time in the vanguard form of the zone data, and summer time is
+        # daylight saving time in the rearguard form (see dublin_vanguard())
         TimeZone dublin("Europe/Dublin");
-        assertEq("2026-03-29T02:30:00.000000+01:00", fmt(dublin.date("2026-03-28T01:30:00") + 1D));
+        bool vanguard = dublin_vanguard(dublin);
+        # a local time in the gap: moved forward if the standard offset is the summer one, else back
+        assertEq(vanguard ? "2026-03-29T02:30:00.000000+01:00" : "2026-03-29T00:30:00.000000+00:00",
+            fmt(dublin.date("2026-03-28T01:30:00") + 1D));
         assertEq("2026-03-29T00:30:00.000000+00:00", fmt(dublin.date("2026-03-28T00:30:00") + 1D));
         assertEq("2026-03-29T02:30:00.000000+01:00", fmt(dublin.date("2026-03-28T02:30:00") + 1D));
-        assertEq("2026-10-25T01:30:00.000000+01:00", fmt(dublin.date("2026-10-24T01:30:00") + 1D));
-        assertEq("2026-10-25T01:30:00.000000+01:00", fmt(dublin.date("2026-10-26T01:30:00") - 1D));
+        # a local time in the overlap: the earlier occurrence if the standard offset is the summer one, else the later
+        string overlap = vanguard ? "2026-10-25T01:30:00.000000+01:00" : "2026-10-25T01:30:00.000000+00:00";
+        assertEq(overlap, fmt(dublin.date("2026-10-24T01:30:00") + 1D));
+        assertEq(overlap, fmt(dublin.date("2026-10-26T01:30:00") - 1D));
         assertEq("2026-10-25T00:30:00.000000+01:00", fmt(dublin.date("2026-09-25T00:30:00") + 1M));
     }
 
