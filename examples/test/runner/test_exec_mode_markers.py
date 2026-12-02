@@ -295,7 +295,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
         #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
-        self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+        self.assertEqual(sorted(["examples/test/ir/AOTBorrowedLocalLoadMutation.qtest",
+                                 "examples/test/ir/IRReferencedLocalIndex.qtest",
+                                 "examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
