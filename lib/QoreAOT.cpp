@@ -60,6 +60,7 @@
 #include <unistd.h>
 
 #include <openssl/evp.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -28683,6 +28684,7 @@ bool qore_aot_script_source_id(const std::string& canonical_path, std::string& i
     }
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned digest_len = 0;
+    QoreOpenSSLErrorScope err_scope;
     if (!EVP_Digest(canonical_path.data(), canonical_path.size(), digest, &digest_len, EVP_sha256(), nullptr)
             || digest_len * 2 < QORE_AOT_SOURCE_ID_HASH_HEX) {
         error = "cannot compute the SHA-256 digest of source path '" + canonical_path + "'";

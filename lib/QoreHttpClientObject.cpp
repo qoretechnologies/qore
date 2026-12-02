@@ -63,6 +63,7 @@
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/ql_compression.h"
 
@@ -3659,7 +3660,10 @@ struct qore_httpclient_priv {
 
         // Generate cnonce (16 random bytes → hex)
         unsigned char cnonce_bytes[16];
-        RAND_bytes(cnonce_bytes, sizeof(cnonce_bytes));
+        {
+            QoreOpenSSLErrorScope err_scope;
+            RAND_bytes(cnonce_bytes, sizeof(cnonce_bytes));
+        }
         char cnonce_hex[33];
         for (int i = 0; i < 16; ++i) {
             snprintf(cnonce_hex + i * 2, 3, "%02x", cnonce_bytes[i]);

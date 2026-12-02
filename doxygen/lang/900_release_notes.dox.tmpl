@@ -3351,6 +3351,10 @@
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
 
+    - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
+      operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8271">issue 8271</a>)
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
 

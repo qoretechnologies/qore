@@ -42,6 +42,7 @@
 #include "qore/QoreThreadLock.h"
 
 #include "qore/intern/SSLSocketHelper.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/CompressionTransforms.h"
@@ -6457,6 +6458,7 @@ public:
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
         ssl_verify_mode = mode;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }
@@ -6464,6 +6466,7 @@ public:
     DLLLOCAL void acceptAllCertificates(bool accept_all = true) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }
