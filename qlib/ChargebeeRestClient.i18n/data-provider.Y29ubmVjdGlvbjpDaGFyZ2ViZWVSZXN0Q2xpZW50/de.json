@@ -24,7 +24,7 @@
           "message": "Der Chargebee-API-Schlüssel, der als Benutzername für HTTP Basic Auth verwendet wird.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrer Chargebee-Website an\n2. Gehen Sie zu Einstellungen > Chargebee konfigurieren > API-Schlüssel (unter API & Webhooks)\n3. Kopieren Sie einen vorhandenen API-Schlüssel oder erstellen Sie einen neuen\n\n**Hinweis:** Verwenden Sie Schlüssel für die Test-Website für die Entwicklung und Schlüssel für die Live-Website für die Produktion."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Ihr Chargebee-Website-Name. Dies ist der Subdomain-Teil Ihrer Chargebee-URL.\n\nZum Beispiel, wenn Ihre Chargebee-URL https://acme-test.chargebee.com lautet, ist Ihr Website-Name 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Website-Name"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

@@ -88,7 +88,7 @@
           "message": "Nastaví profil API podľa používaného Google API; táto možnosť nastaví možnosti REST, ak ešte nie sú nastavené (`oauth2_scopes`, `ping_body`, `ping_headers`, a `ping_method`); platné hodnoty:\n- `none`: žiadne možnosti nie sú nakonfigurované (predvolené)\n- `calendar`: nastavenie možností pre Google kalendár API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profíl rozhrania API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

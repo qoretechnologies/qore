@@ -20,7 +20,7 @@
           "message": "사용할 API 버전입니다."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 버전"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Bearer 인증에 사용되는 Jina AI API 키입니다. [Jina AI 대시보드](https://jina.ai/api-dashboard/key-manager)에서 키를 가져오세요."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "이 연결이 임베딩에 사용될 때 임베딩 클라이언트에서 사용하는 Jina AI 임베딩 모델입니다. `model` 파라미터로 `/embeddings` 엔드포인트에 전송됩니다.\n\n예시 값: `jina-embeddings-v3` (다국어, 작업 인식; 기본값), `jina-embeddings-v2-base-en` (영어 전용 v2), `jina-embeddings-v2-base-code` (코드 전용)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "임베딩 모델"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "이 연결이 재정렬에 사용될 때 재정렬 클라이언트에서 사용하는 Jina AI 재정렬 모델입니다. `model` 파라미터로 `/rerank` 엔드포인트에 전송됩니다.\n\n재정렬 모델은 임베딩 모델과 별개의 계열이며, 상호 교환 사용이 불가능합니다.\n\n예시 값: `jina-reranker-v2-base-multilingual` (다국어 크로스엔코더; 기본값), `jina-colbert-v2` (지연 상호작용, 다중 벡터)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "재랭킹 모델"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

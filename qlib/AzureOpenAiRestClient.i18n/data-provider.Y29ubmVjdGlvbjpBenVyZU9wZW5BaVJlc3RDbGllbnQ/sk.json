@@ -16,7 +16,7 @@
           "message": "Kľúč 1 alebo Kľúč 2 z stránky Kľúče a koncové body prostriedku Azure. Obe kľúče fungujú."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "ID aplikácie (klienta) aplikácie Entra. Priradte mu prístup k tomuto prostriedku Azure OpenAI."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.display_name": {
-          "source": "Entra Client ID",
+          "source": "Entra client ID",
           "message": "ID klienta Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Hodnota tajného kľúča aplikácie Entra, nie identifikátor tajného kľúča."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.display_name": {
-          "source": "Entra Client Secret",
+          "source": "Entra client secret",
           "message": "Tajný kľúč Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Verzia rozhrania API pre poskytovateľa LLM a staršie adresy URL pre nasadenie. Akcie v základnej verzii nepožadujú verziu rozhrania API. Použite podporovaný dátum alebo verziu prehliadania."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.display_name": {
-          "source": "Legacy API Version",
+          "source": "Legacy API version",
           "message": "Staršia verzia rozhrania API"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Nastavenie používané poskytovateľom LLM. V portáli Azure Foundry otvorte Možnosti modelov a koncové body a skopírujte názov nasadenia. Akcie môžu vybrať iné nasadenie."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.display_name": {
-          "source": "Default Model Deployment",
+          "source": "Default model deployment",
           "message": "Predvolené nasadenie modelu"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Nechajte prázdne, aby sa automaticky vybrala oblasť tokenu pre tento koncový bod. Projektové prostredia Foundry používajú `https://ai.azure.com/.default`; prostriedky Azure OpenAI používajú `https://cognitiveservices.azure.com/.default`."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.display_name": {
-          "source": "Entra Scope",
+          "source": "Entra scope",
           "message": "Oblasť Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Nechajte prázdne, aby sa použila systémovo pridelená identita hostiteľa. Pre identitu pridelenú užívateľovi zadajte jej ID klienta. Hostiteľ musí poskytnúť prístup k spravovanej identite Azure."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.display_name": {
-          "source": "Managed Identity Client ID",
+          "source": "Managed identity client ID",
           "message": "ID klienta spravovaného identity"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "ID tenanta alebo doména aplikácie Entra používaná na overenie."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.display_name": {
-          "source": "Entra Tenant ID",
+          "source": "Entra tenant ID",
           "message": "ID klienta Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.short_desc": {

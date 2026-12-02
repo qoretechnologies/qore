@@ -1016,6 +1016,13 @@ static QoreValue f_dbg_environment_lookups(const QoreListNode* params, RuntimeCo
     return static_cast<int64>(qore_env_lookup_count.load(std::memory_order_relaxed));
 }
 
+//! Returns the number of private data lookups of objects that raised an exception so far, as for a deleted object or
+//! one of another class (qore#8116)
+static QoreValue f_dbg_object_raised_private_data_lookups(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_raised_private_data_lookup_count.load(std::memory_order_relaxed));
+}
+
 //! Returns the number of resolutions of the type of an AOT instanceof so far (qore#7416)
 static QoreValue f_dbg_aot_instanceof_resolves(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -27903,6 +27910,13 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
     return h.release();
 }
 
+//! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
+//! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
+static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_data_ready_streams_dropped.load(std::memory_order_relaxed));
+}
+
 //! Debug-only: waits until the Socket has an operation on the async I/O controller; returns false on the timeout
 static QoreValue f_dbg_socket_wait_controller_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -28878,8 +28892,9 @@ static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params
 
 //! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
 /** When armed, the stream queue drain of the next read pass of an HTTP/2 server connection whose step returned a poll
-    info fails its first read of a stream's data, as when the connection's HTTP/2 session is gone (issue #7846).  A
-    test must disarm it (also when it fails).
+    info fails its first read that has a stream's data, as when the connection's HTTP/2 session is gone (issue #7846);
+    a pass that reads no data for a stream leaves the hook armed (issue #8112).  A test must disarm it (also when it
+    fails).
  */
 static QoreValue f_dbg_h2_server_fail_drain_read(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -29027,15 +29042,27 @@ static void dbg_fsio_hook(int fd) {
     }
 }
 
-//! Calls \a call while the network policy lookup of the thread finds no policy (issue #6913)
-/** A sandboxed Program is always governed by a network policy; this simulates a lookup that resolves none, which
-    must deny the socket operations of a sandboxed Program instead of allowing them
+//! Calls \a call while the policy lookups of the thread find no policy (issues #6913, #6942)
+/** A Program governed by a policy is always governed by one; this simulates a lookup that resolves none, which must
+    deny the file system, process, module and network access of the Program's code instead of allowing it
 */
-static QoreValue f_dbg_socket_drop_network_policy(const QoreListNode* params, RuntimeConfig& rc,
-        ExceptionSink* xsink) {
+static QoreValue f_dbg_sandbox_drop_policy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
-    QoreSocketDbgDropPolicyHelper drop;
+    QoreSandboxDbgDropPolicyHelper drop;
     return call->invoke(nullptr, xsink);
+}
+
+//! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
+/** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
+    system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
+*/
+static QoreValue f_dbg_sandbox_capture_policy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreSandboxCapture capture;
+    ReferenceHolder<QoreSandboxManager> policy(capture.getPolicyManagerRef(), xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("has_policy", static_cast<bool>(policy), xsink);
+    rv->setKeyValue("fs_restricts", policy && policy->filesystemRestricts(), xsink);
+    return rv.release();
 }
 
 //! Starts a UDP send to a numeric IPv4 address with the C++ API (QoreSocket::startSendTo()) in the context of a Program
@@ -38720,6 +38747,7 @@ std::atomic<qore_dbg_tls_read_want_hook_t> qore_dbg_tls_read_want_hook{nullptr};
 std::atomic<int64_t> qore_dbg_ssl_close_notify_count{0};
 std::atomic<int64_t> qore_dbg_sync_release_taken{0};
 std::atomic<int64_t> qore_dbg_sync_release_refused{0};
+std::atomic<int64_t> qore_dbg_data_ready_streams_dropped{0};
 
 namespace {
 //! the state of the HTTP/1 client send-failure test hooks
@@ -39199,6 +39227,8 @@ QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error{false};
+std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only{false};
 std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
 
 //! has the next TLS writes of HTTP/2 client sessions wait for SOCK_POLLIN without writing (qore#8058)
@@ -39223,6 +39253,35 @@ static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* par
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_quic_small_client_stream_window.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes the next cancel of a QUIC stream in the process reset only its sending side, with H3_NO_ERROR
+/** The next QuicSession::cancelStream() (Socket::cancelQuicStream(), for example) sends RESET_STREAM with H3_NO_ERROR
+    and no STOP_SENDING, as a server that ends its response that way before the FIN of the stream, which no Qore API
+    sends otherwise (issue #8105).  The hook is disarmed by the cancel that it applies to.
+
+    @param on True to arm the hook, False to disarm it
+
+    @return the previous setting: True if the hook was armed and not applied
+*/
+static QoreValue f_dbg_quic_next_cancel_resets_send_no_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_quic_next_cancel_resets_send_no_error.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes the next cancel of a QUIC stream in the process reset only its sending side, with the cancel's error code
+/** The next QuicSession::cancelStream() (Socket::cancelQuicStream(), which cancels with H3_REQUEST_CANCELLED, for
+    example) sends RESET_STREAM with the error code of the cancel and no STOP_SENDING, as a peer that abandons its side
+    of a stream that way, which no Qore API sends otherwise (issue #8113).  The hook is disarmed by the cancel that it
+    applies to.
+
+    @param on True to arm the hook, False to disarm it
+
+    @return the previous setting: True if the hook was armed and not applied
+*/
+static QoreValue f_dbg_quic_next_cancel_resets_send_only(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_quic_next_cancel_resets_send_only.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
 //! keeps (or no longer keeps) the RFC 9113 default connection window (65535) in the HTTP/2 sessions created from now on
@@ -40230,29 +40289,32 @@ int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id) {
 }
 
 namespace {
-//! the rate in bytes per second, the length of a step in ms and the start (monotonic ms) of the progress that
+//! the rate in bytes per second and the length of a step in ms of the progress that
 //! dbg_http_ws_simulate_send_progress() simulates
 std::atomic<int64_t> dbg_ws_sim_rate{0};
 std::atomic<int64_t> dbg_ws_sim_step_ms{0};
-std::atomic<int64_t> dbg_ws_sim_start_ms{0};
 }
 
-int64_t qore_dbg_ws_simulated_send_progress(int64_t now_ms) {
+int64_t qore_dbg_ws_simulated_send_progress(int64_t waited_ms) {
     int64_t rate = dbg_ws_sim_rate.load(std::memory_order_acquire);
     if (rate <= 0) {
         return -1;
     }
     int64_t step_ms = dbg_ws_sim_step_ms.load(std::memory_order_acquire);
-    int64_t steps = (now_ms - dbg_ws_sim_start_ms.load(std::memory_order_acquire)) / step_ms;
+    assert(step_ms > 0);
+    int64_t steps = waited_ms / step_ms;
     return steps > 0 ? steps * (rate * step_ms / 1000) : 0;
 }
 
 //! simulates a peer of the HTTP/1.1 WebSocket server connections that takes their data steadily, seen in steps
-/** While it is set, the progress that the send of an HTTP/1.1 WebSocket server connection measures while it waits
-    (the bytes that the peer acknowledged; see HttpWebSocketPollOperationPriv::checkSendProgress()) is the progress of
-    a peer that takes \a rate bytes per second since this call, seen once per \a step_ms: one step of
-    rate * step_ms / 1000 bytes at the end of each step.  The progress is derived from the monotonic clock that the
-    checks read, so that it does not depend on when the threads of the process run.
+/** While it is set, the progress that the sends of an HTTP/1.1 WebSocket server connection measure for the minimum
+    rate and the send timeout (the bytes that the peer acknowledged; see
+    HttpWebSocketPollOperationPriv::measureDelivered()) is the progress of a peer that takes \a rate bytes per second
+    of the time that the connection's minimum rate window has charged to it as waiting, seen once per \a step_ms of
+    that time: one step of rate * step_ms / 1000 bytes at the end of each step.  It replaces the real peer's progress
+    in every measurement, also when a send ends, so that the data that the real peer's socket buffers take never
+    counts.  As the progress is derived from the waiting time that the window charges, and not from the clock, the
+    simulated peer's rate relative to the minimum rate does not depend on when the threads of the process run.
 
     @param rate the rate of the simulated peer in bytes per second; zero or less ends the simulation
     @param step_ms the length of a step in milliseconds; must be positive when \a rate is
@@ -40272,8 +40334,6 @@ static QoreValue f_dbg_http_ws_simulate_send_progress(const QoreListNode* params
     }
     dbg_ws_sim_rate.store(0, std::memory_order_release);
     dbg_ws_sim_step_ms.store(step_ms, std::memory_order_release);
-    int64_t now_ms = q_clock_getmicros_monotonic() / 1000;
-    dbg_ws_sim_start_ms.store(now_ms > 0 ? now_ms : 1, std::memory_order_release);
     dbg_ws_sim_rate.store(rate, std::memory_order_release);
     return QoreValue();
 }
@@ -41575,6 +41635,37 @@ static QoreValue f_dbg_cares_set_hosts_file(const QoreListNode* params, RuntimeC
     return new QoreStringNode(qore_dbg_cares_set_hosts_file(path->c_str()));
 }
 
+//! returns the counts of the attempts of happy-eyeballs connects since the last reset (qore#7054)
+/** @return a hash with the keys \c started, \c started_while_racing, \c lost_in_progress and \c ended_in_progress,
+    each a hash with the keys \c inet and \c inet6 (see QoreDbgHappyEyeballsCounters)
+*/
+static QoreValue f_dbg_happy_eyeballs_counters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    auto pair = [](const std::atomic<int64_t>* counts) {
+        QoreHashNode* h = new QoreHashNode(bigIntTypeInfo);
+        h->setKeyValue("inet", counts[0].load(std::memory_order_relaxed), nullptr);
+        h->setKeyValue("inet6", counts[1].load(std::memory_order_relaxed), nullptr);
+        return h;
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("started", pair(qore_dbg_he_counters.started), xsink);
+    rv->setKeyValue("started_while_racing", pair(qore_dbg_he_counters.started_while_racing), xsink);
+    rv->setKeyValue("lost_in_progress", pair(qore_dbg_he_counters.lost_in_progress), xsink);
+    rv->setKeyValue("ended_in_progress", pair(qore_dbg_he_counters.ended_in_progress), xsink);
+    return rv.release();
+}
+
+//! resets the counts of the attempts of happy-eyeballs connects (qore#7054)
+static QoreValue f_dbg_happy_eyeballs_counters_reset(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    for (int i = 0; i < 2; ++i) {
+        qore_dbg_he_counters.started[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.started_while_racing[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.lost_in_progress[i].store(0, std::memory_order_relaxed);
+        qore_dbg_he_counters.ended_in_progress[i].store(0, std::memory_order_relaxed);
+    }
+    return QoreValue();
+}
+
 //! makes the next Program get at least the given ID
 /** Program IDs are never reused, so the ID that the next Program gets is only moved forward; a test uses it to create
     Programs whose IDs do not fit in 32 bits.
@@ -42784,6 +42875,113 @@ static QoreValue f_dbg_jit_force_deopt(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+// defined in thread.cpp
+DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t& gap);
+DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
+    bool main_thread, size_t gap, bool gap_known, size_t page_size, size_t attr_base, size_t attr_top, size_t& top);
+DLLLOCAL size_t q_dbg_primary_stack_size_limit(bool have, uint64_t cur, bool infinite);
+DLLLOCAL int q_dbg_primary_stack_no_maps(size_t top, size_t stack_bottom, size_t below_end, size_t gap,
+    bool gap_known, size_t page_size, size_t& size);
+
+//! returns the stack guard gap in bytes that the given Linux kernel command line sets, or nothing where it is not
+//! determined so (qore#8031)
+static QoreValue f_dbg_stack_guard_gap(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper cmdline(get_hard_value_param(params, 0));
+    int64 page_size = HARD_QORE_VALUE_INT(params, 1);
+    if (page_size <= 0) {
+        xsink->raiseException("DEBUG-ERROR", "the page size must be positive; got %lld", page_size);
+        return QoreValue();
+    }
+    size_t gap = 0;
+    if (q_dbg_stack_guard_gap(cmdline->c_str(), static_cast<size_t>(page_size), gap)) {
+        return QoreValue();
+    }
+    return static_cast<int64>(gap > static_cast<size_t>(std::numeric_limits<int64>::max())
+        ? std::numeric_limits<int64>::max() : gap);
+}
+
+//! returns the bounds of the initial thread's stack ("top" and "size") that the given mappings (in the format of
+//! /proc/self/maps) and thread attributes give, or nothing if they give none or where they are not determined so
+//! (qore#8031)
+static QoreValue f_dbg_primary_stack_bounds(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper maps(get_hard_value_param(params, 0));
+    // no gap: the gap is not known
+    QoreValue gap_value = get_param_value(params, 4);
+    bool gap_known = gap_value.getType() != NT_NOTHING;
+    int64 args[] = {
+        HARD_QORE_VALUE_INT(params, 1),
+        HARD_QORE_VALUE_INT(params, 2),
+        gap_known ? gap_value.getAsBigInt() : 0,
+        HARD_QORE_VALUE_INT(params, 5),
+        HARD_QORE_VALUE_INT(params, 6),
+        HARD_QORE_VALUE_INT(params, 7),
+    };
+    for (int64 a : args) {
+        if (a < 0) {
+            xsink->raiseException("DEBUG-ERROR", "the addresses and sizes must not be negative; got %lld", a);
+            return QoreValue();
+        }
+    }
+    size_t size = static_cast<size_t>(args[1]);
+    size_t top = 0;
+    if (q_dbg_primary_stack_bounds(maps->c_str(), maps->size(), static_cast<size_t>(args[0]), size,
+            HARD_QORE_VALUE_BOOL(params, 3), static_cast<size_t>(args[2]), gap_known, static_cast<size_t>(args[5]),
+            static_cast<size_t>(args[3]), static_cast<size_t>(args[4]), top)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    h->setKeyValue("top", static_cast<int64>(top), xsink);
+    h->setKeyValue("size", static_cast<int64>(size), xsink);
+    return h.release();
+}
+
+//! returns the room below the main thread's stack, without the mappings of the process, that a mapping found below
+//! the stack leaves (no gap: not known), or nothing where it is not determined so (qore#8031)
+static QoreValue f_dbg_primary_stack_no_maps(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue gap_value = get_param_value(params, 4);
+    bool gap_known = gap_value.getType() != NT_NOTHING;
+    int64 args[] = {
+        HARD_QORE_VALUE_INT(params, 0),
+        HARD_QORE_VALUE_INT(params, 1),
+        HARD_QORE_VALUE_INT(params, 2),
+        HARD_QORE_VALUE_INT(params, 3),
+        gap_known ? gap_value.getAsBigInt() : 0,
+        HARD_QORE_VALUE_INT(params, 5),
+    };
+    for (int64 a : args) {
+        if (a < 0) {
+            xsink->raiseException("DEBUG-ERROR", "the addresses and sizes must not be negative; got %lld", a);
+            return QoreValue();
+        }
+    }
+    if (args[2] > args[0] || args[3] > args[2] || !args[5]) {
+        xsink->raiseException("DEBUG-ERROR", "expecting below_end <= stack_bottom <= top and a page size");
+        return QoreValue();
+    }
+    size_t size = static_cast<size_t>(args[1]);
+    if (q_dbg_primary_stack_no_maps(static_cast<size_t>(args[0]), static_cast<size_t>(args[2]),
+            static_cast<size_t>(args[3]), static_cast<size_t>(args[4]), gap_known, static_cast<size_t>(args[5]),
+            size)) {
+        return QoreValue();
+    }
+    return static_cast<int64>(size > static_cast<size_t>(std::numeric_limits<int64>::max())
+        ? std::numeric_limits<int64>::max() : size);
+}
+
+//! returns the stack size limit of the initial thread that the given stack resource limit gives (qore#8031)
+static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 cur = HARD_QORE_VALUE_INT(params, 1);
+    if (cur < 0) {
+        xsink->raiseException("DEBUG-ERROR", "the limit must not be negative; got %lld", cur);
+        return QoreValue();
+    }
+    size_t size = q_dbg_primary_stack_size_limit(HARD_QORE_VALUE_BOOL(params, 0), static_cast<uint64_t>(cur),
+        HARD_QORE_VALUE_BOOL(params, 2));
+    return static_cast<int64>(size > static_cast<size_t>(std::numeric_limits<int64>::max())
+        ? std::numeric_limits<int64>::max() : size);
+}
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
@@ -42808,6 +43006,23 @@ void init_debug_functions(QoreNamespace& qns) {
         "found_dir", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "found_rel");
     qns.addBuiltinVariant("dbg_environment_lookups", f_dbg_environment_lookups, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_object_raised_private_data_lookups", f_dbg_object_raised_private_data_lookups,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_stack_guard_gap", f_dbg_stack_guard_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "cmdline", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "page_size");
+    qns.addBuiltinVariant("dbg_primary_stack_bounds", f_dbg_primary_stack_bounds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 8, stringTypeInfo, QORE_PARAM_NO_ARG, "maps", bigIntTypeInfo, QORE_PARAM_NO_ARG, "pos",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "size", boolTypeInfo, QORE_PARAM_NO_ARG, "main_thread",
+        bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "gap", bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_base",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_top", bigIntTypeInfo, QoreValue((int64)0), "page_size");
+    qns.addBuiltinVariant("dbg_primary_stack_no_maps", f_dbg_primary_stack_no_maps, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntOrNothingTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "top", bigIntTypeInfo, QORE_PARAM_NO_ARG, "size",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "stack_bottom", bigIntTypeInfo, QORE_PARAM_NO_ARG, "below_end",
+        bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "gap", bigIntTypeInfo, QORE_PARAM_NO_ARG, "page_size");
+    qns.addBuiltinVariant("dbg_primary_stack_size_limit", f_dbg_primary_stack_size_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, boolTypeInfo, QORE_PARAM_NO_ARG, "have", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "cur", boolTypeInfo, QORE_PARAM_NO_ARG, "infinite");
     qns.addBuiltinVariant("dbg_aot_instanceof_resolves", f_dbg_aot_instanceof_resolves, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_instanceof_one_set", f_dbg_aot_instanceof_one_set, QCF_NO_FLAGS,
@@ -43212,6 +43427,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK | QDOM_NETWORK, boolTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
@@ -43788,6 +44005,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_small_client_stream_window", f_dbg_quic_small_client_stream_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_no_error", f_dbg_quic_next_cancel_resets_send_no_error,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_only", f_dbg_quic_next_cancel_resets_send_only,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_default_connection_window", f_dbg_http2_default_connection_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_client_tls_write_waits_read", f_dbg_http2_client_tls_write_waits_read,
@@ -43941,6 +44162,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, hashTypeInfo, QORE_PARAM_NO_ARG, "opts");
     qns.addBuiltinVariant("dbg_cares_set_hosts_file", f_dbg_cares_set_hosts_file, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_happy_eyeballs_counters", f_dbg_happy_eyeballs_counters, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_happy_eyeballs_counters_reset", f_dbg_happy_eyeballs_counters_reset, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_set_next_program_id", f_dbg_set_next_program_id, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
     qns.addBuiltinVariant("dbg_check_parse_diagnostic_lookup", f_dbg_check_parse_diagnostic_lookup, QCF_NO_FLAGS,
@@ -43987,8 +44212,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_signal_reassign_release", f_dbg_signal_reassign_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "sig", stringTypeInfo, QORE_PARAM_NO_ARG,
         "name");
-    qns.addBuiltinVariant("dbg_socket_drop_network_policy", f_dbg_socket_drop_network_policy, QCF_NO_FLAGS,
+    qns.addBuiltinVariant("dbg_sandbox_drop_policy", f_dbg_sandbox_drop_policy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
+    // refused (its policy cannot be resolved) can still describe a capture of its sandbox
+    qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
+        QDOM_DEFAULT, hashTypeInfo);
     qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "ip",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "port");

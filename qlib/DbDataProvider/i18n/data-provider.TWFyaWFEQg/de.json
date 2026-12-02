@@ -8,7 +8,7 @@
           "message": "Die Zeichensatzkodierung für die Verbindung verwenden (z. B. utf8)"
         },
         "app.TWFyaWFEQg.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Zeichensatz"
         },
         "app.TWFyaWFEQg.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Der Pfad zur JDBC-Treiber-JAR-Datei(en)"
         },
         "app.TWFyaWFEQg.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "JDBC-Klassenpfad"
         },
         "app.TWFyaWFEQg.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Maximale Anzahl an Verbindungen im Pool"
         },
         "app.TWFyaWFEQg.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Max. Poolgröße"
         },
         "app.TWFyaWFEQg.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Minimale Anzahl an Verbindungen im Pool"
         },
         "app.TWFyaWFEQg.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Min. Poolgröße"
         },
         "app.TWFyaWFEQg.connection.option.bWlu.short_desc": {

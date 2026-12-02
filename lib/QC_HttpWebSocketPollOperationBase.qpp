@@ -97,6 +97,17 @@ bool HttpWebSocketPollOperationPriv::goalReached() const {
     return ws_state == WsState::CLOSED || ws_state == WsState::ERROR;
 }
 
+int64 HttpWebSocketPollOperationPriv::measureDelivered(int64 delivered) const {
+#ifdef DEBUG
+    // tests simulate a peer that takes the data steadily, seen in steps, in the time that the window charges: in
+    // every measurement, or the real peer's progress would set the window's count and step above the simulated ones
+    if (int64 sim = qore_dbg_ws_simulated_send_progress(send_rate.getWaitedMs()); sim >= 0) {
+        return sim;
+    }
+#endif
+    return delivered;
+}
+
 int HttpWebSocketPollOperationPriv::checkSendProgress(ExceptionSink* xsink) {
     bool rate = send_rate.enabled();
     if (send_op_start_ms <= 0 || (send_timeout_ms <= 0 && !rate)) {
@@ -107,13 +118,8 @@ int HttpWebSocketPollOperationPriv::checkSendProgress(ExceptionSink* xsink) {
     send_rate_sample_ms = now_ms;
     int64 op_bytes = static_cast<int64>(send_op->getBytesSent());
     // progress is what the peer acknowledged: a write only shows room in the local send buffer
-    int64 progress = send_bytes_done + op_bytes - qore_socket_object_private(sock).getUnacknowledgedSendBytes();
-#ifdef DEBUG
-    // tests simulate a peer that takes the data steadily, seen in steps, on the clock of the checks
-    if (int64 sim = qore_dbg_ws_simulated_send_progress(now_ms); sim >= 0) {
-        progress = sim;
-    }
-#endif
+    int64 progress = measureDelivered(send_bytes_done + op_bytes
+        - qore_socket_object_private(sock).getUnacknowledgedSendBytes());
     if (progress > send_delivered_last) {
         send_delivered_last = progress;
         send_op_start_ms = now_ms;
@@ -1068,7 +1074,8 @@ void HttpWebSocketPollOperationPriv::releaseSendOp(ExceptionSink* xsink) {
             int64 now_ms = monotonicMs();
             if (send_op_waited || now_ms - send_rate_sample_ms >= SendRateSampleMs) {
                 send_rate_sample_ms = now_ms;
-                int64 delivered = send_bytes_done - qore_socket_object_private(sock).getUnacknowledgedSendBytes();
+                int64 delivered = measureDelivered(send_bytes_done
+                    - qore_socket_object_private(sock).getUnacknowledgedSendBytes());
                 // a wait that used up the credit between two checks is decided here, so that no verdict is left
                 // for a later send
                 send_rate_below = send_rate.update(delivered > 0 ? delivered : 0, false, now_ms);

@@ -40,7 +40,7 @@
           "message": "Il dominio Mailgun da utilizzare per le operazioni di invio email.\n\nDi solito si tratta di un sottodominio come mg.example.com che hai verificato nel tuo account Mailgun."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Dominio di invio"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Seleziona la regione API Mailgun in base alla posizione del tuo account:\n\n- **US**: Per account ospitati negli Stati Uniti (predefinito)\n- **UE**: Per account ospitati nell'UE con riservatezza dei dati nell'UE"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "Regione API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "La chiave API Mailgun per l'autenticazione.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Mailgun su https://app.mailgun.com\n2. Vai su Impostazioni > Sicurezza API\n3. Crea una nuova chiave API o copia la tua chiave privata esistente\n\n**Nota:** Mantieni la tua chiave API al sicuro e non condividerla mai pubblicamente."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

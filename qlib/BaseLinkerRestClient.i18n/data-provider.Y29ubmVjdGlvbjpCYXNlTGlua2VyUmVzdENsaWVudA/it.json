@@ -24,7 +24,7 @@
           "message": "Il token API di BaseLinker utilizzato per l'autenticazione. Viene inviato in ogni richiesta come intestazione HTTP `X-BLToken` (token grezzo, senza prefisso `Bearer`).\n\n**Per ottenere il tuo token API:**\n1. Accedi al tuo pannello BaseLinker\n2. Apri **Account e altri** → **Il mio account**\n3. Apri la scheda **API**\n4. Genera un nuovo token e copiane il valore"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

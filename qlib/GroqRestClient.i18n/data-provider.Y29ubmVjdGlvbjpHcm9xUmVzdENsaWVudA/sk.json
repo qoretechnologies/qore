@@ -16,7 +16,7 @@
           "message": "ID modelu pre chat cez toto spojenie. Vyberte aktívny chatový model pomocou akcie `List Models` v aplikácii alebo pomocou [katalógu modelov](https://console.groq.com/docs/models). Hlasové modely nemôžu spracúvať požiadavky na chat."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatovací model"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Podporovaná verzia rozhrania Groq API."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Kľúč API Groq používaný pre overenie typu Bearer.\n\nZískajte svoj kľúč API z [Groq Console](https://console.groq.com/keys)."
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -24,7 +24,7 @@
           "message": "Twój klucz API EasyPost. Klucze testowe mają prefiks `EZTK...` i zwracają tylko symulowane dane etykiet/trackerów; klucze produkcyjne mają prefiks `EZAK...` i rozliczane są z portfela za rzeczywiste przesyłki. Uzyskaj klucz pod adresem https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

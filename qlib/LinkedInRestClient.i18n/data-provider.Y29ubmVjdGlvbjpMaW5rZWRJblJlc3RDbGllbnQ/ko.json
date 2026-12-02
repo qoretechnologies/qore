@@ -16,7 +16,7 @@
           "message": "`YYYYMM` 형식의 LinkedIn API 버전으로, 모든 버전화된 요청에 `LinkedIn-Version` 헤더에 포함되어 전송됩니다. LinkedIn은 최신 버전을 기본으로 사용하지 않습니다. 누락되거나 폐기된 버전은 오류이며, 각 버전은 제한된 기간 동안만 지원되므로 주기적으로 업데이트해야 합니다.\n\nLinkedIn의 마케팅 API와 페이지 데이터 포터빌리티(DMA) API는 **별도의** 버전 시리즈를 사용합니다. 한 시리즈의 값은 다른 시리즈에서 유효하지 않습니다."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API 버전"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "`YYYYMM` 형식의 LinkedIn API 버전으로, 모든 버전화된 요청에 `LinkedIn-Version` 헤더에 포함되어 전송됩니다. LinkedIn은 최신 버전을 기본으로 사용하지 않습니다. 누락되거나 폐기된 버전은 오류이며, 각 버전은 제한된 기간 동안만 지원되므로 주기적으로 업데이트해야 합니다.\n\nLinkedIn의 마케팅 API와 페이지 데이터 포터빌리티(DMA) API는 **별도의** 버전 시리즈를 사용합니다. 한 시리즈의 값은 다른 시리즈에서 유효하지 않습니다."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API 버전"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

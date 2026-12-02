@@ -24,7 +24,7 @@
           "message": "用於驗證的 Tally API 金鑰；以 `Authorization: Bearer` 標頭傳送。\n\n請從您的 [Tally 帳戶設定](https://tally.so/settings/api) 取得 API 金鑰"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

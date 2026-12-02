@@ -61,6 +61,35 @@ class AbstractStatement;
 */
 std::string qore_aot_map_source_path(const char* path);
 
+//! The longest source identity that qore_aot_script_source_id() returns, in bytes
+/** The identity names a source's files in a build directory: the `.qo` and its sidecars (the longest suffix,
+    `.qo.declaration-contract.stamp`, plus a temporary-file suffix, stays well under 100 bytes), and the
+    `.sha256` digest of QORE_QCC_COMPILE_OBJECTS(); this leaves those names within the 255-byte limit (NAME_MAX)
+    of a file name.  QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake uses the same value.
+*/
+constexpr size_t QORE_AOT_SOURCE_ID_MAX = 128;
+
+//! The number of hex digits of the SHA-256 digest in a shortened source identity (128 bits)
+constexpr size_t QORE_AOT_SOURCE_ID_HASH_HEX = 32;
+
+//! Returns the source identity of a script-context `.qo`: its file name stem and the name in its register symbols
+/** The identity is the canonical path with every byte outside `[A-Za-z0-9_]` replaced by `_`.  When that is longer
+    than QORE_AOT_SOURCE_ID_MAX bytes, it is `_h`, the first QORE_AOT_SOURCE_ID_HASH_HEX hex digits of the SHA-256
+    digest of the canonical path, `_` and the last bytes of the replaced path that fill QORE_AOT_SOURCE_ID_MAX
+    bytes, so it still ends with the source's file name.  `qcc -c --output-dir`, the batch compile in libqore and
+    QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake all name a source's objects with it, and must agree.
+
+    The digest is computed with OpenSSL, so the library must be initialized: qore_cleanup() unloads the OpenSSL
+    providers, after which a long path cannot be named.
+
+    @param canonical_path the canonical (real) path of the source
+    @param id the identity on success
+    @param error the error message on failure
+
+    @return true on success, false if the digest could not be computed (@p error is set)
+*/
+DLLEXPORT bool qore_aot_script_source_id(const std::string& canonical_path, std::string& id, std::string& error);
+
 class AbstractQoreFunctionVariant;
 class CaseNodeRegex;
 class ExceptionSink;

@@ -270,6 +270,15 @@ int64 qore_callable_origin_restrictions(const QoreValue v) {
     return qore_callable_origin_restrictions_po(v).getLo();
 }
 
+bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
+    if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    auto& registry = call_reference_provenance_registry();
+    std::shared_lock<std::shared_mutex> lock(registry.mutex);
+    return registry.contexts.find(ref) != registry.contexts.end();
+}
+
 QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref) {
     if (!call_reference_provenance_count.load(std::memory_order_relaxed)) {
         return nullptr;
@@ -377,6 +386,16 @@ void CallReferenceCallNode::resolveParseArgs() {
 }
 
 // evalImpl(): return value requires a deref(xsink) if not 0
+//! Returns true if the call reference or closure \a r runs user code only: a closure, or a reference to a function or
+//! method that has no builtin variant (qore#8002)
+static bool qore_call_ref_targets_user_code(const ResolvedCallReferenceNode* r, qore_type_t type) {
+    if (type == NT_RUNTIME_CLOSURE) {
+        return true;
+    }
+    const QoreFunction* f = r->getFunction();
+    return f && f->hasUser() && !f->hasBuiltin();
+}
+
 QoreValue CallReferenceCallNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();
     return evalImpl(rc, needs_deref, xsink);
@@ -413,6 +432,17 @@ QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::evalImplInternal(Runt
     // An evaluated call reference is resolved, as in qore_check_call_target(); parse nodes are never values.
     assert(dynamic_cast<ResolvedCallReferenceNode*>(lv->getInternalNode()));
     auto* r = static_cast<ResolvedCallReferenceNode*>(lv->getInternalNode());
+    // only a call while sandbox provenance is recorded for some call reference, and whose arguments need evaluation,
+    // takes the cold path, which evaluates the arguments of a call of user code with provenance first (qore#8002)
+    if (call_reference_provenance_count.load(std::memory_order_relaxed) && args && args->needs_eval()) [[unlikely]] {
+        return invokeWithProvenance<LexicalInvocation>(rc, r, type, xsink);
+    }
+    return invokeResolved<LexicalInvocation>(rc, r, args, xsink);
+}
+
+template <bool LexicalInvocation>
+QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::invokeResolved(RuntimeConfig& rc,
+        const ResolvedCallReferenceNode* r, QoreListNode* call_args, ExceptionSink* xsink) const {
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
     if (runtime_arg_names) {
@@ -420,13 +450,32 @@ QORE_INTERN_ALWAYS_INLINE QoreValue CallReferenceCallNode::evalImplInternal(Runt
         if constexpr (LexicalInvocation) {
             policy = getSemanticPolicy();
         }
-        return qore_call_ref_invoke_named(r, args, *runtime_arg_names, policy, xsink);
+        return qore_call_ref_invoke_named(r, call_args, *runtime_arg_names, policy, xsink);
     }
     if constexpr (LexicalInvocation) {
-        return qore_resolved_call_reference_node_ops(r).invokeLexical(args, xsink, getSemanticPolicy());
+        return qore_resolved_call_reference_node_ops(r).invokeLexical(call_args, xsink, getSemanticPolicy());
     } else {
-        return r->invoke(args, xsink);
+        return r->invoke(call_args, xsink);
     }
+}
+
+// the arguments of a call of user code (a closure, or a reference to a function or method that has user variants
+// only) with sandbox provenance are evaluated here, by the calling code, before the call records the provenance
+// (QoreSandboxProvenanceHelper): a builtin in an argument expression is then the calling code's own call for
+// qore_get_builtin_call_site_program(), as when compiled code evaluates the arguments before the call, in every
+// execution mode (qore#8002); default arguments are still evaluated by the called code.  Not for a builtin target,
+// which resolves its variant from the arguments that the call evaluates itself
+template <bool LexicalInvocation>
+QORE_INTERN_NOINLINE QoreValue CallReferenceCallNode::invokeWithProvenance(RuntimeConfig& rc,
+        const ResolvedCallReferenceNode* r, qore_type_t type, ExceptionSink* xsink) const {
+    if (!qore_call_ref_targets_user_code(r, type) || !qore_call_reference_has_provenance(r)) {
+        return invokeResolved<LexicalInvocation>(rc, r, args, xsink);
+    }
+    QoreListNodeEvalOptionalRefHolder pre_args(args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return invokeResolved<LexicalInvocation>(rc, r, *pre_args, xsink);
 }
 
 QoreValue CallReferenceCallNode::evalRuntimeNamedWithArgs(QoreListNode* args, ExceptionSink* xsink) const {
@@ -1088,6 +1137,32 @@ int ParseScopedSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseC
     return check_call_reference_domain(loc, parse_context, method);
 }
 
+//! returns the class context that a call through a method call reference made by the code of class \a qc runs its
+//! checks in, if it must be set: the code of a class whose source Program restricted a lent domain (qore#8007)
+/** The call of a non-public method that the reference selects with the class context of its creator is the creator's
+    call: it is checked against the owner rule of objects with lent state in that class context, not in the one of
+    the code that calls the reference (code without a class context, or trusted code that it is given to as a
+    callback)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD const qore_class_private* qore_call_ref_lent_ctx(
+        const qore_class_private* qc) {
+    return qc && qc != qore_no_class_ctx() && qore_class_lent_gated(*qc) && qc != runtime_get_class() ? qc : nullptr;
+}
+
+//! makes the call of a method call reference with \a f, in the class context of its creator \a qc if it must be set
+//! (qore_call_ref_lent_ctx(), qore#8007); a load and a branch while no class whose source Program restricted a lent
+//! domain exists (qore_owner_rules_present)
+template <typename F>
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_call_ref_eval_as_creator(const qore_class_private* qc, F f) {
+    if (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+        if (const qore_class_private* ctx = qore_call_ref_lent_ctx(qc)) {
+            ClassOnlySubstitutionHelper csh(ctx);
+            return f();
+        }
+    }
+    return f();
+}
+
 // the Program of a method call reference is a tagged pointer, whose low bit is a flag
 static_assert(alignof(QoreProgram) > 1, "a QoreProgram pointer must have its low bit free");
 
@@ -1200,7 +1275,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
             pgm_ctx = nullptr;
         }
     }
-    return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pgm_ctx);
+    // the call is the creator's (qore#8007)
+    return qore_call_ref_eval_as_creator(qc, [&] () {
+        return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pgm_ctx);
+    });
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
@@ -1221,7 +1299,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
             pgm_ctx = nullptr;
         }
     }
-    return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pgm_ctx);
+    // the call is the creator's (qore#8007)
+    return qore_call_ref_eval_as_creator(qc, [&] () {
+        return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pgm_ctx);
+    });
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
@@ -1244,8 +1325,11 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
             pgm_ctx = nullptr;
         }
     }
-    return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
-        policy, pgm_ctx);
+    // the call is the creator's (qore#8007)
+    return qore_call_ref_eval_as_creator(qc, [&] () {
+        return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
+            policy, pgm_ctx);
+    });
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
@@ -1276,7 +1360,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
             pgm_ctx = nullptr;
         }
     }
-    return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pgm_ctx);
+    // the call is the creator's (qore#8007)
+    return qore_call_ref_eval_as_creator(qc, [&] () {
+        return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pgm_ctx);
+    });
 }
 
 QoreProgram* RunTimeResolvedMethodReferenceNode::getProgram() const {
@@ -1455,7 +1542,11 @@ QoreValue RunTimeObjectMethodReferenceNode::evalInContext(F f) const {
     // that of the code that made the reference, which can differ from the context it is called in; so does a method
     // looked up without a class context, whose variants are selected in the class context of the code, as for a
     // direct call (qore#7220)
-    if ((missing || !qc || lookup_without_ctx) && qc != runtime_get_class()) {
+    // so does the call of the code of a class whose source Program restricted a lent domain, which is checked as the
+    // creator's call (qore#8007)
+    if ((missing || !qc || lookup_without_ctx || (__builtin_expect(qore_owner_rules_present.load(
+                std::memory_order_relaxed), 0) && qore_call_ref_lent_ctx(qc)))
+            && qc != runtime_get_class()) {
         ClassOnlySubstitutionHelper csh(qc);
         return f();
     }
@@ -1611,8 +1702,11 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
         return QoreValue();
     }
     // with no class context, only the public variants of the method, as for a call with positional arguments
-    return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(), nullptr,
-        nullptr, arg_names, policy, pgm_ctx);
+    // the call is the creator's (qore#8007)
+    return qore_call_ref_eval_as_creator(qc, [&] () {
+        return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(), nullptr,
+            nullptr, arg_names, policy, pgm_ctx);
+    });
 }
 
 QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,

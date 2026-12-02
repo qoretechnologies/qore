@@ -12,8 +12,8 @@
           "message": "Rozdelenie dokumentov a príjmové pracovné postupy Unstructured.io"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.desc": {
-          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
-          "message": "Poskytuje prístup k službe [Unstructured.io](https://unstructured.io), ktorá mení dokumenty na dáta použiteľné pre aplikácie umelej inteligencie.\n\n- **Rozdelenie dokumentov** – rozloženie PDF, súborov Office, HTML, obrázkov a e-mailov do typovaného stromu prvkov (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), voliteľne s OCR, odvodením štruktúry tabuliek a delením na časti vhodné na vyhľadávanie\n- **Zostavenie príjmových kanálov** – prepojenie zdrojového systému s vektorovým úložiskom pomocou pracovného postupu, jeho spúšťanie podľa plánu alebo na požiadanie a sledovanie každého behu\n- **Reakcia na dokončené behy** – vyvolanie udalosti po dokončení behu pracovného postupu, aby bolo možné spracované dokumenty prevziať ihneď po ich doručení\n\nPre cestu príjmu dát RAG cez `RagPipeline` použite backend `UnstructuredChunker`."
+          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Extract structured data** — read the fields that a JSON Schema describes out of invoices, contracts and forms, with citations of where each value was found\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
+          "message": "Poskytuje prístup k službe [Unstructured.io](https://unstructured.io), ktorá mení dokumenty na dáta použiteľné pre aplikácie umelej inteligencie.\n\n- **Rozdelenie dokumentov** – rozloženie PDF, súborov Office, HTML, obrázkov a e-mailov do typovaného stromu prvkov (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), voliteľne s OCR, odvodením štruktúry tabuliek a delením na časti vhodné na vyhľadávanie\n- **Extrakcia štruktúrovaných dát** – načítanie polí opísaných schémou JSON Schema z faktúr, zmlúv a formulárov, s citáciami, kde bola jednotlivá hodnota nájdená\n- **Zostavenie príjmových kanálov** – prepojenie zdrojového systému s vektorovým úložiskom pomocou pracovného postupu, jeho spúšťanie podľa plánu alebo na požiadanie a sledovanie každého behu\n- **Reakcia na dokončené behy** – vyvolanie udalosti po dokončení behu pracovného postupu, aby bolo možné spracované dokumenty prevziať ihneď po ich doručení\n\nPre cestu príjmu dát RAG cez `RagPipeline` použite backend `UnstructuredChunker`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -1170,6 +1170,142 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Ak je `True`, prvky `Table` sa vracajú vcelku namiesto delenia na časti."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
+          "source": "Extract structured data",
+          "message": "Extrahovať štruktúrované dáta"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.short_desc": {
+          "source": "Extract data that matches a JSON Schema from a document",
+          "message": "Extrahovať z dokumentu dáta zodpovedajúce schéme JSON Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.desc": {
+          "source": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, with citations that say where in the document each value was found.\n\n**Typical uses**:\n- Turning invoices, receipts and purchase orders into records an integration can post\n- Pulling the parties, dates and amounts out of contracts\n- Reading forms and scans, including images, into typed fields\n\nGive the document as `file_data` or by `file_path`, or extract from a completed parse with `parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up to `max_wait` seconds.",
+          "message": "Prečíta dokument pomocou [Unstructured.io](https://unstructured.io) a vráti dáta, ktoré opisuje JSON Schema – polia faktúry, zmluvy alebo formulára – ako jeden záznam, s citáciami, ktoré uvádzajú, kde v dokumente bola každá hodnota nájdená.\n\n**Typické použitia**:\n- Prevod faktúr, účteniek a objednávok na záznamy, ktoré môže integrácia zaúčtovať\n- Získanie zmluvných strán, dátumov a súm zo zmlúv\n- Načítanie formulárov a skenov vrátane obrázkov do typovaných polí\n\nZadajte dokument ako `file_data` alebo pomocou `file_path`, prípadne extrahujte z dokončenej analýzy pomocou `parse_id`.  Dlhá extrakcia pokračuje na strane Unstructured; akcia na ňu čaká až `max_wait` sekúnd."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Schéma"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema dát na extrakciu"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "JSON Schema, ktoré opisuje dáta na extrakciu, zadané ako objekt alebo ako reťazec JSON.\n\nJeho koreňom je objekt, ktorého `properties` pomenúvajú polia na extrakciu, napríklad:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured vyžaduje každú vlastnosť každého objektu a iné nepripúšťa, preto by hodnota, ktorú dokument neobsahuje, mala môcť byť `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Údaje súboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Content of the document to extract data from",
+          "message": "Obsah dokumentu, z ktorého sa extrahujú dáta"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.desc": {
+          "source": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "Obsah dokumentu, z ktorého sa extrahujú dáta: dokument PDF, DOCX alebo PPTX, alebo obrázok BMP, HEIC, JPEG, PNG či TIFF s veľkosťou do 100 MB.\n\nZadajte práve jedno z `file_data`, `file_path` a `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Cesta k súboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Local path of the document to extract data from",
+          "message": "Miestna cesta k dokumentu, z ktorého sa extrahujú dáta"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of the document to read and extract data from.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the file system cannot give a path.",
+          "message": "Miestna cesta k dokumentu, ktorý sa načíta a z ktorého sa extrahujú dáta.\n\nZadajte práve jedno z `file_data`, `file_path` a `parse_id`.  Kód, ktorý nesmie používať súborový systém, nemôže cestu zadať."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Názov súboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Názov dokumentu, ktorého prípona udáva jeho typ"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Názov dokumentu; Unstructured určuje typ dokumentu podľa jeho prípony.  Predvolený je základný názov `file_path`; pri `file_data` bez názvu sa rozpozná obsah PDF, PNG, JPEG, BMP a TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Pokyny"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Pokyny pre extrakciu"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Pokyny, ktoré riadia extrakciu, napríklad ako naložiť s hodnotami, ktoré dokument uvádza na viacerých miestach."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.display_name": {
+          "source": "Parse ID",
+          "message": "ID analýzy"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.short_desc": {
+          "source": "ID of a completed parse to extract data from",
+          "message": "ID dokončenej analýzy, z ktorej sa extrahujú dáta"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.desc": {
+          "source": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "ID dokončenej analýzy Unstructured, z ktorej sa extrahujú dáta namiesto z dokumentu.\n\nZadajte práve jedno z `file_data`, `file_path` a `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Profil"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.short_desc": {
+          "source": "Extraction profile",
+          "message": "Profil extrakcie"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.desc": {
+          "source": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+          "message": "Profil extrakcie; predvolený je `balanced`.  S `parse_id` sa nepoužíva."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Vyvážený"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Vyvážiť rýchlosť, cenu a presnosť"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Najlepší"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Uprednostniť presnosť"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Maximálne čakanie"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Maximálny čas čakania na výsledok v sekundách"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Maximálny čas čakania na výsledok v sekundách.\n\nExtrakcia, ktorá trvá dlhšie, pokračuje na strane Unstructured a akcia zlyhá s chybou, ktorá uvádza ID a umiestnenie úlohy."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval dopytovania"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Čas medzi kontrolami prebiehajúcej extrakcie v sekundách"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Čas medzi kontrolami extrakcie, ktorú Unstructured vykonáva na pozadí, v sekundách."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.display_name": {
           "source": "List workflows",

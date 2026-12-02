@@ -1713,9 +1713,11 @@ public:
     */
     std::atomic<bool> sandboxed{false};
 
-    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present)
+    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present,
+    //! qore_owner_rules_present)
     DLLLOCAL void setSandboxedFlag() {
         qore_sandboxed_code_present.store(true, std::memory_order_release);
+        qore_owner_rules_present.store(true, std::memory_order_release);
         sandboxed.store(true, std::memory_order_release);
     }
 
@@ -7343,6 +7345,11 @@ public:
     */
     DLLLOCAL static QoreParseOptions getParseOptions(const QoreProgram& pgm) {
         return pgm.priv->pwo.parse_options.loadShared();
+    }
+
+    //! returns the lent-domain gate of the classes of the Program (qore#8007; see qore_program_lent_gate())
+    DLLLOCAL static std::shared_ptr<std::atomic<bool>> getLentGate(const QoreProgram& pgm) {
+        return pgm.priv->pwo.parse_options.lent_gate;
     }
 
     //! returns the parse options in effect for the current thread: its scoped options of the Program, if any

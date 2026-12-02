@@ -24,7 +24,7 @@
           "message": "Klucz konsumenta API REST WooCommerce używany jako nazwa użytkownika dla uwierzytelniania HTTP Basic.\n\n**Aby uzyskać poświadczenia API:**\n1. Zaloguj się do panelu administracyjnego WordPress\n2. Przejdź do **WooCommerce > Ustawienia > Zaawansowane > API REST**\n3. Kliknij **Dodaj klucz**\n4. Wprowadź opis, wybierz użytkownika i uprawnienia **Odczyt/Zapis**\n5. Kliknij **Wygeneruj klucz API**\n6. Skopiuj **Klucz konsumenta** (zaczyna się od `ck_`)"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "Klucz konsumenta"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Sekret konsumenta API REST WooCommerce używany jako hasło dla uwierzytelniania HTTP Basic.\n\n**Aby uzyskać poświadczenia API:**\n1. Postępuj tak samo, jak dla klucza konsumenta powyżej\n2. Skopiuj **Sekret konsumenta** (zaczyna się od `cs_`)\n\n**Uwaga:** Sekret konsumenta jest wyświetlany tylko raz przy generowaniu. Jeśli go stracisz, będziesz musiał wygenerować nowe poświadczenia."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "Sekret konsumenta"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

@@ -40,7 +40,7 @@
           "message": "Mailgun doména pre odosielanie e-mailov.\n\nTypicky ide o poddoménu ako mg.example.com, ktorú ste overili v svojom Mailgun účte."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Odosielacia doména"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Vyberte oblasť Mailgun API podľa miesta, kde je váš účet uložený:\n\n- **US**: pre účty uložené v USA (predvolené)\n- **EÚ**: pre účty uložené v Európe s dátovou rezidenciou v Európe"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "Oblasť API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Kľúč Mailgun API pre overenie.\n\n**Ako získať kľúč API:**\n1. Prihláste sa do svojho účtu Mailgun na https://app.mailgun.com\n2. Prejdite na Nastavenia > Bezpečnosť API\n3. Vytvorte nový kľúč API alebo skopírujte svoj existujúci súkromný kľúč\n\n**Poznámka:** Uchovávajte svoj kľúč API v bezpečí a nikdy ho nezdieľajte verejne."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
