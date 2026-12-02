@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The worker of host-attestation.qtest: a host service that asks its host attestation (HostAttestation, qore#8257)
+# reached by the host's own code (directly, through library code, on threads, in tasks, in asynchronous I/O timers,
+# through host-owned queues) and by tenants (restricted by their options, sandboxed with a restricting or a trusting
+# sandbox, unrestricted but not allowed) in every way that the attestation must refuse; prints "<case>=<result>".  The
+# argument is the execution mode of the tenant Programs that it creates (default: ast)
+
+%modern
+%no-child-restrictions
+
+%requires AttLib
+
+#! the code of each tenant
+const TenantCode = "%modern
+auto sub t_call(code c) { return c(); }
+auto sub t_module(code m, code c) { return m(c); }
+auto sub t_thread(code c) { Queue q(); background q.push(c()); return q.get(); }
+auto sub t_task(code c) { ThreadPool tp(1); Queue q(); tp.submit(auto sub () { q.push(c()); }); auto v = q.get(); tp.stop(); return v; }
+auto sub t_svc(code svc, code c) { return svc(c); }
+auto sub t_svc0(code svc) { return svc(); }
+code sub t_closure(code c) { return auto sub () { return c(); }; }
+code sub t_ref() { return \\svc(); }
+code sub t_mref(object o) { return \\o.run(); }
+auto sub t_hold(object a) { return a.checkReason(); }
+auto sub t_capture_hold(object a) { return a.capture(); }
+auto sub t_runwith(object a, object s, code c) { try { return a.runWith(s, c); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+sub t_submit(object tp, code c) { tp.submit(c); }
+object sub t_job() { return new HostJob(); }
+";
+
+#! the attestation of the host, created on the main thread
+our HostAttestation A;
+#! a second attestation of the host, whose allowed set has an unrestricted tenant
+our HostAttestation A2;
+
+#! the host service: the reason of the attestation for its caller, "OK" if attested
+string sub svc() {
+    return A.checkReason();
+}
+
+#! as svc(), for the second attestation
+string sub svc2() {
+    return A2.checkReason();
+}
+
+#! a host class whose method asks the service
+class HostJob {
+    string run() {
+        return svc();
+    }
+}
+
+#! a service of the host: runs the code on a thread that it starts for its caller
+auto sub svc_thread(code c) {
+    Queue q();
+    background q.push(c());
+    return q.get();
+}
+
+#! a service of the host: runs the code in a task that it submits for its caller
+auto sub svc_task(code c) {
+    ThreadPool tp(1);
+    Queue q();
+    tp.submit(auto sub () { q.push(c()); });
+    auto v = q.get();
+    tp.stop();
+    return v;
+}
+
+#! a service of the host: runs the code in an asynchronous I/O timer that it adds for its caller
+auto sub svc_timer(code c) {
+    Queue q();
+    AsyncIoController::addTimer(now_us(), auto sub () { q.push(c()); });
+    return q.get();
+}
+
+#! a service of the host: creates a host closure that asks the service, and returns it
+code sub svc_make() {
+    return auto sub () { return svc(); };
+}
+
+#! a service of the host: captures a snapshot for its caller's work
+HostAttestationSnapshot sub svc_capture() {
+    return A.capture();
+}
+
+#! a service of the host: creates an attestation for its caller
+string sub svc_create() {
+    try {
+        SandboxManager::createHostAttestation();
+        return "created";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the execution modes of the tenant Programs
+const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+#! returns a tenant Program
+Program sub tenant(int po, *SandboxManager sm, string mode) {
+    Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+    p.setExecMode(Modes{mode});
+    if (sm) {
+        p.setSandboxManager(sm);
+    }
+    p.importFunction("svc");
+    p.importClass("HostJob");
+    p.parse(TenantCode, "tenant");
+    return p;
+}
+
+#! a trusting sandbox (code safety: uncontrolled APIs allowed)
+SandboxManager sub trusting() {
+    SandboxManager sm();
+    sm.setUncontrolledApiPolicy(True);
+    return sm;
+}
+
+string mode = ARGV[0] ?? "ast";
+
+hash<string, auto> results;
+
+# before the attestation exists: a tenant's reference to the host service, replayed later, and a thread of the host
+Program early = tenant(PO_NO_NETWORK, NOTHING, mode);
+code early_ref = early.callFunction("t_ref");
+Queue early_go();
+Queue early_done();
+background (auto sub () {
+    early_go.get();
+    early_done.push(svc());
+    early_done.push(svc_create());
+    # a thread that the early thread starts after the attestation exists: its root is the early thread's origin
+    Queue q();
+    background q.push(svc());
+    early_done.push(q.get());
+})();
+
+A = SandboxManager::createHostAttestation();
+
+early_go.push(True);
+results."early-thread" = early_done.get();
+results."early-thread-create" = early_done.get();
+results."early-thread-child" = early_done.get();
+results."early-ref-replay" = early_ref();
+
+# the positive cases: the host's own code
+results."host-direct" = svc();
+results."host-free" = SandboxManager::isCallChainFreeOfRestrictedCode();
+results."host-module" = AttLib::call(\svc());
+results."host-thread" = svc_thread(\svc());
+results."host-thread-nested" = svc_thread(auto sub () { return svc_thread(\svc()); });
+results."host-task" = svc_task(\svc());
+results."host-timer" = svc_timer(\svc());
+results."host-module-thread" = AttLib::call_in_background(\svc());
+results."host-system-policy" = SandboxManager::callWithSystemPolicy(\svc());
+# host work started inside a system policy: its context is the host's (qore#8256 helper)
+results."host-system-policy-thread" = SandboxManager::callWithSystemPolicy(
+    auto sub () { return svc_thread(\svc()); });
+results."host-system-policy-task" = SandboxManager::callWithSystemPolicy(
+    auto sub () { return svc_task(\svc()); });
+results."host-system-policy-timer" = SandboxManager::callWithSystemPolicy(
+    auto sub () { return svc_timer(\svc()); });
+{
+    AttLib::add_listener(\svc());
+    results."host-listener" = AttLib::fire()[0];
+    AttLib::clear_listeners();
+}
+results."host-made-closure" = svc_make()();
+
+# host-owned queue: capture() and runWith()
+{
+    HostAttestationSnapshot snap = A.capture();
+    results."runwith-clean-thread" = svc_thread(auto sub () { return A.runWith(snap, \svc()); });
+    results."runwith-clean-main" = A.runWith(snap, \svc());
+}
+
+# a reused pool worker: an attested item, then an item of a tenant, then an attested item again
+{
+    ThreadPool tp(1, 1, 1);
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    Queue q();
+    tp.submit(auto sub () { q.push({"tid": gettid(), "r": svc()}); });
+    hash<auto> h1 = q.get();
+    p.callFunction("t_submit", tp, auto sub () { q.push({"tid": gettid(), "r": svc()}); });
+    hash<auto> h2 = q.get();
+    tp.submit(auto sub () { q.push({"tid": gettid(), "r": svc()}); });
+    hash<auto> h3 = q.get();
+    tp.stop();
+    results."reused-worker-1" = h1.r;
+    results."reused-worker-2" = h2.r;
+    results."reused-worker-3" = h3.r;
+    results."reused-worker-same-thread" = h1.tid == h2.tid && h1.tid == h3.tid;
+}
+
+# the tenants
+foreach list<auto> t in (("restricted", PO_NO_NETWORK, NOTHING), ("sandboxed", 0, new SandboxManager()),
+        ("trusting", 0, trusting()), ("unrestricted", 0, NOTHING)) {
+    string tn = t[0];
+    Program p = tenant(t[1], t[2], mode);
+    results{tn + "-call"} = p.callFunction("t_call", \svc());
+    results{tn + "-free"} = p.callFunction("t_call", \SandboxManager::isCallChainFreeOfRestrictedCode());
+    results{tn + "-module"} = p.callFunction("t_module", \AttLib::call(), \svc());
+    results{tn + "-thread"} = p.callFunction("t_thread", \svc());
+    results{tn + "-thread-module"} = p.callFunction("t_thread", auto sub () { return AttLib::call(\svc()); });
+    results{tn + "-task"} = p.callFunction("t_task", \svc());
+    results{tn + "-svc-thread"} = p.callFunction("t_svc", \svc_thread(), \svc());
+    results{tn + "-svc-task"} = p.callFunction("t_svc", \svc_task(), \svc());
+    results{tn + "-svc-timer"} = p.callFunction("t_svc", \svc_timer(), \svc());
+    # a closure of the tenant that the host runs later
+    code tc = p.callFunction("t_closure", \svc());
+    results{tn + "-closure-replay"} = tc();
+    results{tn + "-closure-replay-thread"} = svc_thread(tc);
+    # a reference of the tenant to the host service, replayed later by the host, also through copies and bindings
+    code tr = p.callFunction("t_ref");
+    results{tn + "-ref-replay"} = tr();
+    list<code> copies = (tr,);
+    hash<string, code> hcopies = {"r": tr};
+    results{tn + "-ref-copy-replay"} = copies[0]() + "," + hcopies.r();
+    results{tn + "-ref-bound-replay"} = SandboxManager::bindCall(tr)();
+    results{tn + "-ref-replay-thread"} = svc_thread(tr);
+    # a reference of the tenant to a method of an object of the host, replayed later by the host
+    HostJob mjob();
+    code mr = p.callFunction("t_mref", mjob);
+    results{tn + "-method-ref-replay"} = mr();
+    results{tn + "-method-ref-replay-thread"} = svc_thread(mr);
+    # a closure that the host creates on a thread that the tenant started, replayed later on the main thread
+    code made = p.callFunction("t_thread", \svc_make());
+    results{tn + "-host-closure-from-tenant-thread"} = made();
+    # the tenant holds the attestation
+    results{tn + "-hold-check"} = p.callFunction("t_hold", A);
+    HostAttestationSnapshot leaked = A.capture();
+    results{tn + "-hold-runwith-leaked"} = p.callFunction("t_runwith", A, leaked, \svc());
+    # a snapshot captured for the tenant, replayed by the host on its own thread
+    HostAttestationSnapshot ts = p.callFunction("t_svc0", \svc_capture());
+    results{tn + "-snapshot-replay"} = A.runWith(ts, \svc());
+    results{tn + "-snapshot-replay-thread"} = svc_thread(auto sub () { return A.runWith(ts, \svc()); });
+    # the tenant asks the host to create an attestation
+    results{tn + "-svc-create"} = p.callFunction("t_svc0", \svc_create());
+    # an object of a host class that the tenant created, whose method the host runs later (a documented residual: the
+    # attestation covers who supplied the code, not the data)
+    object job = p.callFunction("t_job");
+    results{tn + "-host-object-replay"} = job.run();
+}
+
+# identity: an unrestricted tenant in the allowed set of the second attestation only
+{
+    Program u = tenant(0, NOTHING, mode);
+    Program r = tenant(PO_NO_NETWORK, NOTHING, mode);
+    A2 = SandboxManager::createHostAttestation((u, r));
+    results."allowed-host" = svc2();
+    results."allowed-unrestricted-call" = u.callFunction("t_call", \svc2());
+    results."allowed-unrestricted-thread" = u.callFunction("t_thread", \svc2());
+    results."allowed-unrestricted-call-other" = u.callFunction("t_call", \svc());
+    results."allowed-restricted-call" = r.callFunction("t_call", \svc2());
+    # a snapshot of another attestation
+    try {
+        A.runWith(A2.capture(), \svc());
+        results."runwith-other-attestation" = "accepted";
+    } catch (hash<ExceptionInfo> ex) {
+        results."runwith-other-attestation" = ex.err;
+    }
+}
+
+# nested snapshots
+{
+    HostAttestationSnapshot clean = A.capture();
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    HostAttestationSnapshot dirty = p.callFunction("t_svc0", \svc_capture());
+    results."runwith-clean-dirty" = A.runWith(clean, auto sub () { return A.runWith(dirty, \svc()); });
+    results."runwith-dirty-clean" = A.runWith(dirty, auto sub () {
+        try {
+            return A.runWith(clean, \svc());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    });
+}
+
+# host callbacks handed to tenants: marked untrusted, also through bindings
+{
+    code u = HostAttestation::untrusted(\svc());
+    results."untrusted-direct" = u();
+    AttLib::add_listener(u);
+    results."untrusted-listener" = AttLib::fire()[0];
+    AttLib::clear_listeners();
+    results."untrusted-bound" = SandboxManager::bindCall(u)();
+    results."untrusted-bound-twice" = SandboxManager::bindCall(SandboxManager::bindCall(u))();
+    results."untrusted-system-policy" = SandboxManager::createSystemPolicyCall(u)();
+    results."untrusted-thread" = svc_thread(u);
+}
+
+# a trusted build is a barrier: never attested
+results."trusted-build" = SandboxManager::createTrustedBuildCall(\svc())();
+
+# copies of the attestation and its snapshots are refused
+try {
+    HostAttestation c = A.copy();
+    results."copy" = "copied";
+} catch (hash<ExceptionInfo> ex) {
+    results."copy" = ex.err;
+}
+
+# the attestation and its snapshots cannot be serialized
+try {
+    Serializable::serialize(A);
+    results."serialize" = "serialized";
+} catch (hash<ExceptionInfo> ex) {
+    results."serialize" = ex.err;
+}
+try {
+    Serializable::serialize(A.capture());
+    results."serialize-snapshot" = "serialized";
+} catch (hash<ExceptionInfo> ex) {
+    results."serialize-snapshot" = ex.err;
+}
+
+# assert()
+try {
+    A.assert();
+    results."assert-host" = "OK";
+} catch (hash<ExceptionInfo> ex) {
+    results."assert-host" = ex.err;
+}
+{
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    results."assert-tenant" = p.callFunction("t_call", auto sub () {
+        try {
+            A.assert();
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    });
+}
+
+%ifdef QoreDebug
+# foreign-language code on the stack (the language modules' stack locations, the foreign-runtime frame)
+results."foreign-external-frame" = call_function("dbg_attest_call_with_external_frame", \svc());
+results."foreign-runtime-frame-host" = call_function("dbg_attest_call_with_foreign_runtime_frame", \svc(), NOTHING,
+    True);
+{
+    Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+    results."foreign-runtime-frame-tenant" = call_function("dbg_attest_call_with_foreign_runtime_frame", \svc(), p);
+}
+results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_foreign_runtime_frame", \svc());
+# a thread of the embedding application, marked clean or not
+{
+    hash<auto> h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, True);
+    results."embedder-marked" = sprintf("mark=%d after=%d attested=%y", h.mark_rc, h.mark_after_rc, h.result);
+    h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, False);
+    results."embedder-unmarked" = sprintf("attested=%y", h.result);
+    results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
+}
+%endif
+
+foreach hash<auto> i in (results.pairIterator()) {
+    printf("%s=%s\n", i.key, i.value);
+}

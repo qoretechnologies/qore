@@ -41365,7 +41365,8 @@ static QoreValue f_dbg_attest_call_with_foreign_runtime_frame(const QoreListNode
     if (*xsink) {
         return QoreValue();
     }
-    QoreForeignRuntimeFrameHelper frame(*pgm);
+    // with \a current: the Program of the calling code
+    QoreForeignRuntimeFrameHelper frame(get_param_value(params, 2).getAsBool() ? getProgram() : *pgm);
     return call->invoke(nullptr, xsink);
 }
 
@@ -41376,7 +41377,8 @@ struct DbgEmbedderThreadArg {
     int register_rc = -1;
     int mark_rc = -1;
     int mark_after_rc = -1;
-    QoreValue result;
+    //! 1 if the code returned True, 0 if False, -1 otherwise
+    int result = -1;
     std::string error;
 };
 
@@ -41391,7 +41393,10 @@ extern "C" void* dbg_embedder_thread(void* arg) {
     }
     {
         ExceptionSink xsink;
-        a->result = a->call->invoke(nullptr, &xsink);
+        ValueHolder rv(a->call->invoke(nullptr, &xsink), &xsink);
+        if (rv->getType() == NT_BOOLEAN) {
+            a->result = rv->getAsBool() ? 1 : 0;
+        }
         if (xsink) {
             QoreValue err = xsink.getExceptionErr();
             a->error = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "exception";
@@ -41399,7 +41404,6 @@ extern "C" void* dbg_embedder_thread(void* arg) {
         }
         // Qore code has run on the thread: it can no longer be marked clean
         a->mark_after_rc = qore_embedder_mark_thread_clean();
-        a->result.discard(&xsink);
         xsink.clear();
     }
     q_deregister_foreign_thread();
@@ -41426,7 +41430,7 @@ static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, Runtim
     h->setKeyValue("register_rc", a.register_rc, xsink);
     h->setKeyValue("mark_rc", a.mark_rc, xsink);
     h->setKeyValue("mark_after_rc", a.mark_after_rc, xsink);
-    h->setKeyValue("result", a.result.getType() == NT_BOOLEAN ? QoreValue(a.result.getAsBool()) : QoreValue(), xsink);
+    h->setKeyValue("result", a.result < 0 ? QoreValue() : QoreValue(a.result == 1), xsink);
     h->setKeyValue("error", a.error.empty() ? QoreValue() : QoreValue(new QoreStringNode(a.error)), xsink);
     return h.release();
 }
@@ -42349,8 +42353,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_attest_call_with_external_frame", f_dbg_attest_call_with_external_frame,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_attest_call_with_foreign_runtime_frame", f_dbg_attest_call_with_foreign_runtime_frame,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
-        QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "defining_pgm");
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 3, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "defining_pgm", boolTypeInfo, QoreValue(false),
+        "current");
     qns.addBuiltinVariant("dbg_attest_embedder_thread", f_dbg_attest_embedder_thread,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
         boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
