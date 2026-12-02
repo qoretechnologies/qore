@@ -74,6 +74,11 @@ File f();
 f.open2(qfile, O_CREAT | O_WRONLY | O_TRUNC);
 f.write("%modern\n");
 f.close();
+# a session file with a display expression, which is set when the file is loaded
+string sessin = dir + "/session-in.yaml";
+f.open2(sessin, O_CREAT | O_WRONLY | O_TRUNC);
+f.write("settings:\n  displays:\n    - \"refusal-test\"\n");
+f.close();
 string cmdfile = dir + "/commands.txt";
 f.open2(cmdfile, O_CREAT | O_WRONLY | O_TRUNC);
 f.write("# no commands\n");
@@ -88,6 +93,9 @@ hash<auto> sub make_h(hash<MemberTarget> t, string restriction, string route) {
         "cmdfile": cmdfile,
         "sessfile": sprintf("%s/session-%s-%s-%s.yaml", dir, t.member, restriction, route),
         "noscript": dir + "/no-such-script.q",
+        "sessin": sessin,
+        # a file and a directory that do not exist
+        "missing": dir + "/missing",
         "pgmname": "refusal-test-program",
         "script": "%modern\n",
         # the Program that terminateProgram() ends, with its control object
@@ -100,8 +108,25 @@ hash<auto> sub make_h(hash<MemberTarget> t, string restriction, string route) {
     };
 }
 
+#! the text of each refusal: member -> restriction -> route -> text
+hash<string, hash<string, hash<string, string>>> refusals;
+
 #! calls the target by the route in a Program with the restriction; returns the outcome
-string sub check(int i, hash<MemberTarget> t, string restriction, int po, string route) {
+/** The text of a refusal is kept in \a text; a call that changed the working directory gets \c ":cwd-changed",
+    and the directory is restored
+*/
+string sub check(int i, hash<MemberTarget> t, string restriction, int po, string route, reference<*string> text) {
+    string cwd = getcwd();
+    string rv = check_intern(i, t, restriction, po, route, \text);
+    if (getcwd() != cwd) {
+        chdir(cwd);
+        rv += ":cwd-changed";
+    }
+    return rv;
+}
+
+string sub check_intern(int i, hash<MemberTarget> t, string restriction, int po, string route,
+        reference<*string> text) {
     Program p(po);
     # a Program inherits PO_ALLOW_DEBUGGER from this one
     if (!(po & PO_ALLOW_DEBUGGER)) {
@@ -116,6 +141,7 @@ string sub check(int i, hash<MemberTarget> t, string restriction, int po, string
     try {
         p.parse(LibraryMemberRefusalCases::route_code(t, route), route);
     } catch (hash<ExceptionInfo> ex) {
+        text = refusal_text(t, route, ex);
         return normalize(t, route, "parse", ex);
     }
     hash<auto> h = make_h(t, restriction, route);
@@ -123,10 +149,16 @@ string sub check(int i, hash<MemberTarget> t, string restriction, int po, string
     try {
         auto rv = p.callFunction("t", o, h);
         if (t.dispatch{route}) {
+            text = rv;
             return normalize_text(t, route, rv);
+        }
+        if (t.eval_result && rv.typeCode() == NT_HASH && rv.error) {
+            text = sprintf("%s (%s)", rv.error.desc, rv.error.err);
+            return normalize_text(t, route, text);
         }
         return "ok";
     } catch (hash<ExceptionInfo> ex) {
+        text = refusal_text(t, route, ex);
         return normalize(t, route, "run", ex);
     }
 }
@@ -135,7 +167,16 @@ foreach hash<MemberTarget> t in (targets) {
     int i = $#;
     foreach hash<auto> r in (LibraryMemberRefusalCases::restrictions(t).pairIterator()) {
         foreach string route in (LibraryMemberRefusalCases::routes(t)) {
-            out.printf("%s|%s|%s|%s\n", t.id, r.key, route, check(i, t, r.key, r.value, route));
+            *string text;
+            out.printf("%s|%s|%s|%s\n", t.id, r.key, route, check(i, t, r.key, r.value, route, \text));
+            if (exists text) {
+                refusals{t.id}{r.key}{route} = text;
+            }
+            # a refusal of a missing file gives the same text as one of an existing file
+            if (t.twin && r.key =~ /^no-/ && exists refusals{t.twin}{r.key}{route}) {
+                out.printf("text|%s|%s|%s|%s\n", t.id, r.key, route,
+                    text == refusals{t.twin}{r.key}{route} ? "same" : sprintf("differs: %y", text));
+            }
         }
     }
 }

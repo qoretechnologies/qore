@@ -55,8 +55,33 @@ public hashdecl MemberTarget {
     string pos = "ok";
     #! routes of the library's own code that call the member for the caller: route -> code that returns the error
     #! that the library reports for the command, or nothing; the code calls a library method of \c x, an object of
-    #! the restricted code's subclass \c X of the library class
+    #! the restricted code's subclass \c X of the library class (\c o for a target with \c own)
     hash<string, string> dispatch = {};
+
+    # the members that reach a domain through a private member of the library that declares it (qore#8205): the
+    # public member declares no domain, so its calls are refused when the private member is entered
+    #! the library method whose refusal names the domain, if the member itself does not declare it
+    string refused = "";
+    #! the class of \c refused, if it is not \c cls
+    string refused_cls = "";
+    #! True if the calls are made on an object \c o of the restricted code's own subclass \c X of the library class
+    bool own = False;
+    #! the routes, if not those of the kind of member
+    list<string> routes = ();
+    #! domains that the member does not use for the arguments of the case: callers restricted from them succeed
+    list<string> allowed = ();
+    #! the outcomes of callers restricted from a domain that differ from the refusal: domain -> outcome
+    hash<string, string> neg = {};
+    #! False if the calls are not made by unrestricted callers and callers restricted from another domain
+    bool positives = True;
+    #! an expression of the restricted code, with \c $O for the object, that is false after a refused call: what
+    #! the member must not have done before it was refused
+    string side = "";
+    #! True if the member returns the errors of its commands in a hash with \c error
+    bool eval_result = False;
+    #! the case whose refusals must give the same text (the same member with an existing file instead of a missing
+    #! one, which must not be told apart)
+    string twin = "";
 }
 
 #! the PO_* option that restricts each functional domain (DEBUGGER is allowed by PO_ALLOW_DEBUGGER)
@@ -84,6 +109,10 @@ public const Routes = {
     "constructor": ("direct", "closure", "create_object", "create_object_args", "reflection-newobject",
         "reflection-constructor", "reflection-variant", "subclass-implicit", "subclass-explicit"),
 };
+
+#! the routes of a member that the restricted code calls on its own object (see MemberTarget::own)
+public const OwnRoutes = ("direct", "direct-auto", "callref", "callref-auto", "closure", "closure-auto",
+    "call_object_method", "call_object_method_args", "call_function-ref", "call_function_args-ref", "reflection-method");
 
 #! the routes of each kind of member whose call is bound when the restricted code is parsed, so that it is refused
 #! then; the others are refused when the call is made
@@ -171,6 +200,24 @@ public const Targets = (
         "make": "new HostCmdLine()", "domains": ("FILESYSTEM",),
         "dispatch": {"dispatch-session-save": "auto x = new X(h); x.processCmdLine(\"session save \" + h.sessfile); "
             "return x.getCommandError();"}},
+    # a session file is read by a private member that declares the domain; without a file nothing is read
+    <MemberTarget>{"id": "DebugCommandLine::loadSession", "part": 2, "module": "DebugCmdLine", "kind": "method",
+        "cls": "DebugCmdLine::DebugCommandLine", "member": "loadSession", "args": ("h.sessin",), "params": "*string fn",
+        "pargs": "fn", "ctor_args": "NOTHING, False", "body": CmdLineBody, "domains": ("FILESYSTEM",),
+        "refused": "readSessionFile", "own": True, "routes": OwnRoutes, "side": "$O.getSessionSettings().displays",
+        "dispatch": {"dispatch-session-load": "o.processCmdLine(\"session load \" + h.sessin); "
+            "return o.getCommandError();"}},
+    <MemberTarget>{"id": "DebugCommandLine::loadSession missing file", "part": 2, "module": "DebugCmdLine",
+        "kind": "method", "cls": "DebugCmdLine::DebugCommandLine", "member": "loadSession", "args": ("h.missing",),
+        "params": "*string fn", "pargs": "fn", "ctor_args": "NOTHING, False", "body": CmdLineBody,
+        "domains": ("FILESYSTEM",), "refused": "readSessionFile", "own": True, "routes": OwnRoutes,
+        "positives": False, "twin": "DebugCommandLine::loadSession",
+        "dispatch": {"dispatch-session-load": "o.processCmdLine(\"session load \" + h.missing); "
+            "return o.getCommandError();"}},
+    <MemberTarget>{"id": "DebugCommandLine::loadSession without a file", "part": 2, "module": "DebugCmdLine",
+        "kind": "method", "cls": "DebugCmdLine::DebugCommandLine", "member": "loadSession", "params": "*string fn",
+        "pargs": "fn", "ctor_args": "NOTHING, False", "body": CmdLineBody, "domains": (), "allowed": ("FILESYSTEM",),
+        "own": True, "routes": OwnRoutes},
     <MemberTarget>{"id": "DebugLinenoiseCommandLine::runCmdLine", "part": 2, "module": "DebugLinenoiseCmdLine",
         "kind": "method", "cls": "DebugLinenoiseCmdLine::DebugLinenoiseCommandLine", "member": "runCmdLine",
         "body": DoCommandBody, "make": "new HostLinenoise()",
@@ -201,7 +248,29 @@ public const Targets = (
         "args": ("h.pgmname", "NOTHING", "()", "h.script"), "rt": "Program",
         "params": "string fileName, *hash<auto> opts, list<auto> args, *string script",
         "pargs": "fileName, opts, args, script", "ctor_args": "\"refusal-test\"", "body": DpcBody,
-        "make": "new HostDpc()", "domains": ("EMBEDDED_LOGIC",), "debugger": True},
+        "make": "new HostDpc()", "domains": ("EMBEDDED_LOGIC",), "allowed": ("FILESYSTEM", "TERMINAL_IO"),
+        "debugger": True},
+    # the source of a script is read from a file or standard input by private members that declare the domains,
+    # before the program is created
+    <MemberTarget>{"id": "DebugProgramControl::createProgram from a file", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "createProgram",
+        "args": ("h.qfile", "NOTHING", "()"), "ctor_args": "\"refusal-test\"", "body": DpcBody,
+        "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile", "own": True, "routes": OwnRoutes,
+        "side": "$O.getAllPrograms()"},
+    <MemberTarget>{"id": "DebugProgramControl::createProgram from a missing file", "part": 3,
+        "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
+        "member": "createProgram", "args": ("h.missing", "NOTHING", "()"), "ctor_args": "\"refusal-test\"",
+        "body": DpcBody, "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile", "own": True,
+        "routes": OwnRoutes, "side": "$O.getAllPrograms()", "positives": False,
+        "twin": "DebugProgramControl::createProgram from a file",
+        "dispatch": {"dispatch-create": "auto r = o.processCommand({\"id\": 0}, {\"cmd\": \"program//create\", "
+            "\"filename\": h.missing, \"args\": ()}); "
+            "return r.result.err ? sprintf(\"%s (%s)\", r.result.desc, r.result.err) : NOTHING;"}},
+    <MemberTarget>{"id": "DebugProgramControl::createProgram from standard input", "part": 3,
+        "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
+        "member": "createProgram", "args": ("\"/dev/stdin\"", "NOTHING", "()"), "ctor_args": "\"refusal-test\"",
+        "body": DpcBody, "domains": ("TERMINAL_IO",), "debugger": True, "refused": "readScriptInput", "own": True,
+        "routes": OwnRoutes, "side": "$O.getAllPrograms()"},
     <MemberTarget>{"id": "DebugProgramControl::terminateProgram", "part": 3, "module": "DebugProgramControl",
         "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "terminateProgram",
         "args": ("h.pgm",), "params": "ProgramControl pgm", "pargs": "pgm", "ctor_args": "\"refusal-test\"",
@@ -215,6 +284,22 @@ public const Targets = (
         "pargs": "script, args, opts", "make": "new DebugMcpServer::DebugMcpLocalSession()",
         "clean": "on_exit $O.close();", "domains": ("DEBUGGER", "EMBEDDED_LOGIC"), "debugger": True,
         "pos": "run:FILE-OPEN2-ERROR"},
+    <MemberTarget>{"id": "DebugMcpLocalSession::launch from a file", "part": 3, "module": "DebugMcpServer",
+        "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch", "args": ("h.qfile",),
+        "clean": "on_exit $O.close();", "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile",
+        "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True, "routes": OwnRoutes,
+        "side": "!$O.isProgramEnded()", "positives": False},
+    <MemberTarget>{"id": "DebugMcpLocalSession::launch from a missing file", "part": 3, "module": "DebugMcpServer",
+        "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch", "args": ("h.missing",),
+        "clean": "on_exit $O.close();", "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile",
+        "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True, "routes": OwnRoutes,
+        "side": "!$O.isProgramEnded()", "positives": False, "twin": "DebugMcpLocalSession::launch from a file"},
+    <MemberTarget>{"id": "DebugMcpLocalSession::launch from standard input", "part": 3, "module": "DebugMcpServer",
+        "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch",
+        "args": ("\"/dev/stdin\"",), "clean": "on_exit $O.close();", "domains": ("TERMINAL_IO",), "debugger": True,
+        # the capture of the process's output that a launch starts first declares TERMINAL_IO as well
+        "refused": "captureOutput", "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True,
+        "routes": OwnRoutes, "side": "!$O.isProgramEnded()", "positives": False},
     <MemberTarget>{"id": "DebugMcpLocalSession::terminate", "part": 3, "module": "DebugMcpServer", "kind": "method",
         "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "terminate", "rt": "hash<auto>",
         "make": "new DebugMcpServer::DebugMcpLocalSession()", "clean": "on_exit $O.close();",
@@ -248,6 +333,17 @@ public const Targets = (
         "cls": "QoreRepl::QoreRepl", "member": "run", "args": ("h.runopts",), "params": "*hash<auto> options",
         "pargs": "options", "ctor_args": "h.replopts", "make": "new QoreRepl::QoreRepl(h.replopts)",
         "domains": ("TERMINAL_IO",)},
+    # the working directory is changed by a private member that declares the domains; a REPL whose Program is
+    # restricted from the file system refuses the command itself
+    <MemberTarget>{"id": "QoreRepl::eval /cd", "part": 4, "module": "QoreRepl", "kind": "method",
+        "cls": "QoreRepl::QoreRepl", "member": "eval", "args": ("\"/cd \" + h.dir",), "ctor_args": "h.replopts",
+        "domains": ("PROCESS_CONTROL", "FILESYSTEM"), "refused": "changeDirectory", "own": True, "routes": OwnRoutes,
+        "eval_result": True, "pos": "ok:cwd-changed",
+        "neg": {"FILESYSTEM": "run:/cd is disabled: filesystem access is restricted (PO_NO_FILESYSTEM) (REPL-ERROR)"}},
+    <MemberTarget>{"id": "QoreRepl::eval /cd to a missing directory", "part": 4, "module": "QoreRepl",
+        "kind": "method", "cls": "QoreRepl::QoreRepl", "member": "eval", "args": ("\"/cd \" + h.missing",),
+        "ctor_args": "h.replopts", "domains": ("PROCESS_CONTROL",), "refused": "changeDirectory", "own": True,
+        "routes": OwnRoutes, "eval_result": True, "positives": False, "twin": "QoreRepl::eval /cd"},
     <MemberTarget>{"id": "UrlDownloader::cancel", "part": 4, "module": "UrlDownloader", "kind": "method",
         "cls": "UrlDownloader::UrlDownloader", "member": "cancel", "make": "new UrlDownloader::UrlDownloader()",
         "domains": ("THREAD_CONTROL",)},
@@ -272,17 +368,19 @@ public list<string> sub modules(int part) {
 public hash<string, int> sub restrictions(hash<MemberTarget> t) {
     int base = PO_NEW_STYLE | (t.debugger ? PO_ALLOW_DEBUGGER : 0);
     hash<string, int> rv;
-    foreach string dom in (t.domains) {
+    foreach string dom in (t.domains + t.allowed) {
         rv{"no-" + dom} = dom == "DEBUGGER" ? PO_NEW_STYLE : base | DomainOptions{dom};
     }
-    rv.other = base | OtherRestriction;
-    rv.none = base;
+    if (t.positives) {
+        rv.other = base | OtherRestriction;
+        rv.none = base;
+    }
     return rv;
 }
 
 #! returns the routes of a target
 public list<string> sub routes(hash<MemberTarget> t) {
-    return Routes{t.kind} + keys t.dispatch;
+    return (t.routes ?: Routes{t.kind}) + keys t.dispatch;
 }
 
 #! returns the expected outcome of a call of a target by a route under a restriction
@@ -295,7 +393,14 @@ public string sub expected(hash<MemberTarget> t, string restriction, string rout
         return t.pos;
     }
     string dom = restriction.substr(3);
-    return ParseRoutes{t.kind}{route}
+    if (inlist(dom, t.allowed)) {
+        return t.pos;
+    }
+    if (t.neg{dom}) {
+        return t.neg{dom};
+    }
+    # a member that reaches the domain through a private member is refused when the private member is entered
+    return (!t.refused && ParseRoutes{t.kind}{route})
         ? sprintf("parse:PARSE-EXCEPTION:%s", dom)
         : sprintf("run:INVALID-FUNCTION-ACCESS:%s", dom);
 }
@@ -344,10 +449,16 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                 "sprintf(\"%d variants\", l.size()); } return l[0]; }\n";
         }
     }
+    if (t.own) {
+        # the restricted code's own object, which the routes take as the object that the host gives (o)
+        decls += subclass_decl(t);
+    }
     if (t.dispatch{route}) {
         # the restricted code's own object: a method of an object that the host lends to restricted code lends it
         # the file system, network and external information domains (qore#7052)
-        decls += subclass_decl(t);
+        if (!t.own) {
+            decls += subclass_decl(t);
+        }
         body = t.dispatch{route};
     } else if (t.kind == "method") {
         switch (route) {
@@ -385,7 +496,9 @@ public string sub route_code(hash<MemberTarget> t, string route) {
             case "reflection-method":
                 # the restricted code's own object: Reflection refuses the calls of methods of the host's objects
                 # (see reflection-host)
-                decls += subclass_decl(t);
+                if (!t.own) {
+                    decls += subclass_decl(t);
+                }
                 body = sprintf("auto x = new X(h); %sreturn new Reflection::NormalMethod("
                     "Reflection::Class::forName(\"%s\"), \"%s\").call(x%s);", clean(t, "x"), c, m, comma_args(t));
                 break;
@@ -498,6 +611,13 @@ public string sub route_code(hash<MemberTarget> t, string route) {
     if (!body) {
         throw "REFUSAL-TEST-ERROR", sprintf("%s: unknown route %y", t.id, route);
     }
+    if (t.own) {
+        if (t.side) {
+            body = sprintf("try { %s } catch (hash<ExceptionInfo> ex) { if (%s) { throw \"REFUSAL-TEST-SIDE-EFFECT\", "
+                "ex.err; } rethrow; }", body, replace(t.side, "$O", "o"));
+        }
+        return sprintf("%sauto sub t(auto host_o, hash<auto> h) { auto o = new X(h); %s }\n", decls, body);
+    }
     return sprintf("%sauto sub t(auto o, hash<auto> h) { %s }\n", decls, body);
 }
 
@@ -510,6 +630,9 @@ public string sub route_code(hash<MemberTarget> t, string route) {
 public string sub needle(hash<MemberTarget> t, string route) {
     if (t.kind == "function") {
         return "'" + t.member + "(";
+    }
+    if (t.refused) {
+        return sprintf("%s::%s(", (t.refused_cls ?: t.cls).split("::").last(), t.refused);
     }
     if (route == "interface") {
         return "::X::" + t.member + "(";
@@ -538,6 +661,18 @@ public string sub normalize(hash<MemberTarget> t, string route, string phase, ha
         e = e.next;
     }
     return first ?? sprintf("%s:%s", phase, ex.err);
+}
+
+#! returns the text of the refusal of an exception that names the member, if any
+public *string sub refusal_text(hash<MemberTarget> t, string route, hash<ExceptionInfo> ex) {
+    string n = needle(t, route);
+    *hash<ExceptionInfo> e = ex;
+    while (e) {
+        if ((e.err == "PARSE-EXCEPTION" || e.err == "INVALID-FUNCTION-ACCESS") && e.desc.find(n) >= 0) {
+            return e.desc;
+        }
+        e = e.next;
+    }
 }
 
 #! returns the outcome of the error text of a command that the library's own code ran for the caller

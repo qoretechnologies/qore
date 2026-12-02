@@ -22,6 +22,13 @@
       and explicit calls of a library constructor by a subclass's constructor
     - the library's own commands that call the member for the caller, on the restricted code's own object
 
+    A member that reaches a domain only for some of its arguments or commands (a session file, the script of a
+    debugged program read from a file or standard input, the REPL's \c /cd command) does so through a private member
+    that declares the domain: its calls, on the restricted code's own objects, are refused when the private member is
+    entered, before the member has done anything (checked after each refused call, with the working directory), with
+    the same text for a file or directory that does not exist as for one that does; its other uses (no session file,
+    a script given as text) are allowed to callers restricted from the domain.
+
     Most calls are made on objects that the host creates and gives to the restricted code.  Each call is refused, when
     the restricted code is parsed if the call is bound then, otherwise when it is made, with an error that names the
     member and the refused domain.  The same calls by a Program restricted from another domain only, and by an
@@ -107,12 +114,17 @@ class LibraryMemberRefusalBase inherits QUnit::Test {
         assertEq(0, rc, "the child process ends normally; stderr: " + err.substr(0, 4000));
 
         hash<string, string> observed;
+        hash<string, string> texts = {};
         list<string> loaded = ();
         foreach string line in (ReadOnlyFile::readTextFile(result).split("\n")) {
             if (!line.val()) {
                 continue;
             }
             list<string> l = line.split("|");
+            if (l[0] == "text") {
+                texts{l[1] + "|" + l[2] + "|" + l[3]} = l[4..].join("|");
+                continue;
+            }
             if (l[0] == "load") {
                 assertEq("ok", l[2..].join("|"), sprintf("%s: a restricted Program loads %s", mode, l[1]));
                 push loaded, l[1];
@@ -136,6 +148,28 @@ class LibraryMemberRefusalBase inherits QUnit::Test {
             }
         }
         assertEq({}, observed, mode + ": the child made no other calls");
+
+        # a refusal does not tell a missing file or directory from an existing one
+        foreach hash<MemberTarget> t in (LibraryMemberRefusalCases::targets(part)) {
+            if (!t.twin) {
+                continue;
+            }
+            hash<MemberTarget> twin = (map $1, LibraryMemberRefusalCases::Targets, $1.id == t.twin)[0];
+            foreach string restriction in (keys LibraryMemberRefusalCases::restrictions(t)) {
+                if (restriction !~ /^no-/ || !LibraryMemberRefusalCases::restrictions(twin){restriction}) {
+                    continue;
+                }
+                foreach string route in (LibraryMemberRefusalCases::routes(t)) {
+                    if (!inlist(route, LibraryMemberRefusalCases::routes(twin))) {
+                        continue;
+                    }
+                    string key = t.id + "|" + restriction + "|" + route;
+                    assertEq("same", remove texts{key}, sprintf("%s: the refusal text of %s %s %s", mode, t.id,
+                        restriction, route));
+                }
+            }
+        }
+        assertEq({}, texts, mode + ": no other refusal texts were compared");
         assertGt(0, count);
     }
 }

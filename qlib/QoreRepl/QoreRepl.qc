@@ -1938,7 +1938,10 @@ if (!exists result) {
     }
 
     #! Changes the current working directory
-    private *hash<auto> changeDirectory(string dir) {
+    /** The working directory is shared by the process: the functional domains are checked against the code that
+        calls the REPL before the directory is changed (qore#8205)
+    */
+    private:internal *hash<auto> changeDirectory(string dir) [dom=FILESYSTEM,PROCESS_CONTROL] {
         try {
             chdir(dir);
             # the current working directory is external information (qore#7586)

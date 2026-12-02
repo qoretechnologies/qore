@@ -125,6 +125,8 @@ module DebugCmdLine {
       call stack with \c -v; the unused \c -r option of \c qdbg-server is removed; \c qdbg-server listens on
       \c 127.0.0.1 unless a listener is given with \c -l, and with \c -k or the \c QDBG_SERVER_TOKEN environment
       variable it requires a bearer token from its clients (see @ref debugging_remote)
+    - @ref DebugCmdLine::DebugCommandLine::loadSession() "loadSession()" and \c session \c load read a session file
+      only if the calling code may use the file system (qore#8205)
 
     @subsection dcl_v0_1_2 v0.1.2
     - removed Linenoise stuff to new module
@@ -3798,14 +3800,23 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             return map $1.id, sd.result;
         }
 
+        #! Loads the breakpoints of the debugged programs and the settings of the debugger from a file
+        /** @param fn the session file that saveSession() saved; nothing is loaded without it
+
+            Reading the file requires the @ref Qore::PO_NO_FILESYSTEM "FILESYSTEM" functional domain of the calling
+            code, which is checked before the file is opened
+
+            @throw DEBUG-COMMAND the file cannot be read or is not a session file
+        */
         public loadSession(*string fn) {
             if (exists fn) {
                 @debug {
                     debug("Load session: %y", fn);
                 }
+                string text = readSessionFile(fn);
                 auto d;
                 try {
-                    d = parse_yaml(ReadOnlyFile::readTextFile(fn));
+                    d = parse_yaml(text);
                 } catch (hash<ExceptionInfo> ex) {
                     throw "DEBUG-COMMAND", sprintf("%y is not a session file of the debugger: %s", fn, ex.desc);
                 }
@@ -3839,6 +3850,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     AutoLock al(displayLock);
                     displays = l;
                 }
+            }
+        }
+
+        #! Reads a session file for loadSession()
+        /** The functional domain is checked against the code that calls loadSession() (qore#8205)
+        */
+        private:internal string readSessionFile(string fn) [dom=FILESYSTEM] {
+            try {
+                return ReadOnlyFile::readTextFile(fn);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "DEBUG-COMMAND", sprintf("%y is not a session file of the debugger: %s", fn, ex.desc);
             }
         }
 

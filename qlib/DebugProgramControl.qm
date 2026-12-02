@@ -169,6 +169,8 @@ module DebugProgramControl {
       nobody would send, and the process did not end
     - fixed a stopped thread of a program that the debugger ended, when debugging ended before the thread continued, as
       when \c qdbg quits after its \c kill command stopped waiting: the thread and the program continued
+    - @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()" reads the source of a script
+      from a file or from standard input only if the calling code may use the file system or the terminal (qore#8205)
 
     @subsection dc_v0_1_2 v0.1.2
     - return breakpointId and statementId when creating breakpoint
@@ -513,9 +515,25 @@ public namespace DebugProgramControl {
             pgm.setTimeZoneUTCOffset(m[0] == "-" ? -seconds : seconds);
         }
 
-        #! Create new program
+        #! Creates a program to debug from a script
+        /** @param fileName the file name of the script; its source is read from the file, or from standard input for
+            \c "/dev/stdin", if \a script is not given
+            @param opts the options of the program: \c parse_option, \c define and \c time_zone
+            @param args the arguments of the program (its \c ARGV)
+            @param script the source of the script, if it is not read from \a fileName
+
+            @return the program, which is added to the debugger
+
+            Reading the source from the file requires the @ref Qore::PO_NO_FILESYSTEM "FILESYSTEM" functional domain,
+            and reading it from standard input the @ref Qore::PO_NO_TERMINAL_IO "TERMINAL_IO" domain, of the calling
+            code, which is checked before anything is read; a script given as text needs neither
+        */
         public Program createProgram(string fileName, *hash<auto> opts, list<auto> args, *string script) [dom=EMBEDDED_LOGIC] {
             debug("create program: %y", fileName);
+            # the source is read before the program is created and added to the debugger
+            if ((script ?? '') == '') {
+                script = fileName == '/dev/stdin' ? readScriptInput() : readScriptFile(fileName);
+            }
             # must set PO_NO_CHILD_PO_RESTRICTIONS in order to avoid parse options being locked in the child
             Program pgm(PO_NO_CHILD_PO_RESTRICTIONS);
             # restore default options as we have PO_NO_CHILD_PO_RESTRICTIONS
@@ -553,16 +571,6 @@ public namespace DebugProgramControl {
             debug("add program");
             addProgram(pgm.getProgram());
 
-            if ((script ?? '') == '') {
-                if (fileName == '/dev/stdin') {  # is exception needed ??
-                    debug("read stdin");
-                    script = stdin.read(-1, 0);
-                    debug("%s", script);
-                } else {
-                    debug("read file: %y", fileName);
-                    script = ReadOnlyFile::readTextFile(fileName);
-                }
-            }
             pgm.setScriptPath(fileName);
             # the source is parsed as the interpreter would parse the file, in %modern mode unless it is a .q file
             pgm.applySourceDefaults(fileName);
@@ -572,6 +580,25 @@ public namespace DebugProgramControl {
                 warn("warning: %Y", wh);
             }
             return pgm;
+        }
+
+        #! Reads the source of a script from a file for createProgram()
+        /** The functional domain is checked against the code that calls createProgram() (qore#8205)
+        */
+        private:internal string readScriptFile(string fileName) [dom=FILESYSTEM] {
+            debug("read file: %y", fileName);
+            return ReadOnlyFile::readTextFile(fileName);
+        }
+
+        #! Reads the source of a script from standard input for createProgram()
+        /** The functional domain is checked against the code that calls createProgram() (qore#8205)
+        */
+        private:internal string readScriptInput() [dom=TERMINAL_IO] {
+            debug("read stdin");
+            # empty input is an empty script
+            string script = stdin.read(-1, 0) ?? "";
+            debug("%s", script);
+            return script;
         }
 
         #! Runs a program that the debugger created in a new thread and returns the TID of the thread

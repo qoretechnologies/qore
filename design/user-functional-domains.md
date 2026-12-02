@@ -332,6 +332,17 @@ A declaration must not turn the module's public API into a bypass, so for each m
   (its listener) with the handlers that require them (A2aServerHandler, GraphQLHandler, McpServerHandler,
   ServerSentEventHandler, DebugHandler, DebugMcpServer), UrlDownloader (its public `cancel()` cancels the thread running a download with `cancel_thread()`),
   and QoreMLUtils, whose searches reseed the process-wide random number generator with `srand()`.
+  Since qore#6874 such a module, found by the module search, is parsed with its own options and loads in a restricted
+  Program, so its members that reach a domain for the caller declare it (qore#8205): the language server's transport
+  and file searches, the REPL's interactive loop and thread cancellation, the debugger's output capture, command
+  files, sessions, program control and debug sessions, and the downloader's cancellation.  A member that reaches a
+  domain only for some of its arguments or commands does so through a private member that declares the domain, so
+  that the entry check refuses a restricted caller before anything is done and the other uses stay available: the
+  debugger's session load reads its file this way (it loads nothing without a file), the creation of a debugged
+  program reads its script from a file or standard input this way, before the program is created (a script given as
+  text needs neither), and the REPL's `/cd` command changes the process's working directory this way (the REPL's own
+  restrictions still refuse it first for a caller restricted from the file system).
+  `examples/test/qore/security/LibraryMemberRefusal-*.qtest` calls each such member by every route.
 
 The audit loads every qlib module, with its own header removed, in a Program restricted with each of the two
 options, in a process of its own (so that no earlier load hides a use), and lists the uses in the module's own files.
