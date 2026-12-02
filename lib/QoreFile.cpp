@@ -660,12 +660,21 @@ int QoreFile::chown(uid_t owner, gid_t group, ExceptionSink* xsink) {
 
     // changing the owner is a write to the file, whatever access it was opened with; the sandbox policy must allow
     // it as for chown()
-    if (!priv->filename.empty()) {
-        // a name that derives from the process's current directory is named relative to it for code that is not
-        // given host directories that it did not give itself (qore#7662)
-        QoreHostDirBaseMessageScopeHelper msg_scope(priv->cwd_base);
-        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-        if (smh && !smh->checkFilesystemAccess(priv->filename.c_str(), QSEC_WRITE, xsink)) {
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (smh) {
+        if (!priv->filename.empty()) {
+            // a name that derives from the process's current directory is named relative to it for code that is not
+            // given host directories that it did not give itself (qore#7662)
+            QoreHostDirBaseMessageScopeHelper msg_scope(priv->cwd_base);
+            if (!smh->checkFilesystemAccess(priv->filename.c_str(), QSEC_WRITE, xsink)) {
+                return -1;
+            }
+        } else if (smh->filesystemRestricts()) {
+            // an open File without a name (for example after File::redirect() to a standard stream, or a pipe)
+            // cannot be checked against the filesystem policy; refuse it when the policy restricts filesystem access
+            // (qore#8334)
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to unnamed file denied: cannot change the "
+                "owner of a file without a name under a sandbox filesystem policy");
             return -1;
         }
     }

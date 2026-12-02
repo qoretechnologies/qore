@@ -86,6 +86,10 @@ DLLLOCAL extern std::atomic<int64> qore_class_hierarchy_steps;
     checks independent of the timing
 */
 DLLLOCAL extern std::atomic<int64> qore_generic_parent_check_steps;
+//! the number of calls of the fast call paths that bound parameters on the thread's local variable stack
+//! (instantiateFastCallParams()), in all threads, since the library was loaded: debug builds only, counted by
+//! dbg_aot_stack_bound_calls(); a test takes the difference over its calls to show that a call took the fast entry (#8015)
+DLLLOCAL extern std::atomic<int64> qore_aot_stack_bound_calls;
 #define QORE_GENERIC_PARENT_CHECK_STEP() qore_generic_parent_check_steps.fetch_add(1, std::memory_order_relaxed)
 //! the parent class edges that the walks of class hierarchies that set up a class have visited (qore#6499)
 /** BCList::findInHierarchy(), BCList::addBaseClassesToSubclass(), the walks that build the inheritance lists of
@@ -155,6 +159,28 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 */
 DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
 
+//! Creates the manager that denies every policy access, which the policy lookup of code that a policy governs and
+//! whose policy cannot be resolved takes (issue #6942), if it does not exist yet (qore#8286)
+/** Called before the gate of sandboxed code (qore_sandboxed_code_present) is opened (see
+    qore_program_private::setSandboxedFlag()), so that the gate is never open without the manager and the lookup,
+    which runs inside a policy check, never allocates; not at library initialization: the constructor of a manager
+    marks the process as one that has sandboxed code, which would take the fast paths of trusted code from every
+    process (qore#7374), so it is created only once a manager of the application exists.  Race-free: concurrent
+    callers keep one manager.
+
+    @throw std::bad_alloc the manager cannot be created; nothing is changed, and the gate must not be opened
+*/
+DLLLOCAL void qore_sandbox_prepare_deny_all();
+
+//! Returns true if the manager created by qore_sandbox_prepare_deny_all() exists
+DLLLOCAL bool qore_sandbox_deny_all_exists();
+
+#ifdef DEBUG
+//! Makes qore_sandbox_prepare_deny_all() fail with std::bad_alloc in the current thread if the manager does not exist
+//! yet (a debug hook; qore#8286); returns the old value
+DLLLOCAL bool qore_sandbox_dbg_set_deny_all_fails(bool fail);
+#endif
+
 //! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or a class exists whose
 //! source Program restricted a functional domain that a host grant lends (the file system, the network, external
 //! information; qore#8007); never cleared
@@ -215,6 +241,60 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_owner_rules_active(const qore_class_p
 static inline bool qore_sandbox_owner_rules_active() {
     return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
 }
+
+//! True once a sandbox manager has been created or the code of a Program has been marked sandboxed in the process;
+//! never cleared (qore#7374)
+/** Set with release ordering by qore_note_sandbox_seen(), which the constructor of QoreSandboxManager (the only one)
+    and qore_program_private::setSandboxedFlag() call before the manager or the Program's mark can be seen by other
+    code: while it is not set, no sandbox manager exists and no Program is sandboxed, so no code is sandboxed or
+    governed by a sandbox, and the checks that classify the calling code (qore_caller_sandbox_state_intern() and the
+    lookups of the governing sandbox managers) answer at once with what they answer for code that no sandbox governs.
+    Read with acquire ordering by qore_sandbox_seen().  See design/sandbox-trusted-fast-path.md.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! Returns true once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+/** An acquire load: a thread that finds a sandbox manager or a sandboxed Program (through any synchronization) finds
+    the flag set in its later reads; a thread that finds the flag not set gets the answers of the checks as they were
+    when no sandbox existed (see qore_sandbox_seen_flag).  The layout favors the fast path, which is what the flag is
+    for: a process with a sandbox takes the branch
+*/
+static inline bool qore_sandbox_seen() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0);
+}
+
+//! Sets qore_sandbox_seen_flag (release); called by the constructor of QoreSandboxManager and by
+//! qore_program_private::setSandboxedFlag() (qore#7374)
+DLLLOCAL void qore_note_sandbox_seen();
+
+#ifdef DEBUG
+//! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
+DLLLOCAL void qore_dbg_sandbox_mark_counted();
+
+//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process with the
+//! exemption (debug builds, tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on
+//! purpose
+DLLLOCAL bool qore_dbg_sandbox_seen_was_cleared();
+#endif
+
+//! Asserts the invariant of qore_sandbox_seen_flag in debug builds: the flag is set while a sandbox manager exists
+//! and once a Program is marked sandboxed
+/** The trusted-only fast paths (qore#7374) and the fail-closed policy lookups (issue #6942) rest on it: the policy
+    lookups refuse only the code of a Program that has a sandbox manager, and every manager sets the flag in its
+    constructor before it can be published, so a fast path that answers while the flag is not set never answers for
+    code that a lookup would refuse; the classification of the calling code answers that the code is trusted while
+    the flag is not set, as qore_program_private::setSandboxedFlag() sets it before it marks a Program sandboxed.
+    Used where a manager is created or found and where a Program is marked or found sandboxed; nothing in release
+    builds.  A process whose flag a test cleared (qore_dbg_sandbox_seen_clear() with the exemption) breaks the
+    invariant on purpose and is exempt.  See design/sandbox-trusted-fast-path.md
+
+    @param site a string literal that names the check, which the message of a failed assertion shows
+*/
+#ifdef DEBUG
+#define QORE_ASSERT_SANDBOX_SEEN(site) assert((qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared()) && site)
+#else
+#define QORE_ASSERT_SANDBOX_SEEN(site)
+#endif
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
@@ -6390,6 +6470,11 @@ public:
 
     //! the part of getSourceProgramForCall() for a source Program that is neither current nor has module lifetime
     DLLLOCAL QORE_INTERN_NOINLINE QoreProgram* getSourceProgramForCallSlow(bool& referenced, bool* deleted) const {
+        // If dynamic method lookup already holds a source-Program reference and entered it for this call (qore#8207),
+        // reuse that holder (which lives on the caller's stack above CodeEvaluationHelper) instead of re-locking.
+        if (QoreProgram* pending = qore_get_pending_source_program(spgm.load())) {
+            return pending;
+        }
         QoreProgram* p;
         {
             // see getReferencedSourceProgram()
@@ -6535,9 +6620,6 @@ public:
     */
     DLLLOCAL bool isOrHasBuiltinAncestor() const;
 
-    //! walks the hierarchy of the class for isOrHasBuiltinAncestor() when the answer is not cached (qore#8299)
-    DLLLOCAL bool walkBuiltinAncestor() const;
-
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
             ExceptionSink* xsink) const;
@@ -6633,8 +6715,35 @@ public:
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
 
+    //! Returns true if this class's namespace belongs to a Program other than \a cur (qore#8207)
+    DLLLOCAL bool nsProgramDiffers(const QoreProgram* cur) const;
+
+    //! Fast check for whether getMethodForEval() may need a cross-Program QoreMethodDispatchEntry hand-over (qore#8207)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntry(const QoreProgram* obj_pgm,
+            const QoreProgram* explicit_pgm_ctx = nullptr) const {
+        const QoreProgram* cur = getProgram();
+        if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
+            return true;
+        }
+        // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s release-store of
+        // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not dereference
+        // ns, whose owning Program may be tearing down concurrently.
+        const QoreProgram* s = spgm.load(std::memory_order_acquire);
+        if (s && s != cur) {
+            return true;
+        }
+        if (obj_pgm && obj_pgm != cur) {
+            return true;
+        }
+        // Only for classes with no spgm that have not been released (released_spgm_id == 0): check whether
+        // the class's namespace belongs to a different Program (matching qore_get_method_pgm_context()).
+        return !s && !released_spgm_id.load(std::memory_order_acquire) && ns && nsProgramDiffers(cur);
+    }
+
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
-        const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+        const qore_class_private* class_ctx, ExceptionSink* xsink,
+        struct QoreMethodDispatchEntry* dispatch_entry = nullptr,
+        QoreProgram* explicit_pgm_ctx = nullptr) const;
 
     //! Returns true if a call of a method through an object of this class can be made without further checks
     /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
@@ -6847,6 +6956,13 @@ public:
     DLLLOCAL QoreValue evalMethodFromCallerImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
             const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
             ExceptionSink* xsink) const;
+
+    //! true if the code of \a caller_ctx calls its own method \a nme on an object of this class
+    /** a public method of \a caller_ctx with private:internal variants beside its public ones, when this class is
+        \a caller_ctx or inherits it, as a call in that code calls it (see runtimeFindCommittedMethodForEval();
+        qore#7456)
+    */
+    DLLLOCAL bool callerCallsOwnMethod(const char* nme, const qore_class_private& caller_ctx) const;
 
     //! see evalMethodFromCallerImpl()
     DLLLOCAL QoreValue evalMethodFromCaller(QoreObject* self, const char* nme, const QoreListNode* args,
@@ -7086,6 +7202,22 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
             ExceptionSink* xsink) const;
+
+    //! decides a method lookup of getMethodForEval() in a Program that the isolation of the thread's trusted build
+    //! refuses, and returns nullptr
+    /** Not inlined: called only in a trusted build that a tenant called, for an object of a class of another tenant.
+        Raises the isolation error unless the call goes to a pseudo-method of \c <object> (no method was found and no
+        member of the name is declared in the class, which the call could call instead), which runs in the caller's
+        context as the operators on the object do (qore#8174).
+
+        @param nme the method name
+        @param lookup_pgm the Program refused
+        @param class_ctx the class context of the call
+        @param found true if the lookup found a method of the name
+        @param xsink for the isolation error
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseIsolatedMethodLookup(const char* nme, QoreProgram* lookup_pgm,
+            const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const;
 
     //! returns true if code of the class context can call a method of the method \a m found by a run-time lookup
     /** A method whose variants are all private needs a class context that can access the private declarations of
@@ -8199,6 +8331,16 @@ public:
         return xsink;
     }
 
+    //! releases any held reference and resets the holder so it may be reused
+    DLLLOCAL void reset() {
+        if (referenced) {
+            release();
+            referenced = false;
+        }
+        pgm = nullptr;
+        deleted = false;
+    }
+
 private:
     QoreProgram* pgm = nullptr;
     ExceptionSink* xsink;
@@ -8210,6 +8352,51 @@ private:
 
     //! releases the reference taken to the Program
     DLLLOCAL QORE_INTERN_NOINLINE void release();
+};
+
+//! Pairs QoreSourceProgramHolder and QoreProgramLookupEntry in the required destruction order
+//! (leave the Program before releasing the source Program reference) for dynamic method dispatch (qore#8207)
+struct QoreMethodDispatchEntry {
+    QoreSourceProgramHolder source_pgm_holder;
+    QoreProgramLookupEntry pgm_entry;
+
+    DLLLOCAL QoreMethodDispatchEntry(ExceptionSink* xsink)
+        : source_pgm_holder(xsink), pgm_entry(xsink) {
+    }
+
+    QoreMethodDispatchEntry(const QoreMethodDispatchEntry&) = delete;
+    QoreMethodDispatchEntry& operator=(const QoreMethodDispatchEntry&) = delete;
+
+    DLLLOCAL void release() {
+        pgm_entry.release();
+        source_pgm_holder.reset();
+    }
+};
+
+//! Releases a QoreMethodDispatchEntry when it goes out of scope, if set()
+/** Declared before a lock that the code holds while it looks up a method, so that the entry, and with it a reference
+    to the source Program that can be the last one, is released after the lock is released
+*/
+class QoreMethodDispatchEntryReleaser {
+public:
+    DLLLOCAL QoreMethodDispatchEntryReleaser() = default;
+
+    DLLLOCAL ~QoreMethodDispatchEntryReleaser() {
+        if (entry) {
+            entry->release();
+        }
+    }
+
+    QoreMethodDispatchEntryReleaser(const QoreMethodDispatchEntryReleaser&) = delete;
+    QoreMethodDispatchEntryReleaser& operator=(const QoreMethodDispatchEntryReleaser&) = delete;
+
+    //! releases \a e when this object goes out of scope
+    DLLLOCAL void set(QoreMethodDispatchEntry& e) {
+        entry = &e;
+    }
+
+private:
+    QoreMethodDispatchEntry* entry = nullptr;
 };
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call

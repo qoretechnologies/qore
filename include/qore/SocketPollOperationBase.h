@@ -33,6 +33,16 @@
 
 #define _QORE_SOCKETPOLLOPERATIONBASE_H
 
+#include <qore/QoreObject.h>
+#include <qore/QoreStringNode.h>
+
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreObject;
+
+#include <qore/AbstractPrivateData.h>
+
 #include "qore/TypedHashDecl.h"
 
 #include <vector>

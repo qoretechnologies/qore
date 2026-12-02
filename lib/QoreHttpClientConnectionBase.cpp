@@ -117,11 +117,31 @@ bool HttpClientConnectionBase::tryReserveStream(bool streaming_send) {
 
 void HttpClientConnectionBase::releaseStreamReservation(bool streaming_send) {
     AutoLocker al(reserve_lock);
+    // each reservation is released once, by the code that took it, after its submit (qore#7309): a release without
+    // a reservation would release the reservation of another request of the connection, so it is an error of the
+    // caller; a release build does not let the count go below 0
+    assert(pending_stream_count > 0);
     if (pending_stream_count > 0) {
         --pending_stream_count;
     }
     if (streaming_send && pending_streaming_send_count > 0) {
         --pending_streaming_send_count;
+    }
+}
+
+bool qore_http_client_connection_base_ops::tryReleaseStreamReservationImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    if (b->pending_stream_count > 0) {
+        --b->pending_stream_count;
+        return true;
+    }
+    return false;
+}
+
+void qore_http_client_connection_base_ops::releasePendingStreamingSendImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    if (b->pending_streaming_send_count > 0) {
+        --b->pending_streaming_send_count;
     }
 }
 
@@ -281,6 +301,8 @@ int64_t HttpClientConnectionBase::submitRequestWithAction(const char* method, co
 QoreHashNode* HttpClientConnectionBase::submitRequestStreamingSend(const char* method, const char* path,
         const QoreHashNode* headers, bool streaming_recv,
         QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink) {
+    // the submit takes the pending streaming-send slot of the caller's reservation whatever its result (qore#7309)
+    qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
     xsink->raiseException("HTTPCLIENT-NOT-IMPLEMENTED",
         "submitRequestStreamingSend not implemented on this connection class");
     return nullptr;
@@ -330,10 +352,21 @@ bool HttpClientConnectionBase::waitForReadyOrError(int64_t timeout_ms, Exception
         return false;
     }
 
-    // Delegate to the AbstractHttpPollConnectionPriv condition-variable wait.
-    bool ready = AbstractHttpPollConnectionPriv::waitForReady(timeout_ms);
+    // the wait for the connection to leave CONNECTING ends at once if the thread is cancelled or its program is
+    // interrupted, as every transition and a cancellation wake it (qore#8301); a timeout of 0 does not wait, and a
+    // negative one waits without a limit, which waitForStateChange() takes as a timeout <= 0
+    int state_now = getState();
+    if (state_now == CONNECTING && timeout_ms) {
+        state_now = waitForStateChange(CONNECTING, timeout_ms < 0 ? 0 : timeout_ms, xsink);
+        if (state_now < 0) {
+            // an exception is raised: normally THREAD-CANCELLED or PROGRAM-INTERRUPTED, or THREAD-CREATION-FAILURE if
+            // the thread that wakes cancelled waits cannot be started
+            assert(*xsink);
+            return false;
+        }
+    }
 
-    if (ready) {
+    if (state_now == READY) {
         return true;
     }
 

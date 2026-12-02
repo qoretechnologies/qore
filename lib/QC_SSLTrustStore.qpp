@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_SSLCertificate.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/SystemEnvironment.h>
 
@@ -63,6 +64,7 @@ std::mutex trust_store_lock;
 // Returns the hex SHA-256 digest of the sorted DER encodings of the certificates
 int trust_store_key(X509* const* certs, size_t count, std::string& key, std::vector<std::string>& ders,
         ExceptionSink* xsink) {
+    QoreOpenSSLErrorScope err_scope;
     ders.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         unsigned char* buf = nullptr;
@@ -141,6 +143,7 @@ BIO* trust_store_read_checked(const char* path, ExceptionSink* xsink) {
             errno = err;
         }
     } fd_holder{fd};
+    QoreOpenSSLErrorScope err_scope;
     BIO* bio = BIO_new(BIO_s_mem());
     if (!bio) {
         errno = ENOMEM;
@@ -420,6 +423,7 @@ QoreSSLTrustStore* QoreSSLTrustStore::get(X509* const* certs, size_t count, Exce
         return new QoreSSLTrustStore(i->second.store, key, i->second.count);
     }
 
+    QoreOpenSSLErrorScope err_scope;
     X509_STORE* store = X509_STORE_new();
     if (!store) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "cannot create a certificate store");
@@ -436,7 +440,6 @@ QoreSSLTrustStore* QoreSSLTrustStore::get(X509* const* certs, size_t count, Exce
             if (c) {
                 X509_free(c);
             }
-            ERR_clear_error();
             X509_STORE_free(store);
             xsink->raiseException("SSLTRUSTSTORE-ERROR", "cannot add a certificate to the store");
             return nullptr;

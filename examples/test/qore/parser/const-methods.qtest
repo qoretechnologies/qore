@@ -174,6 +174,12 @@ class ConstMethodsParserTest inherits QUnit::Test {
         assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'first",
             "auto sub bad() { const list<int> values = (1, 2); return values.first(); }",
             "readonly-list-first-non-const");
+        assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'at",
+            "auto sub bad() { const list<int> values = (1, 2); return values.at(0); }",
+            "readonly-list-at-non-const");
+        assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'get",
+            "auto sub bad() { const list<int> values = (1, 2); return values.get(0, 1); }",
+            "readonly-list-get-non-const");
         assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'rangeIterator",
             "auto sub bad() { const list<int> values = (1, 2); return values.rangeIterator(); }",
             "readonly-list-range-iterator-non-const");
@@ -183,6 +189,12 @@ class ConstMethodsParserTest inherits QUnit::Test {
         assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'firstValue",
             "auto sub bad() { const hash<auto> data = {\"a\": 1}; return data.firstValue(); }",
             "readonly-hash-first-value-non-const");
+        assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'at",
+            "auto sub bad() { const hash<auto> data = {\"a\": 1}; return data.at(\"a\"); }",
+            "readonly-hash-at-non-const");
+        assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'get",
+            "auto sub bad() { const hash<auto> data = {\"a\": 1}; return data.get(\"a\", 1); }",
+            "readonly-hash-get-non-const");
         assertParseThrows("READONLY-RECEIVER-ERROR", "non-const method 'keyIterator",
             "auto sub bad() { const hash<auto> data = {\"a\": 1}; return data.keyIterator(); }",
             "readonly-hash-key-iterator-non-const");

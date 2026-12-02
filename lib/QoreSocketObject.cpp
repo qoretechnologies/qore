@@ -6533,6 +6533,11 @@ void qore_socket_object_private::releaseHttp2Stream(int32_t stream_id) {
     }
 }
 
+std::string qore_socket_object_private::describeHttp2Stream(int32_t stream_id) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 ? h2->describeStream(stream_id) : std::string();
+}
+
 void qore_socket_object_private::setHttp2StreamBodyConsumer(int32_t stream_id) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     if (h2) {

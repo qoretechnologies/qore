@@ -317,7 +317,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 %ifdef HAVE_LIBRARY_DEBUGGING
     #! Reports the timing of a wait for a notifier that returned long after its operation's timeout (debug builds only)
     /** The controller records, for the operation of the wait, the deadline that it armed for the operation's timeout
-        and the time at which it pushed the operation's completion (dbg_get_async_io_completion_timing(); qore#7694).
+        and the time at which it pushed the operation's completion (dbg_get_async_io_completion_timing(), called by
+        name; qore#7694).
         With the time at which the wait returned, they tell a completion that the controller enqueued late (the push
         is long after the armed deadline) from a waiter that was resumed late (the push is on time, the return is
         not), and an operation whose deadline was not armed at the time that it should have been (the armed deadline
@@ -334,7 +335,19 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         if (late_ms <= 2000) {
             return;
         }
-        *hash<auto> t = dbg_get_async_io_completion_timing(owner);
+        # the builtin is registered only in a debug build of the library and belongs to a functional domain that a Program
+        # with PO_NO_UNCONTROLLED_APIS does not have, so that a direct call would keep such a Program from loading this
+        # module (and a release build from parsing it): it is called by name, in this block that a release build does
+        # not parse, and a Program that is not allowed to call it just reports the wait without the timing
+        *hash<auto> t;
+        try {
+            t = call_function("dbg_get_async_io_completion_timing", owner);
+        } catch (hash<ExceptionInfo> ex) {
+            log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
+                "%d ms returned %d ms after its timeout (owner %y); the timing of the controller is not available "
+                "(%s)", to, late_ms, owner, ex.err);
+            return;
+        }
         if (!t) {
             log(Qore::Logger::LoggerLevel::WARN, "AsyncSocketIoController::waitForNotifier(): a wait with a timeout of "
                 "%d ms returned %d ms after its timeout (owner %y); the controller has no timing for the operation",

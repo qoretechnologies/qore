@@ -180,6 +180,8 @@ module VscDebugAdapter {
     - the output of a program of a remote debug server (\c qdbg-server) is shown in the IDE, and the server's own
       log is not sent as output; the output that a thread writes before it stops is shown before the stop; fixed
       \c qdbg-vsc-adapter writing every event of a remote debug server to the debug console of the IDE
+    - the adapter looks for and reads the files of sources only if the calling code may use the file system; the
+      debug server gives their text otherwise (qore#8205)
 
     @subsection vda_v0_2
     - updated to use a Logger
@@ -367,7 +369,7 @@ public class VscDebugAdapter inherits DebugCommandLine {
         no event is handled while a request is handled.  The loop ends when a request such as \c disconnect ends
         the session or when the IDE closes the input.
     */
-    public run() {
+    public run() [dom=TERMINAL_IO] {
         Counter events_done(1);
         background processEvents(events_done);
         try {
@@ -410,7 +412,7 @@ vda.run();
 
         @see stopProgramOutputCapture()
     */
-    public bool captureProgramOutput() {
+    public bool captureProgramOutput() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (m_outputCapture) {
             return False;
         }
@@ -445,7 +447,7 @@ vda.run();
     /** Waits until the output that was written before has been queued for the IDE, also if a process that a program
         started still has the pipes open.
     */
-    public stopProgramOutputCapture() {
+    public stopProgramOutputCapture() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (!m_outputCapture) {
             return;
         }
@@ -1168,7 +1170,7 @@ vda.run();
         \c source request
     */
     private:internal hash getSource(hash ls) {
-        if (!ls.source.val() && ls.file =~ /^\// && is_file(ls.file)) {
+        if (!ls.source.val() && ls.file =~ /^\// && isLocalFile(ls.file)) {
             return {"name": basename(ls.file), "path": ls.file, "sourceReference": 0};
         }
         hash src;
@@ -1250,6 +1252,38 @@ vda.run();
         if (!file || line < 1) {
             return;
         }
+        try {
+            return readFileLine(file, line);
+        } catch (hash<ExceptionInfo> ex) {
+            # the calling code may not use the file system: the file is not read here (qore#8205)
+            if (ex.err == "INVALID-FUNCTION-ACCESS") {
+                return;
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns True if a file exists here, if the calling code may use the file system
+    private:internal bool isLocalFile(string file) {
+        try {
+            return checkLocalFile(file);
+        } catch (hash<ExceptionInfo> ex) {
+            # the calling code may not use the file system: the file is not looked for (qore#8205)
+            if (ex.err == "INVALID-FUNCTION-ACCESS") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns True if a file exists; the functional domain is checked against the calling code (qore#8205)
+    private:internal bool checkLocalFile(string file) [dom=FILESYSTEM] {
+        return is_file(file);
+    }
+
+    #! Reads a line of a file; the functional domain is checked against the calling code before the file is looked
+    #! for (qore#8205)
+    private:internal *string readFileLine(string file, int line) [dom=FILESYSTEM] {
         *hash<auto> stat = hstat(file);
         if (!stat || stat.type != "REGULAR") {
             return;
@@ -1439,6 +1473,18 @@ vda.run();
         }
     }
 
+    #! Completes debugger configuration after the client installs its breakpoints
+    /** A launched program can continue past its bootstrap stop. For an attached program the adapter processes
+        the stop events held during configuration and reports any thread that remains stopped.
+
+        @param args optional request arguments. No fields are required.
+        @return nothing
+
+        @par Example
+        @code{.json}
+{"seq": 2, "type": "request", "command": "configurationDone"}
+        @endcode
+    */
     public nothing vsc_configurationDone(*hash args) {
         # the configuration phase has ended: the launched program held at its first bootstrap stop (see the
         # attach handling in processEvents()) may now run.  Resume it if it is held; if it has not yet reached

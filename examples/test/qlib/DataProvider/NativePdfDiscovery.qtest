@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - loads the optional native PDF module and exercises its PoDoFo and PDFium capabilities
 # Copyright 2026 Qore Technologies, s.r.o. MIT License
 %modern
 %requires QUnit

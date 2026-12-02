@@ -33,6 +33,17 @@
 
 #define _QORE_PARAMS_H
 
+#include <qore/QoreListNode.h>
+#include <qore/QoreValue.h>
+#include <qore/ReferenceNode.h>
+#include <qore/QoreStringNode.h>
+#include <qore/QoreHashNode.h>
+#include <qore/BinaryNode.h>
+#include <qore/DateTimeNode.h>
+#include <qore/QoreObject.h>
+#include <qore/QoreNumberNode.h>
+#include <qore/CallReferenceNode.h>
+
 #include <qore/AbstractQoreNode.h>
 #include <qore/QoreStringNode.h>
 #include <qore/ReferenceHolder.h>

@@ -35,6 +35,16 @@
 
 #define _QORE_QOREFILE_H
 
+#include <qore/QoreObject.h>
+
+class QoreStringNode;
+class BinaryNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/QoreEncoding.h>
+
 #include <qore/AbstractPollableIoObjectBase.h>
 
 #include <fcntl.h>

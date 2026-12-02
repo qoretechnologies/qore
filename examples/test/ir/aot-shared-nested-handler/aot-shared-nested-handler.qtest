@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the source oracle and the loaded qcc images run in child processes
-# test-platform: macos - debugger stepping through linked AOT code and its deserialized closure IR
 
 %modern
 %no-child-restrictions

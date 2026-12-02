@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include AggregateProjectionCancellation.qc
+
+%exec-class AggregateProjectionCancellationPart3
+
+class AggregateProjectionCancellationPart3 inherits AggregateProjectionCancellationBase {
+    constructor() : AggregateProjectionCancellationBase("AggregateProjectionCancellationPart3", 3) {
+    }
+}

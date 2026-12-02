@@ -369,15 +369,8 @@ int RWLock::cleanupImpl() {
     } else if (tid >= 0) { // if it was the write lock
         // this thread must own the lock
         assert(tid == q_gettid());
-        // mark lock as unlocked
-        tid = -1;
-
-        // delete entry from the thread lock list
-        vl->pop(this);
-
-        vl = 0;
-        // wake up sleeping thread(s)
-        signalImpl();
+        // mark the lock as unlocked, remove it from the thread's lock list, and wake up sleeping thread(s)
+        release_and_signal();
 
         rc = -1;
     }

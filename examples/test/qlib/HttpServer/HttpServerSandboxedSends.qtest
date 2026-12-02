@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket and SSE connections and HTTP listeners of the async I/O controller used by sandboxed code
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

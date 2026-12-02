@@ -22,6 +22,8 @@ hashdecl DebugBuiltinInfo {
     string name;
     #! where it is registered, as \c file:line relative to the root
     string location;
+    #! True if it is registered as a method of a class (an \c add...Method() call), not as a function
+    bool method = False;
 }
 
 #! A C++ or qpp source file for DebugBuiltinSources
@@ -231,7 +233,8 @@ class DebugBuiltinSources {
         foreach hash<RegexMatchInfo> m in (regex_extract_detailed(text, Registration, RE_Global) ?? ()) {
             string name = m.groups[0];
             hash<DebugBuiltinInfo> reg = <DebugBuiltinInfo>{"name": name,
-                "location": sprintf("%s:%d", file, DebugBuiltinSources::lineOf(starts, m.offset))};
+                "location": sprintf("%s:%d", file, DebugBuiltinSources::lineOf(starts, m.offset)),
+                "method": (text.substr(m.offset, 64) =~ /^add\w*Method/)};
             if (DebugBuiltinSources::inRegions(regions, m.offset)) {
                 debug_names{name} = reg;
             } else if (*string fn = DebugBuiltinSources::functionAt(fns, m.offset)) {
@@ -1597,8 +1600,9 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         foreach string name in ("printf", "call_function", "exists_function", "get_script_dir") {
             assertFalse(exists names{name}, name);
         }
-        # the library's own: a debug build has every one of them, and a release build none
-        list<string> lib = map $1.name, names.values(), $1.location !~ /^modules\//;
+        # the library's own functions: a debug build has every one of them, and a release build none (a method of a
+        # debug-only class, such as DbgPartialArgs::dbg_partial_args_m(), is checked with its class)
+        list<string> lib = map $1.name, names.values(), $1.location !~ /^modules\// && !$1.method;
         assertGt(100, lib.size(), "the library's debug-only builtins");
         list<string> wrong = select lib, exists_function($1) != Option::HAVE_LIBRARY_DEBUGGING;
         assertEq((), wrong, sprintf("the debug-only builtins that this %s build %s",

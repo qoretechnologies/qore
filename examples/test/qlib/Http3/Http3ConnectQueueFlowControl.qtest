@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 (QUIC) extended CONNECT streams over loopback UDP with QUIC stream flow control
 
 /*  Http3ConnectQueueFlowControl.qtest Copyright 2026 Qore Technologies, s.r.o.
 

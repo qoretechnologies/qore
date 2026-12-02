@@ -33,6 +33,8 @@
 
 #define _QORE_QORENUMBERNODE_H
 
+#include <qore/AbstractQoreNode.h>
+
 class LocalVar;
 
 /** @defgroup number_format_flags Number Format Flags

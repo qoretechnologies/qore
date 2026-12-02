@@ -371,6 +371,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient int creator_restrictions = AbstractConnection::getCreatorRestrictions();
 
+        #! The functional domains of a connection that the code that created it is restricted from, as \c isLentToRestricted() answers (qore#5742)
+        /** As @ref creator_restrictions, but inside a method of a lent object the code that the object was lent to
+            counts; set when the connection is created, also when it is deserialized; see takeLentTargetSnapshot()
+        */
+        transient int creator_lent_restrictions = AbstractConnection::getCreatorLentRestrictions();
+
         #! The proof that the code that created the connection may create an HTTP client connection manager (qore#7262)
         /** Taken when the connection is created, also when it is deserialized, and bound to the connection's URL then;
             get() and getAsync() grant it to the next HTTP client created in their thread (see
@@ -384,6 +390,14 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
         */
         transient *hash<auto> creator_target;
+
+        #! Whether the code that created the connection may load Java and Python classes and native code (qore#5742)
+        /** Taken when the connection is created, also when it is deserialized: @ref False "False" if the creating code
+            is restricted from the \c UNCONTROLLED_API functional domain (with
+            @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN"), or if
+            a sandbox that does not trust it with uncontrolled APIs governs it; see isCreatorClassOption()
+        */
+        transient bool creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
 
         #! The test hook called after a lent connection was checked (see dbgSetLentTargetHook(); qore#7327)
         static *code<nothing(AbstractConnection)> dbg_lent_target_hook;
@@ -1733,10 +1747,95 @@ class MyDataProvider inherits AbstractDataProvider {
         them, as restricted code that is lent the connection may use it only with the members of its snapshot (see
         getLentTargetSource())
 
+        The snapshot is the record of the members that the connection's creator chose, also of the classes that its
+        options name (see isCreatorClassOption()), so a connection class calls this method only in its constructor:
+        called later, it records whatever the members hold then, which code that the connection was lent to may have
+        changed.  Code that is restricted from a functional domain of the connection's clients that the creator was not
+        restricted from, or that may not load classes while the creator may, cannot take it (\c PERMISSION-DENIED),
+        also with a subclass of its own; the snapshot is then unchanged (qore#5742)
+
+        @throw PERMISSION-DENIED the calling code is restricted from a domain (\c NETWORK, \c FILESYSTEM or
+        \c DATABASE) that the connection's creator was not restricted from, or may not load classes while the
+        connection's creator may (see isCreatorClassOption())
+
         @since %ConnectionProvider 3.1
     */
     final private takeLentTargetSnapshot() {
+        # decided before anything is changed, so that no other thread sees a snapshot of the calling code with the
+        # creator's trust (qore#5742)
+        # inside a method of a lent object, the code that the object was lent to counts (the domains are lent there)
+        int dom = AbstractConnection::getCreatorLentRestrictions() & ~creator_lent_restrictions;
+        if (dom) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the %s functional "
+                "domain, which the connection's creator was not restricted from, and cannot take the snapshot of the "
+                "connection's members", name, AbstractConnection::getDomainNames(dom));
+        }
+        if (creator_may_load_classes && !AbstractConnection::getCreatorMayLoadClasses()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code may not load classes, while the "
+                "connection's creator may, and cannot take the snapshot of the connection's members", name);
+        }
         creator_target = getLentTarget();
+    }
+
+    #! Returns @ref True "True" if a connection option that names Java or Python classes or code has the value that the connection's creator gave it, and that creator may load classes (qore#5742)
+    /** A module whose connection options name classes or code that a foreign runtime loads (Java classes, a
+        classpath, a JDBC URL with driver properties, ...) refuses such options to code restricted from the
+        \c UNCONTROLLED_API functional domain, unless they are the options of a connection that code that may load
+        classes created: such restricted code may use a connection that the host created and lent to it with the
+        classes that the host chose, but not choose classes itself.
+
+        It returns @ref True "True" only if all of the following hold:
+        - the code that created the connection (that ran its constructor, also of a subclass, or deserialized it) was
+          not restricted from the \c UNCONTROLLED_API domain by parse options, and no sandbox that does not trust it
+          with uncontrolled APIs governed it
+        - \a value exists and is identical (\c ===, without conversion) to the value of the option \a opt in the
+          connection's options as its creator set them (see takeLentTargetSnapshot())
+
+        Otherwise, also for a connection that has no record of its creator's options, it returns @ref False "False":
+        the module then judges the calling code as for an option that the calling code gave itself.  A copy of the
+        connection keeps its creator's record, so a copy whose option was changed returns @ref False "False" for it.
+        The method reveals nothing about the creator's options other than whether \a value is the creator's.
+
+        The code that deserializes a connection is its creator, as the code that runs a connection provider's lookup
+        is the creator of the connections that it creates: trusted code must not deserialize a connection from data
+        that restricted code could have produced or changed, nor create connections from options that such code
+        chose, if that code may then use them (see @ref sandbox_lent_connections).
+
+        A module checks the value that it then gives the foreign runtime, from a local copy of the options, so that
+        a concurrent change of the connection's public members cannot change what is used after the check.
+
+        @param opt the name of the connection option
+        @param value the value of the option that the module is about to use
+
+        @return @ref True "True" if \a value is the value that a creator that may load classes gave the option
+        \a opt; @ref False "False" if not
+
+        @see isCreatorClassUrl()
+
+        @since %ConnectionProvider 3.1
+    */
+    final private bool isCreatorClassOption(string opt, auto value) {
+        return creator_may_load_classes && exists creator_target && exists value
+            && value === creator_target.opts{opt};
+    }
+
+    #! Returns @ref True "True" if a URL of the connection that can name Java classes or code is the URL that the connection's creator gave it, and that creator may load classes (qore#5742)
+    /** As isCreatorClassOption(), for the connection's URL: a JDBC URL with driver properties, for example, can name
+        classes for the driver to load.  It returns @ref True "True" only if the code that created the connection
+        may load classes (see isCreatorClassOption()), and \a url is identical (\c ===) to the connection's real URL
+        (\c real_url, or \c url if it has none) as its creator set it.  A module therefore checks the URL that it
+        gives the foreign runtime as the connection's <tt>real_url ?? url</tt>, taken from a local copy.
+
+        @param url the URL that the module is about to use
+
+        @return @ref True "True" if \a url is the URL that a creator that may load classes gave the connection;
+        @ref False "False" if not
+
+        @since %ConnectionProvider 3.1
+    */
+    final private bool isCreatorClassUrl(auto url) {
+        return creator_may_load_classes && exists creator_target && exists url
+            && url === (creator_target.real_url ?? creator_target.url);
     }
 
     #! Returns the members that the connection's clients are created from (qore#7327)
@@ -2370,6 +2469,9 @@ scheme://user:pass@hostname:port/path
         sandbox_check = new DataProvider::DataProviderSandboxCheck();
         state_lock = new Mutex();
         creator_restrictions = AbstractConnection::getCreatorRestrictions();
+        creator_lent_restrictions = AbstractConnection::getCreatorLentRestrictions();
+        # the deserializing code is the creator of the connection, also of the classes that its options name
+        creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
             {"proxy": members.opts.proxy});
         checkCreation(members.name);
@@ -2386,7 +2488,7 @@ scheme://user:pass@hostname:port/path
 
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
-        "creator_proof", "creator_target");
+        "creator_proof", "creator_target", "creator_may_load_classes", "creator_lent_restrictions");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
@@ -2415,6 +2517,26 @@ scheme://user:pass@hostname:port/path
             }
         }
         return rv;
+    }
+
+    #! Returns the functional domains of a connection that the calling code is restricted from, also the code that a lent object was lent to (qore#5742)
+    private:internal static int getCreatorLentRestrictions() {
+        int rv = 0;
+        foreach int dom in (ConnectionDomains) {
+            if (SandboxManager::isLentToRestricted(dom)) {
+                rv |= dom;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if the calling code may load Java and Python classes and native code (qore#5742)
+    /** @ref False "False" if it is restricted from the \c UNCONTROLLED_API functional domain (uncontrolled APIs are
+        never lent, so a policy barrier or a lent object lends nothing here), or if a sandbox that does not trust it
+        with uncontrolled APIs governs it
+    */
+    private:internal static bool getCreatorMayLoadClasses() {
+        return !SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API) && !SandboxManager::isRestricted();
     }
 
     #! returns an async-I/O-capable connection object

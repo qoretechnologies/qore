@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - an HTTP/2 connection over TLS aborted on another thread while the async I/O thread drains it
 
 /*  Http2ClientDrainFailurePollInfo.qtest Copyright 2026 Qore Technologies, s.r.o.
 

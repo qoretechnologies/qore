@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - symbolic link resolution of a locked root directory and the restrictions of lent objects
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The responses of a locked FileDataProvider, a FilesystemConnection and the exceptions chained to the errors of the

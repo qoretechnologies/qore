@@ -169,10 +169,6 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (notifier) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -185,10 +181,6 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -205,7 +197,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -217,14 +209,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
                 data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
@@ -270,10 +257,6 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                 }
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
@@ -286,7 +269,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
                 streaming = False;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -297,14 +280,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
             }
             releaseReservationIfHeld();
@@ -320,11 +298,12 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     #! Reads data from a streaming connection
     /** @param timeout_ms timeout for waiting for data
 
-        @return the data received, NOTHING on timeout, or a hash with key "end_stream"
-        set to True when the stream is complete
+        @return the data received, NOTHING on timeout (never for a stream that has ended), or a hash with key
+        "end_stream" set to True when the stream is complete
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
-        @throw HTTPCLIENT-STREAM-CLOSED if the stream is closed and no data is queued
+        @throw HTTPCLIENT-STREAM-CLOSED if the stream is closed and no data is queued, including a read made after the
+        end of the stream was returned while the end is still arriving (qore#8145)
     */
     auto readData(*timeout timeout_ms) {
         # no timeout blocks until data is available, as documented for HttpClientStreamHandle::readData()
@@ -334,6 +313,11 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             AutoLock al(lock);
             if (!streaming) {
                 throw "HTTPCLIENT-STATE-ERROR", "not in streaming mode";
+            }
+            # the end of the stream was returned: no more is delivered, also while the I/O thread has not closed
+            # the channel after the end yet (qore#8145)
+            if (stream_end_returned) {
+                throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
             }
             # For Error/Cancelled, state is set before any channel write, so an
             # empty channel means no data will ever arrive
@@ -357,6 +341,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             # readers see a clean completion signal.
             if (pending_end_stream) {
                 pending_end_stream = False;
+                stream_end_returned = True;
                 return {"end_stream": True};
             }
         }
@@ -368,26 +353,15 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
         }
 
-        # @ref Qore::Thread::Channel::recv() treats timeout_ms <= 0 as infinite
-        # wait, which would turn a caller-intended non-blocking drain (e.g.
-        # DataStreamClientIo's sendDSv1Stream polling for early server errors)
-        # into a hang.  When the caller passes 0 explicitly, route through
-        # tryRecv() so the semantics match the other HTTP reader APIs where
-        # 0 means "return NOTHING if no data is pending".
-        try {
-            auto rv;
-            if (wait_timeout == 0ms) {
-                *hash<auto> tr = data_channel.tryRecv();
-                if (!exists tr) {
-                    return NOTHING;
-                }
-                if (!tr.has_value) {
-                    throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
-                }
-                rv = tr.value;
-            } else {
-                rv = data_channel.recv(wait_timeout);
+        # an explicit 0 takes an item only if one is queued (a caller-intended non-blocking drain, e.g.
+        # DataStreamClientIo's sendDSv1Stream polling for early server errors), as with the other HTTP reader APIs;
+        # the end of the stream arriving while the read waits raises HTTPCLIENT-STREAM-CLOSED (see takeStreamItem())
+        {
+            *hash<auto> item = takeStreamItem(data_channel, wait_timeout, "stream is closed");
+            if (!item) {
+                return NOTHING;
             }
+            auto rv = item.value;
             # The poll operation pushes raw output hashes to the channel.
             # Extract body data and detect end_stream/error for the caller.
             if (rv.typeCode() == NT_HASH) {
@@ -456,21 +430,13 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 }
                 # Return end_stream sentinel
                 if (rv.end_stream) {
-                    return {"end_stream": True};
+                    return returnStreamEnd({"end_stream": True});
                 }
                 # Headers-only or other metadata — return the hash as-is
                 # (callers handle unknown hashes by skipping them)
                 return rv;
             }
             return rv;
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "CHANNEL-TIMEOUT") {
-                return NOTHING;
-            }
-            if (ex.err == "CHANNEL-CLOSED") {
-                throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
-            }
-            rethrow;
         }
     }
 

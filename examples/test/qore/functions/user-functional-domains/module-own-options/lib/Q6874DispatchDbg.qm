@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6874DispatchDbg.qm - test module: a library module that allows the debugger and calls the code that its caller
+# gives it, as QUnit's assertThrows() does (qore#6874)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the module allows the debugger itself: a library module has its own options (qore#6874)
+%allow-debugger
+
+module Q6874DispatchDbg {
+    version = "1.0";
+    desc = "test module calling the code of its caller";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace Q6874DispatchDbg {
+    #! calls \a c with \a args: a call reference runs with the permissions of the code that created it
+    public auto sub call(code c, *softlist<auto> args) {
+        return call_function_args(c, args);
+    }
+}

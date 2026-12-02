@@ -19,7 +19,20 @@ class ForEachTest inherits QUnit::Test {
         addTestCase("basic operator tests", \basicTests());
         addTestCase("implicit element tests", \implicitElementTests());
         addTestCase("reference write-back when leaving early", \referenceEarlyExitTests());
+        addTestCase("a range iterator keeps its sequence when the variable changes", \rangeRebindTest());
         set_return_value(main());
+    }
+
+    rangeRebindTest() {
+        list<int> original = (10, 20, 30, 40);
+        list<int> source = original;
+        list<int> seen;
+        foreach int value in (source[1..3]) {
+            seen += value;
+            source = (50, 60, 70, 80);
+        }
+        assertEq((20, 30, 40), seen);
+        assertEq((10, 20, 30, 40), original);
     }
 
     weakReferenceTests() {

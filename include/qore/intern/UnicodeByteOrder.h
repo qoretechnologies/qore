@@ -32,6 +32,8 @@
 #ifndef _QORE_INTERN_UNICODEBYTEORDER_H
 #define _QORE_INTERN_UNICODEBYTEORDER_H
 
+#include <qore/Qore.h>
+
 #include <cstddef>
 #include <cstring>
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - files opened and created relative to a pinned directory (openat(), O_NOFOLLOW)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The files that sandboxed code opens or creates are the files that the sandbox file-system policy checked: a

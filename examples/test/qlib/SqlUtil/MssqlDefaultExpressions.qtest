@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires MssqlSqlUtilBase
+%exec-class MssqlDefaultExpressionsTest
+
+class MssqlDefaultExpressionsTest inherits QUnit::Test {
+    constructor() : Test("MssqlDefaultExpressions", "1.0", \ARGV) {
+        addTestCase("SQL Server default expressions", \mssqlDefaults());
+        addTestCase("SQL Server normalization agrees with reference", \normalizationReference());
+        set_return_value(main());
+    }
+
+    private mssqlDefaults() {
+        assertEq(NOTHING, MssqlTable::normalizeDefaultValue(NOTHING));
+        foreach list<string> pair in (("", ""), ("-1", "-1"), ("((-1))", "-1"),
+                ("('abc')", "'abc'"), ("(getdate())", "getdate()"), ("((1)+(2))", "(1)+(2)"),
+                ("(1)+(2)", "(1)+(2)"), ("(('a''(b)'))", "'a''(b)'"), ("()", ""),
+                ("((())", "((())"), ("(()))", "(()))"), ("('abc)", "('abc)"),
+                ("(('é🙂)'))", "'é🙂)'")) {
+            assertEq(pair[1], MssqlTable::normalizeDefaultValue(pair[0]), pair[0]);
+            foreach string encoding in (("UTF-16LE", "UTF-16BE")) {
+                string input = convert_encoding(pair[0], encoding);
+                string actual = MssqlTable::normalizeDefaultValue(input);
+                assertEq(convert_encoding(pair[1], encoding), actual, pair[0]);
+                assertEq(input.encoding(), actual.encoding(), pair[0]);
+            }
+        }
+        foreach list<auto> spec in (("UTF-16", "UTF-16LE", <fffe>), ("UTF-16", "UTF-16BE", <feff>),
+                ("UTF-32", "UTF-32LE", <fffe0000>)) {
+            string input = binary_to_string(spec[2] + binary(convert_encoding("(('🙂'))", spec[1])), spec[0]);
+            string actual = MssqlTable::normalizeDefaultValue(input);
+            assertEq("'🙂'", actual);
+            assertEq(input.encoding(), actual.encoding());
+        }
+        string nested = "'deep(🙂)'";
+        nested = strmul("(", 2000) + nested + strmul(")", 2000);
+        assertEq("'deep(🙂)'", MssqlTable::normalizeDefaultValue(nested));
+    }
+
+    # Intentionally simple, bounded reference: validate, then strip one matching pair at a time.
+    private static string referenceDefault(string value) {
+        int depth = 0;
+        bool quoted = False;
+        for (int pos = 0; pos < value.size(); ++pos) {
+            string ch = value[pos];
+            if (ch == "'") { quoted = !quoted; }
+            else if (!quoted && ch == "(") { ++depth; }
+            else if (!quoted && ch == ")" && --depth < 0) { return value; }
+        }
+        if (depth || quoted) { return value; }
+        while (value.startsWith("(") && value.endsWith(")")) {
+            depth = 0;
+            quoted = False;
+            for (int i = 0; i < value.size(); ++i) {
+                string ch = value[i];
+                if (ch == "'") { quoted = !quoted; }
+                else if (!quoted && ch == "(") { ++depth; }
+                else if (!quoted && ch == ")" && !--depth && i != value.size() - 1) { return value; }
+            }
+            value = value.substr(1, -1);
+        }
+        return value;
+    }
+
+    private normalizationReference() {
+        list<string> values = ("",);
+        for (int length = 0; length <= 5; ++length) {
+            list<string> next = ();
+            foreach string value in (values) {
+                assertEq(referenceDefault(value), MssqlTable::normalizeDefaultValue(value), value);
+                if (length < 5) {
+                    foreach string ch in (("(", ")", "'", "a")) { next += value + ch; }
+                }
+            }
+            values = next;
+        }
+    }
+
+}
