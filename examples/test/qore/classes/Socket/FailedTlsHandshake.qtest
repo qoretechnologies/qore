@@ -41,6 +41,7 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         addTestCase("abandoned layered TLS handshake closes proxy tunnel socket", \layeredClientAbandonedTest());
         addTestCase("constructor alloc failure rolls back client TLS state", \constructorAllocFailureClientTest());
         addTestCase("constructor alloc failure rolls back server TLS state", \constructorAllocFailureServerTest());
+        addTestCase("constructor alloc failure rolls back HTTP/1 SSL upgrade", \constructorAllocFailureHttp1Test());
         set_return_value(main());
     }
 
@@ -383,6 +384,57 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         assertThrows("MEMORY-ALLOCATION-ERROR", \p.server.startPollUpgradeServerToSSL());
         dbg_fail_allocation(0, -1);
         assertFalse(p.server.isSecure(), "server TLS state rolled back on constructor std::bad_alloc");
+%else
+        testSkip("requires debug build (dbg_fail_allocation)");
+%endif
+    }
+
+    constructorAllocFailureHttp1Test() {
+%ifdef QoreDebug
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Counter done(1);
+        Queue stop_q();
+        background sub () {
+            on_exit done.dec();
+            Socket srv;
+            try {
+                srv = listener.accept(5s);
+                stop_q.get(5s);
+            } catch () {
+            }
+            if (srv) {
+                srv.close();
+            }
+        }();
+        Socket sock();
+        on_exit {
+            dbg_fail_allocation(0, -1);
+            stop_q.push(True);
+            sock.close();
+            listener.close();
+            done.waitForZero(5s);
+        }
+        DummyHttpPollConnection conn();
+        Queue eq();
+        sock.setEventQueue(eq);
+        Http1ClientPollOperationBase op(sock, "127.0.0.1:" + port, "127.0.0.1", port,
+            True, False, False, conn, False);
+        # Before QORE_EVENT_START_SSL inside startSslUpgrade(), the 4 preceding socket events set
+        # 5 + 7 + 9 + 3 = 24 hash keys (HOSTNAME_LOOKUP, HOSTNAME_RESOLVED, CONNECTING, CONNECTED).
+        # Failing the 25th hash member creation hits QORE_EVENT_START_SSL inside startSslUpgrade().
+        dbg_fail_allocation(25, -1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () {
+            while (*hash<SocketPollInfo> p2 = op.continuePoll()) {
+                Socket::poll((p2,), 5s);
+            }
+        });
+        dbg_fail_allocation(0, -1);
+        assertEq(4, eq.size(), "all 4 pre-SSL events succeeded before QORE_EVENT_START_SSL threw");
+        assertFalse(sock.isSecure(), "HTTP/1 SSL upgrade TLS state rolled back on constructor std::bad_alloc");
+        remove op;
 %else
         testSkip("requires debug build (dbg_fail_allocation)");
 %endif

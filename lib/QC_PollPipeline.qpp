@@ -1913,9 +1913,11 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
 
         case StepType::SSL_UPGRADE: {
             b->sock_obj->ref();
+            ReferenceHolder<QoreSocketObject> sock_ref(b->sock_obj, xsink);
             ReferenceHolder<SocketUpgradeClientSslPollOperation> op(
                 new SocketUpgradeClientSslPollOperation(xsink, b->sock_obj),
                 xsink);
+            sock_ref.release();
             if (*xsink) {
                 return nullptr;
             }

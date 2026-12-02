@@ -6182,7 +6182,6 @@ void qore_socket_private::closeIfMatchingSsl(SSLSocketHelper* expected_ssl) {
         }
         runCloseWakes(wakes);
         runPendingCloseWakes();
-        setConnectedDestinations(nullptr);
     }
 }
 
