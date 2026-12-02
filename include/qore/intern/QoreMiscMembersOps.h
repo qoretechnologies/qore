@@ -675,13 +675,27 @@ public:
     DLLLOCAL void releaseClaimIfEnded(bool error) {
         releaseClaimIfEndedImpl(b, error);
     }
-    //! returns true if the operation ended with an error (qore#8298)
-    DLLLOCAL static bool endedWithErrorImpl(SocketPollSocketOperationBase* b);
-    DLLLOCAL bool endedWithError() {
-        return endedWithErrorImpl(b);
-    }
     DLLLOCAL void releaseSocketClaim() {
         releaseSocketClaimImpl(b);
+    }
+    //! begins a step under the socket's lock: raises SOCKET-POLL-OPERATION-ENDED for an operation that ended with an
+    //! error, and SOCKET-POLL-OPERATION-ERROR for one whose step runs in another thread; returns 0 if the step can run
+    //! (qore#8298)
+    DLLLOCAL static int beginStepImpl(SocketPollSocketOperationBase* b, ExceptionSink* xsink);
+    DLLLOCAL int beginStep(ExceptionSink* xsink) {
+        return beginStepImpl(b, xsink);
+    }
+    //! ends a step under the socket's lock: an operation whose step raised an error has ended (and releases its claim
+    //! if \a release_on_error), one that reached its goal releases its claim (qore#8298)
+    DLLLOCAL static void endStepImpl(SocketPollSocketOperationBase* b, bool error, bool release_on_error);
+    DLLLOCAL void endStep(bool error, bool release_on_error) {
+        endStepImpl(b, error, release_on_error);
+    }
+    //! ends the operation with an error without using the socket's descriptor: releases its claim and marks it ended,
+    //! as the controller does for a wait whose descriptor was closed or replaced (qore#8298)
+    DLLLOCAL static void endWithErrorImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void endWithError() {
+        endWithErrorImpl(b);
     }
 
 };

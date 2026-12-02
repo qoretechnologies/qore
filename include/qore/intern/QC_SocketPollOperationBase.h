@@ -60,10 +60,26 @@ DLLLOCAL void qore_socket_poll_op_object_deleted(SocketPollOperationBase* op);
 */
 DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error);
 
-//! Returns true if a socket poll operation ended with an error whose step released its claim on its socket (qore#8298)
-/** Such an operation is not continued again: its socket can belong to another operation by then
+//! Makes one step of a poll operation: SocketPollOperationBase::continuePoll() at the boundary that every caller of a
+//! step uses (the Qore-language continuePoll() and the asynchronous I/O controller; qore#8298)
+/** For an operation that claims a socket, the step begins and ends under the socket's lock: an operation that ended
+    with an error is not continued (SOCKET-POLL-OPERATION-ENDED), nor is one whose step runs in another thread
+    (SOCKET-POLL-OPERATION-ERROR); a step that raises an error ends the operation (and releases its claim if
+    \a release_on_error: the controller passes false for the last attempt of an operation that timed out, whose
+    abort() decides whether its socket is closed), and one that reaches its goal releases its claim
+
+    @param op the operation
+    @param xsink for the exceptions of the step
+    @param release_on_error true if a step that raises an error releases the operation's claim on its socket
 */
-DLLLOCAL bool qore_socket_poll_op_ended_with_error(SocketPollOperationBase* op);
+DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
+        bool release_on_error = true);
+
+//! Ends a socket poll operation with an error without using its socket's descriptor (qore#8298)
+/** Releases its claim on its socket and marks it ended, so that it is not continued again: the asynchronous I/O
+    controller calls it for an operation whose wait's descriptor was closed or replaced
+*/
+DLLLOCAL void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op);
 
 //! Sets the \c "sock" or \c "goal" of the object of a poll operation (qore#6839)
 /** An operation of qore/SocketPollOperation.h keeps them with the operation (SocketPollOperationMembers); the other

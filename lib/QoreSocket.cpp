@@ -17742,14 +17742,97 @@ void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, boo
     }
 }
 
-bool qore_socket_poll_op_ended_with_error(SocketPollOperationBase* op) {
+namespace {
+//! ends a step of a socket poll operation when it leaves scope (qore_socket_poll_op_continue())
+template <typename T>
+class SocketPollStepEnd {
+public:
+    DLLLOCAL SocketPollStepEnd(T& op, ExceptionSink* xsink, bool release_on_error) : op(op), xsink(xsink),
+            had_error(static_cast<bool>(*xsink)), release_on_error(release_on_error) {
+    }
+
+    DLLLOCAL ~SocketPollStepEnd() {
+        op.endStep(!had_error && static_cast<bool>(*xsink), release_on_error);
+    }
+
+private:
+    T& op;
+    ExceptionSink* xsink;
+    bool had_error;
+    bool release_on_error;
+};
+}
+
+QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool release_on_error) {
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_socket_operation_base_ops(sock_op).endedWithError();
+        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+        if (ops.beginStep(xsink)) {
+            return nullptr;
+        }
+        SocketPollStepEnd<qore_socket_poll_socket_operation_base_ops> end(ops, xsink, release_on_error);
+        return op->continuePoll(xsink);
     }
     if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return accept_op->endedWithError();
+        if (accept_op->beginStep(xsink)) {
+            return nullptr;
+        }
+        SocketPollStepEnd<SocketAcceptPollSocketOperationBase> end(*accept_op, xsink, release_on_error);
+        return op->continuePoll(xsink);
     }
-    return false;
+    return op->continuePoll(xsink);
+}
+
+void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op) {
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops(sock_op).endWithError();
+    } else if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        accept_op->endWithError();
+    }
+}
+
+int qore_socket_poll_socket_operation_base_ops::beginStepImpl(SocketPollSocketOperationBase* b,
+        ExceptionSink* xsink) {
+    // a Qore-language operation has no socket of its own
+    if (!b->sock) {
+        return 0;
+    }
+    AutoLocker al(b->sock->priv->m);
+    if (b->ended_with_error) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        return -1;
+    }
+    if (b->step_active) {
+        SocketAcceptPollSocketOperationBase::raiseStepActive(xsink);
+        return -1;
+    }
+    b->step_active = true;
+    return 0;
+}
+
+void qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error,
+        bool release_on_error) {
+    if (!b->sock) {
+        return;
+    }
+    AutoLocker al(b->sock->priv->m);
+    b->step_active = false;
+    if (error) {
+        b->ended_with_error = true;
+        if (release_on_error) {
+            b->releaseNonBlockClaimLocked();
+        }
+    } else if (b->goalReached()) {
+        b->releaseNonBlockClaimLocked();
+    }
+}
+
+void qore_socket_poll_socket_operation_base_ops::endWithErrorImpl(SocketPollSocketOperationBase* b) {
+    if (!b->sock) {
+        return;
+    }
+    AutoLocker al(b->sock->priv->m);
+    b->releaseNonBlockClaimLocked();
+    b->ended_with_error = true;
 }
 
 void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b,
@@ -17759,21 +17842,14 @@ void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketP
         return;
     }
     AutoLocker al(b->sock->priv->m);
-    if (!error && !b->goalReached()) {
+    // a step that runs in another thread decides for itself
+    if (b->step_active || (!error && !b->goalReached())) {
         return;
     }
     b->releaseNonBlockClaimLocked();
     if (error) {
         b->ended_with_error = true;
     }
-}
-
-bool qore_socket_poll_socket_operation_base_ops::endedWithErrorImpl(SocketPollSocketOperationBase* b) {
-    if (!b->sock) {
-        return false;
-    }
-    AutoLocker al(b->sock->priv->m);
-    return b->ended_with_error;
 }
 
 void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {

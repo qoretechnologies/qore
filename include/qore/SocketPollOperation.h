@@ -194,6 +194,10 @@ protected:
         from it.
     */
     bool ended_with_error = false;
+    //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held (qore#8298)
+    /** Also in the padding after \c set_non_block
+    */
+    bool step_active = false;
     //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
     unsigned non_block_direction = NB_ALL;
 

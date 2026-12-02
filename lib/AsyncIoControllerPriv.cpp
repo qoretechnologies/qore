@@ -10052,7 +10052,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // context on this thread records (qore#7232)
                     const QoreSandboxContext* ctx = node->second.sandbox_ctx.get();
                     QoreExceptionOriginScope origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0);
-                    new_info = op.spop_base->continuePoll(&poll_xsink);
+                    // the step boundary of every caller (qore#8298): the last attempt of an operation that timed out
+                    // keeps its claim on an error, as its abort() decides whether its socket is closed
+                    new_info = qore_socket_poll_op_continue(op.spop_base, &poll_xsink, !op.timed_out);
                 }
                 // the step can have removed or replaced its own operation (a direct submit with its key), which may
                 // have been released: nothing of the operation is read before its entry is found again
@@ -10252,13 +10254,12 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         // callback worker).  A socket operation cannot release it in handleCompletion(): abort()
                         // decides whether its socket is closed, and one dispatched to a callback worker runs after
                         // handleCompletion().  Other operations that claim a socket release it in handleCompletion().
-                        SocketPollSocketOperationBase* sock_op
-                            = dynamic_cast<SocketPollSocketOperationBase*>(pinfo.spop_base);
-                        if (sock_op) {
-                            qore_socket_poll_socket_operation_base_ops(sock_op).releaseSocketClaim();
+                        // The operation has ended: it is marked so, and is not continued again against the
+                        // descriptor that the socket has now (qore#8298)
+                        if (pinfo.spop_base) {
+                            qore_socket_poll_op_end_with_error(pinfo.spop_base);
                         }
-                    } else if (!result.timed_out && pinfo.spop_base
-                            && (result.ex_hash || pinfo.spop_base->goalReached())) {
+                    } else if (!result.timed_out && pinfo.spop_base) {
                         // an operation that ended with an error or reached its goal releases its claim on the socket
                         // now, before its result is delivered: the code that still references it (until its object is
                         // released, which can be much later) can start a new operation on the socket at once

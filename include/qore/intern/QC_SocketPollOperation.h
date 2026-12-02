@@ -518,7 +518,8 @@ public:
             return;
         }
         AutoLocker al(sock->priv->m);
-        if (!error && !goalReached()) {
+        // a step that runs in another thread decides for itself
+        if (step_active || (!error && !goalReached())) {
             return;
         }
         releaseAcceptClaimLocked();
@@ -527,13 +528,50 @@ public:
         }
     }
 
-    //! returns true if the operation ended with an error (qore#8298)
-    DLLLOCAL bool endedWithError() const {
+    //! begins a step under the socket's lock (see qore_socket_poll_socket_operation_base_ops::beginStepImpl();
+    //! qore#8298)
+    DLLLOCAL int beginStep(ExceptionSink* xsink) {
         if (!sock) {
-            return false;
+            return 0;
         }
         AutoLocker al(sock->priv->m);
-        return ended_with_error;
+        if (ended_with_error) {
+            raiseEnded(xsink);
+            return -1;
+        }
+        if (step_active) {
+            raiseStepActive(xsink);
+            return -1;
+        }
+        step_active = true;
+        return 0;
+    }
+
+    //! ends a step under the socket's lock: an accept releases its claim when its step ends it (qore#8298)
+    DLLLOCAL void endStep(bool error, bool release_on_error) {
+        if (!sock) {
+            return;
+        }
+        AutoLocker al(sock->priv->m);
+        step_active = false;
+        if (error) {
+            ended_with_error = true;
+            if (release_on_error) {
+                releaseAcceptClaimLocked();
+            }
+        } else if (goalReached()) {
+            releaseAcceptClaimLocked();
+        }
+    }
+
+    //! ends the operation with an error without using the socket's descriptor (qore#8298)
+    DLLLOCAL void endWithError() {
+        if (!sock) {
+            return;
+        }
+        AutoLocker al(sock->priv->m);
+        releaseAcceptClaimLocked();
+        ended_with_error = true;
     }
 
     //! releaseAcceptClaimLocked() with the socket's lock taken here
@@ -547,6 +585,21 @@ public:
     //! true once the operation has ended with an error, whose step released its claim (see
     //! qore_socket_poll_op_release_claim_if_ended()); with the socket's lock held (qore#8298)
     bool ended_with_error = false;
+    //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held
+    //! (qore#8298)
+    bool step_active = false;
+
+    //! raises SOCKET-POLL-OPERATION-ENDED (qore#8298)
+    DLLLOCAL static void raiseEnded(ExceptionSink* xsink) {
+        xsink->raiseException("SOCKET-POLL-OPERATION-ENDED", "the socket poll operation ended with an error and "
+            "cannot be continued; start a new operation");
+    }
+
+    //! raises SOCKET-POLL-OPERATION-ERROR for a step made while another thread runs one (qore#8298)
+    DLLLOCAL static void raiseStepActive(ExceptionSink* xsink) {
+        xsink->raiseException("SOCKET-POLL-OPERATION-ERROR", "the socket poll operation is being continued in "
+            "another thread");
+    }
 
     //! Releases the operation's claim on the listening socket when the controller completes the operation
     /** Called on the I/O thread before the result is delivered: the code that gets the result can use the socket at
