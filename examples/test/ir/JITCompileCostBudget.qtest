@@ -147,6 +147,11 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
             assertEq(NOTHING, h.effective, sprintf("level %d: no budget admits it", level));
             assertTrue(call_function("dbg_jit_budget_check", (MaxBudget, MaxBudget), level, 0).admitted,
                 sprintf("level %d: no limit", level));
+            # a sum over the range of the cost saturates (four functions of the largest size cost about 2^128): not
+            # admitted by the largest budget, which a sum that wrapped around would be
+            h = call_function("dbg_jit_budget_check", (MaxBudget, MaxBudget, MaxBudget, MaxBudget), level, MaxBudget);
+            assertFalse(h.admitted, sprintf("level %d: a saturated sum is not admitted", level));
+            assertEq(NOTHING, h.effective, sprintf("level %d: no budget admits a saturated sum", level));
         }
     }
 
@@ -160,6 +165,7 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
             # the size reported with a budget of 1
             hash<auto> r1 = run(code, lenv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=1");
             *list<int> first = skippedSizes(r1);
+            assertTrue(exists first, "level " + level + ": skipped with a budget of 1: " + r1.trace.join("\n"));
             int size = measuredSize(code, lenv);
             if (first) {
                 if (skippedLowerBound(r1)) {

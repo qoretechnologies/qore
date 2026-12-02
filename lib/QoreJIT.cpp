@@ -1874,7 +1874,6 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
     if (!budget && !(helpers && timing)) {
         return true;
     }
-    const uint64_t k = qore_jit_cost_k(opt_level);
     size_t coordinator = 0;
     const std::vector<uint64_t> sizes = qore_jit_module_sizes(module, &coordinator);
     if (helpers && timing) {
@@ -1886,12 +1885,15 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
     if (!budget) {
         return true;
     }
-    const qore_jit_cost_t cost = qore_jit_sizes_cost(sizes, k);
-    if (cost <= qore_jit_function_cost(budget, k)) {
+    // the decision that the tests check (qore_jit_budget_check_sizes(), dbg_jit_budget_check())
+    uint64_t effective = 0;
+    bool in_range = false;
+    if (qore_jit_budget_check_sizes(sizes, opt_level, budget, effective, in_range)) {
         return true;
     }
     // the size of one function of the same cost: the size of the module's function if it has one
-    const std::string size = (lower_bound ? "at least " : "") + qore_jit_effective_size_text(cost, k);
+    const std::string size = (lower_bound ? "at least " : "")
+        + (in_range ? std::to_string(effective) : "more than " + std::to_string(QORE_JIT_MAX_BUDGET));
     error = "function '" + func_name + "' is too large for native compilation (" + size + " LLVM instructions"
         + (helpers ? " of compile cost in its split" : "") + "; limit " + std::to_string(budget)
         + "); it remains on the IR tier";

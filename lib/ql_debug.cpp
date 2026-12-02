@@ -34601,7 +34601,12 @@ static QoreValue f_dbg_jit_budget_check(const QoreListNode* params, RuntimeConfi
     std::vector<uint64_t> sizes;
     ConstListIterator i(l);
     while (i.next()) {
-        int64 v = i.getValue().getAsBigInt();
+        QoreValue sv = i.getValue();
+        if (sv.getType() != NT_INT) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is not an integer");
+            return QoreValue();
+        }
+        int64 v = sv.getAsBigInt();
         if (v < 0) {
             xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is negative");
             return QoreValue();
