@@ -7299,7 +7299,7 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
 
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::emitCleanupSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref) {
-    llvm::Value* val = builder->CreateLoad(i64_type, alloca_ptr);
+    llvm::LoadInst* val = builder->CreateLoad(i64_type, alloca_ptr);
     llvm::BasicBlock* next = nullptr;
     if (builder->GetInsertPoint() == builder->GetInsertBlock()->end() && (released_constructor_slots.count(alloca_ptr)
             || fallback_given_cleanup_slots.count(alloca_ptr))) {
@@ -7313,11 +7313,14 @@ void QoreIRToLLVM::emitCleanupSlotRelease(llvm::Value* alloca_ptr, llvm::Functio
         builder->CreateCondBr(builder->CreateIsNotNull(val), release, next);
         builder->SetInsertPoint(release);
     }
-    builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), alloca_ptr);
-    builder->CreateCall(decref, {val, xsink_arg});
+    llvm::StoreInst* clear = builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), alloca_ptr);
+    llvm::CallInst* call = builder->CreateCall(decref, {val, xsink_arg});
     if (next) {
         builder->CreateBr(next);
         builder->SetInsertPoint(next);
+    } else {
+        // an unconditional release, which removeEmptySlotReleases() removes where the slot cannot hold a value
+        inline_slot_releases.push_back({alloca_ptr, val, clear, call});
     }
 }
 
@@ -8373,9 +8376,327 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     return rv;
 }
 
+//! Returns true if \a name is a runtime helper that writes a cleanup slot that it is given only while it runs, and
+//! keeps no address of it (removeEmptySlotReleases())
+/** qore_rt_take_store_value(), qore_rt_own_store_value() and qore_rt_add_assign_release_operand() clear the slots that
+    they are given; qore_rt_coerce_value_aot() and its variants put the converted value in theirs; the calls that take
+    their arguments over (*_consume_args) clear the slots of the array that they are given (IRDirectParams lives as
+    long as the call)
+*/
+static bool qore_ir_slot_helper_writes_only_while_running(llvm::StringRef name) {
+    return name == "qore_rt_take_store_value" || name == "qore_rt_own_store_value"
+        || name == "qore_rt_add_assign_release_operand" || name.starts_with("qore_rt_coerce_value_aot")
+        || (name.starts_with("qore_rt_") && name.ends_with("_consume_args"));
+}
+
+//! Returns the runtime helper that \a inst calls if it is one of qore_ir_slot_helper_writes_only_while_running(),
+//! with \a value only among its arguments (not the callee), otherwise nullptr
+static const llvm::CallBase* qore_ir_slot_helper_call(const llvm::Instruction* inst, const llvm::Value* value) {
+    auto* call = llvm::dyn_cast<llvm::CallBase>(inst);
+    if (!call || call->getCalledOperand() == value) {
+        return nullptr;
+    }
+    const llvm::Function* callee = call->getCalledFunction();
+    if (!callee || !qore_ir_slot_helper_writes_only_while_running(callee->getName())) {
+        return nullptr;
+    }
+    return call;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::removeEmptySlotReleases(llvm::Function* llvm_func) {
+    std::vector<InlineSlotRelease> releases;
+    releases.swap(inline_slot_releases);
+    if (releases.empty()) {
+        return 0;
+    }
+    // the slots, by index
+    std::unordered_map<const llvm::Value*, unsigned> slot_index;
+    std::vector<const llvm::Value*> slots;
+    // the releases whose instructions are all still there
+    struct Release {
+        const llvm::Value* slot;
+        llvm::LoadInst* load;
+        llvm::StoreInst* clear;
+        llvm::CallInst* call;
+    };
+    std::vector<Release> live;
+    live.reserve(releases.size());
+    for (const InlineSlotRelease& r : releases) {
+        auto* load = llvm::dyn_cast_or_null<llvm::LoadInst>(static_cast<llvm::Value*>(r.load));
+        auto* clear = llvm::dyn_cast_or_null<llvm::StoreInst>(static_cast<llvm::Value*>(r.clear));
+        auto* call = llvm::dyn_cast_or_null<llvm::CallInst>(static_cast<llvm::Value*>(r.call));
+        const llvm::Value* slot = r.slot;
+        if (!load || !clear || !call || !slot || !llvm::isa<llvm::AllocaInst>(slot)
+                || load->getPointerOperand() != slot || clear->getPointerOperand() != slot
+                || call->arg_size() < 1 || call->getArgOperand(0) != load) {
+            continue;
+        }
+        live.push_back({slot, load, clear, call});
+        if (slot_index.emplace(slot, slots.size()).second) {
+            slots.push_back(slot);
+        }
+    }
+    // what each instruction does to the slots: a store of a constant NOTHING into a slot empties it (kill); a store of
+    // anything else into it and a call of a helper that writes it while it runs can put a value in it (gen); an
+    // instruction that uses the cleanup frame can put a value in every slot (all)
+    struct SlotOp {
+        unsigned slot;
+        bool gen;
+    };
+    struct InstOps {
+        std::vector<SlotOp> ops;
+        bool all = false;
+    };
+    std::unordered_map<const llvm::Instruction*, InstOps> ops;
+    std::vector<char> unsafe(slots.size(), 0);
+    size_t checked = 0;
+    for (size_t index = 0; index < slots.size(); ++index) {
+        const llvm::Value* slot = slots[index];
+        std::vector<std::pair<const llvm::Instruction*, bool>> slot_ops;
+        bool ok = true;
+        for (const llvm::User* user : slot->users()) {
+            if (!(++checked % 100) && qore_check_cancel(nullptr, "LLVM empty slot release removal")) {
+                return 0;
+            }
+            auto* inst = llvm::dyn_cast<llvm::Instruction>(user);
+            if (!inst) {
+                ok = false;
+                break;
+            }
+            if (llvm::isa<llvm::LoadInst>(inst)) {
+                continue;
+            }
+            if (auto* store = llvm::dyn_cast<llvm::StoreInst>(inst)) {
+                if (store->getPointerOperand() == slot && store->getValueOperand() != slot) {
+                    auto* value = llvm::dyn_cast<llvm::ConstantInt>(store->getValueOperand());
+                    slot_ops.emplace_back(inst, !(value && value->getZExtValue() == VAL_NOTHING));
+                    continue;
+                }
+                // the address stored in an array of the function that only the helpers are given (the cleanup slots
+                // of the arguments of a call that takes them over): the helpers given the array can write the slot
+                if (store->getValueOperand() != slot || store->getPointerOperand() == slot) {
+                    ok = false;
+                    break;
+                }
+                const llvm::Value* base = store->getPointerOperand();
+                while (auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(base)) {
+                    base = gep->getPointerOperand();
+                }
+                auto* array = llvm::dyn_cast<llvm::AllocaInst>(base);
+                if (!array) {
+                    ok = false;
+                    break;
+                }
+                slot_ops.emplace_back(inst, true);
+                std::vector<const llvm::Value*> pending{array};
+                std::unordered_set<const llvm::Value*> seen{array};
+                while (ok && !pending.empty()) {
+                    const llvm::Value* ptr = pending.back();
+                    pending.pop_back();
+                    for (const llvm::User* array_user : ptr->users()) {
+                        auto* array_inst = llvm::dyn_cast<llvm::Instruction>(array_user);
+                        if (!array_inst) {
+                            ok = false;
+                            break;
+                        }
+                        if (llvm::isa<llvm::GetElementPtrInst>(array_inst)) {
+                            if (seen.insert(array_inst).second) {
+                                pending.push_back(array_inst);
+                            }
+                            continue;
+                        }
+                        if (auto* array_store = llvm::dyn_cast<llvm::StoreInst>(array_inst)) {
+                            if (array_store->getPointerOperand() == ptr && array_store->getValueOperand() != ptr) {
+                                continue;
+                            }
+                        }
+                        if (qore_ir_slot_helper_call(array_inst, ptr)) {
+                            slot_ops.emplace_back(array_inst, true);
+                            continue;
+                        }
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) {
+                    break;
+                }
+                continue;
+            }
+            if (qore_ir_slot_helper_call(inst, slot)) {
+                slot_ops.emplace_back(inst, true);
+                continue;
+            }
+            ok = false;
+            break;
+        }
+        if (!ok) {
+            unsafe[index] = 1;
+            continue;
+        }
+        for (const auto& [inst, gen] : slot_ops) {
+            ops[inst].ops.push_back(SlotOp{static_cast<unsigned>(index), gen});
+        }
+    }
+    if (cleanup_frame) {
+        for (const llvm::User* user : cleanup_frame->users()) {
+            auto* inst = llvm::dyn_cast<llvm::Instruction>(user);
+            if (!inst) {
+                // the frame's address in a constant expression: where it is used is not followed
+                return 0;
+            }
+            // the helpers that only release the values of the slots that they are given and clear them put no value
+            // in a slot (as in gateExitCleanupCalls())
+            if (auto* call = llvm::dyn_cast<llvm::CallBase>(inst)) {
+                if (const llvm::Function* callee = call->getCalledFunction()) {
+                    llvm::StringRef name = callee->getName();
+                    if (name == "qore_rt_cleanup_run_frame" || name == "qore_rt_cleanup_release_frame_slots"
+                            || name == "qore_rt_iterator_cleanup_frame" || name == "qore_rt_obe_release") {
+                        continue;
+                    }
+                }
+            }
+            ops[inst].all = true;
+        }
+    }
+    // the blocks by index, in reverse post order from the entry
+    std::unordered_map<const llvm::BasicBlock*, unsigned> block_index;
+    std::vector<const llvm::BasicBlock*> blocks;
+    for (const llvm::BasicBlock& block : *llvm_func) {
+        block_index.emplace(&block, static_cast<unsigned>(blocks.size()));
+        blocks.push_back(&block);
+    }
+    const size_t nblocks = blocks.size();
+    std::vector<std::vector<unsigned>> preds(nblocks);
+    std::vector<std::vector<unsigned>> succs(nblocks);
+    for (size_t i = 0; i < nblocks; ++i) {
+        qoreForEachSuccessor(blocks[i], [&](const llvm::BasicBlock* succ) {
+            auto it = block_index.find(succ);
+            if (it != block_index.end()) {
+                succs[i].push_back(it->second);
+                preds[it->second].push_back(static_cast<unsigned>(i));
+            }
+        });
+    }
+    std::vector<unsigned> rpo;
+    {
+        std::vector<char> visited(nblocks, 0);
+        std::vector<std::pair<unsigned, size_t>> stack;
+        stack.emplace_back(0, 0);
+        visited[0] = 1;
+        std::vector<unsigned> post;
+        while (!stack.empty()) {
+            auto& [b, next] = stack.back();
+            if (next < succs[b].size()) {
+                unsigned s = succs[b][next++];
+                if (!visited[s]) {
+                    visited[s] = 1;
+                    stack.emplace_back(s, 0);
+                }
+                continue;
+            }
+            post.push_back(b);
+            stack.pop_back();
+        }
+        rpo.assign(post.rbegin(), post.rend());
+    }
+    const size_t words = (slots.size() + 63) / 64;
+    auto apply = [&](const llvm::Instruction& inst, std::vector<uint64_t>& state) {
+        auto it = ops.find(&inst);
+        if (it == ops.end()) {
+            return;
+        }
+        if (it->second.all) {
+            std::fill(state.begin(), state.end(), ~uint64_t(0));
+        }
+        for (const SlotOp& op : it->second.ops) {
+            uint64_t bit = uint64_t(1) << (op.slot % 64);
+            if (op.gen) {
+                state[op.slot / 64] |= bit;
+            } else {
+                state[op.slot / 64] &= ~bit;
+            }
+        }
+    };
+    // may hold: at the entry, every slot may hold a value until it is emptied
+    std::vector<std::vector<uint64_t>> in(nblocks, std::vector<uint64_t>(words, 0));
+    std::vector<std::vector<uint64_t>> out(nblocks, std::vector<uint64_t>(words, 0));
+    std::fill(in[0].begin(), in[0].end(), ~uint64_t(0));
+    bool changed = true;
+    size_t iterations = 0;
+    while (changed) {
+        changed = false;
+        for (unsigned b : rpo) {
+            if (!(++iterations % 100) && qore_check_cancel(nullptr, "LLVM empty slot release removal")) {
+                return 0;
+            }
+            std::vector<uint64_t> state = b ? std::vector<uint64_t>(words, 0) : in[0];
+            for (unsigned p : preds[b]) {
+                for (size_t w = 0; w < words; ++w) {
+                    state[w] |= out[p][w];
+                }
+            }
+            in[b] = state;
+            for (const llvm::Instruction& inst : *blocks[b]) {
+                apply(inst, state);
+            }
+            if (state != out[b]) {
+                out[b] = std::move(state);
+                changed = true;
+            }
+        }
+    }
+    // the releases of each block, by their loads
+    std::unordered_map<const llvm::Instruction*, size_t> release_at;
+    for (size_t i = 0; i < live.size(); ++i) {
+        release_at.emplace(live[i].load, i);
+    }
+    std::vector<size_t> removable;
+    std::vector<char> reached(nblocks, 0);
+    for (unsigned b : rpo) {
+        reached[b] = 1;
+    }
+    for (size_t b = 0; b < nblocks; ++b) {
+        if (!reached[b]) {
+            continue;
+        }
+        std::vector<uint64_t> state = in[b];
+        for (const llvm::Instruction& inst : *blocks[b]) {
+            auto it = release_at.find(&inst);
+            if (it != release_at.end()) {
+                const Release& r = live[it->second];
+                auto si = slot_index.find(r.slot);
+                if (si != slot_index.end() && !unsafe[si->second]
+                        && !(state[si->second / 64] & (uint64_t(1) << (si->second % 64)))
+                        && r.load->getParent() == blocks[b] && r.clear->getParent() == blocks[b]
+                        && r.call->getParent() == blocks[b] && r.load->hasOneUse() && r.call->use_empty()) {
+                    removable.push_back(it->second);
+                }
+            }
+            apply(inst, state);
+        }
+    }
+    for (size_t i : removable) {
+        const Release& r = live[i];
+        r.call->eraseFromParent();
+        r.clear->eraseFromParent();
+        r.load->eraseFromParent();
+    }
+    if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        size_t nunsafe = 0;
+        for (char u : unsafe) {
+            nunsafe += u;
+        }
+        fprintf(stderr, "IR-OPT-LLVM: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
+            llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(), nunsafe);
+    }
+    return removable.size();
+}
+
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref) {
-    llvm::Value* val = builder->CreateLoad(i64_type, alloca_ptr);
+    llvm::LoadInst* val = builder->CreateLoad(i64_type, alloca_ptr);
     llvm::BasicBlock* bb = builder->GetInsertBlock();
     // the slot of a unary operation's slow path holds NOTHING unless the slow path ran: at the end of a block, it
     // is released only if it holds a value, so that a function whose unary operations took their inline paths
@@ -8393,8 +8714,10 @@ void QoreIRToLLVM::emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::Function
         builder->SetInsertPoint(cont_bb);
         return;
     }
-    builder->CreateCall(decref, {val, xsink_arg});
-    builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), alloca_ptr);
+    llvm::CallInst* call = builder->CreateCall(decref, {val, xsink_arg});
+    llvm::StoreInst* clear = builder->CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), alloca_ptr);
+    // an unconditional release, which removeEmptySlotReleases() removes where the slot cannot hold a value
+    inline_slot_releases.push_back({alloca_ptr, val, clear, call});
 }
 
 void QoreIRToLLVM::emitInvokeCleanup(llvm::Module& module) {
@@ -19535,6 +19858,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     invoke_cleanup_array_count = 0;
     exit_cleanup_calls.clear();
     exit_cleanup_subtables.clear();
+    inline_slot_releases.clear();
     call_array_buffer = nullptr;
     call_array_top = 0;
     call_array_max = 0;
@@ -22427,6 +22751,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
     inlineExitCleanupCalls(module, llvm_func);
+    // the releases of cleanup slots that cannot hold a value where they are made are removed, before the slots of the
+    // tables move to the cleanup frame (qore#6392)
+    removeEmptySlotReleases(llvm_func);
     // the slots of the frame that only catch blocks and exception paths use stay in memory (qore#6392); their loads
     // and stores are marked while they are allocas, before the slots of the cleanup frame replace them
     keepCatchFrameSlotsInMemory(func);
