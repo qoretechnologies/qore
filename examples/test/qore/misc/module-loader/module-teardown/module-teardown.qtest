@@ -88,6 +88,8 @@ class ModuleTeardownTest inherits QUnit::Test {
             \testLateFreshProvider());
         addTestCase("a destructor loads a module whose source provider was already unloaded in delUser()",
             \testLateEarlyDeletedProvider());
+        addTestCase("two late modules sharing an early-deleted source provider both succeed",
+            \testLateTwoModulesSameEarlyProvider());
         addTestCase("a destructor reloading an already-deleted module is refused deterministically",
             \testLateCyclicReloadRefused());
         addTestCase("ping-pong destructors reloading each other terminate deterministically",
@@ -347,6 +349,51 @@ class ModuleTeardownTest inherits QUnit::Test {
         assertEq("main done\nearly provider destroyed\nloader early destroyed\nearly obj destroyed\n"
             "early user destroyed\nearly provider destroyed\n", r.out,
             "early-deleted source provider can be reloaded once and outlives its late dependent");
+    }
+
+    #! Two late modules sharing the same early-deleted source provider: the second module's %requires uses the
+    #! already-reloaded provider in map without spending a second reload budget.
+    testLateTwoModulesSameEarlyProvider() {
+        string src_dir = tmp.path + DirSep + "late-early2-src";
+        string run_dir = tmp.path + DirSep + "late-early2-run";
+        mkdir(src_dir, 0700);
+        mkdir(run_dir, 0700);
+        ModuleTeardownTest::writeFixture(src_dir + DirSep + "TdAaaLoaderEarly2.qm",
+            "%modern\nmodule TdAaaLoaderEarly2 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "class TdAaaLoaderEarly2Tracker { destructor() { load_module(\"TdZzzLateA\"); load_module(\"TdYyyLateB\"); "
+            "printf(\"loader early2 destroyed\\n\"); } }\n"
+            "public const TdAaaLoaderEarly2Value = new TdAaaLoaderEarly2Tracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdCccEarly.qm",
+            "%modern\nmodule TdCccEarly { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public class TdCccEarlyObj { destructor() { printf(\"early obj destroyed\\n\"); } }\n"
+            "class TdCccEarlyTracker { destructor() { printf(\"early provider destroyed\\n\"); } }\n"
+            "public const TdCccEarlyValue = new TdCccEarlyTracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdZzzLateA.qm",
+            "%modern\n%requires TdCccEarly\nmodule TdZzzLateA { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdZzzLateATracker { destructor() { printf(\"lateA destroyed\\n\"); } }\n"
+            "public const TdZzzLateAObj = new TdCccEarlyObj();\n"
+            "public const TdZzzLateAValue = new TdZzzLateATracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdYyyLateB.qm",
+            "%modern\n%requires TdCccEarly\nmodule TdYyyLateB { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdYyyLateBTracker { destructor() { printf(\"lateB destroyed\\n\"); } }\n"
+            "public const TdYyyLateBObj = new TdCccEarlyObj();\n"
+            "public const TdYyyLateBValue = new TdYyyLateBTracker();\n");
+        string script = run_dir + DirSep + "main.q";
+        ModuleTeardownTest::writeFixture(script,
+            "%modern\n%requires TdAaaLoaderEarly2\n%requires TdCccEarly\nprintf(\"main done\\n\");\n");
+        compileFixtureModule(src_dir, src_dir + DirSep + "TdAaaLoaderEarly2.qm",
+            run_dir + DirSep + "TdAaaLoaderEarly2.qmod");
+        hash<TeardownRunResult> r = runCommand(run_dir, sprintf("%s -b %s%s",
+            ModuleTeardownTest::shellQuote(qore_bin),
+            exec_mode ? "--exec-mode=" + exec_mode + " " : "",
+            ModuleTeardownTest::shellQuote(script)), ());
+        assertEq(0, r.rc, "two late modules sharing early provider exit status: " + r.err);
+        assertEq("", r.err, "two late modules sharing early provider stderr");
+        assertEq("main done\nearly provider destroyed\nloader early2 destroyed\nearly obj destroyed\n"
+            "lateB destroyed\nearly obj destroyed\nlateA destroyed\nearly provider destroyed\n", r.out,
+            "both late modules share the reloaded provider and are deleted before it");
     }
 
     #! Ping-pong late load: TdPingA's destructor loads TdPingB and TdPingB's destructor loads TdPingA.

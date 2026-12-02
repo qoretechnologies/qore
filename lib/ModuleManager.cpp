@@ -4027,14 +4027,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
 
     // During process teardown, refuse reloading a module whose deletion is currently in progress (e.g. a
     // self-requiring cycle from its own destructor), and allow each already-deleted module name to be reloaded at
-    // most once so non-cyclic late loads of early-unloaded providers succeed while ping-pong cycles terminate
-    // deterministically (qore#5578).
+    // most once when it is not currently loaded in map, so multiple late-loaded modules sharing an early-unloaded
+    // provider succeed while ping-pong cycles terminate deterministically (qore#5578).
     if (teardown_deleting.find(name) != teardown_deleting.end()) {
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the module "
             "is already being unloaded during process shutdown", name);
         return nullptr;
     }
-    if (teardown_deleted.find(name) != teardown_deleted.end()) {
+    if (!findModuleUnlocked(name) && teardown_deleted.find(name) != teardown_deleted.end()) {
         if (!teardown_reloaded.insert(name).second) {
             xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the "
                 "module has already been unloaded during process shutdown", name);
@@ -8779,11 +8779,21 @@ struct TeardownDeletingScope {
             const char* n, const char* orig = nullptr)
             : lock(l), deleting(ing), deleted(ed), name(n), orig_name(orig ? orig : "") {
         AutoLocker al(lock);
-        deleting.insert(name);
-        deleted.insert(name);
-        if (!orig_name.empty()) {
-            deleting.insert(orig_name);
-            deleted.insert(orig_name);
+        try {
+            deleted.insert(name);
+            if (!orig_name.empty()) {
+                deleted.insert(orig_name);
+            }
+            deleting.insert(name);
+            if (!orig_name.empty()) {
+                deleting.insert(orig_name);
+            }
+        } catch (...) {
+            deleting.erase(name);
+            if (!orig_name.empty()) {
+                deleting.erase(orig_name);
+            }
+            throw;
         }
     }
 
