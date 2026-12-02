@@ -235,7 +235,7 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
                     "default_value": SegmentRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Segment Public API key for Bearer authentication",
                     "type": "string",
                     "desc": "The Segment Public API token used for Bearer token authentication.\n\n"

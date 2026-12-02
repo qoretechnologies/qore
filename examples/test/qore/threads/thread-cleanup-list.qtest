@@ -1,0 +1,35 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# test-platform: macos - threads that walk the thread cleanup list while it is changed, with foreign thread registration
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%exec-class ThreadCleanupListTest
+
+#! issue #8090: the thread cleanup list can be changed while threads that end walk it
+/** The native test stops the walk of a foreign thread that q_deregister_foreign_thread() detaches in a cleanup
+    function while the main thread removes the entry that the walk is on and adds and removes others: the walk goes on
+    with the entries after it and never reads a freed entry (run it under valgrind to check that); remove() removes
+    the caller's own entry, not the most recently added one.
+*/
+class ThreadCleanupListTest inherits QUnit::Test {
+    constructor() : Test("Thread cleanup list changed while threads end", "1.0") {
+        addTestCase("thread cleanup list", \nativeTest());
+        set_return_value(main());
+    }
+
+    private nativeTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        string native = ENV.QORE_THREAD_CLEANUP_LIST_TEST ?? dirname(qore) + "/qore-thread-cleanup-list-test";
+        if (!is_file(native)) {
+            testSkip("the native thread cleanup list test executable is not available");
+            return;
+        }
+        int rc;
+        string output = backquote("'" + replace(native, "'", "'\\''") + "' 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertRegex("^PASS: [0-9]+ thread cleanup list checks", output);
+    }
+}

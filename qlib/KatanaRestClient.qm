@@ -268,7 +268,7 @@ public class KatanaRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Katana MRP API key for Bearer authentication",
                     "type": "string",
                     "desc": "The Katana MRP API key. Sent on every request in the "

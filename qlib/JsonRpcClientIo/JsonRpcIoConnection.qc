@@ -54,7 +54,7 @@ public class JsonRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
             "cls": Class::forName("JsonRpcClientIo::JsonRpcIoConnection"),
             "options": HttpConnection::ConnectionScheme.options + {
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "JSON-RPC Version",
+                    "display_name": "JSON-RPC version",
                     "short_desc": "The JSON-RPC protocol version",
                     "type": "string",
                     "desc": "The JSON-RPC protocol version to use (\"1.0\", \"1.1\", or \"2.0\")",

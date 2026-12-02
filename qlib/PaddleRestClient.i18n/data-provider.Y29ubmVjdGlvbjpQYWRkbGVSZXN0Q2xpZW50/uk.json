@@ -32,7 +32,7 @@
           "message": "Середовище Paddle, з яким це з’єднання працює, що також визначає цільовий URL.\n\n- `api`: **Продукція** - `https://api.paddle.com`\n- `sandbox-api`: **Сендбокс** - `https://sandbox-api.paddle.com`\n\nДва середовища повністю розділені: вони зберігають різні дані та приймають різні ключі API, тому це має відповідати ключу в `token`.\n\nЗа замовчуванням — **сендбокс**, тому з’єднання, створене без встановлення цього параметра, працює з тестовими даними, а не з даними для оплати справжніх клієнтів."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Тип інстанції"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Ключ API Paddle (`pdl_live_apikey_…` або `pdl_sdbx_apikey_…`), надсилається як bearer-токен.\n\n**Щоб отримати ключ:**\n1. Увійдіть до панелі керування Paddle для середовища, яке це з’єднання використовує\n2. Перейдіть до Paddle > Інструменти розробника > Аутентифікація\n3. Створіть ключ API та надайте йому необхідні дозволи для цього інтеграції\n\n**Зауваження:** ключ належить лише одному середовищу; сендбокс-ключ відхиляється в продукції і навпаки. Встановіть `instance_type` відповідно."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

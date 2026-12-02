@@ -16,7 +16,7 @@
           "message": "Legt das Zeyos-Anwendungsgeheimnis fest"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.display_name": {
-          "source": "Zeyos App Secret",
+          "source": "Zeyos app secret",
           "message": "Zeyos-Anwendungsgeheimnis"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Legt den Zeyos-Instanznamen fest (erster Segment des URI-Pfads)"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.display_name": {
-          "source": "Zeyos Instance",
+          "source": "Zeyos instance",
           "message": "Zeyos-Instanz"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Legt den Zeyos-Bezeichner fest; wenn kein Bezeichner angegeben wird, wird ein zufälliger Bezeichner verwendet"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.display_name": {
-          "source": "Zeyos Identifier",
+          "source": "Zeyos identifier",
           "message": "Zeyos-Bezeichner"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.short_desc": {

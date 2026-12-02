@@ -18,7 +18,7 @@
 
 %exec-class InlineHandlerFlowLoopPart1
 
-#! runs part 1 of 3 of the cases of InlineHandlerFlowLoopBase: the execution modes
+#! runs part 1 of 6 of the cases of InlineHandlerFlowLoopBase: half of the functions in the execution modes
 class InlineHandlerFlowLoopPart1 inherits InlineHandlerFlowLoopBase {
     constructor() : InlineHandlerFlowLoopBase("InlineHandlerFlowLoopPart1", 1) {
     }

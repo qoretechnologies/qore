@@ -1831,6 +1831,12 @@ private:
 
     //! Callback invoked when a stream completes
     DLLLOCAL void onStreamComplete(int32_t stream_id, Http2StreamInfo* stream, ExceptionSink* xsink);
+
+    //! Queues the header and the data that a streaming stream received and did not deliver before its reset
+    /** The outputs precede the stream's error output, which the caller queues next (qore#8130); see
+        Http2Session::takeStreamingUndelivered()
+    */
+    DLLLOCAL void queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink);
 };
 
 //! Poll operation for non-blocking UDP recvfrom()

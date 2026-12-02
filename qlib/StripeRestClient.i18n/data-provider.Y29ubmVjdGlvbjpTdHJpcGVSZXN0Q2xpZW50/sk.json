@@ -16,7 +16,7 @@
           "message": "Tajný kľúč Stripe (`sk_live_…` alebo `sk_test_…`) alebo obmedzený kľúč (`rk_live_…` alebo `rk_test_…`), odoslaný ako nosný token.\n\n**Ako ho získať:**\n1. Prihláste sa do dashboardu Stripe\n2. Prejdite na Vývojári > Kľúče API\n3. Zobrazte tajný kľúč alebo vytvorte obmedzený kľúč obmedzený na prostriedky potrebné tejto integrácii\n\n**Poznámka:** kľúč v testovacom režime vidí len testovacie dáta, čo ho robí správnym výberom pri vývoji integrácie. Nechajte ho nezadaný pri overovaní cez OAuth2 tok Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "ID účtu Stripe Connect (`acct_…`), ktorý každý požiadavka cez toto spojenie vykonáva v mene, odoslaný ako hlavička `Stripe-Account`.\n\nNechajte ho nezadaný pre integráciu pracujúcu s vaším vlastným účtom. Nastavte ho, keď platforma spravuje jeden pripojený účet cez toto spojenie; platforma spravujúca viacero účtov by mala mať tento parameter nezadaný a poskytovať účet na každú požiadavku."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Prepojený účet"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Verzia Stripe API, ktorá sa odosielá ako hlavička `Stripe-Version` s každým požiadavkou.\n\nStripe mení tvar odpovedí medzi verziemi, preto sú požiadavky explicitne zafixované na konkrétnej verzii namiesto použitia predvolenej verzie účtu. Predvolená hodnota tu je tá, ktorú opisujú akcie aplikácie **Stripe**.\n\n**Zmena tejto hodnoty nie je podporovaná**: nastavenie spojenia na inú verziu spôsobí, že deklarované typy odpovedí budú nesúhlasiť s tým, čo Stripe skutočne vráti."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

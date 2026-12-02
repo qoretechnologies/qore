@@ -16,7 +16,7 @@
           "message": "Bearer 토큰. 로컬 Milvus의 경우 `<user>:<password>` 인증 조합이며, Zilliz Cloud의 경우 클러스터 API 키입니다."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

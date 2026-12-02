@@ -16,7 +16,7 @@
           "message": "Le modèle de conversation Ollama utilisé par les clients LLM lorsque cette connexion est sélectionnée pour la conversation.\n\nLes modèles de conversation forment une famille distincte des modèles d’encodage et ne sont pas interchangeables.\n\nOllama fournit les modèles qui ont été téléchargés sur l’hôte cible, donc cette option n’a pas de valeur par défaut ; définissez-la sur un modèle disponible sur cet hôte."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modèle de conversation"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Jeton Bearer facultatif. Les déploiements locaux Ollama n’exigent pas d’authentification ; fournissez-le uniquement pour les déploiements Ollama Cloud hébergés ou redirigés."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

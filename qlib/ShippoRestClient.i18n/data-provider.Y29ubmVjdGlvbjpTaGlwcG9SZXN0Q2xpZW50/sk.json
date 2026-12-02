@@ -32,7 +32,7 @@
           "message": "Váš Shippo token API používaný na overenie.\n\n**Ako získať token API:**\n1. Prihláste sa do https://apps.goshippo.com/\n2. Prejdite na **Nastavenia > API**\n3. Skopírujte si svoj **Live Token** pre produkčné použitie\n4. Použite **Test Token** pre vývoj a testovanie\n\n**Formát tokenu:** `shippo_live_xxxxx` alebo `shippo_test_xxxxx`\n\n**Poznámka:** Použite buď token API, alebo overenie OAuth2 – nie oboje."
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API token"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

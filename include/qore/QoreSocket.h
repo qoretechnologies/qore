@@ -2423,8 +2423,9 @@ int MyPollable::holdPollableDescriptor(int fd, std::shared_ptr<void>& hold) cons
     DLLEXPORT size_t getMaxLineSize() const;
 
     //! Sets the maximum request body size for HTTP/2 streams (0 = unlimited)
-    /** When set, HTTP/2 DATA frame accumulation exceeding this limit will cause
-        the stream to be reset with REFUSED_STREAM.
+    /** When set, the rest of a request body that exceeds this limit is discarded, and the request is answered with
+        an error (HttpServer answers it with 413); the data of an extended CONNECT tunnel that exceeds it resets the
+        tunnel with ENHANCE_YOUR_CALM.
 
         @param size maximum body size in bytes; 0 means unlimited
 

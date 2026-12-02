@@ -137,6 +137,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             addTestCase("live: connection provides the data provider", \liveConnectionTest());
             addTestCase("live: partition-text round trip", \livePartitionTextTest());
             addTestCase("live: partition-file round trip", \livePartitionFileTest());
+            addTestCase("live: extract structured data", \liveExtractTest());
             addTestCase("live: platform connector and workflow lifecycle",
                 \livePlatformLifecycleTest());
             addTestCase("live: platform record tables read", \livePlatformTableTest());
@@ -167,6 +168,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             hash<DataProviderProcessingInfo> processing = external;
             hash<DataProviderBillingInfo> billing = metered;
             switch (action.action) {
+                case "extract":
                 case "partition-file":
                 case "partition-text":
                     billing.unit = "page";
@@ -203,7 +205,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         # platformActionOptionTest()
         list<hash<DataProviderActionInfo>> partition_actions = select actions,
             $1.path !~ /^\/platform/;
-        assertEq(("partition-file", "partition-text"),
+        assertEq(("extract", "partition-file", "partition-text"),
             sort((map $1.action, partition_actions)));
         map assertEq(DPAT_API, $1.action_code, $1.action), partition_actions;
         # partitioning returns the elements and stores nothing: the actions declare that they are read-only, which
@@ -260,7 +262,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertTrue(prov.getChildProviderNames().contains("platform"));
 
         # summary info is published for every child
-        assertEq(("partition-file", "partition-text", "platform"),
+        assertEq(("extract", "partition-file", "partition-text", "platform"),
             sort((map $1.name, prov.getChildProviderSummaryInfo())));
 
         assertThrows("INVALID-CHILD-PROVIDER", sub () {
@@ -940,5 +942,29 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         });
         assertEq("CompositeElement", chunked.elt_list[0]."type");
         assertTrue(chunked.elt_list.size() <= resp.elt_list.size());
+    }
+
+    #! Extracts the title and a figure of the test PDF with the Transform API (qore#8146)
+    private liveExtractTest() {
+        # live-provider-optin: the connection name comes from LiveProvider
+        AbstractConnection conn = get_connection(conn_name);
+        AbstractDataProvider dp = conn.getDataProvider().getChildProviderEx("extract");
+        hash<auto> resp = dp.doRequest({
+            "file_data": parse_base64_string(TestPdfBase64),
+            "filename": "report.pdf",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "revenue_growth_percent": {"type": ("number", "null")},
+                },
+            },
+            "max_wait": 600,
+        });
+        assertTrue(inlist(resp.status, ("completed", "completed_with_warnings")), resp.status);
+        assertRegex("quarterly report", resp.data.title.lwr());
+        assertEq(12, int(resp.data.revenue_growth_percent));
+        assertEq(resp.data, resp.documents[0].data);
+        assertTrue(resp.id.val());
     }
 }

@@ -20,7 +20,7 @@
           "message": "Verze API, kterou chcete použít."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Klíč Jina AI API používaný pro ověření typu Bearer. Získejte klíč na [panelu Jina AI](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Jina AI vložkový model používaný klienty vložek, když je tato připojení vybrána pro vložení; odesíláno jako parametr `model` na koncový bod `/embeddings`.\n\nPříklady hodnot: `jina-embeddings-v3` (mnohojazyčný, úloha-vědomý; výchozí), `jina-embeddings-v2-base-en` (pouze angličtina v2), `jina-embeddings-v2-base-code` (specializovaný na kód)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model vektorizace"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Jina AI model pro přeřazení používaný klienty přeřazení, když je tato připojení vybrána pro přeřazení; odesíláno jako parametr `model` na koncový bod `/rerank`.\n\nModely pro přeřazení tvoří samostatnou rodinu od modelů vložek a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `jina-reranker-v2-base-multilingual` (mnohojazyčný cross-encoder; výchozí), `jina-colbert-v2` (pozdní interakce, více vektorů)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pro přeřazení"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

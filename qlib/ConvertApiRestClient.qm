@@ -279,7 +279,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
                     "default_value": ConvertApiRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "ConvertAPI API token",
                     "type": "string",
                     "desc": "The ConvertAPI API token used for authentication; it is sent as a bearer token.\n\n"

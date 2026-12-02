@@ -20,7 +20,7 @@
           "message": "以承載權杖傳送的 GitHub 個人存取權杖。\n\n**取得方式**：**設定 > 開發者設定 > 個人存取權杖**。細粒度權杖可限定於指定的儲存庫與權限，是範圍較窄的選擇；傳統權杖則使用如 `repo` 之類的範圍。\n\n若不使用，則可改用 OAuth2 流程。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

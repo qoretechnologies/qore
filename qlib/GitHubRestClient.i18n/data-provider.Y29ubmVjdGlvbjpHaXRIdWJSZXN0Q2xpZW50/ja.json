@@ -20,7 +20,7 @@
           "message": "GitHub の個人用アクセストークン（ベアラー形式で送信）。\n\n**取得方法**：**設定 > 開発者設定 > パーソナルアクセストークン**。細粒度トークンは選択したリポジトリと権限に限定され、より狭い選択肢です。クラシックトークンは `repo` などのスコープを使用します。\n\nOAuth2 フローを使用する場合は、このフィールドを空のままにしてください。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "アクセストークン"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
