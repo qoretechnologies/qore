@@ -35077,8 +35077,8 @@ static QoreValue f_dbg_closure_call_cache_program_misses(const QoreListNode* par
     return qore_dbg_closure_call_cache_program_misses.load(std::memory_order_relaxed);
 }
 
-//! returns the number of calls whose arguments the IR interpreter or the runtime bound to the parameter slots of the
-//! callee (direct parameters, qore#8300; see qore_ir_direct_params_accept_args())
+//! returns the number of calls whose arguments the IR interpreter bound to the parameter slots of the callee (direct
+//! parameters, qore#8300; see qore_ir_direct_params_accept_args_inline())
 static QoreValue f_dbg_ir_direct_param_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_ir_direct_param_calls.load(std::memory_order_relaxed);
 }

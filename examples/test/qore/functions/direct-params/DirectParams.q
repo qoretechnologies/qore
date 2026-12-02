@@ -206,6 +206,30 @@ string sub takes_typed(D o) {
     return r;
 }
 
+# on_exit and catch blocks that read a parameter
+string sub handlers(int a) {
+    on_exit log += sprintf("handlers on_exit a=%d", a);
+    try {
+        if (a > 1) {
+            throw "ERR", sprintf("%d", a);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += sprintf("handlers catch a=%d %s", a, ex.desc);
+    }
+    string r = "handlers " + a;
+    return r;
+}
+
+# a temporary object in an auto parameter, an object returned and an on_exit block that throws: the releases with an
+# exception pending (#6039)
+D sub release_order(auto o) {
+    on_exit {
+        log += "release_order on_exit " + o.n;
+        throw "ON-EXIT", o.n;
+    }
+    return new D("returned");
+}
+
 # the call stack inside a call with direct parameters
 string sub stack_top(int a) {
     list<hash<CallStackInfo>> cs = get_thread_call_stack();
@@ -290,6 +314,14 @@ sub run() {
     printf("takes weak: %s\n", takes(weak, 3));
     delete strong;
     log += "after weak";
+
+    printf("handlers: %s %s\n", handlers(1), handlers(2));
+    try {
+        release_order(new D("arg"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "caught " + ex.err + " " + ex.desc;
+    }
+    log += "after release_order";
 
     printf("stack_top: %s\n", stack_top(9));
     printf("variadic: %d %s\n", variadic(1), variadic_argv(1));

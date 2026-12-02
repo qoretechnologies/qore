@@ -16533,9 +16533,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
     // Check if callee IR supports direct param passing (bypass TLS entirely)
     const QoreIRFunction* ir = uvb->getCachedIR();
     bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
-        && !uvb->hasCachedFunction() && nargs >= (int)num_params && qore_rt_callee_single_variant(func)
-        // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
-        && qore_ir_direct_params_accept_args(sig, args);
+        && !uvb->hasCachedFunction() && nargs >= (int)num_params && qore_rt_callee_single_variant(func);
 
     if (!use_direct_params) {
         // Standard path: push params to TLS
@@ -18075,9 +18073,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     // Check if callee IR supports direct param passing (bypass TLS entirely)
     const QoreIRFunction* ir = uvb->getCachedIR();
     bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
-        && !uvb->hasCachedFunction() && nargs >= (int)num_params
-        // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
-        && qore_ir_direct_params_accept_args(sig, args);
+        && !uvb->hasCachedFunction() && nargs >= (int)num_params;
 
     LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocal(ir);
     bool selfid_instantiated = self && selfid;
@@ -19067,9 +19063,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     const QoreIRFunction* ir = uvb->getCachedIR();
     bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
         && !uvb->hasCachedFunction() && nargs >= (int)num_params
-        && qore_rt_callee_single_variant(qore_rt_method_function(method))
-        // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
-        && qore_ir_direct_params_accept_args(sig, args);
+        && qore_rt_callee_single_variant(qore_rt_method_function(method));
 
     LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocal(ir);
     bool selfid_instantiated = selfid;
@@ -26413,9 +26407,7 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     bool use_direct_params = ir && ir->isDirectParamsRuntimeSafe()
         && (!uvb->hasCachedFunction() || use_specialized_ir)
         && nargs >= static_cast<int>(num_params)
-        && qore_rt_callee_single_variant(qore_rt_method_function(method))
-        // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
-        && qore_ir_direct_params_accept_args(sig, args);
+        && qore_rt_callee_single_variant(qore_rt_method_function(method));
 
     LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocal(ir);
     bool selfid_instantiated = selfid;

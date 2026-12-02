@@ -5886,14 +5886,6 @@ static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_count_direct_params([[maybe_un
 #endif
 }
 
-#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
-bool qore_ir_direct_params_accept_args(const UserSignature* sig, const uint64_t* args) {
-    bool direct = qore_ir_direct_params_accept_args_inline(sig, args);
-    qore_ir_dbg_count_direct_params(direct);
-    return direct;
-}
-#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
-
 //! The checked string conversion: the string conversion of ToString with one dispatch on the type; returns nullptr for
 //! a type that string() does not accept (see qore_rt_builtin_conversion_accepts())
 static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_string_node_checked(QoreValue val,

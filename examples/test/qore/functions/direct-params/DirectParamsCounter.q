@@ -53,8 +53,9 @@ int sub default_arg(int a, int b = 2) {
 }
 
 int sub captured(int a) {
+    # the closure is not called: its calls are not the case's
     code c = int sub () { return a; };
-    return c();
+    return a + 1;
 }
 
 sub bump(reference<int> r) {
@@ -74,36 +75,137 @@ float sub to_float(float f) {
 
 const N = 50;
 
-#! runs a case and prints whether its N calls took direct parameters: "all", "none" or the count
-/** The case's closure, which makes the N calls, is called once; its own call can take direct parameters too, so one
-    call more than the case's calls, or one call when none of them took them, can be counted
+#! the direct parameter calls made so far (debug builds), -1 in a release build
+/** it reads argv, so that its own calls do not take direct parameters
 */
-sub check(string name, code c) {
+int sub count() {
+    if (argv) {
+        throw "UNEXPECTED-ARGS";
+    }
 %ifdef QoreDebug
-    int before = dbg_ir_direct_param_calls();
-    c();
-    int n = dbg_ir_direct_param_calls() - before;
-    printf("%s: %s\n", name, n >= N ? "all" : (n <= 1 ? "none" : sprintf("%d of %d", n, N)));
+    return dbg_ir_direct_param_calls();
 %else
-    printf("%s: skipped\n", name);
+    return -1;
 %endif
+}
+
+#! prints whether the N calls of a case took direct parameters: "all", "none" or the count
+/** \a n is the number of direct parameter calls made by the case's function; the call of that function, which has no
+    parameter, can take direct parameters too, so one call more than the case's calls, or one call when none of them
+    took them, can be counted
+*/
+sub report(string name, int n) {
+    if (n < 0) {
+        printf("%s: skipped\n", name);
+        return;
+    }
+    printf("%s: %s\n", name, n >= N ? "all" : (n <= 1 ? "none" : sprintf("%d of %d", n, N)));
+}
+
+# each case makes its N calls in a function of its own (calls in a closure are another path)
+sub case_plain() {
+    for (int i = 0; i < N; ++i) {
+        plain(i, "ab");
+    }
+}
+
+sub case_untyped() {
+    for (int i = 0; i < N; ++i) {
+        untyped(i);
+    }
+}
+
+sub case_method(C o) {
+    for (int i = 0; i < N; ++i) {
+        o.m(i);
+    }
+}
+
+sub case_static_method() {
+    for (int i = 0; i < N; ++i) {
+        C::s(i);
+    }
+}
+
+sub case_argv_user() {
+    for (int i = 0; i < N; ++i) {
+        argv_user(i);
+    }
+}
+
+sub case_implicit_user() {
+    for (int i = 0; i < N; ++i) {
+        implicit_user(i);
+    }
+}
+
+sub case_ref_param() {
+    int v = 1;
+    for (int i = 0; i < N; ++i) {
+        ref_param(\v);
+    }
+}
+
+sub case_default_arg() {
+    for (int i = 0; i < N; ++i) {
+        default_arg(i);
+    }
+}
+
+sub case_captured() {
+    for (int i = 0; i < N; ++i) {
+        captured(i);
+    }
+}
+
+sub case_ref_to_param() {
+    for (int i = 0; i < N; ++i) {
+        ref_to_param(i);
+    }
+}
+
+sub case_conversion() {
+    auto i3 = 3;
+    for (int i = 0; i < N; ++i) {
+        to_float(i3);
+    }
 }
 
 sub run() {
     C o();
-    int v = 1;
-    auto i3 = 3;
-    check("plain", sub () { for (int i = 0; i < N; ++i) { plain(i, "ab"); } });
-    check("untyped", sub () { for (int i = 0; i < N; ++i) { untyped(i); } });
-    check("method", sub () { for (int i = 0; i < N; ++i) { o.m(i); } });
-    check("static method", sub () { for (int i = 0; i < N; ++i) { C::s(i); } });
-    check("argv user", sub () { for (int i = 0; i < N; ++i) { argv_user(i); } });
-    check("implicit argument user", sub () { for (int i = 0; i < N; ++i) { implicit_user(i); } });
-    check("reference parameter", sub () { for (int i = 0; i < N; ++i) { ref_param(\v); } });
-    check("default argument", sub () { for (int i = 0; i < N; ++i) { default_arg(i); } });
-    check("captured parameter", sub () { for (int i = 0; i < N; ++i) { captured(i); } });
-    check("reference to a parameter", sub () { for (int i = 0; i < N; ++i) { ref_to_param(i); } });
-    check("conversion", sub () { for (int i = 0; i < N; ++i) { to_float(i3); } });
+    int b = count();
+    case_plain();
+    report("plain", count() - b);
+    b = count();
+    case_untyped();
+    report("untyped", count() - b);
+    b = count();
+    case_method(o);
+    report("method", count() - b);
+    b = count();
+    case_static_method();
+    report("static method", count() - b);
+    b = count();
+    case_argv_user();
+    report("argv user", count() - b);
+    b = count();
+    case_implicit_user();
+    report("implicit argument user", count() - b);
+    b = count();
+    case_ref_param();
+    report("reference parameter", count() - b);
+    b = count();
+    case_default_arg();
+    report("default argument", count() - b);
+    b = count();
+    case_captured();
+    report("captured parameter", count() - b);
+    b = count();
+    case_ref_to_param();
+    report("reference to a parameter", count() - b);
+    b = count();
+    case_conversion();
+    report("conversion", count() - b);
 }
 
 run();
