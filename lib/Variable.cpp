@@ -1500,20 +1500,20 @@ LValueHelper::LValueHelper(ExceptionSink* xsink, bool for_assignment) : vl(xsink
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
-        assignment_only(o.assignment_only), removal_objects(std::move(o.removal_objects)),
-        removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
-        member_lvalue(std::move(o.member_lvalue)), read_access(o.read_access),
+        assignment_only(o.assignment_only), read_access(o.read_access),
         track_write_protection(o.track_write_protection),
         write_protected(o.write_protected),
         read_only_resolution(o.read_only_resolution), read_value_only(o.read_value_only),
         weak_target_view(o.weak_target_view), unchanged_lvalue(o.unchanged_lvalue),
         unchanged_lvalue_scan(o.unchanged_lvalue_scan), weak_source_resolution(o.weak_source_resolution),
-        ref_list_type(o.ref_list_type), ref_decl_type(o.ref_decl_type),
 #ifdef DEBUG
         removal_path(o.removal_path),
 #endif
         write_rejected(o.write_rejected),
-        member_lvalue_modified(o.member_lvalue_modified), robj(o.robj),
+        member_lvalue_modified(o.member_lvalue_modified), removal_objects(std::move(o.removal_objects)),
+        removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
+        member_lvalue(std::move(o.member_lvalue)), ref_list_type(o.ref_list_type), ref_decl_type(o.ref_decl_type),
+        robj(o.robj),
         buffer_lvalue(o.buffer_lvalue), buffer_lvalue_index(o.buffer_lvalue_index),
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
@@ -2690,11 +2690,34 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
     saveTemp(old);
 }
 
+void LValueTempVec::grow(size_t n) {
+    size_t want = cap ? static_cast<size_t>(cap) * 2 : 4;
+    resize(want < n ? n : want);
+}
+
+void LValueTempVec::resize(size_t n) {
+    if (n > UINT32_MAX) {
+        throw std::bad_alloc();
+    }
+    // allocated as std::vector allocates its storage (operator new, which raises std::bad_alloc)
+    AbstractQoreNode** p = static_cast<AbstractQoreNode**>(::operator new(n * sizeof(AbstractQoreNode*)));
+    if (count) {
+        memcpy(p, data, count * sizeof(AbstractQoreNode*));
+    }
+    if (data) {
+        ::operator delete(data);
+    }
+    data = p;
+    cap = static_cast<uint32_t>(n);
+}
+
 __attribute__((cold, noinline)) void LValueHelper::growTemps(size_t n) {
 #ifdef DEBUG
-    // as if the vector could not grow (qore#8034)
+    // as if the vector could not grow (qore#8034): through the failure of LValueTempVec::resize(), which raises
+    // std::bad_alloc before it changes anything, as when operator new fails (qore#8081)
     if (qore_dbg_lvalue_temp_save_fails()) {
-        throw std::bad_alloc();
+        tvec.reserve(static_cast<size_t>(UINT32_MAX) + 1);
+        assert(false);
     }
 #endif
     size_t cap = tvec.capacity();

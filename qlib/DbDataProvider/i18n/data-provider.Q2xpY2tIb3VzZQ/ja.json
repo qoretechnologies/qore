@@ -8,7 +8,7 @@
           "message": "接続に使用する文字セット（例：utf8）"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "文字セット"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "JDBCドライバーJARファイルのパス"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "JDBC クラスパス"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -56,7 +56,7 @@
           "message": "プール内の最大接続数"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "最大プールサイズ"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.bWF4.short_desc": {
@@ -68,7 +68,7 @@
           "message": "プール内の最小接続数"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "最小プールサイズ"
         },
         "app.Q2xpY2tIb3VzZQ.connection.option.bWlu.short_desc": {

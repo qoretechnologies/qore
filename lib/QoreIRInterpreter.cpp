@@ -656,6 +656,18 @@ static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink
     return result;
 }
 
+//! Calls a self call (also a scoped one, Class::method(args) within the class hierarchy, lowered through a CallStatic
+//! slot) through a copy of its node with the evaluated arguments \a args
+/** Out of line: the frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code,
+    and the node copy, which cannot share its stack slot with the lvalue helpers there, took a slot of its own
+    (qore#8081).
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCall(const SelfFunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    SelfFunctionCallNode clone(call, args);
+    return evalTmpCallAndRef(&clone, xsink);
+}
+
 //! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
 //! buildArgListFromIROperands()), which it releases when the call has returned, as evalTmpCallAndRef() releases those
 //! of a copy of the node made with them
@@ -23812,9 +23824,8 @@ load_local_done:
                         }
                     } else if (effective_opcode == QoreIROpcode::CallMethod) {
                         if (auto* call = qore_get_self_function_call_node(call_expr.getInternalNode())) {
-                            // Direct evalImpl() — avoids evalExprNode() overhead
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            // through a copy of the node, out of line (evalTmpSelfCall())
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(
                                 call_expr.getInternalNode()); dot && dot->getMethodCall()
@@ -23837,8 +23848,7 @@ load_local_done:
                             // expr. Dispatch via the self-call node with the IR operand args so the
                             // call receives its arguments (the AST node itself carries none — the
                             // args live in inv->operands).
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* call = qore_get_function_call_node(
                                 call_expr.getInternalNode())) {
@@ -26935,24 +26945,30 @@ public:
 
     DLLLOCAL ~LValueMergeDerefHelper() {
         if (value_list) {
-            // room for all of them first, so that no save fails in the destructor; if there is none, the lvalue's
-            // helper takes over the whole list, without an allocation, and releases it after its locks (qore#8081)
-            try {
-                lvalue.reserveTemp(value_list->size());
-            } catch (std::bad_alloc&) {
-                lvalue.adoptPendingValues(value_list);
-                value_list = nullptr;
-                return;
-            }
-            for (QoreValue value : *value_list) {
-                lvalue.saveTemp(value);
-            }
-            value_list->clear();
+            saveValues();
         }
     }
 
 private:
     LValueHelper& lvalue;
+
+    //! Saves the values in the lvalue's helper; out of line: the destructor is inlined in the frames of the
+    //! interpreter's loop, which its exception handling would grow (qore#8081)
+    DLLLOCAL __attribute__((noinline)) void saveValues() {
+        // room for all of them first, so that no save fails in the destructor; if there is none, the lvalue's
+        // helper takes over the whole list, without an allocation, and releases it after its locks (qore#8081)
+        try {
+            lvalue.reserveTemp(value_list->size());
+        } catch (std::bad_alloc&) {
+            lvalue.adoptPendingValues(value_list);
+            value_list = nullptr;
+            return;
+        }
+        for (QoreValue value : *value_list) {
+            lvalue.saveTemp(value);
+        }
+        value_list->clear();
+    }
 };
 
 //! Merges into the object \a o after the lvalue that holds it has released its lock

@@ -393,23 +393,7 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
-                QoreListConvertedValueHelper v(holder);
-                // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
-                // with a long-lived sink silently drops elements after an unrelated error
-                ScopedTypeCheckSink ts(xsink);
-                if constexpr (Native) {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
-                        qore_get_native_semantic_policy(), QLVTS_List);
-                } else {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
-                }
-                if (ts.raised()) {
-                    (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
-                        QoreTypeInfo::getName(vti));
-                    return -1;
-                }
-                return 0;
+                return convertVal<Native ? ConvertNative : ConvertDefault>(holder, vti, xsink);
             }
             return 0;
         } else {
@@ -428,22 +412,50 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
-                QoreListConvertedValueHelper v(holder);
-                // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
-                // with a long-lived sink silently drops elements after an unrelated error
-                ScopedTypeCheckSink ts(xsink);
-                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
-                if (ts.raised()) {
-                    (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
-                        QoreTypeInfo::getName(vti));
-                    return -1;
-                }
-                return 0;
+                return convertVal<ConvertPolicy>(holder, vti, xsink, policy);
             }
             return 0;
         } else {
             return stripVal(holder, xsink);
+        }
+        return 0;
+    }
+
+    //! the semantic policy of a conversion of a value for the element type (convertVal())
+    enum ConvertMode {
+        //! the policy of the conversion's default
+        ConvertDefault,
+        //! the policy of native (C++) code (qore_get_native_semantic_policy())
+        ConvertNative,
+        //! the policy given
+        ConvertPolicy,
+    };
+
+    //! converts the value of \a holder for \a vti, the element type of the list: the rare path of the checks above
+    /** Out of line, so that the common path of the checks, a value that needs no conversion, does not carry the
+        cleanup of the holder's value that the conversion needs, which cost the check an instruction for every element
+        assigned (qore#7950)
+    */
+    template <ConvertMode Mode>
+    DLLLOCAL QORE_INTERN_NOINLINE int convertVal(ValueHolder& holder, const QoreTypeInfo* vti, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy = LexicalSemanticPolicy()) const {
+        // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
+        QoreListConvertedValueHelper v(holder);
+        // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller with a
+        // long-lived sink silently drops elements after an unrelated error
+        ScopedTypeCheckSink ts(xsink);
+        if constexpr (Mode == ConvertNative) {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
+                qore_get_native_semantic_policy(), QLVTS_List);
+        } else if constexpr (Mode == ConvertPolicy) {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
+        } else {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+        }
+        if (ts.raised()) {
+            (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
+                QoreTypeInfo::getName(vti));
+            return -1;
         }
         return 0;
     }

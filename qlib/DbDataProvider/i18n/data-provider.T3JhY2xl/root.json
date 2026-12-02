@@ -112,8 +112,8 @@
           "message": "The password for database authentication"
         },
         "app.T3JhY2xl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
-          "message": "Character Set"
+          "source": "Character set",
+          "message": "Character set"
         },
         "app.T3JhY2xl.connection.option.Y2hhcnNldA.short_desc": {
           "source": "Connection character set",
@@ -124,8 +124,8 @@
           "message": "The character set to use for the connection (e.g. utf8)"
         },
         "app.T3JhY2xl.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
-          "message": "JDBC Classpath"
+          "source": "JDBC classpath",
+          "message": "JDBC classpath"
         },
         "app.T3JhY2xl.connection.option.Y2xhc3NwYXRo.short_desc": {
           "source": "JDBC driver classpath",
@@ -136,8 +136,8 @@
           "message": "The path to the JDBC driver JAR file(s)"
         },
         "app.T3JhY2xl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
-          "message": "Min Pool Size"
+          "source": "Min pool size",
+          "message": "Min pool size"
         },
         "app.T3JhY2xl.connection.option.bWlu.short_desc": {
           "source": "Minimum pool connections",
@@ -148,8 +148,8 @@
           "message": "Minimum number of connections in the pool"
         },
         "app.T3JhY2xl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
-          "message": "Max Pool Size"
+          "source": "Max pool size",
+          "message": "Max pool size"
         },
         "app.T3JhY2xl.connection.option.bWF4.short_desc": {
           "source": "Maximum pool connections",

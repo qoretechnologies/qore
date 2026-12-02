@@ -208,6 +208,8 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
                 if (!shallow || !deep) {
                     continue;
                 }
+                # the native frames really take the stack: each frame takes at least its buffer
+                assertGe(DeepKb * 1024, deep.lines.DESCENT.toInt(), label + ": descent");
                 assertEq("STACK-LIMIT-EXCEEDED", shallow.err, label + ", shallow");
                 assertEq("STACK-LIMIT-EXCEEDED", deep.err, label);
                 # the native frames take their share of the stack
@@ -420,6 +422,8 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
     saturateTest() {
         *hash<EmbeddingResult> r = run("ast", "saturate", "saturate");
         if (r) {
+            # the frames go past the limit
+            assertGt(r.remaining, r.lines.DESCENT.toInt(), "saturate: descent");
             assertEq("0", r.lines.SATURATED, "saturated");
         }
     }
