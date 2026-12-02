@@ -35,6 +35,7 @@
 #include <atomic>
 
 class HttpClientConnectionBase;
+class HttpClientConnectionManagerBase;
 
 #ifdef DEBUG
 //! Called by HttpClientConnectionManagerBase with each connection that it has just created, before it adds the
@@ -43,6 +44,23 @@ class HttpClientConnectionBase;
     the reservation, deterministically.
 */
 DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionBase* conn)> qore_http_manager_new_connection_hook;
+
+//! Called by a connection acquisition of HttpClientConnectionManagerBase whose scan of the pool found no connection,
+//! before it takes the creation of the connection's key and scans the pool again (debug builds only)
+/** Lets a unit test add a connection to the pool that the second scan finds (qore#8278).
+*/
+DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionManagerBase* mgr)> qore_http_manager_pool_miss_hook;
+
+//! Called by a synchronous connection acquisition of HttpClientConnectionManagerBase that took a connection from its
+//! pool that has not been ready yet, before it waits for the connection, with no lock held (debug builds only)
+/** Lets a unit test make the connection ready, fail or close while the acquisition waits for it (qore#8278).
+
+    @param conn the connection, with a stream reserved and a reference for the caller
+    @param recheck false for the first scan of the pool, true for the scan made after the creation of the
+    connection's key was taken
+*/
+DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionBase* conn, bool recheck)>
+    qore_http_manager_pool_hit_wait_hook;
 #endif
 
 #endif

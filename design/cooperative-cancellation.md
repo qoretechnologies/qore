@@ -879,6 +879,13 @@ uses of the same locks are not cancellation points.
   `"argon2id key derivation"`.  The derivation itself (OpenSSL's KDFs, the vendored bcrypt) has no progress callback
   and is not interruptible; a request that arrives while it runs is seen at the next check point after it returns,
   and the parameter caps bound its time (`design/password-hashing.md`).
+- `QoreHttpClientConnectionBase.cpp` — `HttpClientConnectionBase::waitForReadyOrError()`, the wait of a synchronous
+  HTTP client request for its connection to become ready (a new connection in
+  `HttpClientConnectionManagerBase::createConnection()`, or a pooled one that is still connecting): it waits with
+  `AbstractHttpPollConnectionPriv::waitForStateChange()`, whose `waitWithInterrupt()` a cancellation or interrupt
+  wakes; the inline `AbstractHttpPollConnectionPriv::waitForReady()` of the public header is not a cancellation
+  point (qore#8301).  The wait of a caller for another thread's creation of the connection to the same origin
+  (`create_cond_`, a `std::condition_variable`) is not a cancellation point yet (qore#8307)
 
 #### Debugger callbacks
 
