@@ -201,6 +201,8 @@ int HttpClientConnectionBase::getPendingStreamCount() [flags=RET_VALUE_ONLY] {
     negative value waits without a limit
     @return True if the connection is ready; False on timeout
     @throw HTTPCLIENT-CONNECT-ERROR if closed with an error
+    @throw THREAD-CANCELLED the thread was cancelled while it waited (the wait ends at once)
+    @throw PROGRAM-INTERRUPTED the program was interrupted while it waited (the wait ends at once)
 */
 bool HttpClientConnectionBase::waitForReadyOrError(int timeout_ms = 30000) [flags=NAMED_ARGS] {
     return priv->waitForReadyOrError((int64_t)timeout_ms, xsink);

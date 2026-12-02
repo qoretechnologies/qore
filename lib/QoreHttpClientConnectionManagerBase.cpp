@@ -1152,7 +1152,14 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
     // caller will wait asynchronously (typically via
     // AbstractHttpPollConnectionPriv::registerReadyNotifier).
     if (wait_for_ready) {
-        // the connection enforces connect_timeout itself and reports its own error, so this wait is only a backstop
+#ifdef DEBUG
+        // tests are told here that a synchronous acquisition waits for its new connection (qore#8301)
+        if (!conn->wasReady()) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnectWait);
+        }
+#endif
+        // the connection enforces connect_timeout itself and reports its own error, so this wait is only a backstop;
+        // it ends at once if the thread is cancelled or its program interrupted (qore#8301)
         bool ready = conn->waitForReadyOrError(getConnectWaitTimeoutMs(), xsink);
         if (!ready || *xsink) {
             if (!*xsink) {

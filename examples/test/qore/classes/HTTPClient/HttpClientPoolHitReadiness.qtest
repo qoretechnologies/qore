@@ -15,8 +15,9 @@
     the connection, as it does for a new connection (qore#8278).  The C++ unit tests of a debug build of the library
     check, with connections that a test makes ready, fail or close, and with debug hooks that order the acquisition:
     both scans of the pool (the first one and the recheck after a miss), plain and streaming-send acquisitions, the
-    connection's error, the timeout and the shutdown of the manager during the wait, the release of the caller's
-    reservation and reference after each failure, and asynchronous acquisitions, which do not wait.
+    connection's error, the timeout and the shutdown of the manager during the wait, the cancellation of the waiting
+    thread, which ends the wait at once (qore#8301), the release of the caller's reservation and reference after each
+    failure, and asynchronous acquisitions, which do not wait.
 */
 class HttpClientPoolHitReadinessTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientPoolHitReadiness", "1.0", \ARGV) {

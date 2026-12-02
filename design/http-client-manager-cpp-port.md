@@ -705,7 +705,11 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   reference are released once, and the connection is not closed: other
   callers can hold reservations of it, and one that failed is closed
   already and leaves the pool with its close notification.  Asynchronous
-  acquisitions get the pooled connection as it is, without waiting.
+  acquisitions get the pooled connection as it is, without waiting.  The
+  wait for a pooled or a new connection is a cancellation point: it ends
+  at once with `THREAD-CANCELLED` or `PROGRAM-INTERRUPTED` (qore#8301),
+  and the caller's reservation and reference are released as on the other
+  failures.
 
 - **No in-band stale-detect timer** in `Http1ClientPollOperationPriv`.
   An earlier design had a 500ms (later 5s) `STALE_DETECT_TIMEOUT_MS` in

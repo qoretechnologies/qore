@@ -874,6 +874,13 @@ uses of the same locks are not cancellation points.
 - `ManagedDatasource.cpp` — database operations
 - `StreamPipe.cpp` — stream pipe I/O
 - `BackquoteNode.cpp` — command execution
+- `QoreHttpClientConnectionBase.cpp` — `HttpClientConnectionBase::waitForReadyOrError()`, the wait of a synchronous
+  HTTP client request for its connection to become ready (a new connection in
+  `HttpClientConnectionManagerBase::createConnection()`, or a pooled one that is still connecting): it waits with
+  `AbstractHttpPollConnectionPriv::waitForStateChange()`, whose `waitWithInterrupt()` a cancellation or interrupt
+  wakes; the inline `AbstractHttpPollConnectionPriv::waitForReady()` of the public header is not a cancellation
+  point (qore#8301).  The wait of a caller for another thread's creation of the connection to the same origin
+  (`create_cond_`, a `std::condition_variable`) is not a cancellation point yet (qore#8307)
 
 #### Debugger callbacks
 

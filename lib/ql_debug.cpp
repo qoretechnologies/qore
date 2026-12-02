@@ -31145,6 +31145,8 @@ struct UtPoolHitAcquire {
     HttpClientConnectionManagerBase* mgr = nullptr;
     bool streaming_send = false;
     UtPoolHitState* st = nullptr;
+    //! the Qore thread ID of the acquisition's thread
+    int tid = -1;
     //! set when the acquisition has returned, under the state's lock
     bool done = false;
     HttpClientConnectionBase* conn = nullptr;
@@ -31181,7 +31183,8 @@ static void ut_pool_hit_acquire_thread(ExceptionSink* /* xsink */, void* arg) {
 static bool ut_pool_hit_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a, const std::string& when) {
     a.st = &st;
     ExceptionSink xsink;
-    if (q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a) < 0) {
+    a.tid = q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a);
+    if (a.tid < 0) {
         xsink.clear();
         UT_ASSERT(c, false, ("the acquisition's thread starts" + when).c_str());
         // nothing waits for the acquisition: it is marked as done
@@ -31431,6 +31434,66 @@ static void ut_manager_pool_hit_shutdown(UnitTestCounters& c, bool streaming_sen
     xsink.clear();
 }
 
+// A synchronous acquisition waiting for a pooled connection ends with THREAD-CANCELLED when its thread is cancelled:
+// the wait is a cancellation point that the cancellation wakes; its reservation (with the streaming-send slot) and
+// its reference are released once, and the shared connection is not closed (qore#8301)
+static void ut_manager_pool_hit_cancelled(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (cancelled, recheck" : " (cancelled, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    // no connect timeout: only the cancellation can end the wait for a connection that is never made ready
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, -1, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    bool waiting = ut_pool_hit_start(c, st, a, when);
+    if (waiting) {
+        UT_ASSERT_EQ(c, 0, qore_cancel_thread(a.tid), ("the waiting thread is cancelled" + when).c_str());
+        // the cancellation ends the wait; the limit is a hang guard only
+        bool done;
+        {
+            std::unique_lock<std::mutex> l(st.m);
+            done = st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                [&a]() { return a.done; });
+        }
+        UT_ASSERT(c, done, ("the cancellation ends the wait for the pooled connection" + when).c_str());
+        if (!done) {
+            // the connection is made ready, so that the thread ends
+            conn->markReady();
+        }
+    } else if (!a.done) {
+        // the acquisition is not waiting: the connection is made ready, so that the thread ends
+        conn->markReady();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the cancelled acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "THREAD-CANCELLED", ("the cancelled acquisition gets THREAD-CANCELLED: " + a.err + when)
+        .c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's and the pool's
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the shared connection is not closed" + when).c_str());
+    UT_ASSERT_EQ(c, 1, mgr->getPoolSize(), ("the shared connection stays in the pool" + when).c_str());
+    UT_ASSERT(c, conn->streamingSendSlotFree(), ("no streaming-send slot is left" + when).c_str());
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
 // An asynchronous acquisition takes a pooled connection that is still connecting without waiting for it, in both
 // scans; a synchronous one takes a ready pooled connection without waiting
 static void ut_manager_pool_hit_async_does_not_wait(UnitTestCounters& c, bool recheck) {
@@ -31489,6 +31552,7 @@ static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* par
             ut_manager_pool_hit_waits_for_ready(c, recheck, streaming_send);
             ut_manager_pool_hit_connect_error(c, recheck, streaming_send);
             ut_manager_pool_hit_timeout(c, recheck, streaming_send);
+            ut_manager_pool_hit_cancelled(c, recheck, streaming_send);
         }
         ut_manager_pool_hit_async_does_not_wait(c, recheck);
     }
@@ -40208,7 +40272,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
-    release Counter of 0, it only reports it; qore#8278)
+    release Counter of 0, it only reports it; qore#8278); \c "connect-wait": a synchronous acquisition of a connection
+    manager created a connection that is not ready yet and is about to wait for it, with no lock held (with a release
+    Counter of 0, it only reports it; qore#8301)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -40267,6 +40333,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamEndClose);
     } else if (!strcmp(name->c_str(), "pool-hit-wait")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::PoolHitWait);
+    } else if (!strcmp(name->c_str(), "connect-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectWait);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();

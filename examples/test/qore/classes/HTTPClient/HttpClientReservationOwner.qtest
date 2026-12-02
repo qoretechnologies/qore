@@ -14,7 +14,10 @@
     is taken by an asynchronous acquisition, which pools the connection before it is ready) waits for it, as for a
     new connection, and gets its connect error or the timeout of the wait, with its reservation released once
     (qore#8278); the hold point \c "pool-hit-wait" of dbg_http_hold_at() reports that the request waits, so that the
-    server's SETTINGS frame, which makes the connection ready, or its failure, is sent while it waits.
+    server's SETTINGS frame, which makes the connection ready, or its failure, is sent while it waits.  The wait for
+    a pooled connection and for a new one ends at once with THREAD-CANCELLED when the thread is cancelled, or with
+    PROGRAM-INTERRUPTED when its Program is interrupted (qore#8301); the hold point \c "connect-wait" reports that
+    the request waits for its new connection.
 */
 
 %modern
@@ -26,6 +29,10 @@
 
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
+
+#! no connect timeout: a wait for a connection that is never made ready ends only with a cancellation or interrupt,
+#! never with the connection's own connect timeout (qore#8301)
+const NoConnectTimeout = -1;
 
 #! An HTTP/2 server with prior knowledge (h2c) that answers each request without a body with 204 No Content
 /** The server can hold its SETTINGS frame, which keeps the client's connection from becoming ready, until
@@ -250,6 +257,11 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
             \testStreamedSendPoolHitTimeout());
         addTestCase("startPollSendRecv() does not wait for a pooled connection that is still connecting",
             \testSendRecvPoolHitNoWait());
+        addTestCase("a cancellation ends the wait of send() for a pooled connection", \testSendPoolHitCancelled());
+        addTestCase("a cancellation ends the wait of send() for its new connection",
+            \testSendNewConnectionCancelled());
+        addTestCase("a Program interrupt ends the wait of send() for its new connection",
+            \testSendNewConnectionInterrupted());
         addTestCase("a connect of a deleted client releases its reservation once", \testConnectDeletedClient());
         addTestCase("a streamed send releases its reservation once", \testStreamedSend());
         addTestCase("an HTTP/2 extended CONNECT releases its reservation once", \testHttp2Connect());
@@ -513,6 +525,108 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
             assertEq(204, spop.getOutput().code, "the request is answered");
             assertEq(1, count(hc), "the request released its reservation only");
         });
+    }
+
+    #! Runs a blocking request in a background thread that can be cancelled; returns the thread's ID
+    /** The result or exception is pushed to the queue; the cancellation is cleared first, so that the push is not
+        cancelled
+    */
+    private int runCancellable(Queue result, code request) {
+        return background sub () {
+            try {
+                result.push({"rv": request()});
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                result.push({"ex": ex});
+            }
+        }();
+    }
+
+    #! a request waiting for a pooled connection that is still connecting ends with THREAD-CANCELLED when its thread
+    #! is cancelled, and releases its reservation once (qore#8301)
+    testSendPoolHitCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            Counter reached = armPoolHitWait();
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the pooled connection");
+            cancel_thread(tid);
+            # the connection is never made ready: only the cancellation ends the wait
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            assertEq(1, count(hc), "the cancelled request released its reservation once");
+            # the shared connection is still usable
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the connection is used when it is ready");
+            assertEq(1, count(hc), "the request released its reservation only");
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request waiting for its new connection ends with THREAD-CANCELLED when its thread is cancelled (qore#8301)
+    testSendNewConnectionCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "connect-wait", reached, new Counter());
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for its new connection");
+            cancel_thread(tid);
+            # the connection is never made ready: only the cancellation ends the wait
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            # one for the handler of the next connection, and one for the handler of the abandoned connection, if it
+            # reads the preface (a token left over is not used)
+            server.sendSettings();
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "a later request succeeds");
+            assertEq(1, hold(hc), "no reservation of the client's connection is left");
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request of a Program whose SandboxManager requests an interrupt while the request waits for its new
+    #! connection ends with PROGRAM-INTERRUPTED (qore#8301)
+    /** A sandboxed Program does not reuse the client's connection while it is still being made (its sandbox cannot
+        decide on its destination yet), so an interrupt is checked on the wait for a new connection; the pool-hit wait
+        is the same wait (HttpClientConnectionBase::waitForReadyOrError()), whose cancellation is checked above
+    */
+    testSendNewConnectionInterrupted() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "connect-wait", reached, new Counter());
+            hash<auto> res = runInterrupted(hc, reached);
+            assertEq("PROGRAM-INTERRUPTED", res.ex.err, sprintf("the interrupted request ends with "
+                "PROGRAM-INTERRUPTED: %s: %s", res.ex.err, res.ex.desc));
+            # one for the handler of the next connection, and one for the handler of the abandoned connection, if it
+            # reads the preface (a token left over is not used)
+            server.sendSettings();
+            server.sendSettings();
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "a later request of the client succeeds");
+            assertEq(1, hold(hc), "no reservation of the client's connection is left");
+        }, False, NoConnectTimeout);
+    }
+
+    #! Runs a request of the client in a Program with a SandboxManager that allows the network, and requests an
+    #! interrupt when \a reached reaches zero (the request waits for its connection); returns the request's result
+    private hash<auto> runInterrupted(HTTPClient hc, Counter reached) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.parse("hash<auto> sub do_send(HTTPClient hc) { return hc.send(NOTHING, \"GET\", \"/\"); }",
+            "send-interrupt");
+        Queue result();
+        background sub () {
+            try {
+                result.push({"rv": p.callFunction("do_send", hc)});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"ex": ex});
+            }
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the request waits for its connection");
+        sm.requestInterrupt();
+        # the connection is never made ready: only the interrupt ends the wait
+        return result.get(HangGuard);
     }
 
     testSend() {
