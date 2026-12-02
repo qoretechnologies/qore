@@ -2708,25 +2708,34 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
     // that the end of a catch block flows into (the block after a try statement) is not dominated by the blocks of
     // the try block, which an exception can leave early (issue #6334); dominates() still answers only for the blocks
     // in reachable.
-    // Use Cooper-Harvey-Kennedy immediate dominators + dominator-tree DFS intervals (O(B + E) time and O(B) space,
-    // instead of an O(B^2) bitset; qore#8322).
+    // Use Semi-NCA (Georgiadis 2005) + dominator-tree DFS intervals: near-linear even on high-fan-in catch entries
+    // (e.g. thousands of blocks inside a try body with exception edges to one catch block), O(B) space, O(1)
+    // dominates() queries, and iterative DFS to avoid call-stack overflow (qore#8322).
+    idom.assign(blocks.size(), SIZE_MAX);
     dom_tin.assign(blocks.size(), 0);
     dom_tout.assign(blocks.size(), 0);
     if (!blocks.empty() && runs[0]) {
-        // Compute reverse postorder (RPO) over normal + exception edges starting from block 0 (iterative DFS).
-        std::vector<size_t> rpo;
-        rpo.reserve(blocks.size());
-        std::vector<size_t> rpo_num(blocks.size(), SIZE_MAX);
-        std::vector<uint8_t> visited(blocks.size(), 0);
+        // Step 1: Iterative DFS preorder numbering over normal + exception edges starting from block 0 (1-based).
+        std::vector<size_t> dfs_num(blocks.size(), 0);
+        std::vector<size_t> vertex;
+        vertex.reserve(blocks.size() + 1);
+        vertex.push_back(SIZE_MAX); // 1-based sentinel
+        std::vector<size_t> dfs_parent;
+        dfs_parent.reserve(blocks.size() + 1);
+        dfs_parent.push_back(0);
+
         struct DfsFrame {
             size_t block;
+            size_t dfs_id;
             size_t next_norm;
             size_t next_exc;
         };
         std::vector<DfsFrame> stack;
         stack.reserve(blocks.size());
-        visited[0] = 1;
-        stack.push_back({0, 0, 0});
+        dfs_num[0] = 1;
+        vertex.push_back(0);
+        dfs_parent.push_back(0);
+        stack.push_back({0, 1, 0, 0});
         while (!stack.empty()) {
             if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
@@ -2736,7 +2745,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             size_t next_block = SIZE_MAX;
             while (f.next_norm < successors[f.block].size()) {
                 size_t succ = successors[f.block][f.next_norm++];
-                if (runs[succ] && !visited[succ]) {
+                if (runs[succ] && dfs_num[succ] == 0) {
                     next_block = succ;
                     break;
                 }
@@ -2744,80 +2753,128 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             if (next_block == SIZE_MAX) {
                 while (f.next_exc < exception_successors[f.block].size()) {
                     size_t succ = exception_successors[f.block][f.next_exc++];
-                    if (runs[succ] && !visited[succ]) {
+                    if (runs[succ] && dfs_num[succ] == 0) {
                         next_block = succ;
                         break;
                     }
                 }
             }
             if (next_block != SIZE_MAX) {
-                visited[next_block] = 1;
-                stack.push_back({next_block, 0, 0});
+                size_t id = vertex.size();
+                dfs_num[next_block] = id;
+                vertex.push_back(next_block);
+                dfs_parent.push_back(f.dfs_id);
+                stack.push_back({next_block, id, 0, 0});
             } else {
-                rpo.push_back(f.block);
                 stack.pop_back();
             }
         }
-        std::reverse(rpo.begin(), rpo.end());
-        for (size_t i = 0; i < rpo.size(); ++i) {
-            rpo_num[rpo[i]] = i;
-        }
 
-        // Cooper-Harvey-Kennedy iterative immediate dominator computation.
-        std::vector<size_t> idom(blocks.size(), SIZE_MAX);
-        idom[0] = 0;
-        auto intersect_idom = [&](size_t b1, size_t b2) -> size_t {
-            while (b1 != b2) {
-                while (rpo_num[b1] > rpo_num[b2]) {
-                    b1 = idom[b1];
-                }
-                while (rpo_num[b2] > rpo_num[b1]) {
-                    b2 = idom[b2];
-                }
+        const size_t num_nodes = vertex.size() - 1;
+        // Step 2: Semidominators in reverse DFS order using path-compressed ancestor forest (iterative eval).
+        std::vector<size_t> semi(num_nodes + 1);
+        std::vector<size_t> label(num_nodes + 1);
+        std::vector<size_t> ancestor(num_nodes + 1, 0);
+        for (size_t i = 1; i <= num_nodes; ++i) {
+            semi[i] = i;
+            label[i] = i;
+        }
+        std::vector<size_t> comp_stack;
+        auto eval = [&](size_t v) -> size_t {
+            if (ancestor[v] == 0) {
+                return label[v];
             }
-            return b1;
+            comp_stack.clear();
+            size_t cur = v;
+            while (ancestor[ancestor[cur]] != 0) {
+                comp_stack.push_back(cur);
+                cur = ancestor[cur];
+            }
+            for (size_t i = comp_stack.size(); i-- > 0;) {
+                size_t node = comp_stack[i];
+                size_t par = ancestor[node];
+                if (semi[label[par]] < semi[label[node]]) {
+                    label[node] = label[par];
+                }
+                ancestor[node] = ancestor[par];
+            }
+            if (semi[label[ancestor[v]]] < semi[label[v]]) {
+                label[v] = label[ancestor[v]];
+            }
+            return label[v];
         };
 
-        bool changed = true;
-        while (changed) {
-            changed = false;
-            for (size_t i = 1; i < rpo.size(); ++i) {
-                if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+        for (size_t w = num_nodes; w >= 2; --w) {
+            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                cancelled = true;
+                return;
+            }
+            size_t b = vertex[w];
+            size_t s = dfs_parent[w];
+            auto consider_pred = [&](size_t pred) {
+                size_t p = dfs_num[pred];
+                if (p == 0 || p == w) {
+                    return;
+                }
+                size_t cand = (p < w) ? p : semi[eval(p)];
+                if (cand < s) {
+                    s = cand;
+                }
+            };
+            size_t pred_count = 0;
+            for (size_t pred : predecessors[b]) {
+                if (++pred_count % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                     cancelled = true;
                     return;
                 }
-                size_t b = rpo[i];
-                size_t new_idom = SIZE_MAX;
-                auto meet = [&](size_t pred) {
-                    if (rpo_num[pred] == SIZE_MAX || idom[pred] == SIZE_MAX) {
-                        return;
-                    }
-                    new_idom = (new_idom == SIZE_MAX) ? pred : intersect_idom(pred, new_idom);
-                };
-                for (size_t pred : predecessors[b]) {
-                    meet(pred);
-                }
-                for (size_t pred : exception_predecessors[b]) {
-                    meet(pred);
-                }
-                if (new_idom != SIZE_MAX && idom[b] != new_idom) {
-                    idom[b] = new_idom;
-                    changed = true;
-                }
+                consider_pred(pred);
             }
+            for (size_t pred : exception_predecessors[b]) {
+                if (++pred_count % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                    cancelled = true;
+                    return;
+                }
+                consider_pred(pred);
+            }
+            semi[w] = s;
+            ancestor[w] = dfs_parent[w];
         }
 
-        // Build dominator tree children and assign DFS entry/exit timestamps (iterative DFS).
-        std::vector<std::vector<size_t>> dom_children(blocks.size());
-        for (size_t i = 1; i < rpo.size(); ++i) {
-            size_t b = rpo[i];
-            if (idom[b] != SIZE_MAX) {
-                dom_children[idom[b]].push_back(b);
+        // Step 3: Semi-NCA immediate dominators in forward DFS order.
+        std::vector<size_t> idom_dfs(num_nodes + 1, 0);
+        idom_dfs[1] = 1;
+        for (size_t w = 2; w <= num_nodes; ++w) {
+            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                cancelled = true;
+                return;
             }
+            size_t d = dfs_parent[w];
+            size_t steps = 0;
+            while (d > semi[w]) {
+                if (++steps % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                    cancelled = true;
+                    return;
+                }
+                d = idom_dfs[d];
+            }
+            idom_dfs[w] = d;
+        }
+
+        // Step 4: Map idom back to block IDs, build dominator tree, and assign DFS entry/exit timestamps.
+        idom[0] = 0;
+        std::vector<std::vector<size_t>> dom_children(blocks.size());
+        for (size_t w = 2; w <= num_nodes; ++w) {
+            size_t b = vertex[w];
+            size_t d_block = vertex[idom_dfs[w]];
+            idom[b] = d_block;
+            dom_children[d_block].push_back(b);
         }
         size_t timer = 0;
         std::vector<std::pair<size_t, size_t>> dom_stack;
-        dom_stack.reserve(rpo.size());
+        dom_stack.reserve(num_nodes);
         dom_tin[0] = ++timer;
         dom_stack.emplace_back(0, 0);
         while (!dom_stack.empty()) {
@@ -2835,6 +2892,67 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
                 dom_stack.pop_back();
             }
         }
+
+#ifndef NDEBUG
+        // Debug cross-check: verify Semi-NCA dominates() matches the reference bitset fixed point for small CFGs.
+        if (blocks.size() <= 256) {
+            const size_t wc = (blocks.size() + 63) / 64;
+            std::vector<std::vector<uint64_t>> ref_dom(blocks.size(), std::vector<uint64_t>(wc, 0));
+            for (size_t b = 0; b < blocks.size(); ++b) {
+                if (!runs[b]) {
+                    ref_dom[b][b / 64] |= uint64_t(1) << (b % 64);
+                } else if (b == 0) {
+                    ref_dom[0][0] = 1;
+                } else {
+                    for (size_t c = 0; c < blocks.size(); ++c) {
+                        if (runs[c]) {
+                            ref_dom[b][c / 64] |= uint64_t(1) << (c % 64);
+                        }
+                    }
+                }
+            }
+            bool ref_changed = true;
+            while (ref_changed) {
+                ref_changed = false;
+                for (size_t b = 1; b < blocks.size(); ++b) {
+                    if (!runs[b]) {
+                        continue;
+                    }
+                    std::vector<uint64_t> next(wc, std::numeric_limits<uint64_t>::max());
+                    bool saw = false;
+                    auto ref_meet = [&](size_t p) {
+                        if (!runs[p]) {
+                            return;
+                        }
+                        saw = true;
+                        for (size_t k = 0; k < wc; ++k) {
+                            next[k] &= ref_dom[p][k];
+                        }
+                    };
+                    for (size_t p : predecessors[b]) {
+                        ref_meet(p);
+                    }
+                    for (size_t p : exception_predecessors[b]) {
+                        ref_meet(p);
+                    }
+                    if (!saw) {
+                        std::fill(next.begin(), next.end(), 0);
+                    }
+                    next[b / 64] |= uint64_t(1) << (b % 64);
+                    if (next != ref_dom[b]) {
+                        ref_dom[b] = std::move(next);
+                        ref_changed = true;
+                    }
+                }
+            }
+            for (size_t b = 0; b < blocks.size(); ++b) {
+                for (size_t a = 0; a < blocks.size(); ++a) {
+                    bool ref = reachable[b] && ((ref_dom[b][a / 64] & (uint64_t(1) << (a % 64))) != 0);
+                    assert(dominates(a, b) == ref);
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -8557,23 +8675,8 @@ static QoreIRScalarCSEStats qore_ir_eliminate_common_scalar_expressions(
             if (!cfg.reachable[block_id]) {
                 continue;
             }
-            size_t immediate = std::numeric_limits<size_t>::max();
-            for (size_t candidate = 0; candidate < func.blocks.size();
-                    ++candidate) {
-                if (qore_ir_analysis_cancelled(check_count,
-                        "IR dominance CSE analysis")) {
-                    return {};
-                }
-                if (candidate == block_id
-                        || !cfg.dominates(candidate, block_id)) {
-                    continue;
-                }
-                if (immediate == std::numeric_limits<size_t>::max()
-                        || cfg.dominates(immediate, candidate)) {
-                    immediate = candidate;
-                }
-            }
-            immediate_dominators[block_id] = immediate;
+            // Use the immediate dominator already computed by QoreIRControlFlowGraph (O(1) instead of O(B^2); qore#8322)
+            immediate_dominators[block_id] = cfg.idom[block_id];
         }
         for (const auto& block : func.blocks) {
             if (qore_ir_analysis_cancelled(check_count,
@@ -12489,6 +12592,8 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
                         return {};
                     }
                     size_t pred = cfg.predecessors[block_id][pred_index];
+                    // qore_ir_refine_dense_list_facts() exits early if any block has an exception target, so no
+                    // exception-only predecessors exist here
                     assert(!cfg.exception_only[pred]);
                     if (!cfg.reachable[pred] || !out_valid[pred]) {
                         continue;
@@ -13582,6 +13687,10 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
     // a back-edge check is decided by the natural loop of its back-edge: the header that the block branches to and the
     // blocks that reach the block without passing the header; one whose loop cannot be found is kept
     QoreIRControlFlowGraph cfg(func);
+    std::vector<uint32_t> loop_stamp(cfg.blocks.size(), 0);
+    uint32_t current_loop_stamp = 0;
+    std::vector<size_t> loop_blocks;
+    std::vector<size_t> loop_work;
     auto backEdgeLoopHasObjects = [&](const QoreIRBasicBlock* block) -> bool {
         auto bi = cfg.block_ids.find(block);
         if (cfg.cancelled || bi == cfg.block_ids.end() || bi->second >= cfg.successors.size()) {
@@ -13592,27 +13701,31 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
             if (!cfg.dominates(h, b)) {
                 continue;
             }
-            std::vector<uint8_t> in_loop(cfg.blocks.size(), 0);
-            std::vector<size_t> work;
-            in_loop[h] = 1;
-            if (!in_loop[b]) {
-                in_loop[b] = 1;
-                work.push_back(b);
+            if (++current_loop_stamp == 0) {
+                std::fill(loop_stamp.begin(), loop_stamp.end(), 0);
+                current_loop_stamp = 1;
             }
-            while (!work.empty()) {
-                size_t x = work.back();
-                work.pop_back();
+            loop_blocks.clear();
+            loop_work.clear();
+            loop_stamp[h] = current_loop_stamp;
+            loop_blocks.push_back(h);
+            if (loop_stamp[b] != current_loop_stamp) {
+                loop_stamp[b] = current_loop_stamp;
+                loop_blocks.push_back(b);
+                loop_work.push_back(b);
+            }
+            while (!loop_work.empty()) {
+                size_t x = loop_work.back();
+                loop_work.pop_back();
                 for (size_t p : cfg.predecessors[x]) {
-                    if (!in_loop[p]) {
-                        in_loop[p] = 1;
-                        work.push_back(p);
+                    if (loop_stamp[p] != current_loop_stamp) {
+                        loop_stamp[p] = current_loop_stamp;
+                        loop_blocks.push_back(p);
+                        loop_work.push_back(p);
                     }
                 }
             }
-            for (size_t i = 0, e = cfg.blocks.size(); i < e; ++i) {
-                if (!in_loop[i]) {
-                    continue;
-                }
+            for (size_t i : loop_blocks) {
                 for (const auto& x : cfg.blocks[i]->instructions) {
                     if (x->result.isValid() && facts.valueMayHoldObject(x->result)) {
                         return true;
