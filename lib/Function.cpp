@@ -9938,6 +9938,17 @@ bool UserVariantBase::retryJITCompilationSplit(size_t instructions) const {
     return true;
 }
 
+//! Returns true if the code of the Program can be compiled to native code: it runs in JIT or tiered mode (qore#8273)
+/** Code that has no Program (\a pgm is nullptr) follows the mode of the code that runs it.
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_program_compiles_native_code(const QoreProgram* pgm) {
+    if (!pgm) {
+        return true;
+    }
+    qore_exec_mode_t mode = pgm->getExecMode();
+    return mode == QEM_JIT || mode == QEM_TIERED;
+}
+
 void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
@@ -9946,10 +9957,12 @@ void UserVariantBase::attemptJITCompilation() const {
         ir = ir->native_throw_body.get();
     }
 
-    // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
-    // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
-    // function goes through this function, so this is the only check needed.
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // only the code of a Program that runs in JIT or tiered mode is compiled to native code: --exec-mode=ir executes
+    // code with the IR interpreter only, whatever its execution count or the hot loops the interpreter detects, and
+    // the code of a Program in AST mode runs as IR only when the IR interpreter of another Program runs it inline (a
+    // method of a class imported by a child Program in IR mode, qore#8273), which does not make it native code
+    // either.  Every native promotion of a function goes through this function, so this is the only check needed.
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
 
@@ -10540,9 +10553,9 @@ void UserVariantBase::recordFastCallExecution() const {
     // reached only as a callee never accrues exec_count there and would never be
     // promoted by the threshold mechanism.  Mirror evalTiered()'s IR-tier
     // promotion tail here so hot tiered-mode functions still reach the JIT tier.
-    // --exec-mode=ir never compiles code to native code (see attemptJITCompilation()), so its calls, which include
-    // every call that the IR interpreter runs inline, are not counted
-    if (pgm && pgm->getExecMode() == QEM_IR) {
+    // the code of a Program in IR or AST mode is never compiled to native code (see attemptJITCompilation()), so its
+    // calls, which include every call that the IR interpreter runs inline, are not counted
+    if (!qore_program_compiles_native_code(pgm)) {
         return;
     }
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
