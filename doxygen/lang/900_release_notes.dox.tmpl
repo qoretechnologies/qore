@@ -1600,8 +1600,8 @@
 
     @par Deprecation Messages
     A function or method can supply a @ref deprecated-functions "deprecation message" for call-site warnings and
-    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()". Compiled modules
-    in AOT format v56 omit the message (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
+    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
@@ -2014,9 +2014,6 @@
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
-    - compiled @ref union_type "union types" preserve symbolic wildcard bounds (issue #7184), and compiled code and
-      generic specializations retain every alternative in a union that begins with a parameterized class
-      (<a href="https://github.com/qoretechnologies/qore/issues/7147">issue 7147</a>)
     - new @ref char "char" type for single Unicode codepoints with \c c'...' literals; a single string index and
       string iteration yield \c char values (@ref no-string-index-char "%no-string-index-char" restores strings)
     - new @ref string_escape_chars "Unicode string escapes" \c \\u{...}, \c \\uXXXX and \c \\UXXXXXXXX
