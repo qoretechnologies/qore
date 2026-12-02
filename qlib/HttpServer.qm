@@ -3076,7 +3076,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private stopIntern(bool drain, bool wait_in_progress) {
         if (beginStop(wait_in_progress)) {
-            runStop(drain);
+            # in code that a submission of a connection operation of an async I/O controller calls, the thread's
+            # submissions are released for the whole stop, which flushes the callbacks and waits for the listeners
+            # before it stops the controller: a stop of a controller that waits for them (in a callback that the flush
+            # waits for) would otherwise wait for this thread while it waits for that stop (qore#8097)
+            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                runStop(drain);
+            });
         }
     }
 

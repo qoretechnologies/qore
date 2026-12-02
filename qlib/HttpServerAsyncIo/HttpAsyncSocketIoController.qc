@@ -163,6 +163,20 @@ public class HttpAsyncSocketIoController {
         #! (see dbgSetFailPoolStopThread()): not readable by subclasses
         static bool dbg_fail_pool_stop_thread = False;
 
+        #! the test hook that the submission of a connection operation calls after its stopping check, before the
+        #! operation is submitted (see dbgSetConnectionSubmitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_connection_submit_hook;
+
+        #! the test hook that a stop calls when it waits for the submissions of connection operations that passed
+        #! their stopping check (see dbgSetStopSubmitWaitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_stop_submit_wait_hook;
+
+        #! The submissions of connection operations that passed their stopping check and have not been made yet
+        /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
+            operation is either refused by the check or submitted before the cancellation (qore#8097)
+        */
+        Counter submitting();
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -342,6 +356,15 @@ public class HttpAsyncSocketIoController {
         /** Protected by #m; see handleAcceptResult() (qore#8029)
         */
         HttpAcceptErrorBackoff accept_backoff();
+
+        #! The IDs of the timers that delay the accept operations of each listener (listener hash -> set of timer IDs)
+        /** A timer is recorded when it is added, and forgotten when it fires or is canceled with its listener's stop,
+            its removal or the controller's stop; protected by #m (qore#8029)
+        */
+        hash<string, hash<string, bool>> accept_timers;
+
+        #! The number of the last listener registration, which identifies a registration (see HttpListenerInfo)
+        int registration_seq = 0;
 
         #! Queues for persistent HTTP connections keyed by socket/session unique hash
         /** When a handler opts into persistence for a connection, the handler
@@ -643,6 +666,53 @@ public class HttpAsyncSocketIoController {
         }
         dbg_fail_pool_stop_thread = fail;
     }
+
+    #! Sets the test hook that the submission of a connection operation calls after its stopping check, before the
+    #! operation is submitted (debug builds of the library only)
+    /** For tests: the hook runs in the submitting thread, so that a test can have a stop run while a submission that
+        passed its check is pending (qore#8097).  It is process-wide (it is called by every controller in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the connection submission hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
+                "with restricted process control";
+        }
+        dbg_connection_submit_hook = hook;
+    }
+
+    #! Sets the test hook that a stop calls when it waits for the pending submissions of connection operations
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the stopping thread after the stop set its flag, before it waits for the
+        submissions that passed their stopping check (qore#8097); it is not called when there is none.  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the stop submission wait hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_submit_wait_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -656,6 +726,27 @@ public class HttpAsyncSocketIoController {
             }
         }
     }
+
+    #! @cond nodoc
+    #! Calls code that stops an HTTP server with the counts of the calling thread's submissions of connection
+    #! operations released while it runs (qore#8097)
+    /** For HttpServer: the stop of a server flushes the callbacks of the async I/O controller and waits for its
+        listeners before it stops its controller; in code that a submission of a connection operation calls (of any
+        controller), the thread's submissions are released while the stop runs, as for a stop of a controller made
+        there (see stop()), so that a stop of a controller that waits for those submissions, for example in a callback
+        that the server's flush waits for, does not wait for this thread while this thread waits for it.  Outside a
+        submission, the code is just called
+
+        @param stop the code that runs the stop
+    */
+    static callWithThreadSubmissionsReleased(code<nothing()> stop) {
+        *list<Counter> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
+        stop();
+    }
+    #! @endcond
 
     #! Destructor stops the controller
     /** A stop of the controller in progress in another thread is waited for, also in a callback of the async I/O
@@ -1231,6 +1322,12 @@ public class HttpAsyncSocketIoController {
         the task, which waits for the callback.  A stop that waited for a stop in progress stops the controller again
         if it was started after the stop in progress started (in another thread, before this stop or while it waited).
 
+        Every stop, also one that joins a stop in progress, waits for the submissions of connection operations that
+        passed their stopping check before it, so that none is made after the stop cancelled the connections'
+        operations or into a deleted controller (qore#8097); a stop made in code that a submission calls (of any
+        controller) releases the counts of the thread's submissions while it runs, so that no two stops, and no stop
+        and a wait for it, wait for each other.
+
         The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
         is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
         duration: a request handler that does not return keeps it, and the thread that runs it, waiting
@@ -1258,6 +1355,16 @@ public class HttpAsyncSocketIoController {
 
     #! Stops the controller (see stop()); raises no exception
     private:internal stopDeferred() {
+        # a stop that a submission of a connection operation runs in its thread (from code that the submission calls)
+        # releases the counts of the thread's submissions while it runs: a stop waits for the counted submissions (see
+        # waitConnectionSubmissions()), and this thread, which runs a stop, does not make its submissions until the
+        # stop has returned, so no stop waits for it, and no two stops wait for each other (qore#8097); this includes
+        # a stop that joins a stop in progress (joinStop(), qore#8109), whose wait the stop in progress would
+        # otherwise wait for
+        *list<Counter> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
         # the number of stops of the stopped controller before this stop (see below)
         int repeated_before;
         try {
@@ -1468,12 +1575,21 @@ public class HttpAsyncSocketIoController {
         the callback in its flushes of the callbacks, and for the request's HTTP/1.1 dispatch: the dispatch no longer
         counts, and the code waits outside the flushes of the callbacks
         (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182).  In another thread, the code is just called.
+        In code that a submission of a connection operation calls (of this or another controller), the counts of the
+        thread's submissions are released while the code waits, as for a stop made there (see stop(), qore#8097): the
+        stop of the server stops this controller, whose stop waits for the counted submissions.
 
         @param wait the code that waits for the stop
         @param flusher_tid the thread of the stop of the server, whose flushes of the callbacks do not wait for the
         calling callback while it waits; if not set, the code is just called
     */
     waitForStopInProgress(code<nothing()> wait, *int flusher_tid) {
+        # the stop of the server waits for the submissions of this controller that passed their check: those of this
+        # thread are released while it waits for the stop (qore#8097)
+        *list<Counter> held = releaseThreadSubmissions();
+        on_exit if (held) {
+            restoreThreadSubmissions(held);
+        }
         # a task that the stop of the pool in the stop's own thread waits for (no thread could be started for it, see
         # waitPoolStop()) waits as well: the destructor must not return before the stop has ended
         int task = beginTaskStopWait(True);
@@ -1516,6 +1632,7 @@ public class HttpAsyncSocketIoController {
         *hash<string, hash<HttpActiveConnectionInfo>> detached_connections;
         *hash<string, hash<HttpActiveConnectionInfo>> race_connections;
         *list<int> delayed_response_timer_ids;
+        list<int> accept_timer_ids = ();
         # Snapshot stream_ops separately so we can call abort() on H2/H3 stream
         # poll operations whose handler-thread closure still holds a reference
         # (the controller's cancelByOwner / cancelAndClose below cancels only
@@ -1610,7 +1727,19 @@ public class HttpAsyncSocketIoController {
                 connections = {};
                 accept_counts = {};
             }
+            # the delayed accept operations and the series of accept errors of the listeners end with a stop, also with
+            # a repeated one: a timer that a late accept error armed after the first stop must not outlive the
+            # controller (qore#8029, qore#8088)
+            foreach string owner in (keys accept_timers) {
+                accept_timer_ids += takeAcceptTimers(owner);
+            }
+            accept_backoff.clear();
         }
+        # cancelled outside the lock, before the repeated stop returns
+        cancelAcceptTimers(accept_timer_ids);
+        # the submissions that passed their stopping check before the flag was set are made before the operations are
+        # cancelled below, so that none is submitted after the cancellation (qore#8097)
+        waitConnectionSubmissions();
         if (repeated) {
             if (left_connections) {
                 cancelLeftConnections(left_connections);
@@ -2739,6 +2868,7 @@ public class HttpAsyncSocketIoController {
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
         string lhash = listener.uniqueHash();
+        int registration;
 
         {
             AutoWriteLock al(m);
@@ -2748,7 +2878,9 @@ public class HttpAsyncSocketIoController {
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
             listener_states{lhash} = newDrainState(http_listener ?? listener, http_listener);
+            registration = ++registration_seq;
             listeners{lhash} = <HttpListenerInfo>{
+                "registration": registration,
                 "listener": listener,
                 "target": target,
                 "ssl": ssl,
@@ -2767,7 +2899,7 @@ public class HttpAsyncSocketIoController {
 
         # Submit N concurrent accept operations
         for (int i = 0; i < DefaultAcceptOps; ++i) {
-            submitAcceptOp(listener, target, ssl, cert, key, http_version, lhash);
+            submitAcceptOp(listener, target, ssl, cert, key, http_version, lhash, registration);
         }
 
         @debug(log(LoggerLevel::DEBUG, "addListener: registered listener %s with %d accept ops",
@@ -2785,25 +2917,72 @@ public class HttpAsyncSocketIoController {
     */
     private submitAcceptOpLater(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner, int delay) {
+            string http_version, string owner, int registration, int delay) {
         HttpAsyncSocketIoController ctrl @= self;
-        controller.addTimerDelay(delay, sub () {
+        # the timer is added and recorded under the lock, which the timer takes when it fires, so that it forgets
+        # itself only after it has been recorded; it is added only for a registration of the listener that is
+        # still live and accepting, so that nothing is recorded for a listener that has stopped or been removed
+        AutoWriteLock al(m);
+        *hash<HttpListenerInfo> li = listeners{owner};
+        if (!li || stopping || server_draining || stopped_accepting{owner}) {
+            return;
+        }
+        if (registration && li.registration != registration) {
+            return;
+        }
+        hash<string, int> timer;
+        timer.id = controller.addTimerDelay(delay, sub () {
             bool go;
             {
-                AutoReadLock al(ctrl.m);
-                go = !ctrl.stopping && !ctrl.server_draining && exists ctrl.listeners{owner}
+                AutoWriteLock cal(ctrl.m);
+                ctrl.forgetAcceptTimer(owner, timer.id);
+                # the registration that scheduled the retry must still be the listener's: a listener that was
+                # removed and added again under the same hash is not served by it
+                *hash<HttpListenerInfo> cur = ctrl.listeners{owner};
+                go = !ctrl.stopping && !ctrl.server_draining && cur && cur.registration == registration
                     && !ctrl.stopped_accepting{owner};
             }
             if (!go) {
                 return;
             }
+            # the registration is checked once more by submitAcceptOp(), under the lock that serializes the submission
+            # with the removal and the stop of the listener, so a removal that follows the check above is not missed
             try {
-                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
             } catch (hash<ExceptionInfo> ex) {
-                ctrl.log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
-                    ex.desc);
+                ctrl.logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner,
+                    ex.err, ex.desc);
             }
         }, owner);
+        accept_timers{owner}{timer.id.toString()} = True;
+    }
+
+    #! Forgets the timer of an accept operation of a listener; called with #m held
+    private:internal forgetAcceptTimer(string owner, int id) {
+        if (accept_timers{owner}) {
+            remove accept_timers{owner}{id.toString()};
+            if (!accept_timers{owner}) {
+                remove accept_timers{owner};
+            }
+        }
+    }
+
+    #! Takes the IDs of the timers of the accept operations of a listener, to be canceled outside the lock; called
+    #! with #m held
+    private:internal list<int> takeAcceptTimers(string owner) {
+        list<int> ids = map $1.toInt(), keys (remove accept_timers{owner} ?? {});
+        return ids;
+    }
+
+    #! Cancels timers of accept operations
+    private:internal cancelAcceptTimers(*list<int> ids) {
+        foreach int id in (ids) {
+            try {
+                controller.cancelTimer(id);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("cancelling accept retry timer " + id.toString(), ex);
+            }
+        }
     }
 
     #! Adds a QUIC/HTTP/3 listener (UDP) to be managed
@@ -2864,6 +3043,7 @@ public class HttpAsyncSocketIoController {
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
             listener_states{lhash} = newDrainState(http_listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
+                "registration": ++registration_seq,
                 "listener": listener,
                 "target": target,
                 "ssl": True,
@@ -2922,6 +3102,7 @@ public class HttpAsyncSocketIoController {
     stopAccepting(Socket listener) {
         string lhash = listener.uniqueHash();
         *hash<HttpListenerInfo> linfo;
+        list<int> retry_timers = ();
         {
             AutoWriteLock al(m);
             linfo = listeners{lhash};
@@ -2933,6 +3114,9 @@ public class HttpAsyncSocketIoController {
                 return;
             }
             stopped_accepting{lhash} = True;
+            # the delayed accept operations of the listener and its series of errors end with its stop
+            retry_timers = takeAcceptTimers(lhash);
+            accept_backoff.forget(lhash);
             # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
             # of the listener from here on, before the operation can end (qore#7692)
             *HttpListenerDrainState lds = listener_states{lhash};
@@ -2941,6 +3125,7 @@ public class HttpAsyncSocketIoController {
                 ++h3_stop_tokens;
             }
         }
+        cancelAcceptTimers(retry_timers);
         if (linfo.http_version != HttpVersionMode::H3) {
             # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
             # above and is not submitted (see submitAcceptOp())
@@ -3373,6 +3558,7 @@ public class HttpAsyncSocketIoController {
     removeListener(Socket listener) {
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
+        list<int> retry_timers = ();
         string listener_hash = listener.uniqueHash();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
@@ -3400,8 +3586,20 @@ public class HttpAsyncSocketIoController {
             removed_listeners{conn_listener_hash} := removed_listener;
             have_removed_listeners = True;
         }
-        # Cancel accept operations (owned by the listener hash)
-        controller.cancelByOwner(lhash);
+        # Cancel accept operations (owned by the listener hash); the listener stops accepting under the lock that
+        # serializes the submission of an accept operation, so that none is submitted after the cancel, whether it is
+        # a replenishment or the retry of a timer (qore#8029)
+        {
+            accept_submit_m.lock();
+            on_exit accept_submit_m.unlock();
+            if (linfo) {
+                AutoWriteLock al(m);
+                if (listeners{lhash}) {
+                    stopped_accepting{lhash} = True;
+                }
+            }
+            controller.cancelByOwner(lhash);
+        }
 
         # Cancel all connection operations on this listener
         # Connection ops use the connection unique hash (uh) as owner,
@@ -3466,7 +3664,9 @@ public class HttpAsyncSocketIoController {
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
             accept_backoff.forget(lhash);
+            retry_timers = takeAcceptTimers(lhash);
         }
+        cancelAcceptTimers(retry_timers);
         # released outside the lock: its destructor decrements the Counter of the listener's drain
         delete h3_token;
         log(LoggerLevel::INFO, "Removed listener %y", lhash);
@@ -3667,7 +3867,11 @@ public class HttpAsyncSocketIoController {
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m);
-            if (stopping) {
+            # a stopped controller keeps no WebSocket connection, which no stop would cancel: a request that is handled
+            # after the stop (a queued task of the handler pool that its stop runs) has its connection closed
+            # (qore#8097)
+            if (stopping || has_been_stopped) {
+                try { sock.close(); } catch () {}
                 # Signal the poll op as completed so the handler thread
                 # doesn't block forever in done.waitForZero()
                 poll_op.onComplete(<SocketPollResultInfo>{});
@@ -3758,9 +3962,10 @@ public class HttpAsyncSocketIoController {
     #! Submits an accept operation to the controller
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
-        # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
-        # (qore#7690)
+            string http_version, string owner, int registration = 0) {
+        # serialized with stopAccepting() and removeListener(): no accept operation is submitted for a listener whose
+        # stop or removal has started (qore#7690), nor for a registration that is not the listener's: a listener that
+        # was removed and added again under the same hash is not served by work of its earlier registration (qore#8029)
         accept_submit_m.lock();
         on_exit accept_submit_m.unlock();
         int seq;
@@ -3770,9 +3975,11 @@ public class HttpAsyncSocketIoController {
         int cnt_after;
         {
             AutoWriteLock al(m);
-            if (stopped_accepting{owner}) {
+            *hash<HttpListenerInfo> li = listeners{owner};
+            if (!li || stopped_accepting{owner} || (registration && li.registration != registration)) {
                 return;
             }
+            registration = li.registration;
             seq = ++accept_seq;
             cnt_before = accept_counts{owner} ?? 0;
             accept_counts{owner} = cnt_before + 1;
@@ -3812,7 +4019,7 @@ public class HttpAsyncSocketIoController {
             }
         }
 
-        op.setCompletionContext(self, listener, target, http_version, owner);
+        op.setCompletionContext(self, listener, target, http_version, owner, registration);
         controller.submit(<SocketPollOperationInfo>{
             "sock": listener,
             "spop": op,
@@ -3846,22 +4053,17 @@ public class HttpAsyncSocketIoController {
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
             HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
-        # Decrement accept count
-        int cnt_before;
-        int cnt_after;
-        {
-            AutoWriteLock al(m);
-            cnt_before = accept_counts{owner} ?? 0;
-            if (cnt_before > 0) {
-                accept_counts{owner} = cnt_before - 1;
-            }
-            cnt_after = accept_counts{owner} ?? 0;
-        }
-
-        if (result.canceled) {
-            return;
-        }
+            string http_version, string owner, int registration = 0) {
+        # The registration of the listener that the result is for is decided first, under the lock that all of the
+        # handling of the result takes: the result of an operation of an earlier registration of the listener, which
+        # was removed and added again under the same hash, is not the current listener's (stale), so it decrements the
+        # count of no operation of the current registration and leaves no state; a result that names no registration
+        # (0, from a caller that does not give one) is for the current registration, which is then the one that its
+        # retry carries
+        bool stale = False;
+        # the configuration of the listener registration that the result is for, taken in the same critical section
+        # that decides the match, so that the connection is handed off with that registration's configuration
+        *hash<HttpListenerInfo> matched;
 
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
@@ -3877,13 +4079,37 @@ public class HttpAsyncSocketIoController {
         bool backoff_ended = False;
         {
             AutoWriteLock al(m);
-            if (result.ex) {
-                retry_delay = accept_backoff.error(owner);
-                backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
-            } else {
-                backoff_ended = accept_backoff.success(owner);
+            *hash<HttpListenerInfo> li = listeners{owner};
+            if (li) {
+                if (registration && li.registration != registration) {
+                    stale = True;
+                } else {
+                    registration = li.registration;
+                    matched = li;
+                }
             }
-            has_listener = exists listeners{owner};
+            # Decrement accept count
+            if (!stale) {
+                int cnt_before = accept_counts{owner} ?? 0;
+                if (cnt_before > 0) {
+                    accept_counts{owner} = cnt_before - 1;
+                }
+            }
+            has_listener = li && !stale;
+            if (result.canceled) {
+                return;
+            }
+            # a series of errors is recorded only for a listener that is registered and accepts connections: the
+            # result of a listener that was removed, or has stopped accepting or is draining with its server, leaves
+            # no state behind
+            if (has_listener && !server_draining && !stopped_accepting{owner}) {
+                if (result.ex) {
+                    retry_delay = accept_backoff.error(owner);
+                    backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
+                } else {
+                    backoff_ended = accept_backoff.success(owner);
+                }
+            }
             cnt_check = accept_counts{owner} ?? 0;
             # a draining server, and a listener whose stop has started, accepts no new connections (qore#7690)
             if (has_listener && !server_draining && !stopped_accepting{owner}) {
@@ -3893,52 +4119,70 @@ public class HttpAsyncSocketIoController {
             }
         }
 
-        if (backoff_started) {
-            log(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again after a delay "
-                "that grows up to %d ms", owner, result.ex.err, result.ex.desc,
-                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
-        }
-        if (backoff_ended) {
-            log(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
-        }
         if (do_replenish) {
             try {
                 if (retry_delay > 0) {
-                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, retry_delay);
+                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, registration,
+                        retry_delay);
                 } else {
-                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner, registration);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
+                # a logger that fails must not keep the accepted connection from being handled below
+                logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
                     owner, ex.err, ex.desc);
             }
         } else {
-            log(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
+            logAcceptSafe(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
                 owner, has_listener, cnt_check);
+        }
+        # the messages about a series of errors come after the replenishment, and a logger that fails does not
+        # keep the accept operation from being submitted or the result from being handled
+        if (backoff_started) {
+            logAcceptSafe(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again "
+                "after a delay that grows up to %d ms", owner, result.ex.err, result.ex.desc,
+                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
+        }
+        if (backoff_ended) {
+            logAcceptSafe(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
         }
 
         if (result.ex) {
-            log(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            logAcceptSafe(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
             return;
         }
 
         hash<auto> output = result.spop.getOutput();
-        # Use stored listener info to preserve all configuration (SSL verify flags, etc.)
-        *hash<HttpListenerInfo> linfo;
-        {
-            AutoReadLock al(m);
-            linfo = listeners{owner};
+        if (stale) {
+            # the connection was accepted by an operation of an earlier registration of the listener, which was
+            # removed and added again under the same hash: it is not served with either registration's
+            # configuration, the socket is closed
+            try {
+                Socket conn = output.sock;
+                conn.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            logAcceptSafe(LoggerLevel::DEBUG, "closed a connection accepted for an earlier registration of listener "
+                "%y", owner);
+            return;
         }
+        # Use the stored listener info of the registration that the result matched, to preserve all configuration
+        # (SSL verify flags, etc.); the match is enforced again when the connection is published
+        *hash<HttpListenerInfo> linfo = matched;
         if (!linfo) {
-            # Listener was removed; use the parameters we have
-            linfo = <HttpListenerInfo>{
-                "listener": listener,
-                "target": target,
-                "ssl": ssl,
-                "cert": cert,
-                "key": key,
-                "http_version": http_version,
-            };
+            # no listener entry holds the key: the listener was removed (or never registered with this controller), and
+            # the guarantee of its removal is that no connection is served for it after it.  The connection is
+            # closed: a partial configuration made from the parameters of the operation lacks the dispatch listener
+            # and the stored configuration, and the checks that decide a removal could not apply to it (qore#8029,
+            # qore#5991, qore#7692)
+            try {
+                Socket conn = output.sock;
+                conn.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            logAcceptSafe(LoggerLevel::DEBUG, "closed a connection accepted for listener %y, which has no entry",
+                owner);
+            return;
         }
         handleAcceptComplete(linfo, output);
     }
@@ -4121,8 +4365,10 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> cinfo;
             {
                 AutoWriteLock al(m);
-                # not for a listener whose connections were closed: the socket is closed (qore#7692)
-                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+                # registration of the listener that is no longer its own (qore#8029)
+                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                        || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -4154,8 +4400,10 @@ public class HttpAsyncSocketIoController {
             bool drain_new;
             {
                 AutoWriteLock al(m);
-                # not for a listener whose connections were closed: the socket is closed (qore#7692)
-                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+                # registration of the listener that is no longer its own (qore#8029)
+                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                        || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -4200,8 +4448,10 @@ public class HttpAsyncSocketIoController {
         bool drain_new;
         {
             AutoWriteLock al(m);
-            # not for a listener whose connections were closed: the socket is closed (qore#7692)
-            if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+            # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+            # registration of the listener that is no longer its own (qore#8029)
+            if (acceptRegistrationStaleUnlocked(linfo, sock)
+                    || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                 return;
             }
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -4213,6 +4463,22 @@ public class HttpAsyncSocketIoController {
         if (drain_new) {
             drainNewH1Connection(sock, uh);
         }
+    }
+
+    #! Refuses the registration of an accepted connection unless the registration of the listener that its accept
+    #! operation was matched with is still the one that holds the key
+    /** The listener was removed (no entry holds the key), or removed and added again under the same hash (another
+        registration holds it), after the result matched it: the connection is served with the configuration of no
+        registration that exists, so the socket is closed (qore#8029).  The lock must be held, so that the match
+        and the publication of the connection are one step with the removal.
+    */
+    private bool acceptRegistrationStaleUnlocked(hash<HttpListenerInfo> linfo, Socket sock) {
+        *hash<HttpListenerInfo> cur = linfo.listener ? listeners{linfo.listener.uniqueHash()} : NOTHING;
+        if (cur && cur.registration == linfo.registration) {
+            return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
     }
 
     #! Refuses the registration of an accepted connection whose listener's connections were closed: the socket is
@@ -5261,9 +5527,11 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Submits a connection operation, skipping the stopping check (caller already verified)
+    #! Submits a connection operation, skipping the stopping check: the caller verified it, and counted the
+    #! submission in \c submitting under the same lock (\c submitting.inc()), which this call ends (see
+    #! submitCountedConnectionOp()); an uncounted call raises \c COUNTER-ERROR after the submission
     private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo) {
-        submitConnectionOpIntern(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo);
     }
 
     #! Returns @ref True "True" if the result body must be produced on a handler-pool thread
@@ -5439,6 +5707,9 @@ public class HttpAsyncSocketIoController {
                     cinfo.stream_op.onComplete(<SocketPollResultInfo>{});
                 }
                 stopped_conn = True;
+            } else {
+                # a stop waits for the submission (see submitCountedConnectionOp(), qore#8097)
+                submitting.inc();
             }
         }
         if (stopped_conn) {
@@ -5447,7 +5718,104 @@ public class HttpAsyncSocketIoController {
             endConnectionSseStream(uh, cinfo);
             return;
         }
-        submitConnectionOpIntern(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo);
+    }
+
+    #! Submits a connection operation whose submission passed the stopping check and was counted in \c submitting
+    /** The check and the submission are atomic with respect to a stop: a stop sets its flag, then waits for the
+        counted submissions (waitConnectionSubmissions()) before it cancels the connections' operations, so that an
+        operation is either refused by the check or submitted before the cancellation, which cancels it; none is
+        submitted after it, also when the controller is deleted (qore#8097)
+    */
+    private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # a local reference: the count ends also if the submission raises an exception
+        Counter count = submitting;
+        # the counts of the submissions that this thread is in, which a stop that the thread runs (from code that a
+        # submission calls) releases while it runs (see stop())
+        push Priv::submitting_conn_counts, count;
+        try {
+            # test hook (a debug build of the library only, qore#8097)
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
+                HttpAsyncSocketIoController::callConnectionSubmitHook(self, uh);
+            }
+            submitConnectionOpIntern(uh, cinfo);
+        } catch (hash<ExceptionInfo> ex) {
+            pop Priv::submitting_conn_counts;
+            count.dec();
+            rethrow;
+        }
+        pop Priv::submitting_conn_counts;
+        count.dec();
+    }
+
+    #! Releases the counts of the submissions of connection operations that the calling thread is in, for a stop or
+    #! a wait for a stop that the thread makes from code that a submission calls; returns them for
+    #! restoreThreadSubmissions() (qore#8097)
+    /** The thread makes no submission until its stop or wait has returned, so no stop's wait for the submissions
+        (waitConnectionSubmissions()) waits for a thread that waits itself.  The thread's list is cleared while the
+        counts are released: a stop or wait nested in it (a destructor that the stop runs, a stop of another controller)
+        releases nothing twice, and a submission that the thread makes meanwhile is counted in a list of its own.
+        Raises no exception
+    */
+    private:internal static *list<Counter> releaseThreadSubmissions() {
+        *list<Counter> held = remove Priv::submitting_conn_counts;
+        foreach Counter count in (held) {
+            try {
+                count.dec();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        return held;
+    }
+
+    #! Takes the counts released by releaseThreadSubmissions() again, and restores the thread's list; raises no
+    #! exception
+    /** The Counters are the thread's own references, so this is safe also when their controllers were deleted
+        meanwhile
+    */
+    private:internal static restoreThreadSubmissions(list<Counter> held) {
+        foreach Counter count in (held) {
+            try {
+                count.inc();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Priv::submitting_conn_counts = held;
+    }
+
+    #! Waits for the counted submissions of connection operations (see submitCountedConnectionOp()); called by a stop
+    #! after it set its flag, with no lock held
+    /** Every stop waits: the stop of the running controller, a stop of the stopped controller, and a stop that joins a
+        stop in progress (qore#8109), before it waits for that stop.  A stop that a submission runs in its own thread
+        (from code that the submission calls, of this or another controller) released the counts of the thread's
+        submissions (see stop()), as has a wait for the stop of the server in progress (waitForStopInProgress()) and
+        the stop of a server (callWithThreadSubmissionsReleased()), so
+        that it does not wait for itself, and that no stop waits for a thread whose own stop waits (for a submission,
+        for the controller's handler pool, for a stop in progress or for the callbacks of the async I/O controller);
+        such a submission can be made after the cancellation, or after the controller's deletion.  The wait does not
+        form a cycle with the flushes of the callbacks of a stop in progress either (a stop or the destructor in a
+        callback, qore#8182): the submission itself waits for no callback or stop, and code that it calls holds no
+        count while it stops a controller or a server or waits for a server's stop.  The stop runs with thread
+        cancellation deferred, so the wait is not interrupted by a cancellation in practice; an error of the wait is
+        logged, and the stop goes on with its other steps, each of which handles its own error (a submission that is
+        still pending can then be made after the cancellation).  Raises no exception
+    */
+    private:internal waitConnectionSubmissions() {
+        if (!submitting.getCount()) {
+            return;
+        }
+        # test hook (a debug build of the library only, qore#8097)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_submit_wait_hook) {
+            try {
+                dbg_stop_submit_wait_hook(self);
+            } catch () {
+            }
+        }
+        try {
+            submitting.waitForZero();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("waiting for the pending submissions of connection operations", ex);
+        }
     }
 
     #! Returns @ref True "True" if removeListener() has removed \a listener (see \c removed_listeners)
@@ -6658,6 +7026,18 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook of the submission of a connection operation (see dbgSetConnectionSubmitHook()); an
+    #! exception that it raises is ignored
+    private:internal static callConnectionSubmitHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_connection_submit_hook;
+        if (hook) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
+            }
+        }
+    }
+
     #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
@@ -7321,6 +7701,14 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.streaming) {
+            # a stopped controller serves no stream, which no stop would cancel: the connection of a request that is
+            # handled after the stop (a queued task of the handler pool that its stop runs) is closed, and its stream
+            # ends, as a stop ends the streams that it finds (qore#8097)
+            if (has_been_stopped) {
+                try { sock.close(); } catch () {}
+                dispatchSseStreamEnd(target, result.stream_operation, uh);
+                return;
+            }
             # For H1 SSE/WS: send HTTP response headers via async poll operation
             # before entering streaming mode
             string stream_state = result.stream_type;
@@ -7432,6 +7820,8 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
             conn_info.state = HttpConnectionState::ReadHeader;
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+            # a stop waits for the submission (qore#8097)
+            submitting.inc();
         }
 
         submitConnectionOpUnlocked(uh, cinfo);
@@ -8721,6 +9111,14 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Logs a message of the handling of an accept result; an exception of the logger is not propagated
+    private:internal logAcceptSafe(int level, string fmt) {
+        try {
+            log(level, "%s", vsprintf(fmt, argv));
+        } catch () {
+        }
+    }
+
     #! Logs a message
     private log(int level, string fmt) {
         # the message is formatted only if it is logged: this is called several times for every request
@@ -8955,6 +9353,11 @@ thread_local *string running_stream_conn;
 #! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
 
+#! The counts of the submissions of connection operations that the current thread is in, which stops wait for, and
+#! which a stop that the thread runs releases while it runs (see HttpAsyncSocketIoController::stop() and
+#! HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
+thread_local *list<Counter> submitting_conn_counts;
+
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
     \c "accept-charset"); the HTTP/2 and HTTP/3 requests, whose headers the controller decodes itself, get the same
@@ -9096,6 +9499,10 @@ class HttpListenerDrainState {
 
 #! Internal hashdecl for listener info
 hashdecl HttpListenerInfo {
+    #! The number of the registration of the listener: a listener that is removed and added again under the same
+    #! hash has another one, so that work scheduled for the earlier registration can tell it is stale
+    int registration;
+
     #! The listener socket
     Socket listener;
 
