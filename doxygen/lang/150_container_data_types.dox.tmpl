@@ -163,7 +163,12 @@ printf("%y\n", l1.fullType());
     @note
     - Trailing commas can be left on the end of a list (or a @ref hash "hash"), making it easier to insert and remove elements at the end of a multi-line list.
     - List elements are dereferenced using square brackets: \c "[" and \c "]". The first element in a list has index zero.
-    - Dereferencing an invalid element (past the end of the list or with a negative number) will return @ref nothing
+    - Dereferencing an element outside the list will return @ref nothing: an index past its end, or a negative index (one that is still negative after it is counted from the end under @ref negative-offsets "%negative-offsets", or any negative index without that option)
+    - Use <list>::at() to read an element that must be present: it raises \c LIST-INDEX-ERROR for an index outside the list instead of returning @ref nothing; <list>::get() returns a default value given as its second argument instead; both count a negative index from the end of the list, whatever the @ref negative-offsets "%negative-offsets" option (since %Qore 3.0):
+      @code{.py}
+string command = ARGV.at(0);         # raises LIST-INDEX-ERROR if there is no argument
+int port = ARGV.get(1, 8080).toInt(); # 8080 if there is no second argument
+      @endcode
     - Use <list>::iterator() as an easy way to get a list iterator object for the current list
 
     <hr>
@@ -750,6 +755,14 @@ if (caps.hasKey("elicitation")) { ... }
     @endcode
 
     Use <tt>exists</tt> when a key that is present but set to @ref nothing should be treated the same as a missing key, and a truth test only when emptiness and absence genuinely mean the same thing.
+
+    To read a key that must be present, use <hash>::at(), which raises \c HASH-KEY-ERROR for a key that is not in the hash instead of returning @ref nothing; <hash>::get() returns a default value given as its second argument instead.  Both test key presence as @ref <hash>::hasKey() "hasKey()" does: a present key whose value is @ref nothing returns @ref nothing (since %Qore 3.0):
+    @code{.py}
+string host = config.at("host");        # raises HASH-KEY-ERROR if "host" is not in the hash
+int timeout = config.get("timeout", 30); # 30 if "timeout" is not in the hash
+    @endcode
+
+    A hash whose \c "at" or \c "get" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it instead of the pseudo-method, as for every pseudo-method of a hash; where a hash can hold such keys, use @ref <hash>::hasKey() "hasKey()" and the @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>).
 
     @section object Object
 
