@@ -5313,6 +5313,38 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     }
     qore_ir_find_open_implicit_contexts(func, func.interpreter_open_implicit_contexts);
     func.interpreter_operand_use_counts = std::move(operand_use_counts);
+    // the parameters that a load reads from their slots: a frame bound from the runtime stack fills their slots when it
+    // starts (seedRuntimeStackParamSlots(), qore#8274)
+    {
+        std::vector<IRTakeOverParam> seed_params;
+        if (!param_local_vars.empty() && local_slot_count > 0) {
+            std::vector<uint8_t> slot_read(local_slot_count, 0);
+            for (const auto& b : func.blocks) {
+                for (const auto& inst_ptr : b->instructions) {
+                    if (inst_ptr->opcode != QoreIROpcode::LoadLocal) {
+                        continue;
+                    }
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
+                    // the loads that take the slot path of QoreIROpcode::LoadLocal
+                    if (load->local && !load->is_closure && load->slot_id < local_slot_count
+                            && (load->auto_ref || locals_ir_only[load->slot_id])) {
+                        slot_read[load->slot_id] = 1;
+                    }
+                }
+            }
+            for (size_t i = 0, e = std::min(param_local_vars.size(), param_slot_ids.size()); i < e; ++i) {
+                const LocalVar* lv = param_local_vars[i];
+                uint32_t sid = param_slot_ids[i];
+                if (!lv || sid >= local_slot_count || !slot_read[sid] || lv->closureUse()
+                        || std::any_of(take_over_param_moves.begin(), take_over_param_moves.end(),
+                            [sid](const IRTakeOverParam& p) { return p.slot_id == sid; })) {
+                    continue;
+                }
+                seed_params.push_back({sid, lv});
+            }
+        }
+        func.interpreter_seed_param_slots = std::move(seed_params);
+    }
     func.interpreter_param_slot_ids = std::move(param_slot_ids);
     func.interpreter_param_local_vars = std::move(param_local_vars);
     func.interpreter_locals_ir_only = std::move(locals_ir_only);
@@ -12618,6 +12650,57 @@ static __attribute__((noinline)) void takeOverRuntimeStackParams(const QoreIRFun
     }
 }
 
+//! Returns true if QORE_DISABLE_IR_SEED_PARAM_SLOTS is set: the frames bound from the runtime stack leave the slots of
+//! their parameters to their first loads (qore#8274), for comparisons
+static bool qore_ir_seed_param_slots_disabled() {
+    // read once per process
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_SEED_PARAM_SLOTS");
+    return disabled_env.get();
+}
+
+//! Fills the slots of the parameters that a load reads from their slots from their variables
+/** For a frame whose parameters are bound on the runtime stack (setupCall(), instantiateInterpreterFastCallParams()),
+    whose pre-instantiated locals are the function's own (QoreIRFunction::cached_pre_instantiated), which hold its
+    parameters: each slot gets what the first load of the parameter would put there, so that the load takes the slot
+    path: the reference itself for a variable that holds a reference (read through on every load), a reference to
+    the value otherwise.  A variable that holds a weak reference is left to the loads, which read it from the variable
+    every time.  The parameter is marked instantiated, as its first load marks it; a pre-instantiated local needs
+    nothing else (ensureLocalInstantiated() instantiates none; cleanupInstantiatedLocals() and
+    releaseFrameRuntimeLocal() look it up in the pre-instantiated set).  The slots are invalidated as after a first load
+    (after a call, a debugger event; qore#8274)
+*/
+static void seedRuntimeStackParamSlots(const QoreIRFunction& func, IRLocalSlotCache& locals_slot_cache,
+        std::vector<bool>& locals_instantiated) {
+    for (const IRTakeOverParam& p : func.interpreter_seed_param_slots) {
+        assert(p.slot_id < locals_slot_cache.size() && p.slot_id < locals_instantiated.size());
+        assert(func.cached_pre_instantiated && func.cached_pre_instantiated->count(p.var));
+        if (locals_instantiated[p.slot_id]) {
+            continue;
+        }
+        // raw slot: the frame's slots are empty when its parameters are bound
+        assert(locals_slot_cache.storage(p.slot_id).isNothing());
+        LocalVarValue* lvv = thread_try_find_lvar(p.var);
+        if (!lvv) {
+            continue;
+        }
+        qore_type_t t = lvv->val.getType();
+        if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+            continue;
+        }
+        if (t == NT_REFERENCE) {
+            locals_slot_cache.set(p.slot_id, lvv->val.get<ReferenceNode>()->refRefSelf());
+        } else {
+            bool needs_deref = true;
+            QoreValue val = lvv->val.getReferencedValue(needs_deref);
+            if (!needs_deref && val.needsRef()) {
+                val.refSelf();
+            }
+            locals_slot_cache.set(p.slot_id, val);
+        }
+        locals_instantiated[p.slot_id] = true;
+    }
+}
+
 //! Raises the error of an IR function whose parent slot count its frame or its parent's frame does not hold
 /** Only IR read from a malformed AOT module gives such a count (qore#6451); the error is raised out of the
     interpreter loop, so that its variadic call does not enlarge the frame of QoreIRInterpreter::execute(), which
@@ -13122,6 +13205,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // slots (issue #5958); the frame of a handler shares its parent's slots, whose parameters are the parent's
         if (!func.interpreter_take_over_param_moves.empty() && !parent_slot_cache) [[unlikely]] {
             takeOverRuntimeStackParams(func, locals_slot_cache, locals_instantiated);
+        }
+        // the parameters that a load reads from their slots get their values in their slots now, as their first loads
+        // would put them there (qore#8274); only with the function's own pre-instantiated locals, which hold its
+        // parameters
+        if (!func.interpreter_seed_param_slots.empty() && !parent_slot_cache
+                && pre_instantiated_set == func.cached_pre_instantiated
+                && !qore_ir_seed_param_slots_disabled()) {
+            seedRuntimeStackParamSlots(func, locals_slot_cache, locals_instantiated);
         }
     } else if (direct_params->nargs > 0) {
         for (int i = 0; i < direct_params->nargs; ++i) {

@@ -6174,6 +6174,10 @@ public:
     //! The parameters with IR storage that take their arguments over (qore_ir_collect_take_over_params()): a frame
     //! bound from the runtime stack moves the value of each one's variable into its slot (issue #5958)
     mutable std::vector<IRTakeOverParam> interpreter_take_over_param_moves;
+    //! The parameters that a load reads from their slots (not closure-bound, not in
+    //! interpreter_take_over_param_moves): a frame bound from the runtime stack fills each one's slot from its variable
+    //! when it starts, as the first load of the parameter would, so that no load misses (qore#8274)
+    mutable std::vector<IRTakeOverParam> interpreter_seed_param_slots;
     //! Non-zero for the local slots of reference_slot_locals, whose slot can hold a reference that a store writes
     //! through
     mutable std::vector<uint8_t> interpreter_reference_slots;
