@@ -388,7 +388,8 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   operation, as the controller may have been stopped meanwhile (by that code or by another thread), and the stop
   dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, or the controller
   was started again after such a stop (the stop set `stop_gen` to the run that it stopped, which is not less than the
-  `start_gen` that the submission read when it was counted; a `start()` of the running controller claims no stop, and
+  `start_gen` that the submission read under the lock of its stopping check, where it was counted, also when a
+  `start()` ran while the stop waited for the submission; a `start()` of the running controller claims no stop, and
   the submission is made), the submission is refused as one that finds the controller stopping
   (`refuseReleasedSubmission()`: the entry is removed, the socket closed, a stream operation completed and an SSE
   stream ended). The re-check is static and takes the

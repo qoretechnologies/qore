@@ -5558,8 +5558,12 @@ public class HttpAsyncSocketIoController {
     #! Submits a connection operation, skipping the stopping check: the caller verified it, and counted the
     #! submission in \c submitting under the same lock (\c submitting.inc()), which this call ends (see
     #! submitCountedConnectionOp()); an uncounted call raises \c COUNTER-ERROR after the submission
-    private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo) {
-        submitCountedConnectionOp(uh, cinfo);
+    /** @param uh the connection's key
+        @param cinfo the connection's entry
+        @param gen the run of the controller (\c start_gen) read under the lock of the check
+    */
+    private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo, int gen) {
+        submitCountedConnectionOp(uh, cinfo, gen);
     }
 
     #! Returns @ref True "True" if the result body must be produced on a handler-pool thread
@@ -5717,6 +5721,8 @@ public class HttpAsyncSocketIoController {
     private submitConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         # Check shutdown flag — handler tasks may call this after stop() begins
         bool stopped_conn;
+        # the run of the controller that the check is made in (see submitCountedConnectionOp())
+        int gen;
         {
             AutoWriteLock al(m);
             if (stopping) {
@@ -5726,6 +5732,7 @@ public class HttpAsyncSocketIoController {
             } else {
                 # a stop waits for the submission (see submitCountedConnectionOp(), qore#8097)
                 submitting.inc();
+                gen = start_gen;
             }
         }
         if (stopped_conn) {
@@ -5734,7 +5741,7 @@ public class HttpAsyncSocketIoController {
             endConnectionSseStream(uh, cinfo);
             return;
         }
-        submitCountedConnectionOp(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo, gen);
     }
 
     #! Submits a connection operation whose submission passed the stopping check and was counted in \c submitting
@@ -5743,8 +5750,14 @@ public class HttpAsyncSocketIoController {
         operation is either refused by the check or submitted before the cancellation, which cancels it; none is
         submitted after it, also when the controller is deleted (qore#8097).  A submission whose count a stop in code
         that it calls released checks the controller again (refuseReleasedSubmission())
+
+        @param uh the connection's key
+        @param cinfo the connection's entry
+        @param gen the run of the controller (\c start_gen) read under the lock of the stopping check, with the count:
+        a start() after the check, even one while a stop that waits for this submission runs, makes the run greater,
+        and the stop's \c stop_gen is then not less than \a gen
     */
-    private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+    private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo, int gen) {
         # a local reference: the count ends also if the submission raises an exception
         Counter count = submitting;
         # the counts of the submissions that this thread is in, which a stop that the thread runs (from code that a
@@ -5752,10 +5765,6 @@ public class HttpAsyncSocketIoController {
         push Priv::submitting_conn_counts, count;
         # the releases of the thread's counts so far: a release in code that the submission calls is seen below
         int releases = Priv::submission_releases ?? 0;
-        # the run of the controller that the submission's check was made in, read without the lock: while the
-        # submission is counted, no stop can end and no stopped controller be started again, except in code that the
-        # submission calls, which releases the count and is seen below
-        int gen = start_gen;
         try {
             # test hook (a debug build of the library only, qore#8097)
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
@@ -7939,6 +7948,8 @@ public class HttpAsyncSocketIoController {
     private handleIdleDataReady(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         log(LoggerLevel::DEBUG, "Data ready on idle: %y", uh);
 
+        # the run of the controller that the check is made in (see submitCountedConnectionOp())
+        int gen;
         # Opt 4: merge state update + stopping check into a single lock scope
         {
             AutoWriteLock al(m);
@@ -7953,9 +7964,10 @@ public class HttpAsyncSocketIoController {
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
             # a stop waits for the submission (qore#8097)
             submitting.inc();
+            gen = start_gen;
         }
 
-        submitConnectionOpUnlocked(uh, cinfo);
+        submitConnectionOpUnlocked(uh, cinfo, gen);
     }
 
     #! Handles connection closed

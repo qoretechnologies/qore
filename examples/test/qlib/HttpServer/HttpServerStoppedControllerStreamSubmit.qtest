@@ -325,6 +325,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             \controllerRestartInSubmissionTest());
         addTestCase("h1: a submission whose code starts its running controller is made",
             \runningStartInSubmissionTest());
+        addTestCase("h1: a submission that a stop waits for is refused after a start() while the stop ran",
+            \startDuringStopTest());
         set_return_value(main());
     }
 
@@ -1161,5 +1163,119 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq(200, resp.status_code, "request B is answered");
         assertEq(0, refused.size(), "the submission of request B is not refused");
         assertEq(1, ctl.getStats().connections, "the controller keeps B's connection");
+    }
+
+    startDuringStopTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        # an operation submitted for the connection after the stop dropped its entry completes without the entry
+        LateOperationSignal late();
+        {
+            Logger logger = s.logger;
+            logger.setLevel(LoggerLevel::getLevelDebug());
+            logger.addAppender(late);
+        }
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+        # request B runs in the handler pool
+        srv.lt.no_inline = True;
+
+        # B's submission passed its check; a stop in another thread waits for it, and a third thread starts the
+        # controller while the stop waits (start() is allowed while a stop runs, see joinStop()); then B's submission
+        # waits for the stop with its count released, and the stop ends: the controller is neither stopping nor
+        # stopped, but the stop dropped B's entry and closed its socket, so B's submission is refused (qore#8097)
+        Queue held();
+        Queue start_now();
+        Queue started();
+        Queue stop_returned();
+        bool armed;
+        string b_uh;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == ctl && armed && gettid() == h.b_tid) {
+                    armed = False;
+                    b_uh = uh;
+                    held.push(uh);
+                    if (started.get(HangTimeout) == "started") {
+                        # B's count is released while it waits, so the stop ends
+                        ctl.waitForStopInProgress(sub () {
+                            stop_returned.get(HangTimeout);
+                        });
+                    }
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        on_exit {
+            # the hooks do not wait for events that never come
+            if (!started.size()) {
+                started.push("end");
+            }
+            if (!stop_returned.size()) {
+                stop_returned.push("end");
+            }
+            if (!start_now.size()) {
+                start_now.push("end");
+            }
+        }
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
+            sub (HttpAsyncSocketIoController c) {
+                if (c == ctl) {
+                    start_now.push("start");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (uh == b_uh) {
+                    refused.push(deleted);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
+
+        # the third thread: starts the controller when the stop waits for B's submission
+        Counter starter_done(1);
+        background sub () {
+            on_exit starter_done.dec();
+            if (start_now.get(HangTimeout) == "start") {
+                try {
+                    ctl.start();
+                    started.push("started");
+                } catch (hash<ExceptionInfo> ex) {
+                    started.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }
+        }();
+        on_exit starter_done.waitForZero(HangTimeout);
+
+        Socket b();
+        on_exit b.close();
+        armed = True;
+        b.connect("127.0.0.1:" + s.port, HangTimeout);
+        b.send("GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface bl = srv.lt.listener.get(HangTimeout);
+        held.get(HangTimeout);
+
+        # the stop, in another thread
+        Queue stop_done();
+        background sub () {
+            try {
+                ctl.stop();
+                stop_done.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+            stop_returned.push("returned");
+        }();
+        assertEq("stopped", stop_done.get(HangTimeout), "the stop returns");
+        # B's submission resumes after the stop, and is refused: its connection is closed, and no operation is left
+        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        AsyncIoController::flushCallbacks();
+        assertEq((False,), refused.size() ? (refused.get(),) : (), "B's submission was refused");
+        closedCheck(b, "the connection of request B is closed");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s);
+        assertEq(NOTHING, late.late.size() ? late.late.get() : NOTHING, "no operation was submitted after the stop");
     }
 }
