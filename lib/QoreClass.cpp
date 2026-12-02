@@ -10311,7 +10311,7 @@ int64 qore_dbg_method_eval_lookup_count() {
 // makes)
 template <typename F>
 QORE_INTERN_ALWAYS_INLINE void qore_class_private::inMethodEvalContext(const char* nme, QoreProgram* pgm,
-        ExceptionSink* xsink, F&& f) const {
+        const qore_class_private* class_ctx, bool found, ExceptionSink* xsink, F&& f) const {
     // The namespace that declared this class is destroyed with the owning Program's namespace
     // tree, while the class itself survives as long as anything still references it (an object
     // holds only a dependency reference to the Program).  There is then no Program to switch
@@ -10338,10 +10338,18 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::inMethodEvalContext(const cha
     // A module loader can own parsing while waiting for an initializer in this thread, so
     // runtime readers must only take the committed namespace's read lock, never its parse lock.
     // The lookup runs none of the Program's code: a Program that refuses runtime entry while code is parsed in
-    // it is entered without its context (qore#6752)
-    ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true);
+    // it is entered without its context (qore#6752), as is a Program that the isolation of the thread's trusted
+    // build refuses, whose refusal is raised as getMethodForEval() raises it (qore#8174)
+    bool isolation_refused = false;
+    ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true, &isolation_refused);
     if (*xsink) {
         return;
+    }
+    if (isolation_refused) {
+        raiseIsolatedMethodLookup(nme, lookup_pgm, class_ctx, found, xsink);
+        if (*xsink) {
+            return;
+        }
     }
     f();
 }
@@ -10543,7 +10551,8 @@ const QoreMethod* qore_class_private::raiseIsolatedMethodLookup(const char* nme,
     return nullptr;
 }
 
-bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink) const {
+bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pgm,
+        const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const {
     // the common case: the Program of the lookup is the current one, which inMethodEvalContext() neither checks nor
     // enters: a class whose source Program is the current one, or a class without one (a builtin class) whose
     // namespace's Program is the current one or none
@@ -10565,7 +10574,7 @@ bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pg
         }
     }
     bool entered = false;
-    inMethodEvalContext(nme, pgm, xsink, [&entered]() { entered = true; });
+    inMethodEvalContext(nme, pgm, class_ctx, found, xsink, [&entered]() { entered = true; });
     return entered;
 }
 
@@ -10580,7 +10589,7 @@ QoreValue qore_class_private::evalFoundMethod(const QoreMethod& w, QoreObject* s
         return evalMethod(self, nme, args, class_ctx, rc, xsink);
     }
     // the checks of the context of evalMethod()'s lookup
-    if (!enterMethodEvalContext(nme, self_priv->pgm, xsink)) {
+    if (!enterMethodEvalContext(nme, self_priv->pgm, class_ctx, true, xsink)) {
         return QoreValue();
     }
     // as evalMethodImpl() calls the method that it finds
@@ -10600,7 +10609,7 @@ QoreValue qore_class_private::evalFoundMethodGivenArgs(const QoreMethod& w, Qore
     if (self_priv->status == OS_DELETED || !initialized) {
         return evalMethodGivenArgs(self, nme, args, class_ctx, rc, xsink, nullptr);
     }
-    if (!enterMethodEvalContext(nme, self_priv->pgm, xsink)) {
+    if (!enterMethodEvalContext(nme, self_priv->pgm, class_ctx, true, xsink)) {
         return QoreValue();
     }
     // as evalMethodGivenArgs() calls the method that it finds
@@ -11408,7 +11417,9 @@ QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMeth
     }
     // the checks of the context of evalMethod()'s lookup, which depend on the state of the class's Program and on
     // the calling code (see getMethodForEval(), which makes none for a class that is not initialized)
-    if (initialized && !enterMethodEvalContext(nme, qore_object_private::get(*self)->pgm, xsink)) {
+    // (the cache holds the pseudo-method of a class with no method of the name: a refusal of the isolation is not raised
+    // unless the class declares a member of the name, as for the call without the cache; qore#8174)
+    if (initialized && !enterMethodEvalContext(nme, qore_object_private::get(*self)->pgm, class_ctx, false, xsink)) {
         return QoreValue();
     }
     // the pseudo-method branch of qore_eval_missing_method(): the object is checked again after the arguments

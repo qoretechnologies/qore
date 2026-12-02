@@ -6748,12 +6748,20 @@ public:
     //! Program held and entered, unless the class's Program cannot be used (deleted, released to another Program,
     //! refused to the calling code: an exception is raised in \a xsink and \a f is not called) (qore#8162); defined
     //! and used in QoreClass.cpp only, where it is kept the same as the block of getMethodForEval()
+    /** A Program that the isolation of the thread's trusted build refuses is entered without its context and the
+        refusal is raised as getMethodForEval() raises it (raiseIsolatedMethodLookup(), qore#8174): \a found tells
+        whether the call goes to a method (refused) or to a pseudo-method of <object> (not refused, unless the class
+        declares a member of the name); \a f is not called if it was raised
+    */
     template <typename F>
-    DLLLOCAL void inMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink, F&& f) const;
+    DLLLOCAL void inMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        bool found, ExceptionSink* xsink, F&& f) const;
 
     //! makes the checks of the context of a method lookup of getMethodForEval() (inMethodEvalContext()) for a call
-    //! whose method a call site's cache resolved; returns false with an exception raised if the call cannot be made
-    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink) const;
+    //! whose method (\a found) or pseudo-method (not \a found) a call site's cache resolved; returns false with an
+    //! exception raised if the call cannot be made
+    DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, const qore_class_private* class_ctx,
+        bool found, ExceptionSink* xsink) const;
 
     //! calls the method \a w of \a self that getMethodForEval() found for \a nme and \a class_ctx, as evalMethod()
     //! calls the method that it finds, without the lookup (a call site's cache, qore#8162)

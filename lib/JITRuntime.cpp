@@ -27933,7 +27933,7 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                 // of the class's Program and on the calling code, not on the entry's key; as in the call without the
                 // cache, the arguments are released when the call cannot be made
                 if (!qore_class_private::get(*object->getClass())->enterMethodEvalContext(method_name,
-                        object->getProgram(), xsink)) {
+                        object->getProgram(), class_ctx, true, xsink)) {
                     clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
                     return toBits(QoreValue());
                 }
