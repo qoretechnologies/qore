@@ -7712,9 +7712,9 @@ void ProgramThreadCountContextHelper::takeModuleThreadCount(QoreReferenceProgram
 }
 
 QORE_INTERN_ALWAYS_INLINE void ProgramThreadCountContextHelper::setSlow(ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime) {
+        bool runtime, bool held) {
     try {
-        setRethrow(xsink, pgm, runtime);
+        setRethrow(xsink, pgm, runtime, held);
     } catch (std::exception& e) {
         // the entry left the thread as it was; the code that enters the Program gets a Qore exception instead, which
         // it can catch (issue #6255), as for a Qore exception of the entry handler; an exception already in xsink
@@ -7871,7 +7871,23 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
 }
 
 
-void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime) {
+void ProgramThreadCountContextHelper::setHeld(ExceptionSink* xsink, QoreProgram* pgm) {
+    if (!pgm) {
+        return;
+    }
+    // as set(): a call within the Program that the thread has entered has nothing to do
+    {
+        ThreadData* td = thread_data.get();
+        if (thread_program_entry_is_noop(td, pgm)) {
+            assert(td->tlpd->pgm == pgm);
+            ctx_td = td;
+            return;
+        }
+    }
+    setSlow(xsink, pgm, true, true);
+}
+
+void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held) {
     if (!pgm) {
         return;
     }
@@ -7913,7 +7929,7 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
         }
         return;
     }
-    setOtherProgram(td, xsink, pgm, runtime);
+    setOtherProgram(td, xsink, pgm, runtime, held);
     // the entry, the entry handler or the thread initialization code raised an exception
     if (*xsink) {
         failed = true;
@@ -7938,7 +7954,7 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
 }
 
 void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime) {
+        bool runtime, bool held) {
     old_pgm = td->current_pgm;
     old_tlpd = td->tlpd;
     old_frameCount = old_tlpd ? old_tlpd->lvstack.getFrameCount() : -1;
@@ -7959,7 +7975,13 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // from that program while module init is still running; re-entering the
     // same-thread parse-locked program only needs a local frame. Calling
     // incThreadCount() is invalid while parsing_in_progress is set.
-    const bool skip_thread_count = pp->parsingLocked(td->tid);
+    // a call that holds the Program for its whole duration (QoreNativeCallProgramPin, setHeld()) needs no count of its
+    // own: the thread is counted in the Program already, or entered it without the count as a module's Program, which
+    // the module cleanup waits for; while code is parsed or committed in the Program, the counted entry below decides
+    // its refusal of the runtime entry (read without the lock, as for enterWithoutContextIfParseRefused(): a parse that
+    // starts after this read can refuse later entries)
+    const bool skip_thread_count = (held && !pp->parsing_in_progress.load() && !pp->commit_entry_restricted.load())
+        || pp->parsingLocked(td->tid);
     if (!skip_thread_count) {
         if (runtime && td->pending_program_entry && td->pending_program_entry->adopt(pgm, count_pgm, count_tid,
                 thread_count_incremented, module_uncounted)) {
@@ -14438,8 +14460,10 @@ void QoreNativeDestructorProgramEntry::leave() {
 
 bool QoreNativeCallProgramPin::pin(QoreProgram* p, ExceptionSink* n_xsink) {
     assert(!pgm);
+    // a closure without a Program is not expected; the generic call path handles it
     if (!p) {
-        return true;
+        assert(false);
+        return false;
     }
     ThreadData* td = thread_data.get();
     assert(td);

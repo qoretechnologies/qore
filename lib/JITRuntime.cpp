@@ -11357,9 +11357,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_get_object_class(uint64_t obj_bits) {
 }
 
 // Forward declaration — implementation below after instantiateFastCallParams and execJITWithDeopt
+//! \a held: the caller holds the closure's Program for the whole call (QoreNativeCallProgramPin::held()), so the
+//! entry into it takes no count of its own (ProgramThreadCountContextHelper::setHeld())
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
         int nargs, const uint64_t* args, ExceptionSink* xsink,
-        uint64_t** arg_cleanups = nullptr);
+        uint64_t** arg_cleanups = nullptr, bool held = false);
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // also used by the code of the calls that give the references of their arguments to the callee
@@ -11540,7 +11542,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
                     && tryExecClosureNativeLeaf(node, uvb, nullptr, 0, nullptr, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, 0, nullptr, xsink);
+            return execClosureDirect(cb, uvb, 0, nullptr, xsink, nullptr, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -11613,7 +11615,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
                     && tryExecClosureNativeLeaf(node, uvb, &arg0_bits, 1, nullptr, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, 1, &arg0_bits, xsink);
+            return execClosureDirect(cb, uvb, 1, &arg0_bits, xsink, nullptr, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -11696,7 +11698,7 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
                     leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(cb, uvb, nargs, args, xsink, arg_cleanups);
+            return execClosureDirect(cb, uvb, nargs, args, xsink, arg_cleanups, pin.held());
         }
         if (*xsink) {
             return toBits(QoreValue());
@@ -17916,7 +17918,7 @@ extern "C" DLLEXPORT int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, cons
 */
 template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
     // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
@@ -17947,8 +17949,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     // Program context
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
-    ProgramThreadCountContextHelper ptcch(xsink,
-        qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink) ? nullptr : exec_pgm, true);
+    QoreProgram* entry_pgm = qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink)
+        ? nullptr : exec_pgm;
+    // a caller that holds the closure's Program for the whole call (the fast paths of qore_rt_call_closure_0() and
+    // others) counted the thread in it already: the entry takes no second count
+    assert(!held || !cb || cb->getProgram() == exec_pgm);
+    ProgramThreadCountContextHelper ptcch(xsink, entry_pgm, true, held);
     if (*xsink) {
         return toBits(QoreValue());
     }
@@ -18150,23 +18156,23 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_DEFS
 //! defined in JITRuntimeGivenArgs.cpp (see qore_rt_call_fast_consume_impl())
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
-    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
 }
 #else
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held);
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
-        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups);
+        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held);
     }
-    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups);
+    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
 }
 
 static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* cn,
