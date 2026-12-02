@@ -10585,13 +10585,14 @@ static bool qore_ir_test_promote_in_call() {
     return promote_in_call.get();
 }
 
-namespace {
 //! The test hook of the first-call lowering of module code (qore#5719): QORE_IR_TEST_LAZY_LOWER_PAIR=<name>
 /** The lowering of the module variant named <name> on its first call waits until two calls of it have entered the
     lowering, so that a test can make two threads' first calls of a function lower it at the same time
     deterministically: the second call then waits for the first one's lowering (std::call_once) and runs the IR that
     it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
 */
+// not in an anonymous namespace: the lambdas of evalTiered(), a member of a class with external linkage, capture a
+// pointer to it (-Wsubobject-linkage)
 class QoreIRLazyLowerPairHook {
 public:
     //! returns the hook if it is set for the given name
@@ -10629,7 +10630,6 @@ private:
         }
     }
 };
-}
 
 //! Reports a first-call lowering of module code if QORE_IR_TRACE_LAZY_LOWERING is set (qore#5719)
 static void qore_trace_lazy_lowering(const char* name, bool lowered) {
@@ -11054,7 +11054,9 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // lowering of the code that never runs, and its code runs on the IR tier from its first call, as a script's does
     // (qore#5719).  A failure to lower it leaves it on the AST tier, reported only as an IR fallback, and is not tried
     // again (ir_lower_once, ir_lower_failed)
-    const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm);
+    // The compiler (qcc) keeps the threshold: module code that runs while it compiles (an initializer) must not get
+    // runtime IR that changes the code it generates
+    const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();
 
     // promotes the function to the IR tier
     auto promote_to_ir = [this, name, lazy_module_code]() {
@@ -11101,13 +11103,24 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // tier and runs here for another reason (an attached debugger, a generic specialization that is not available)
     // is not promotable and stays here
     const bool promotable = entry_tier == TIER_AST;
-    if (count >= (lazy_module_code ? 1 : QoreJIT::getIRThreshold()) && !ir_lower_failed) {
+    // module code is promoted only by a call that found it on the AST tier (its first call): a call that runs here for
+    // another reason (an attached debugger, a generic specialization that is not available) must not move code that
+    // is on the JIT tier (native or AOT code) to the IR tier
+    if ((lazy_module_code ? promotable : count >= QoreJIT::getIRThreshold()) && !ir_lower_failed) {
         promote_to_ir();
     }
     // the tier never returns to the AST tier, and the function can be on the JIT tier already when another thread
     // promoted it further in the meantime: the call then runs on the tier that the function has
     if (promotable && current_tier.load(std::memory_order_acquire) != TIER_AST) {
         exec_count.fetch_sub(1, std::memory_order_relaxed);
+        // a function of a user module that its first call lowered in --exec-mode=jit is queued for native compilation
+        // before the call runs, as a script's function is on its first call through the fast-call path
+        // (recordFastCallExecution()), which a module function without IR does not take: with synchronous compilation
+        // (QORE_JIT_SYNC_COMPILE) the call runs the native code, otherwise the IR until the code is ready (qore#5719)
+        if (lazy_module_code && pgm->getExecMode() == QEM_JIT && getCachedIR()
+                && !jit_compile_failed.load(std::memory_order_acquire)) {
+            attemptJITCompilation();
+        }
         return evalTiered(name, argv, self, xsink, caller_has_frame_boundary, completion);
     }
 
