@@ -595,6 +595,14 @@ DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
 #ifdef DEBUG
+DLLLOCAL void qore_dbg_program_plock_enter();
+DLLLOCAL void qore_dbg_program_plock_leave();
+
+struct QoreDbgProgramPlockGuard {
+    DLLLOCAL QoreDbgProgramPlockGuard() { qore_dbg_program_plock_enter(); }
+    DLLLOCAL ~QoreDbgProgramPlockGuard() { qore_dbg_program_plock_leave(); }
+};
+
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
 //! test hook: holds the next batch collection or effect analysis of the named root function after it has held a
@@ -3417,27 +3425,32 @@ public:
     DLLLOCAL int preregisterNewThread(ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        // grab program-level lock
-        AutoLocker al(plock);
-
-        if (__builtin_expect(module_lifetime.load(std::memory_order_acquire)
-                && qore_module_programs_closed_current(), 0)) {
-            qore_raise_module_programs_closed_current(xsink);
-            return -1;
-        }
-        if (ptid) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore no "
-                "new threads can be started in it");
-            return -1;
-        }
-
-        if (!thread_count++) {
-            activityTransitionIntern(activity, false);
-        }
+        bool module_closed = false;
+        {
+            // grab program-level lock
+            AutoLocker al(plock);
 #ifdef DEBUG
-        dbgNoteEntry();
+            QoreDbgProgramPlockGuard plock_guard;
 #endif
-        return 0;
+            if (moduleClosedIntern()) {
+                module_closed = true;
+            } else if (ptid) {
+                xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
+                    "no new threads can be started in it");
+                return -1;
+            } else {
+                if (!thread_count++) {
+                    activityTransitionIntern(activity, false);
+                }
+#ifdef DEBUG
+                dbgNoteEntry();
+#endif
+                return 0;
+            }
+        }
+        assert(module_closed);
+        qore_raise_module_programs_closed_current(xsink);
+        return -1;
     }
 
     // called when thread startup fails after preregistration
@@ -3603,28 +3616,34 @@ public:
     DLLLOCAL int enterForNativeCode(int tid, bool& with_context, ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        AutoLocker al(plock);
-        if (moduleClosedForEntryIntern(tid)) {
-            qore_raise_module_programs_closed_current(xsink);
-            return -1;
-        }
-        if (!canEnterIntern(tid)) {
-            if (xsink) {
-                xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
-                    "therefore cannot be accessed at runtime");
-            }
-            return -1;
-        }
-        // the condition of incThreadCount()
-        with_context = !refusesRuntimeEntry() && !refusedByCommit(tid);
-        countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
-        if (!thread_count++) {
-            activityTransitionIntern(activity, false);
-        }
+        {
+            AutoLocker al(plock);
 #ifdef DEBUG
-        dbgNoteEntry();
+            QoreDbgProgramPlockGuard plock_guard;
 #endif
-        return 0;
+            if (moduleClosedIntern()) {
+                // fall through after releasing plock so exception construction never takes a nested Program plock
+            } else if (!canEnterIntern(tid)) {
+                if (xsink) {
+                    xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
+                        "therefore cannot be accessed at runtime");
+                }
+                return -1;
+            } else {
+                // the condition of incThreadCount()
+                with_context = !refusesRuntimeEntry() && !refusedByCommit(tid);
+                countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
+                if (!thread_count++) {
+                    activityTransitionIntern(activity, false);
+                }
+#ifdef DEBUG
+                dbgNoteEntry();
+#endif
+                return 0;
+            }
+        }
+        qore_raise_module_programs_closed_current(xsink);
+        return -1;
     }
 
     //! Enters the Program without its context if code parsed in it refuses the thread runtime entry (qore#6752)
@@ -3646,7 +3665,8 @@ public:
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
-        if (!canEnterIntern(tid) || moduleClosedForEntryIntern(tid) || !parseRefusesEntryIntern(tid)) {
+        if (!canEnterIntern(tid) || (moduleClosedIntern() && tidmap.find(tid) == tidmap.end())
+                || !parseRefusesEntryIntern(tid)) {
             return false;
         }
         countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
@@ -3677,11 +3697,22 @@ public:
     }
 
     //! see enterWithoutContext(); \a tid is the current thread's TID
-    DLLLOCAL bool enterWithoutContext(int tid) {
+    /** @param tid the current thread's TID
+        @param allow_existing_tidmap if true (default, for metadata/lvalue/destructor re-entry), a thread already
+        counted in tidmap can re-enter after module Programs are closed because waitForTermination() is already
+        waiting for it; if false (for fresh call pins such as QoreNativeCallProgramPin::pinOther()), fresh calls are
+        refused once module Programs are closed even if the thread holds a metadata entry in tidmap
+        @param allow_closed_promotion if true (only for takeModuleThreadCount() promoting an already-held uncounted
+        entry), bypasses the module-closed check so an in-flight foreign uncounted holder can promote its entry
+    */
+    DLLLOCAL bool enterWithoutContext(int tid, bool allow_existing_tidmap = true,
+            bool allow_closed_promotion = false) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
-        if (!canEnterIntern(tid) || moduleClosedForEntryIntern(tid)) {
+        if (!canEnterIntern(tid)
+                || (!allow_closed_promotion && moduleClosedIntern()
+                    && (!allow_existing_tidmap || tidmap.find(tid) == tidmap.end()))) {
             return false;
         }
         countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
@@ -3707,13 +3738,11 @@ public:
     }
 
     //! Returns true if this is a module-lifetime Program closed for new entries by another thread (qore#8252)
-    /** Called with plock held.  A thread already counted in tidmap is allowed to re-enter (nested calls,
-        destructors, or lvalue references via QoreReferenceProgramHelper) because waitForTermination() is
-        already waiting for it to leave.
+    /** Called with plock held.
     */
-    DLLLOCAL bool moduleClosedForEntryIntern(int tid) const {
+    DLLLOCAL bool moduleClosedIntern() const {
         return __builtin_expect(module_lifetime.load(std::memory_order_acquire)
-            && qore_module_programs_closed_current() && tidmap.find(tid) == tidmap.end(), 0);
+            && qore_module_programs_closed_current(), 0);
     }
 
     //! see canEnterIntern()
@@ -3841,26 +3870,31 @@ public:
         int tid = q_gettid();
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        AutoLocker al(plock);
-        if (moduleClosedForEntryIntern(tid)) {
-            qore_raise_module_programs_closed_current(xsink);
-            return -1;
-        }
-        // a foreign thread is refused once the teardown at the end of the process has begun, as by canEnterIntern()
-        if (ptid || foreignEntryRefusedIntern(tid)) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program has already been deleted; its code cannot be "
-                "inherited");
-            return -1;
-        }
-        countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
-        // decThreadCount() publishes the transition to idle, so the transition to active is published here as well
-        if (!thread_count++) {
-            activityTransitionIntern(activity, false);
-        }
+        {
+            AutoLocker al(plock);
 #ifdef DEBUG
-        dbgNoteEntry();
+            QoreDbgProgramPlockGuard plock_guard;
 #endif
-        return 0;
+            if (moduleClosedIntern()) {
+                // fall through after releasing plock so exception construction never takes a nested Program plock
+            } else if (ptid || foreignEntryRefusedIntern(tid)) {
+                xsink->raiseException("PROGRAM-ERROR", "the Program has already been deleted; its code cannot be "
+                    "inherited");
+                return -1;
+            } else {
+                countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
+                // decThreadCount() publishes the transition to idle, so the transition to active is published here as well
+                if (!thread_count++) {
+                    activityTransitionIntern(activity, false);
+                }
+#ifdef DEBUG
+                dbgNoteEntry();
+#endif
+                return 0;
+            }
+        }
+        qore_raise_module_programs_closed_current(xsink);
+        return -1;
     }
 
     //! Returns true if a parse keeps threads out of the Program: one of code, not of an expression (qore#6518)
@@ -3919,40 +3953,44 @@ public:
     DLLLOCAL int incThreadCount(int tid, ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        // grab program-level lock
-        AutoLocker al(plock);
-
-        if (moduleClosedForEntryIntern(tid)) {
-            qore_raise_module_programs_closed_current(xsink);
-            return -1;
-        }
-        if (!canEnterIntern(tid)) {
-            if (xsink) {
-                xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
-                    "therefore cannot be accessed at runtime");
-            }
-            return -1;
-        }
-        // a thread is refused while code is parsed in the Program: it is not counted and runs none of its code (its
-        // entry handlers either; see ProgramThreadCountContextHelper::set()); without an exception sink as well.  A
-        // commit is part of the parse: while it runs, only the committing thread, which holds the parse lock, and the
-        // threads that code run by the parse or the commit started can enter it (refusedByCommit(), issue #6243)
-        if (refusesRuntimeEntry() || refusedByCommit(tid)) {
-            if (xsink) {
-                xsink->raiseException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
-                    "cannot be accessed at runtime");
-            }
-            return -1;
-        }
-
-        countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
-        if (!thread_count++) {
-            activityTransitionIntern(activity, false);
-        }
+        {
+            // grab program-level lock
+            AutoLocker al(plock);
 #ifdef DEBUG
-        dbgNoteEntry();
+            QoreDbgProgramPlockGuard plock_guard;
 #endif
-        return 0;
+            if (moduleClosedIntern()) {
+                // fall through after releasing plock so exception construction never takes a nested Program plock
+            } else if (!canEnterIntern(tid)) {
+                if (xsink) {
+                    xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
+                        "therefore cannot be accessed at runtime");
+                }
+                return -1;
+            } else if (refusesRuntimeEntry() || refusedByCommit(tid)) {
+                // a thread is refused while code is parsed in the Program: it is not counted and runs none of its code
+                // (its entry handlers either; see ProgramThreadCountContextHelper::set()); without an exception sink as
+                // well.  A commit is part of the parse: while it runs, only the committing thread, which holds the
+                // parse lock, and the threads that code run by the parse or the commit started can enter it
+                // (refusedByCommit(), issue #6243)
+                if (xsink) {
+                    xsink->raiseException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
+                        "cannot be accessed at runtime");
+                }
+                return -1;
+            } else {
+                countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
+                if (!thread_count++) {
+                    activityTransitionIntern(activity, false);
+                }
+#ifdef DEBUG
+                dbgNoteEntry();
+#endif
+                return 0;
+            }
+        }
+        qore_raise_module_programs_closed_current(xsink);
+        return -1;
     }
 
     // throws a QoreStandardException if there is an error
@@ -3961,30 +3999,34 @@ public:
 
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        // grab program-level lock
-        AutoLocker al(plock);
-
-        if (moduleClosedForEntryIntern(tid)) {
-            qore_raise_module_programs_closed_current(nullptr);
-            throw QoreStandardException("PROGRAM-ERROR", "%s", qore_module_programs_closed_desc());
-        }
-        if (!canEnterIntern(tid)) {
-            throw QoreStandardException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
-                "therefore cannot be accessed at runtime");
-        }
-        // a commit is part of the parse: see incThreadCount(int, ExceptionSink*) (issue #6243)
-        if (refusesRuntimeEntry() || refusedByCommit(tid)) {
-            throw QoreStandardException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
-                "cannot be accessed at runtime");
-        }
-
-        countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
-        if (!thread_count++) {
-            activityTransitionIntern(activity, false);
-        }
+        {
+            // grab program-level lock
+            AutoLocker al(plock);
 #ifdef DEBUG
-        dbgNoteEntry();
+            QoreDbgProgramPlockGuard plock_guard;
 #endif
+            if (moduleClosedIntern()) {
+                // fall through after releasing plock so exception construction never takes a nested Program plock
+            } else if (!canEnterIntern(tid)) {
+                throw QoreStandardException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
+                    "therefore cannot be accessed at runtime");
+            } else if (refusesRuntimeEntry() || refusedByCommit(tid)) {
+                // a commit is part of the parse: see incThreadCount(int, ExceptionSink*) (issue #6243)
+                throw QoreStandardException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
+                    "cannot be accessed at runtime");
+            } else {
+                countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
+                if (!thread_count++) {
+                    activityTransitionIntern(activity, false);
+                }
+#ifdef DEBUG
+                dbgNoteEntry();
+#endif
+                return;
+            }
+        }
+        qore_raise_module_programs_closed_current(nullptr);
+        throw QoreStandardException("PROGRAM-ERROR", "%s", qore_module_programs_closed_desc());
     }
 
     //! Decrements the thread count of the given thread
@@ -4412,8 +4454,7 @@ public:
     */
     DLLLOCAL bool tryHoldForCompile() {
         AutoLocker al(plock);
-        if (ptid || __builtin_expect(module_lifetime.load(std::memory_order_acquire)
-                && qore_module_programs_closed_current(), 0)) {
+        if (ptid || moduleClosedIntern()) {
             return false;
         }
         ++compile_holds;

@@ -7659,7 +7659,25 @@ bool qore_module_programs_closed_current() {
     return td && tid != td->tid && !td->module_cleanup_delegate;
 }
 
+#ifdef DEBUG
+static thread_local int qore_dbg_program_plock_depth = 0;
+
+void qore_dbg_program_plock_enter() {
+    ++qore_dbg_program_plock_depth;
+}
+
+void qore_dbg_program_plock_leave() {
+    assert(qore_dbg_program_plock_depth > 0);
+    --qore_dbg_program_plock_depth;
+}
+#endif
+
 void qore_raise_module_programs_closed_current(ExceptionSink* xsink) {
+#ifdef DEBUG
+    // Never construct a QoreException (which walks frames and calls Program::getStatementId() -> plock) while
+    // holding any Program's plock (qore#8252).
+    assert(qore_dbg_program_plock_depth == 0);
+#endif
     ThreadData* td = thread_data.get();
     if (td) {
         qore_raise_module_programs_closed(td, xsink);
@@ -8449,8 +8467,10 @@ void ProgramThreadCountContextHelper::releaseThreadCount(ThreadData* td, QorePro
 void ProgramThreadCountContextHelper::takeModuleThreadCount(QoreReferenceProgramEntry& rv) {
     assert(module_uncounted);
     // the Program's teardown cannot have started: the module cleanup stops the uncounted entries, and waits for this
-    // one to be left, before it clears the data of the module Programs (see qore_stop_module_uncounted_entries())
-    bool entered = qore_program_private::get(*count_pgm)->enterWithoutContext(count_tid);
+    // one to be left, before it clears the data of the module Programs (see qore_stop_module_uncounted_entries());
+    // allow_closed_promotion = true permits an already-held foreign uncounted entry to promote even after
+    // qore_close_module_programs() has closed fresh entries (qore#8252)
+    bool entered = qore_program_private::get(*count_pgm)->enterWithoutContext(count_tid, true, true);
     assert(entered);
     if (entered) {
         rv.pgm = count_pgm;
@@ -15590,7 +15610,8 @@ bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, Exceptio
     }
 #endif
     try {
-        if (!pp->enterWithoutContext(td->tid)) {
+        // Fresh call pin: refuse once module Programs are closed even if the thread holds a metadata entry in tidmap
+        if (!pp->enterWithoutContext(td->tid, false)) {
             return false;
         }
     } catch (std::exception&) {

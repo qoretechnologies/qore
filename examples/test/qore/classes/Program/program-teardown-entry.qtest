@@ -38,11 +38,29 @@ module ClosureModule {
     author = \"Qore Technologies, s.r.o.\";
     url = \"https://qore.org\";
     license = \"MIT\";
+    init = sub () {
+        ClosureModule::call_count = 0;
+        ClosureModule::held_var = 42;
+    };
 }
 
 public namespace ClosureModule {
+    public our int call_count;
+    public our int held_var;
     public code sub get_scalar() {
         return int sub (int a) { return a + 1; };
+    }
+    public code sub get_counted_scalar() {
+        return int sub (int a) {
+            ++call_count;
+            return a + 1;
+        };
+    }
+    public int sub get_call_count() {
+        return call_count;
+    }
+    public auto sub call_callback(code cb) {
+        return cb();
     }
 }
 ";
@@ -74,6 +92,9 @@ public namespace ClosureModule {
                 "cleanup runs", mode), \callModuleClosureDuringCleanup(), ("--exec-mode=" + mode,));
             addTestCase(sprintf("%s: module cleanup closing between uncounted stop and counted entry refuses "
                 "the entry atomically (qore#8252)", mode), \callModuleClosureClosesBeforeCount(),
+                ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: existing tidmap hold allows reference access after close while fresh call "
+                "is refused (qore#8252)", mode), \callModuleClosureExistingHoldVsFreshEntry(),
                 ("--exec-mode=" + mode,));
             foreach string kind in (keys ClosureKinds) {
                 addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
@@ -538,7 +559,7 @@ printf(\"before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=%y stopped
 %prepend-module-path \"${SCRIPT_DIR}\"
 %requires ClosureModule
 
-code c = ClosureModule::get_scalar();
+code c = ClosureModule::get_counted_scalar();
 int sub run(code c, int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
@@ -550,6 +571,7 @@ int before;
 for (int i = 0; i < 5; ++i) {
     before = run(c, 3);
 }
+int calls_before = ClosureModule::get_call_count();
 # stop uncounted entries first so the next call takes the counted entry path
 call_function(\"dbg_stop_module_uncounted_entries_async\");
 bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
@@ -560,7 +582,8 @@ call_function(\"dbg_hold_program_entry_before_count\", c);
 Counter done(1);
 background sub () {
     try {
-        rv = run(c, 3);
+        # single call: if the held attempt wrongly succeeds, rv is 1 and call_count increments
+        rv = run(c, 1);
     } catch (hash<ExceptionInfo> ex) {
         err = ex.err;
         desc = ex.desc;
@@ -574,13 +597,80 @@ if (held) {
 }
 bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
 done.waitForZero();
-printf(\"before=%y stopped=%y held=%y closed=%y continued=%y rv=%y err=%y closed_desc=%y\\n\", before, stopped,
-    held, closed, continued, rv, err, desc =~ /cannot be entered by another thread while the modules are deleted/);
+int calls_after = ClosureModule::get_call_count();
+printf(\"before=%y stopped=%y held=%y closed=%y continued=%y rv=%y err=%y closed_desc=%y calls_same=%y\\n\", before,
+    stopped, held, closed, continued, rv, err,
+    desc =~ /cannot be entered by another thread while the modules are deleted/, calls_after == calls_before);
 ", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
         assertRegex("before=6 stopped=True held=True closed=True continued=True rv=null err=\"PROGRAM-ERROR\" "
-            "closed_desc=True", r.output, sprintf("the counted entry saw module Programs closed atomically under "
-            "plock and refused with PROGRAM-ERROR: %s", r.output));
+            "closed_desc=True calls_same=True", r.output, sprintf("the counted entry saw module Programs closed "
+            "atomically under plock and refused with PROGRAM-ERROR without invoking the callee: %s", r.output));
+    }
+
+    #! a thread already counted in a module Program's tidmap can still access module references after close, while a
+    #! fresh call into the closed module Program from that same thread is refused (qore#8252)
+    callModuleClosureExistingHoldVsFreshEntry(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_counted_scalar();
+int sub run_one(code c) {
+    return c(0);
+}
+for (int i = 0; i < 5; ++i) {
+    run_one(c);
+}
+int calls_before = ClosureModule::get_call_count();
+# stop uncounted entries so the worker enters ClosureModule with a counted tidmap entry
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+
+Queue entered();
+Queue closed_sig();
+*int ref_val;
+*string fresh_err;
+*string fresh_desc;
+Counter done(1);
+reference<int> mref = \\ClosureModule::held_var;
+background sub () {
+    ClosureModule::call_callback(sub () {
+        # this thread is now counted in ClosureModule's tidmap
+        entered.push(True);
+        closed_sig.get(" + StepTimeout + ");
+        # existing tidmap hold: metadata/lvalue reference access (enterWithoutContext) still succeeds
+        ref_val = mref;
+        # fresh call into the closed module Program must be refused even though tid is in tidmap
+        try {
+            run_one(c);
+        } catch (hash<ExceptionInfo> ex) {
+            fresh_err = ex.err;
+            fresh_desc = ex.desc;
+        }
+    });
+    done.dec();
+}();
+bool worker_in = entered.get(" + StepTimeout + ");
+# close module Programs on the main thread without blocking in waitForTermination() yet (100% deterministic)
+bool closed_now = call_function(\"dbg_close_module_programs_and_wait\", c, False);
+closed_sig.push(True);
+# wait for the worker to finish its reference read, attempt the fresh call, and leave ClosureModule
+bool waited = call_function(\"dbg_close_module_programs_and_wait\", c, True);
+done.waitForZero();
+int calls_after = ClosureModule::get_call_count();
+printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y ref_val=%y fresh_err=%y closed_desc=%y calls_same=%y\\n\",
+    stopped, worker_in, closed_now, waited, ref_val, fresh_err,
+    fresh_desc =~ /cannot be entered by another thread while the modules are deleted/, calls_after == calls_before);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("stopped=True worker_in=True closed_now=True waited=True ref_val=42 fresh_err=\"PROGRAM-ERROR\" "
+            "closed_desc=True calls_same=True", r.output, sprintf("existing tidmap hold allowed reference access "
+            "while fresh call was refused: %s", r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID

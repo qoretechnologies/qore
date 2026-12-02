@@ -34977,8 +34977,12 @@ static QoreValue f_dbg_close_module_programs_and_wait(const QoreListNode* params
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
         return QoreValue();
     }
+    bool wait = params && params->size() > 1 && !get_param_value(params, 1).isNothing()
+        ? get_param_value(params, 1).getAsBool() : true;
     qore_close_module_programs();
-    pgm->waitForTermination();
+    if (wait) {
+        pgm->waitForTermination();
+    }
     return true;
 }
 
@@ -43723,7 +43727,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_hold_program_entry_before_count", f_dbg_hold_program_entry_before_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
     qns.addBuiltinVariant("dbg_close_module_programs_and_wait", f_dbg_close_module_programs_and_wait, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "closure",
+        boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "wait");
     qns.addBuiltinVariant("dbg_program_entry_read_early", f_dbg_program_entry_read_early, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_stop_module_uncounted_entries_async", f_dbg_stop_module_uncounted_entries_async,
