@@ -2801,7 +2801,8 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     @ref Qore::File::linkUnnamed() "File::linkUnnamed()": no name has to be removed, a target that exists, also one
     created concurrently, is never replaced (\c PATH-EXISTS-ERROR), and the unnamed file disappears when it is closed
     if it cannot be linked, so nothing is left behind.
-     The policy governs both steps: creating the unnamed file needs create and write access to the directory, and the
+
+    The policy governs both steps: creating the unnamed file needs create and write access to the directory, and the
     link is a creation of its path, which needs create and write access to the path (and read access for a file opened
     for reading and writing, which stays readable through the object at the path).  Code that a policy governs can link
     only an unnamed file that was created under a policy, in a directory where its own policy allows creating and

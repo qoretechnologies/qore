@@ -448,9 +448,10 @@ struct qore_qf_private {
     DLLLOCAL int linkUnnamed(const char* path, ExceptionSink* xsink);
 
     //! changes the mode of the open file (fchmod(); qore#8259)
-    /** Under a sandbox filesystem policy, the file must have a name that the policy allows writing, or be an unnamed
-        file that the code could link (checkUnnamedPolicy()); a file without either (a standard stream, also one
-        that another file was redirected to) is refused
+    /** Under a sandbox filesystem policy, the file must have a name that the policy allows writing, and the file that
+        the descriptor refers to must be one that the policy allows writing (q_check_opened_file_policy()), or it must
+        be an unnamed file that the code could link (checkUnnamedPolicy()); a file without either (a standard stream,
+        also one that another file was redirected to) is refused
 
         @return 0 for OK, -1 if an exception has been raised
     */

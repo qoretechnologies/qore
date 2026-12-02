@@ -710,6 +710,12 @@ int qore_qf_private::chmod(int mode, ExceptionSink* xsink) {
                 if (!smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
                     return -1;
                 }
+                // the mode of the file that the descriptor refers to is changed, which the name may no longer reach
+                // (a link that it was opened through, a directory of its path renamed since): the policy must allow
+                // writing that file too
+                if (q_check_opened_file_policy(*smh.get(), fd, filename.c_str(), QSEC_WRITE, xsink)) {
+                    return -1;
+                }
             } else if (unnamed) {
                 // an unnamed file has no name yet: its mode may be changed by code that could link it, as the mode
                 // is the one that it gets with its name
@@ -931,7 +937,7 @@ int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* wh
             QSEC_CREATE | QSEC_WRITE, &xsink2)) {
         xsink2.clear();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the security policy does not allow creating "
-            "files in the directory that the file was created in", what);
+            "and writing files in the directory that the file was created in", what);
         return -1;
     }
     return 0;

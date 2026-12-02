@@ -569,8 +569,9 @@ f.chmod(0640);
     @throw FILE-CHMOD-ERROR the %File is not open, or the operation failed
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT
     before calling this method to avoid this exception
-    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file
-    to be written (as for @ref Qore::chmod() "chmod()"); for an unnamed file, a policy governs the calling code, and
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
+    the file: both its name and the file that it is open on, which the name may no longer reach (a link that it was
+    opened through, or a directory of its path renamed since), must allow writing; for an unnamed file, a policy governs the calling code, and
     the file was created by code that no policy governed, or in a directory where the policy of the calling code
     does not allow creating and writing files (as for File::linkUnnamed()); or a policy governs the calling code, and
     the file has no name that the policy can be applied to (ex: a standard stream that another file was redirected

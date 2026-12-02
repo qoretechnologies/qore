@@ -91,6 +91,7 @@ bool sub allowed(string path, int modes) {
         addTestCase("a sandbox cannot link an unnamed file that it did not create", \lentTest());
         addTestCase("File::chmod() under a policy refuses a file without a name", \chmodNoNameTest());
         addTestCase("a file open for reading is linked only where the policy allows reading", \readWriteLinkTest());
+        addTestCase("File::chmod() checks the file that is open, not only its name", \chmodOpenFileTest());
         set_return_value(main());
     }
 
@@ -659,6 +660,78 @@ bool sub allowed(string path, int modes) {
         assertEq("ok", sandbox.callFunction("link", rw, O_RDWR, rw + DirSep + "rw"));
         assertEq("data", readFile(rw + DirSep + "rw"));
         assertEq(("rw",), listNames(rw), "nothing else is left");
+    }
+
+    #! File::chmod() changes the file that the descriptor refers to, which the name it was opened with may no longer
+    #! reach: a file opened through a link in a writable directory, whose directory is then renamed and replaced, or
+    #! whose link is removed, must not let a sandbox change the mode of a file that its policy only allows reading
+    chmodOpenFileTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("File::chmod() is not supported on this platform");
+        }
+        string base = mkbase("chmod-open-file");
+        string ro = base + DirSep + "ro";
+        string rw = base + DirSep + "rw";
+        map mkdir($1), (ro, rw);
+        string secret = ro + DirSep + "secret";
+        writeFile(secret, "secret");
+        chmod(secret, 0640);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        manager.addFilesystemAllowedPath(rw, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+string sub swapped(string secret, string rw) {
+    try {
+        mkdir(rw + "/a");
+        string lnk = rw + "/a/lnk";
+        symlink(secret, lnk);
+        File f();
+        f.open2(lnk, O_RDONLY);
+        # the name now reaches a file of the sandbox, the descriptor still the read-only file
+        rename(rw + "/a", rw + "/b");
+        mkdir(rw + "/a");
+        File g();
+        g.open2(lnk, O_CREAT | O_WRONLY, 0600);
+        f.chmod(0666);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub removed(string secret, string rw) {
+    try {
+        string lnk = rw + "/lnk2";
+        symlink(secret, lnk);
+        File f();
+        f.open2(lnk, O_RDONLY);
+        unlink(lnk);
+        f.chmod(0606);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub own(string rw) {
+    try {
+        File f();
+        f.open2(rw + "/own", O_CREAT | O_WRONLY, 0600);
+        f.chmod(0640);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+', "chmod-open-file");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("swapped", secret, rw));
+        assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("removed", secret, rw));
+        assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
+        # a file of its own
+        assertEq("ok", sandbox.callFunction("own", rw));
+        assertEq(0640, hstat(rw + DirSep + "own").mode & 07777);
     }
 
     #! skips the test if unnamed files are not supported here
