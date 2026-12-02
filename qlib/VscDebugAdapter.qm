@@ -73,9 +73,10 @@ module VscDebugAdapter {
     - expressions for watches, hovers and the debug console, evaluated with the variables of a frame; in the debug
       console, a line whose first word is a debugger command is processed as the command
     - data breakpoints (\c dataBreakpointInfo and \c setDataBreakpoints): a local variable of a frame, a global
-      variable, or an element or key of its value pauses the thread that changes it, with the old and new values in
-      the \c stopped event; a data breakpoint of a local variable is set while its thread is paused, and ends with its
-      frame
+      variable, a closure-bound variable or a member of an object, or an element or key of its value, pauses the
+      thread that changes it, with the old and new values in the \c stopped event, also with a condition or a hit
+      condition; a data breakpoint of a local variable is set while its thread is paused, and ends with its frame, one
+      of a member ends with its object; a change made by a thread that cannot be stopped is shown in the debug console
     - loaded sources and modules, and the output of the program
     - ending the program when the session ends (the \c terminateDebuggee argument of the \c disconnect request: a
       launched program ends unless it is \c false, an attached program keeps running unless it is \c true),
@@ -94,8 +95,8 @@ module VscDebugAdapter {
     - jumping to a line and restarting a frame
       (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>), and stepping back are not
       supported
-    - data breakpoints watch only changes (the \c write access type; \c read and \c readWrite are not verified), not
-      the members of objects, and have no conditions or hit conditions; they are not kept for another session
+    - data breakpoints watch only changes (the \c write access type; \c read and \c readWrite are not verified), and
+      only values with at most 100000 elements and keys in all; they are not kept for another session
       (\c canPersist is \c false); a data breakpoint that the IDE disables is deleted, as the IDE leaves it out of
       \c setDataBreakpoints, and one of a local variable can only be added again at a stop in the frame of the
       variable
@@ -112,10 +113,13 @@ module VscDebugAdapter {
 
     @subsection vda_v0_3
     - data breakpoints: the \c supportsDataBreakpoints capability and the \c dataBreakpointInfo and
-      \c setDataBreakpoints requests; only the \c write access type is supported, a data breakpoint with \c read or
-      \c readWrite access, or with a condition, is not verified, a stop gives the reason \c "data breakpoint" with the
-      old and new values in \c text, and a data breakpoint whose local variable is out of scope is reported as not
-      verified in a \c breakpoint event (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
+      \c setDataBreakpoints requests, for local, global and closure-bound variables and the members of objects, with
+      \c condition and \c hitCondition; only the \c write access type is supported, a data breakpoint with \c read or
+      \c readWrite access is not verified, a stop gives the reason \c "data breakpoint" with the old and new values in
+      \c text, a data breakpoint whose local variable is out of scope or whose object was deleted is reported as not
+      verified in a \c breakpoint event, \c dataBreakpointInfo gives the number of elements of the value in its
+      \c description, and a change made by a thread that cannot be stopped is shown in the debug console
+      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning"), as the
       warning that code compiled without \c qcc \c -g is loaded, is shown in the debug console as an \c important
       output event (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
@@ -853,6 +857,20 @@ vda.run();
                     event.event == DebugDataBreakpointChange::Removed
                         ? sprintf("The data breakpoint ended: %s", event.reason ?? "its local variable is out of scope")
                         : "The data breakpoint was deleted by another client of the debugger");
+            } else if (event.event == DebugDataBreakpointChange::Changed
+                && isDataBreakpointOfClient(event.info.programId, event.info.id)) {
+                # a change made by a thread that cannot be stopped, as one with no debug events; no thread stops
+                sendVscEvent("output", {
+                    "category": "important",
+                    "output": sprintf("data breakpoint %d: %s\n", event.info.id,
+                        DebugCommandLine::formatDataBreakpointHit({
+                            "description": event.info.description,
+                            "old": event.old,
+                            "new": event.new,
+                            "foreign": True,
+                            "writertid": event.writertid,
+                        })),
+                });
             }
             break;
         }
@@ -2110,13 +2128,14 @@ vda.run();
     /** The variable is given as a variable of a scope (\c variablesReference and \c name), as an element, key or
         member of a structured value (\c variablesReference of the value and \c name of the child), or, without
         \c variablesReference, as the path of a variable, such as \c "h.a[2]", with the frame of a stopped thread in
-        \c frameId: a local variable of the frame, or a global variable.  Local and global variables and the elements
-        and keys of their values can be watched; the members of objects, the variables of the debugger (such as
-        \c $result) and the values of expressions cannot.
+        \c frameId: a local variable of the frame, or a global variable.  Local, global and closure-bound variables,
+        the members of objects and the elements and keys of their values can be watched; the variables of the
+        debugger (such as \c $result) and the values of expressions cannot.
 
         @return the \c dataId of the data breakpoint, or @ref NULL with the reason in \c description if the variable
-        cannot be watched; \c description (the variable, as \c "h.a[2]"), \c accessTypes (only \c "write": reads
-        cannot be watched) and \c canPersist (@ref False: a data breakpoint is not kept for another session)
+        cannot be watched; \c description (the variable, as \c "h.a[2]", with the number of elements and keys of a
+        list or hash, as \c "h (3 elements)"), \c accessTypes (only \c "write": reads cannot be watched) and
+        \c canPersist (@ref False: a data breakpoint is not kept for another session)
     */
     public hash vsc_dataBreakpointInfo(hash args) {
         hash<auto> rv = hash<auto>{
@@ -2223,9 +2242,12 @@ vda.run();
         by \c dataBreakpointInfo, as the variable is found in a frame of the stop.  The data breakpoints that are not
         in the request are deleted.
 
+        The \c condition and the \c hitCondition of a data breakpoint are set when it is created, and set again when
+        they changed for one that is kept.
+
         A data breakpoint is not verified, with the reason in \c message, if it cannot be created, if its
-        \c accessType is not \c "write" (a value is watched for changes; reads cannot be watched), or if it has a
-        condition or a hit condition, which data breakpoints do not support
+        \c accessType is not \c "write" (a value is watched for changes; reads cannot be watched), or if its
+        condition or hit condition is invalid
 
         @return the \c breakpoints, in the order of the request
     */
@@ -2243,13 +2265,11 @@ vda.run();
                 };
                 continue;
             }
-            if (bp.condition.val() || bp.hitCondition.val()) {
-                push res, {
-                    "verified": False,
-                    "message": "Data breakpoints do not support conditions and hit conditions",
-                };
-                continue;
-            }
+            # the options of the data breakpoint; an empty one is none
+            hash<auto> opts = {
+                "condition": bp.condition.val() ? bp.condition : NOTHING,
+                "hitCondition": bp.hitCondition.val() ? bp.hitCondition : NOTHING,
+            };
             string data_id = bp.dataId ?? "";
             # a data breakpoint that is set already, also one given twice in the request
             *hash<auto> cur = set{data_id} ?? old{data_id};
@@ -2259,17 +2279,33 @@ vda.run();
                         # the IDE enables the data breakpoints that it sends
                         doCommand({"cmd": sprintf("program/%d/databreakpoint/%d/enable", pgm_id, cur.id)});
                     }
+                    # the options that changed
+                    foreach string opt in (keys opts) {
+                        if (opts{opt} !== cur{opt}) {
+                            doCommand({
+                                "cmd": sprintf("program/%d/databreakpoint/%d/%s/set", pgm_id, cur.id, opt.lwr()),
+                                "value": opts{opt},
+                            });
+                            cur{opt} = opts{opt};
+                        }
+                    }
                     set{data_id} = cur;
                     push res, {"id": cur.id, "verified": True};
                     continue;
                 } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "BREAKPOINT-HIT-CONDITION-ERROR" || ex.err == "DEBUG-HANDLER-ERROR") {
+                        # an invalid option; the data breakpoint keeps its options
+                        set{data_id} = cur;
+                        push res, {"id": cur.id, "verified": False, "message": VscDebugAdapter::getErrorText(ex)};
+                        continue;
+                    }
                     # it ended meanwhile: it is created again below
                     debug("data breakpoint %d cannot be enabled: %s", cur.id, get_exception_string(ex));
                 }
             }
             try {
-                hash<auto> info = createDataBreakpoint(data_id);
-                set{data_id} = hash<auto>{"id": info.id};
+                hash<auto> info = createDataBreakpoint(data_id, opts);
+                set{data_id} = hash<auto>{"id": info.id} + opts;
                 push res, {"id": info.id, "verified": True};
             } catch (hash<ExceptionInfo> ex) {
                 push res, {"verified": False, "message": VscDebugAdapter::getErrorText(ex)};
@@ -2296,7 +2332,7 @@ vda.run();
         @throw VSC-DATA-BREAKPOINT-ERROR the \c dataId is invalid, is of another program, or is of a local variable
         whose thread is no longer stopped where the \c dataId was given
     */
-    private:internal hash<auto> createDataBreakpoint(string data_id) {
+    private:internal hash<auto> createDataBreakpoint(string data_id, hash<auto> opts) {
         auto id;
         try {
             id = parse_json(data_id);
@@ -2315,7 +2351,7 @@ vda.run();
                 "cmd": sprintf("program/%d/databreakpoint//create", m_currentPgmId),
                 "root": id.root,
                 "path": id.path ?? (),
-            }).result;
+            } + opts).result;
         }
         # a local variable is found in a frame of the stop where the dataId was given
         *hash<auto> th = m_programState{m_currentPgmId}.thread{id.tid};
@@ -2330,7 +2366,7 @@ vda.run();
             "frameid": id.frameid,
             "root": id.root,
             "path": id.path ?? (),
-        }).result;
+        } + opts).result;
     }
 
     #! Returns True if the given data breakpoint was set by the client in the given program

@@ -50,34 +50,45 @@ module DebugProgramControl {
 
     @subsection dc_data_breakpoints Data Breakpoints
 
-    A data breakpoint pauses the thread that changes a local or global variable, or an element or key of its value
-    (see @ref debugging_data_breakpoints).  The data breakpoints are kept by the debugger and shared by all clients,
-    whose commands use the \c root and \c path of a value as \c thread/variable/get does: \c root is
-    <tt>{"local": name}</tt> or <tt>{"global": name}</tt>, \c path a list of hash keys (strings) and list indices
-    (integers); the access type, \c access, can only be \c "write".
+    A data breakpoint pauses the thread that changes a local, closure-bound or global variable, a member of an object,
+    or an element or key of its value (see @ref debugging_data_breakpoints).  The data breakpoints are kept by the
+    debugger and shared by all clients, whose commands use the \c root and \c path of a value as
+    \c thread/variable/get does: \c root is <tt>{"local": name}</tt> or <tt>{"global": name}</tt>, \c path a list of
+    hash keys and member names (strings) and list indices (integers); the access type, \c access, can only be
+    \c "write".  The \c create commands also take \c condition, an expression that must be true, evaluated with the
+    variables of the frame of the thread that changed the value, for the thread to pause; \c hitCondition, as for
+    breakpoints, counting the changes with the condition true; and \c maxElements, the most elements and keys in all
+    that the value can have (at most 100000, the default; see
+    @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements").
 
     |!Command|!Description
     |\c thread/databreakpoint/create|a command of a stopped thread (\c tid): adds a data breakpoint of a local variable of the frame \c frameid (the current frame by default) or of a global variable; returns the data breakpoint
-    |\c thread/databreakpoint/info|a command of a stopped thread: checks whether a variable can be watched, without adding a data breakpoint; returns \c supported, \c description, \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False), \c local, and \c reason when it cannot be watched
+    |\c thread/databreakpoint/info|a command of a stopped thread: checks whether a variable can be watched, without adding a data breakpoint; returns \c supported, \c description (with the number of elements and keys of a list or hash, as \c "h (3 elements)"), \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False), \c local, \c kind, \c elements, and \c reason when it cannot be watched
     |<tt>program/&lt;id&gt;/databreakpoint//create</tt>|adds a data breakpoint of a global variable, also when no thread is stopped
     |<tt>program/[&lt;id&gt;]/databreakpoint/[&lt;filter&gt;]/list</tt>|lists the data breakpoints of a program, or of all debugged programs
     |<tt>program/[&lt;id&gt;]/databreakpoint/&lt;dbid&gt;/delete\|enable\|disable</tt>|deletes, enables or disables a data breakpoint; the program can be left out
+    |<tt>program/[&lt;id&gt;]/databreakpoint/&lt;dbid&gt;/condition\|hitcondition/get\|set</tt>|gets or sets (\c value; an empty value removes it) the condition or the hit condition of a data breakpoint, as for breakpoints
 
     A data breakpoint is given as a hash with \c id (distinct from the IDs of breakpoints), \c programId, \c var,
-    \c path, \c local, \c description (as \c "h.a[2]"), \c access, \c enabled, \c active, and for a local variable
-    \c tid and \c frame.  The clients get \c "databreakpoint" events
+    \c path, \c local, \c kind (\c global, \c local, \c closure or \c member), \c description (as \c "h.a[2]"),
+    \c access, \c enabled, \c active, \c elements, \c maxElements, \c condition, \c hitCondition and \c hits when
+    set, and for a local variable \c tid and \c frame.  The clients get \c "databreakpoint" events
     (@ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint") with the change in \c event
     (@ref DebugUtil::DebugDataBreakpointChange "DebugDataBreakpointChange": \c create, \c delete, \c enabled,
-    \c disabled, and \c removed with the \c reason when the frame of a local variable ends, as the data breakpoint
-    then never stops again) and the data breakpoint in \c info.  A thread that stops gives an interrupt event with
+    \c disabled, \c options when the condition or the hit condition changed, \c changed with \c old and \c new
+    values, \c foreign, \c tid and \c writertid for a change made by a writer that cannot be stopped, which no thread
+    pauses for, and \c removed with the \c reason and the \c last value when the frame of a local variable, the
+    object of a member or the last closure of a closure-bound variable ends, or the value grows beyond its maximum,
+    as the data breakpoint then never stops again) and the data breakpoint in \c info.  A thread that stops gives an
+    interrupt event with
     \c func \c "data" (@ref DebugUtil::DebugDataBreakpointFunc "DebugDataBreakpointFunc") and the data breakpoints in
     \c hits, each with its \c id, \c description, and \c old and \c new values, each with its \c type, its \c text
     and, for a small value, its serialized \c value (see
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
 
     @subsection dc_v0_1_3 v0.1.3
-    - data breakpoints, which pause the thread that changes a watched value and which all clients share (see
-      @ref debugging_data_breakpoints and @ref dc_data_breakpoints;
+    - data breakpoints, which pause the thread that changes a watched value, with conditions and hit conditions, and
+      which all clients share (see @ref debugging_data_breakpoints and @ref dc_data_breakpoints;
       <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - the warnings of the runtime about a debugged program are sent to the clients as \c "warning" events
       (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") with the \c pgmid, \c stamp, the warning code in
@@ -307,14 +318,33 @@ public namespace DebugProgramControl {
             Mutex stepIntoLock();
 
             #! the data breakpoints that the clients created, which all clients share, by ID: the \c programId, the
-            #! \c description of the target and the \c frame of a local variable as the client gave it; see
-            #! createDataBreakpoint()
+            #! \c description of the target, the \c frame of a local variable as the client gave it, its
+            #! \c condition and \c hitCondition, and the number of \c hits with its condition true; see
+            #! createDataBreakpoint() and checkDataBreakpointHit()
             hash<string, hash<auto>> dataBkpts = {};
             #! serializes the access to dataBkpts
             Mutex dataBkptLock();
 
             #! the reason of the \c removed event of a data breakpoint whose local variable is no longer in scope
             const DataBreakpointRemovedReason = "the frame of the local variable ended";
+
+            #! the reasons of the \c removed events of data breakpoints by the \c end_reason of the runtime (see
+            #! @ref Qore::DataBreakpointInfo "DataBreakpointInfo")
+            const DataBreakpointEndReasons = {
+                "scope": DataBreakpointRemovedReason,
+                "object": "the object of the member was deleted",
+                "closure": "no code holds the closure-bound variable any more",
+                "size": "the value has more elements than the data breakpoint allows",
+            };
+
+            #! the options of data breakpoints, which the thread that changes a watched value checks before it stops
+            const DataBreakpointOptions = ("condition", "hitCondition");
+
+            #! the options of data breakpoints by the names of their commands
+            const DataBreakpointCommandOptions = {
+                "condition": "condition",
+                "hitcondition": "hitCondition",
+            };
 
             #! the options of breakpoints that are kept in bkptOptions
             const BreakpointOptions = ("condition", "hitCondition", "logMessage");
@@ -1382,8 +1412,35 @@ public namespace DebugProgramControl {
                                                 "thread/databreakpoint/create command of its stopped thread";
                                         }
                                         result = createDataBreakpoint(pgmb, receiveData.root, receiveData.path,
-                                            receiveData.access);
+                                            receiveData.access, NOTHING, NOTHING, NOTHING, True,
+                                            receiveData{"condition", "hitCondition", "maxElements"});
                                         break;
+                                    case 'condition':
+                                    case 'hitcondition': {
+                                        if (dbName !~ /^[0-9]+$/) {
+                                            throw "DEBUG-HANDLER-ERROR", sprintf("expecting the ID of a data "
+                                                "breakpoint; got %y", dbName);
+                                        }
+                                        int id = int(dbName);
+                                        ProgramControl p = pgmb ?? findDataBreakpointProgram(id);
+                                        string opt = DataBreakpointCommandOptions{dbCmd};
+                                        switch (shift cmd) {
+                                            case 'get':
+                                                # an option that is not set is empty, as for breakpoints
+                                                getDataBreakpointInfoById(p, id);
+                                                result = DebugProgramControl::withLock(dataBkptLock,
+                                                    auto sub () { return dataBkpts{id}{opt}; }) ?? "";
+                                                break;
+                                            case 'set':
+                                                setDataBreakpointOption(p, id, opt, receiveData.value);
+                                                result = 'ok';
+                                                break;
+                                            default:
+                                                throw "DEBUG-HANDLER-ERROR", sprintf("expecting get or set after %y",
+                                                    dbCmd);
+                                        }
+                                        break;
+                                    }
                                     case 'delete':
                                     case 'enable':
                                     case 'disable': {
@@ -1402,8 +1459,8 @@ public namespace DebugProgramControl {
                                         break;
                                     }
                                     default:
-                                        throw "DEBUG-HANDLER-ERROR", sprintf("expecting list, create, delete, enable "
-                                            "or disable after databreakpoint; got %y", dbCmd);
+                                        throw "DEBUG-HANDLER-ERROR", sprintf("expecting list, create, delete, enable, "
+                                            "disable, condition or hitcondition after databreakpoint; got %y", dbCmd);
                                 }
                                 break;
                             }
@@ -2146,10 +2203,13 @@ public namespace DebugProgramControl {
         /** @param pgm_id the ID of the program
             @param i the data breakpoint, as given by @ref Qore::DebugProgram::getDataBreakpoints() "getDataBreakpoints()"
 
-            @return a hash with \c id, \c programId, \c var, \c path, \c local (@ref True for a local variable),
-            \c description (the target, as \c "h.a[2]"), \c access, \c enabled and \c active (@ref False when the
-            frame of its local variable has ended), and for a local variable \c tid and \c frame (its frame in the call
-            stack of the thread, as given by the \c thread/stack command, when the data breakpoint was created)
+            @return a hash with \c id, \c programId, \c var, \c path, \c local (@ref True for a local or
+            closure-bound variable), \c kind (\c "global", \c "local", \c "closure" or \c "member"), \c description
+            (the target, as \c "h.a[2]"), \c access, \c enabled, \c active (@ref False when it has ended),
+            \c elements (the number of elements and keys of its value), \c maxElements if it was given, \c condition,
+            \c hitCondition and \c hits if a condition or hit condition is set, and for a local or closure-bound
+            variable \c tid and \c frame (its frame in the call stack of the thread, as given by the \c thread/stack
+            command, when the data breakpoint was created)
         */
         private hash<auto> getDataBreakpointInfo(int pgm_id, hash<DataBreakpointInfo> i) {
             *hash<auto> meta = DebugProgramControl::withLock(dataBkptLock, *hash<auto> sub () {
@@ -2163,10 +2223,17 @@ public namespace DebugProgramControl {
                 "local": exists i.tid,
                 "description": meta.description
                     ?? DebugProgramControl::formatDataBreakpointTarget(i.target.var, i.target.path),
+                "kind": i.kind,
                 "access": i.target.access,
                 "enabled": i.enabled,
                 "active": i.active,
+                "elements": i.elements,
             };
+            if (exists i.target.max_elements) {
+                rv.maxElements = i.target.max_elements;
+            }
+            # the condition, hit condition and number of hits
+            rv += meta{"condition", "hitCondition", "hits"};
             if (exists i.tid) {
                 rv.tid = i.tid;
                 # the frame as the client gave it; not for a data breakpoint added without the protocol, whose frame
@@ -2235,7 +2302,8 @@ public namespace DebugProgramControl {
             @param change the change
             @param reason the reason of a removal
         */
-        private broadcastDataBreakpoint(hash<auto> info, DebugDataBreakpointChange change, *string reason) {
+        private broadcastDataBreakpoint(hash<auto> info, DebugDataBreakpointChange change, *string reason,
+                *hash<auto> extra) {
             if (!hasConnection()) {
                 return;
             }
@@ -2248,6 +2316,9 @@ public namespace DebugProgramControl {
             };
             if (reason) {
                 sd.reason = reason;
+            }
+            if (extra) {
+                sd += extra;
             }
             try {
                 broadcastDataImpl(sd);
@@ -2266,8 +2337,8 @@ public namespace DebugProgramControl {
             @return the name of the variable
 
             @throw DATA-BREAKPOINT-ERROR the access type is not \c "write"; an element of the path is not a string or an
-            integer >= 0; the global variable does not exist; the path leads through an object, whose members cannot
-            be watched
+            integer >= 0; the global variable does not exist; the path gives an object a list index (the member of an
+            object is given by its name)
             @throw DEBUG-HANDLER-ERROR the root is not a local or a global variable
         */
         private string checkDataBreakpointTarget(ProgramControl pgm, *hash<auto> root, *list<auto> path,
@@ -2289,7 +2360,9 @@ public namespace DebugProgramControl {
                         "(string) or a list index (integer >= 0)", $#, key);
                 }
             }
-            # the members of objects are not watched: a path through an object is refused, as it would never stop
+            # a path through an object watches a member of the object (the runtime anchors the data breakpoint at the
+            # innermost object of the path), which is given by its name; the members are not read here, as code of the
+            # debugger cannot read the members that are not public
             {
                 auto v;
                 bool found;
@@ -2305,10 +2378,13 @@ public namespace DebugProgramControl {
                 if (found) {
                     foreach auto key in (path) {
                         if (v.typeCode() == NT_OBJECT) {
-                            throw "DATA-BREAKPOINT-ERROR", sprintf("%s is an object of class %s: the members of "
-                                "objects cannot be watched; watch the variable that holds the value instead",
-                                DebugProgramControl::formatDataBreakpointTarget(var, $# ? path[0..$# - 1] : ()),
-                                v.className());
+                            if (key.typeCode() != NT_STRING) {
+                                throw "DATA-BREAKPOINT-ERROR", sprintf("%s is an object of class %s: a member of an "
+                                    "object is given by its name, not by a list index (got %y)",
+                                    DebugProgramControl::formatDataBreakpointTarget(var, $# ? path[0..$# - 1] : ()),
+                                    v.className(), key);
+                            }
+                            break;
                         }
                         if (v.typeCode() == NT_HASH && key.typeCode() == NT_STRING && v.hasKey(key)) {
                             v = v{key};
@@ -2336,21 +2412,27 @@ public namespace DebugProgramControl {
             @param client_frame for a local variable, its frame in the call stack of the thread, as given by the
             \c thread/stack command
             @param lv for a local variable, the local variables of its frame
-            @param broadcast @ref False to keep and send nothing, for a data breakpoint that is checked and removed at
-            once (see checkDataBreakpoint())
+            @param broadcast @ref False to keep and send nothing
+            @param opts the options: \c condition, an expression that must be true for the thread to stop, evaluated
+            with the variables of the frame of the thread that changed the value; \c hitCondition, as for breakpoints
+            (see checkHitCondition()); \c maxElements, the most elements and keys in all that the value can have (see
+            @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements")
 
             @return the data breakpoint, as given by getDataBreakpointInfo()
 
             @throw DATA-BREAKPOINT-ERROR the data breakpoint cannot be added: see
             @ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"; the access type is not
-            \c "write"; the path leads through an object, whose members cannot be watched
-            @throw DEBUG-HANDLER-ERROR the root is not a local or a global variable, or a local variable has no frame
+            \c "write"; \c maxElements is not an integer
+            @throw BREAKPOINT-HIT-CONDITION-ERROR the hit condition is invalid
+            @throw DEBUG-HANDLER-ERROR the root is not a local or a global variable, or a local variable has no frame;
+            the condition or the hit condition is not a string
 
             @note for a local variable, \a frame counts the frames from the caller of this method, which must be in the
             thread of the variable, as a command of a stopped thread runs in the thread (see handleInterrupt())
         */
         private hash<auto> createDataBreakpoint(ProgramControl pgm, *hash<auto> root, *list<auto> path,
-                *string access, *int frame, *int client_frame, *hash<auto> lv, bool broadcast = True) {
+                *string access, *int frame, *int client_frame, *hash<auto> lv, bool broadcast = True,
+                *hash<auto> opts) {
             access = access ?? DebugDataBreakpointAccess;
             bool local = exists root.local;
             if (local && !exists frame) {
@@ -2362,7 +2444,16 @@ public namespace DebugProgramControl {
                 "var": var,
                 "path": path,
                 "access": access,
+                "max_elements": DebugProgramControl::getDataBreakpointMaxElements(opts.maxElements),
             };
+            # the options are checked before the data breakpoint is added
+            hash<auto> options = {};
+            foreach string opt in (DataBreakpointOptions) {
+                *string v = DebugProgramControl::validateBreakpointOption(opt, opts{opt});
+                if (v) {
+                    options{opt} = v;
+                }
+            }
             if (local) {
                 # counted from this method
                 target.frame = frame + 1;
@@ -2379,7 +2470,7 @@ public namespace DebugProgramControl {
                         "programId": pgm.getProgramId(),
                         "description": description,
                         "frame": client_frame,
-                    };
+                    } + options;
                 });
             }
             hash<auto> info = getDataBreakpointInfoById(pgm, id);
@@ -2392,16 +2483,21 @@ public namespace DebugProgramControl {
         #! Checks whether a variable can be watched for a client, without adding a data breakpoint
         /** The arguments are those of createDataBreakpoint()
 
+            @param max_elements the most elements and keys in all that the value can have, if not the default
+
             @return a hash with \c supported (@ref True if the variable can be watched), \c description (the target, as
-            \c "h.a[2]"), \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False: a data breakpoint is not
-            kept for another debug session), \c local (@ref True for a local variable), and \c reason, why the variable
-            cannot be watched, when it cannot
+            \c "h.a[2]", with the number of elements and keys of a hash or a list, as <tt>"h (3 elements)"</tt>),
+            \c accesstypes (<tt>("write",)</tt>), \c canpersist (@ref False: a data breakpoint is not kept for another
+            debug session), \c local (@ref True for a local or closure-bound variable), \c kind (\c "global",
+            \c "local", \c "closure" or \c "member") and \c elements (the number of elements and keys of the value)
+            when it can be watched, and \c reason, why the variable cannot be watched, when it cannot (also when its
+            value has more elements than a data breakpoint allows)
 
             @note for a local variable, \a frame counts the frames from the caller of this method, as for
             createDataBreakpoint()
         */
-        private hash<auto> checkDataBreakpoint(ProgramControl pgm, *hash<auto> root, *list<auto> path, *string access,
-                *int frame, *hash<auto> lv) {
+        private hash<auto> getDataBreakpointCheck(ProgramControl pgm, *hash<auto> root, *list<auto> path, *string access,
+                *int frame, *hash<auto> lv, auto max_elements) {
             *string var = root.local ?? root.global;
             hash<auto> rv = hash<auto>{
                 "supported": False,
@@ -2411,21 +2507,165 @@ public namespace DebugProgramControl {
                 "local": exists root.local,
             };
             try {
+                access = access ?? DebugDataBreakpointAccess;
+                checkDataBreakpointTarget(pgm, root, path, access, lv);
+                hash<DataBreakpointTarget> target = <DataBreakpointTarget>{
+                    "var": var,
+                    "path": path,
+                    "access": access,
+                    "max_elements": DebugProgramControl::getDataBreakpointMaxElements(max_elements),
+                };
                 if (exists root.local) {
-                    # the data breakpoint is added and removed at once, so that the runtime makes all of its checks;
-                    # only the stopped thread, which runs this, compares the data breakpoints of its local variables
-                    hash<auto> info = createDataBreakpoint(pgm, root, path, access, exists frame ? frame + 1 : NOTHING,
-                        NOTHING, lv, False);
-                    removeDataBreakpoint(pgm, info.id);
-                } else {
-                    # a global variable is checked without a data breakpoint, as the other threads of the program run
-                    # meanwhile: one that wrote the variable would stop for a data breakpoint that no client knows;
-                    # the checks of the runtime are made when it is created
-                    checkDataBreakpointTarget(pgm, root, path, access);
+                    if (!exists frame) {
+                        throw "DEBUG-HANDLER-ERROR", sprintf("local variable %y is watched with a command of a "
+                            "stopped thread", root.local);
+                    }
+                    # counted from this method
+                    target.frame = frame + 1;
+                }
+                # the runtime makes all of its checks without adding a data breakpoint, so that no thread stops for one
+                # that no client knows
+                hash<DataBreakpointInfo> info = checkDataBreakpointIntern(pgm, target);
+                rv.kind = info.kind;
+                rv.local = info.kind == "local" || info.kind == "closure";
+                rv.elements = info.elements;
+                if (inlist(info.last_value.typeCode(), (NT_LIST, NT_HASH))) {
+                    rv.description += sprintf(" (%d element%s)", info.elements, info.elements == 1 ? "" : "s");
                 }
                 rv.supported = True;
             } catch (hash<ExceptionInfo> ex) {
                 rv.reason = ex.desc;
+            }
+            return rv;
+        }
+
+        #! Checks a data breakpoint with the runtime without adding it; a local variable's frame counts from the caller
+        private hash<DataBreakpointInfo> checkDataBreakpointIntern(ProgramControl pgm, hash<DataBreakpointTarget> target) {
+            if (exists target.frame) {
+                ++target.frame;
+            }
+            return DebugProgram::checkDataBreakpoint(pgm, target);
+        }
+
+        #! Returns the most elements and keys of the value of a data breakpoint that a client gave, or @ref nothing
+        /** @throw DATA-BREAKPOINT-ERROR the value is not an integer
+        */
+        static *int getDataBreakpointMaxElements(auto v) {
+            if (!exists v) {
+                return;
+            }
+            if (v.typeCode() != NT_INT && (v.typeCode() != NT_STRING || v !~ /^\s*[0-9]+\s*$/)) {
+                throw "DATA-BREAKPOINT-ERROR", sprintf("the most elements of a data breakpoint (maxElements) must be "
+                    "an integer; got %y", v);
+            }
+            return int(v);
+        }
+
+        #! Sets or removes the condition or the hit condition of a data breakpoint, and sends an \c options event to
+        #! the clients
+        /** @param pgm the program of the data breakpoint
+            @param id the ID of the data breakpoint
+            @param opt \c condition or \c hitCondition
+            @param value the value; an empty value removes the option
+
+            @throw BREAKPOINT-HIT-CONDITION-ERROR the hit condition is invalid
+            @throw DEBUG-HANDLER-ERROR the value is not a string, or the program has no data breakpoint with the ID
+        */
+        private setDataBreakpointOption(ProgramControl pgm, int id, string opt, auto value) {
+            *string v = DebugProgramControl::validateBreakpointOption(opt, value);
+            # the data breakpoint exists
+            getDataBreakpointInfoById(pgm, id);
+            DebugProgramControl::withLock(dataBkptLock, sub () {
+                if (!dataBkpts{id}) {
+                    # a data breakpoint added without the protocol
+                    dataBkpts{id} = {"programId": pgm.getProgramId()};
+                }
+                if (v) {
+                    dataBkpts{id}{opt} = v;
+                } else {
+                    remove dataBkpts{id}{opt};
+                }
+                # the number of hits is counted again when an option changes
+                remove dataBkpts{id}.hits;
+            });
+            broadcastDataBreakpoint(getDataBreakpointInfoById(pgm, id), DebugDataBreakpointChange::Options);
+        }
+
+        #! Returns True if a data breakpoint has a condition or a hit condition
+        private bool hasDataBreakpointOptions() {
+            return DebugProgramControl::withLock(dataBkptLock, bool sub () {
+                foreach hash<auto> i in (dataBkpts.iterator()) {
+                    if (i.condition || i.hitCondition) {
+                        return True;
+                    }
+                }
+                return False;
+            });
+        }
+
+        #! Checks the condition and the hit condition of a data breakpoint whose value changed
+        /** Runs in the thread that found the change.  A data breakpoint with a condition stops the thread (or, for a
+            change by a writer that cannot be stopped, is reported) only if the condition is true, evaluated with the
+            variables of the frame of the thread, and one with a hit condition only if the number of its changes with
+            its condition true meets the hit condition.  A data breakpoint whose condition or hit condition cannot be
+            evaluated stops the thread (or is reported), and the error is sent to all clients as a \c "console" output
+            event.
+
+            @param id the ID of the data breakpoint
+            @param pgm the Program of the thread
+            @param lv the local variables of the frame of the thread
+
+            @return a hash with \c stop: @ref True if the data breakpoint stops the thread (or is reported), and
+            \c error: the error of the evaluation, if any
+        */
+        private hash<auto> checkDataBreakpointHit(int id, ProgramControl pgm, *hash<auto> lv) {
+            *hash<auto> opts = DebugProgramControl::withLock(dataBkptLock, *hash<auto> sub () {
+                return dataBkpts{id}{DataBreakpointOptions};
+            });
+            if (!opts.condition && !opts.hitCondition) {
+                return {"stop": True};
+            }
+            try {
+                if (opts.condition && !evaluateExpression(pgm, opts.condition, lv)) {
+                    return {"stop": False};
+                }
+                int count;
+                DebugProgramControl::withLock(dataBkptLock, sub () {
+                    # the data breakpoint may have been removed meanwhile
+                    if (dataBkpts{id}) {
+                        count = ++dataBkpts{id}.hits;
+                    }
+                });
+                if (opts.hitCondition && !DebugProgramControl::checkHitCondition(opts.hitCondition, count)) {
+                    return {"stop": False};
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                string error = sprintf("%s: %s", ex.err, ex.desc);
+                sendConsoleOutput(sprintf("data breakpoint %d: %s\n", id, error), {"tid": gettid(),
+                    "databreakpoint": id});
+                return {"stop": True, "error": error};
+            }
+            return {"stop": True};
+        }
+
+        #! Returns the hits of a data breakpoint stop or change that meet the conditions and hit conditions of their
+        #! data breakpoints
+        /** @param pgm the Program of the thread
+            @param hits the hits, as given by getDataBreakpointHits()
+            @param lv the local variables of the frame of the thread
+            @param error set to the first error of an evaluation, if any
+        */
+        private list<hash<auto>> filterDataBreakpointHits(ProgramControl pgm, list<hash<auto>> hits, *hash<auto> lv,
+                reference<*string> error) {
+            list<hash<auto>> rv = ();
+            foreach hash<auto> hit in (hits) {
+                hash<auto> check = checkDataBreakpointHit(hit.id, pgm, lv);
+                if (check.stop) {
+                    push rv, hit;
+                }
+                if (check.error && !error) {
+                    error = check.error;
+                }
             }
             return rv;
         }
@@ -2451,13 +2691,19 @@ public namespace DebugProgramControl {
                 : DebugDataBreakpointChange::Disabled);
         }
 
-        #! Removes the data breakpoints of local variables whose scope ended, and sends \c removed events to the
-        #! clients
+        #! Removes the data breakpoints that ended, and sends \c removed events to the clients
+        /** The event gives the reason (see @ref DataBreakpointEndReasons) and the last value of the data breakpoint in
+            \c last (as given by describeDataBreakpointValue()), as the last change of a local variable before its scope
+            ends is not seen
+        */
         private removeEndedDataBreakpoints(ProgramControl pgm, list<int> ids) {
             list<hash<auto>> infos = ();
             foreach hash<DataBreakpointInfo> i in (getDataBreakpoints(pgm)) {
                 if (inlist(i.id, ids)) {
-                    push infos, getDataBreakpointInfo(pgm.getProgramId(), i);
+                    push infos, getDataBreakpointInfo(pgm.getProgramId(), i) + {
+                        "endReason": i.end_reason,
+                        "last": DebugProgramControl::describeDataBreakpointValue(i.last_value),
+                    };
                 }
             }
             foreach hash<auto> info in (infos) {
@@ -2469,7 +2715,43 @@ public namespace DebugProgramControl {
                 }
                 DebugProgramControl::withLock(dataBkptLock, sub () { remove dataBkpts{info.id}; });
                 info.active = False;
-                broadcastDataBreakpoint(info, DebugDataBreakpointChange::Removed, DataBreakpointRemovedReason);
+                hash<auto> last = remove info.last;
+                string reason = DataBreakpointEndReasons{remove info.endReason ?? "scope"} ?? DataBreakpointRemovedReason;
+                broadcastDataBreakpoint(info, DebugDataBreakpointChange::Removed, reason, {"last": last});
+            }
+        }
+
+        #! Sends the changes of the values of data breakpoints by writers that cannot be stopped to the clients
+        /** Each change that meets the condition and hit condition of its data breakpoint gives a \c changed data
+            breakpoint event with \c foreign @ref True, \c writertid (the thread that wrote the value, if known), \c tid
+            (the thread that found the change), and \c old and \c new (as given by describeDataBreakpointValue())
+
+            @param pgm the program
+            @param hits the changes
+            @param lv the local variables of the frame of the thread that found the changes
+        */
+        private reportForeignDataBreakpointChanges(ProgramControl pgm, list<hash<DataBreakpointHit>> hits,
+                *hash<auto> lv) {
+            *string error;
+            list<hash<auto>> client_hits = filterDataBreakpointHits(pgm, getDataBreakpointHits(hits), lv, \error);
+            foreach hash<auto> hit in (client_hits) {
+                hash<auto> info;
+                try {
+                    info = getDataBreakpointInfoById(pgm, hit.id);
+                } catch (hash<ExceptionInfo> ex) {
+                    # removed meanwhile
+                    continue;
+                }
+                hash<auto> extra = {
+                    "foreign": True,
+                    "tid": gettid(),
+                    "old": hit.old,
+                    "new": hit.new,
+                };
+                if (exists hit.writertid) {
+                    extra.writertid = hit.writertid;
+                }
+                broadcastDataBreakpoint(info, DebugDataBreakpointChange::Changed, NOTHING, extra);
             }
         }
 
@@ -2483,13 +2765,20 @@ public namespace DebugProgramControl {
                 *hash<auto> meta = DebugProgramControl::withLock(dataBkptLock, *hash<auto> sub () {
                     return dataBkpts{hit.id};
                 });
-                push rv, {
+                hash<auto> h = {
                     "id": hit.id,
                     "description": meta.description
                         ?? DebugProgramControl::formatDataBreakpointTarget(hit.target.var, hit.target.path),
                     "old": DebugProgramControl::describeDataBreakpointValue(hit.old_value),
                     "new": DebugProgramControl::describeDataBreakpointValue(hit.new_value),
                 };
+                if (hit.foreign) {
+                    h.foreign = True;
+                    if (exists hit.writer_tid) {
+                        h.writertid = hit.writer_tid;
+                    }
+                }
+                push rv, h;
             }
             return rv;
         }
@@ -3070,6 +3359,18 @@ public namespace DebugProgramControl {
                     'frame': 0,
                 },
             };
+            # the data breakpoints of a data breakpoint stop are checked with their conditions and hit conditions; if
+            # none stops the thread, it continues as it ran before
+            if (dataHits && func == DebugDataBreakpointFunc && hasDataBreakpointOptions()) {
+                *string error;
+                dataHits = filterDataBreakpointHits(pgm, dataHits, get_local_vars(frameOffset), \error);
+                if (!dataHits) {
+                    return;
+                }
+                if (error) {
+                    ctx.intrInfo.bkpterror = error;
+                }
+            }
             # breakpoints that are the only reason of the stop (a step or a run to a statement gives no breakpoint) are
             # checked with their options: all breakpoints of the statement that apply to the thread, as the debugger
             # gives the first one only; if none stops the thread, it continues as it ran before
@@ -3552,11 +3853,12 @@ public namespace DebugProgramControl {
                                     }
                                 }
                                 if (dbCmd == "info") {
-                                    result = checkDataBreakpoint(pgm, root, rd.path, rd.access,
-                                        exists root.local ? frameId2 : NOTHING, lv);
+                                    result = getDataBreakpointCheck(pgm, root, rd.path, rd.access,
+                                        exists root.local ? frameId2 : NOTHING, lv, rd.maxElements);
                                 } else {
                                     result = createDataBreakpoint(pgm, root, rd.path, rd.access,
-                                        exists root.local ? frameId2 : NOTHING, clientFrame, lv);
+                                        exists root.local ? frameId2 : NOTHING, clientFrame, lv, True,
+                                        rd{"condition", "hitCondition", "maxElements"});
                                 }
                                 break;
                             }
@@ -3845,6 +4147,24 @@ public namespace DebugProgramControl {
         #! clients get \c removed data breakpoint events (qore#5565)
         onDataBreakpointExpired(ProgramControl pgm, list<int> ids) {
             removeEndedDataBreakpoints(pgm, ids);
+        }
+
+        #! values watched by data breakpoints were changed by writers that cannot be stopped: the clients get
+        #! \c changed data breakpoint events with \c foreign @ref True, and the thread does not stop (qore#5565)
+        onDataBreakpointForeignChange(ProgramControl pgm, int statementId, list<hash<DataBreakpointHit>> hits) {
+            if (!hasConnection()) {
+                return;
+            }
+            # the conditions are evaluated with the variables of the frame of the thread that found the changes
+            *hash<auto> lv;
+            if (hasDataBreakpointOptions()) {
+                try {
+                    lv = get_local_vars(1);
+                } catch (hash<ExceptionInfo> ex) {
+                    # no frame of the program
+                }
+            }
+            reportForeignDataBreakpointChanges(pgm, hits, lv);
         }
 
         #! a warning of the runtime about a debugged program: the clients get a warning event (qore#7789)

@@ -870,6 +870,10 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertTrue(r.local);
         assertEq(3, (keys {x: True, g: True, ha: True}).size(), "the numbers are distinct");
         assertNeq(bkpt, x);
+        # a data breakpoint whose condition is never true, evaluated in the frame of the thread that changes the value
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "g", "condition": "x > 100", "max_elements": 10});
+        assertTrue(r.ok, r.error);
+        int gc = r.dataBreakpoint;
 
         # invalid targets and arguments
         r = call(c, "qore_debug_set_data_breakpoint", {"variable": "nonexistent"});
@@ -883,10 +887,16 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertRegex("access \"read\" is not supported", r.error);
         r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x", "frame": 99});
         assertFalse(r.ok);
-        hash<auto> err = callError(c, "qore_debug_set_data_breakpoint", {"variable": "x", "condition": "x > 1"});
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "x", "hit_condition": "x"});
+        assertFalse(r.ok);
+        assertRegex("invalid hit condition", r.error);
+        r = call(c, "qore_debug_set_data_breakpoint", {"variable": "h", "frame": 1, "max_elements": 0});
+        assertFalse(r.ok);
+        assertRegex("max_elements", r.error);
+        hash<auto> err = callError(c, "qore_debug_set_data_breakpoint", {"variable": "x", "cond": "x > 1"});
         assertEq("DEBUG-MCP-ERROR", err.err);
-        assertEq("qore_debug_set_data_breakpoint: unknown argument \"condition\"; the arguments of the tool are: "
-            "variable, thread, frame, access", err.desc);
+        assertEq("qore_debug_set_data_breakpoint: unknown argument \"cond\"; the arguments of the tool are: "
+            "variable, thread, frame, access, condition, hit_condition, max_elements", err.desc);
 
         # the breakpoint is deleted with the same tool as the data breakpoints
         r = call(c, "qore_debug_delete_breakpoint", {"id": bkpt});
@@ -910,11 +920,14 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertEq("0", stop.dataBreakpoints[0].old.value);
         assertEq("6", stop.dataBreakpoints[0].new.value);
 
-        # the frame of x ends: its data breakpoint is removed; h.a = r pauses in the top-level code
+        # the frame of x ends: its data breakpoint is removed, with its last value; h.a = r pauses in the top-level
+        # code
         r = call(c, "qore_debug_continue");
         ev = (select r.events, $1.change == "removed")[0];
         assertEq(x, ev.dataBreakpoint);
         assertRegex("removed: x", ev.text);
+        assertEq("the frame of the local variable ended", ev.reason);
+        assertEq({"type": "integer", "value": "6"}, ev.last);
         stop = (select r.events, $1.reason == "data breakpoint")[0];
         assertEq(12, stop.line);
         assertEq((ha,), map $1.id, stop.dataBreakpoints);
@@ -926,7 +939,11 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertTrue(r.ok, r.error);
         assertRegex(sprintf("%d: g \\(global variable", g), r.text);
         assertRegex(sprintf("%d: h.a \\(local variable", ha), r.text);
+        assertRegex(sprintf("%d: g \\(global variable of program [0-9]+; enabled; 0 elements; condition: x > 100\\)",
+            gc), r.text);
         assertNRegex(sprintf("%d: x ", x), r.text);
+        r = call(c, "qore_debug_delete_breakpoint", {"id": gc});
+        assertTrue(r.ok, r.error);
         r = call(c, "qore_debug_delete_breakpoint", {"id": g});
         assertTrue(r.ok, r.error);
         assertEq("delete", (select r.events, $1.dataBreakpoint == g)[0].change);

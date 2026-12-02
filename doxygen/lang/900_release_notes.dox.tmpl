@@ -1578,10 +1578,10 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Data Breakpoints
-    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global or local variable or an
-    element of its value (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in
-    \c qdbg (\c watch), Visual Studio Code and \c qdbg-mcp
-    (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+    A @ref debugging_data_breakpoints "data breakpoint" stops the thread that changes a global, local or closure-bound
+    variable, a member of an object or an element of its value, with conditions and hit conditions
+    (@ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()"), also in \c qdbg (\c watch),
+    Visual Studio Code and \c qdbg-mcp (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs

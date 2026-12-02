@@ -1437,6 +1437,11 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertEq("g", r.body.description);
         string g_id = r.body.dataId;
 
+        # a hash, with its number of elements
+        r = dap.request("dataBreakpointInfo", {"variablesReference": globals_ref, "name": "gh"});
+        assertTrue(r.success, r.message);
+        assertEq("gh (2 elements)", r.body.description);
+
         # a key of a hash
         hash<auto> globals = getVariables(dap, globals_ref);
         getVariables(dap, globals.gh.variablesReference);
@@ -1461,17 +1466,17 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertEq("gh.b", r.body.description);
         assertEq(Type::String, r.body.dataId.type());
 
-        # what cannot be watched: the member of an object, a variable that does not exist, an invalid reference, a
-        # path without a frame
+        # the member of an object
         getVariables(dap, globals.go.variablesReference);
         r = dap.request("dataBreakpointInfo", {"variablesReference": globals.go.variablesReference, "name": "m"});
         assertTrue(r.success, r.message);
-        # null in the protocol
-        assertTrue(r.body.hasKey("dataId"));
-        assertEq(NOTHING, r.body.dataId);
-        assertRegex("cannot be watched.*members of objects", r.body.description);
-        assertEq(("write",), r.body.accessTypes);
+        assertEq("go.m", r.body.description);
+        assertEq(Type::String, r.body.dataId.type());
+        string gom_id = r.body.dataId;
+
+        # what cannot be watched: a variable that does not exist, an invalid reference, a path without a frame
         r = dap.request("dataBreakpointInfo", {"variablesReference": globals_ref, "name": "nonexistent"});
+        assertEq(("write",), r.body.accessTypes);
         # null in the protocol
         assertTrue(r.body.hasKey("dataId"));
         assertEq(NOTHING, r.body.dataId);
@@ -1487,7 +1492,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertEq(NOTHING, r.body.dataId);
         assertRegex("select a frame", r.body.description);
 
-        # write is verified; read, readWrite, conditions and IDs that are not valid are not
+        # write is verified, also with a condition; read, readWrite and IDs that are not valid are not
         hash<auto> stale = parse_json(x_id) + {"stop": -1};
         hash<auto> other = parse_json(g_id) + {"pgmid": 999999};
         r = dap.request("setDataBreakpoints", {"breakpoints": (
@@ -1502,13 +1507,13 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         )});
         assertTrue(r.success, r.message);
         list<hash<auto>> bps = r.body.breakpoints;
-        assertEq((True, True, False, False, False, False, False, False), (map $1.verified, bps));
+        assertEq((True, True, False, False, True, False, False, False), (map $1.verified, bps));
         int x_bp = bps[0].id;
         int g_bp = bps[1].id;
         assertNeq(x_bp, g_bp);
         assertRegex("Access type \"read\" is not supported", bps[2].message);
         assertRegex("Access type \"readWrite\" is not supported", bps[3].message);
-        assertRegex("conditions", bps[4].message);
+        int gha_bp = bps[4].id;
         assertRegex("invalid data breakpoint ID", bps[5].message);
         assertRegex("paused where it was chosen", bps[6].message);
         assertRegex("program 999999", bps[7].message);
@@ -1523,14 +1528,17 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertEq(tid, stopped.body.threadId);
         assertEq(9, topFrame(dap, tid).line);
 
-        # the new set replaces the old one: x is kept, g is deleted, gh.a is created
-        r = dap.request("setDataBreakpoints", {"breakpoints": ({"dataId": x_id}, {"dataId": gha_id})});
+        # the new set replaces the old one: x is kept, g is deleted, gh.a is kept with a hit condition instead of its
+        # condition, and a member with an invalid hit condition is not verified
+        r = dap.request("setDataBreakpoints", {"breakpoints": ({"dataId": x_id},
+            {"dataId": gha_id, "hitCondition": "1"}, {"dataId": gom_id, "hitCondition": "x"})});
         assertTrue(r.success, r.message);
-        assertEq((True, True), (map $1.verified, r.body.breakpoints));
+        assertEq((True, True, False), (map $1.verified, r.body.breakpoints));
         assertEq(x_bp, r.body.breakpoints[0].id);
-        int gha_bp = r.body.breakpoints[1].id;
+        assertEq(gha_bp, r.body.breakpoints[1].id);
+        assertRegex("hit condition", r.body.breakpoints[2].message);
 
-        # g = 5 does not stop; gh.a = 7 does
+        # g = 5 does not stop; gh.a = 7 does, at its first change
         r = dap.request("continue", {"threadId": tid});
         assertTrue(r.success, r.message);
         stopped = dap.waitForEvent("stopped");

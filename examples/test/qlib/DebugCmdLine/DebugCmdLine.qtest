@@ -1009,6 +1009,54 @@ public class DebugCmdLineTest inherits QUnit::Test {
             assertEq(("program//databreakpoint/3/" + c,), map $1.cmd, dcl.sent);
         }
 
+        # the condition and the hit condition, as written; without a value, they are removed
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch condition 3 h.a > \"x y\""));
+        assertEq(("program//databreakpoint/3/condition/set",), map $1.cmd, dcl.sent);
+        assertEq("h.a > \"x y\"", dcl.sent[0].value);
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch hitcondition 3 >= 2"));
+        assertEq(("program//databreakpoint/3/hitcondition/set",), map $1.cmd, dcl.sent);
+        assertEq(">= 2", dcl.sent[0].value);
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch condition 3"));
+        assertEq("program//databreakpoint/3/condition/set", dcl.sent[0].cmd);
+        assertFalse(exists dcl.sent[0].value);
+        assertThrows("CMD-ARG-ERROR", "not integer", \dcl.processCmdLine(), "watch condition x y");
+
+        # the most elements of a watched value
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch max 10 h.a"));
+        assertEq(("thread/local//list", "thread/databreakpoint/create"), map $1.cmd, dcl.sent);
+        assertEq({"local": "h"}, dcl.sent[1].root);
+        assertEq(("a",), dcl.sent[1].path);
+        assertEq(10, dcl.sent[1].maxElements);
+        dcl.sent = ();
+        dcl.paused = False;
+        assertTrue(dcl.processCmdLine("watch max 5 g"));
+        assertEq(("program/1/databreakpoint//create",), map $1.cmd, dcl.sent);
+        assertEq(5, dcl.sent[0].maxElements);
+        dcl.paused = True;
+        dcl.sent = ();
+        dcl.outputLines = ();
+        assertTrue(dcl.processCmdLine("watch max 5"));
+        assertRegex("the variable is missing", dcl.outputLines.join(""));
+        assertEq((), dcl.sent);
+        assertThrows("CMD-ARG-ERROR", "not integer", \dcl.processCmdLine(), "watch max x g");
+
+        # a list with the kinds, the numbers of elements, the conditions and the hits
+        dcl.sent = ();
+        dcl.outputLines = ();
+        dcl.responses."program/1/databreakpoint//list" = {"result": (
+            {"id": 5, "programId": 1, "description": "o.x", "kind": "member", "local": False, "enabled": True,
+                "active": True, "elements": 0, "condition": "x > 1", "hitCondition": "%2", "hits": 3},
+            {"id": 6, "programId": 1, "description": "cv", "kind": "closure", "local": True, "tid": 5,
+                "enabled": True, "active": True, "elements": 1},
+        )};
+        assertTrue(dcl.processCmdLine("watch list"));
+        assertEq(("5: o.x (member of an object, program 1; enabled; 0 elements; condition: x > 1; hitcondition: %2; "
+            "hits: 3)\n", "6: cv (closure variable of thread 5; enabled; 1 element)\n"), dcl.outputLines);
+
         # negative: not a number, no variable, an invalid path
         dcl.outputLines = ();
         dcl.sent = ();
@@ -1052,6 +1100,26 @@ public class DebugCmdLineTest inherits QUnit::Test {
         assertEq("Data breakpoint 3 removed: x (the frame of the local variable ended)",
             dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Removed,
                 "reason": "the frame of the local variable ended"}));
+        # the last value of a data breakpoint that ended
+        assertEq("Data breakpoint 3 removed: x (the object of the member was deleted); its last value was 4",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Removed,
+                "reason": "the object of the member was deleted", "last": {"type": "int", "text": "4"}}));
+        # a change made by a writer that cannot be stopped
+        assertEq("Data breakpoint 3: x changed from 1 to 2 by thread 9, which cannot be stopped",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Changed, "foreign": True, "tid": 5,
+                "writertid": 9, "old": {"type": "int", "text": "1"}, "new": {"type": "int", "text": "2"}}));
+        assertEq("Data breakpoint 3: x changed from 1 to NOTHING by code that cannot be stopped",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Changed, "foreign": True, "tid": 5,
+                "old": {"type": "int", "text": "1"}, "new": {"type": "nothing", "text": "NOTHING"}}));
+        # options
+        assertEq("Data breakpoint 3: condition: x > 1, hitcondition: >= 2",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Options,
+                "info": info + {"condition": "x > 1", "hitCondition": ">= 2"}}));
+        assertEq("Data breakpoint 3: no condition", dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Options}));
+        # a hit of a stop by a writer that cannot be stopped
+        assertEq("x changed from 1 to 2 by thread 9, which cannot be stopped",
+            DebugCommandLine::formatDataBreakpointHit({"description": "x", "old": {"text": "1"}, "new": {"text": "2"},
+                "foreign": True, "writertid": 9}));
 
         # a stop: the data breakpoints with their old and new values
         hash<auto> stop = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "pgmid": 1, "tid": 5,

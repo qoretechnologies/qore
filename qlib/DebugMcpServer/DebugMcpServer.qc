@@ -126,13 +126,15 @@ public const DebugMcpFields = {
     "condition": {
         "display_name": "Condition",
         "type": AbstractDataProviderTypeMap."*string",
-        "desc": "An expression with the variables of the frame; the breakpoint pauses a thread only when it is true",
+        "desc": "An expression with the variables of the frame; the breakpoint pauses a thread only when it is true; "
+            "for a data breakpoint, the frame of the thread that changed the value",
         "example_value": "count > 10",
     },
     "hit_condition": {
         "display_name": "Hit Condition",
         "type": AbstractDataProviderTypeMap."*string",
-        "desc": "When the breakpoint pauses a thread, or a logpoint logs, by the number of times that it is reached: "
+        "desc": "When the breakpoint pauses a thread, or a logpoint logs, by the number of times that it is reached "
+            "(for a data breakpoint, the number of changes with its condition true): "
             "`n` or `== n` (only the nth time), `>= n` (from the nth time), `> n` (after the nth time), `< n` or "
             "`<= n` (only the first n - 1 or n times, as `<= 3` for a logpoint that logs only its first 3 times), or "
             "`% n` (every nth time)",
@@ -153,10 +155,16 @@ public const DebugMcpFields = {
         "display_name": "Variable",
         "type": AbstractDataProviderTypeMap."string",
         "desc": "The variable whose changes pause the thread that makes them, with an optional path of keys and "
-            "indices into its value, as `count`, `h.lines[1]` or `h{\"a b\"}`: a local variable of the frame of a "
-            "paused thread, which is watched while the frame runs, or a global variable; the members of objects "
-            "cannot be watched",
+            "indices into its value, as `count`, `h.lines[1]`, `h{\"a b\"}` or `self.count`: a local variable of the "
+            "frame of a paused thread, which is watched while the frame runs, a closure-bound variable, a global "
+            "variable, or a member of an object, which is watched until the object is deleted",
         "example_value": "h.lines[1]",
+    },
+    "max_elements": {
+        "display_name": "Maximum Elements",
+        "type": AbstractDataProviderTypeMap."*int",
+        "desc": "The most elements and keys in all that the watched value can have, at most 100000 (the default); a "
+            "data breakpoint whose value grows beyond it ends",
     },
     "access": {
         "display_name": "Access",
@@ -340,9 +348,12 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
             \deleteBreakpointTool());
         addTool("qore_debug_set_data_breakpoint", "Sets a data breakpoint, which pauses the thread that changes a "
             "variable or an element or key of its value, before its next statement, and gives the old and new values "
-            "in the stop; a local variable of a frame of a paused thread is watched while the frame runs; returns "
-            "its number, which qore_debug_delete_breakpoint deletes",
-            ("variable", "thread", "frame", "access"), \setDataBreakpointTool());
+            "in the stop, with an optional condition or hit condition; a local variable of a frame of a paused thread "
+            "is watched while the frame runs, a member of an object until the object is deleted; a change made by a "
+            "thread that cannot be paused is reported as an event without a pause; returns its number, which "
+            "qore_debug_delete_breakpoint deletes",
+            ("variable", "thread", "frame", "access", "condition", "hit_condition", "max_elements"),
+            \setDataBreakpointTool());
         addTool("qore_debug_exception_filter", "Sets the exceptions that pause threads",
             ("filters",), \exceptionFilterTool());
         addTool("qore_debug_continue", "Resumes a paused thread: runs it, steps into or over its statement, or "
@@ -518,7 +529,8 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
                 "pauses the thread that changes the value (%y); reads cannot be watched", args.access,
                 DebugDataBreakpointAccess)});
         }
-        return s.setDataBreakpoint(args.variable, args.thread, args.frame);
+        return s.setDataBreakpoint(args.variable, args.thread, args.frame, args.condition, args.hit_condition,
+            args.max_elements);
     }
 
     #! Sets the exception filters

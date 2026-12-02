@@ -50,10 +50,14 @@ module DebugCmdLine {
 
     @subsection dcl_v0_1_3 v0.1.3
     - the \c watch command adds data breakpoints, which pause the thread that changes a local variable of the current
-      frame or a global variable, or an element or key of its value, as with \c watch in gdb (<tt>watch h.lines[1]</tt>);
-      <tt>watch list [all]</tt> and <tt>watch delete|enable|disable &lt;id&gt;</tt> list and change them; a pause
-      shows the old and new values, and the end of the frame of a local variable removes its data breakpoint (see
-      @ref debugging_data_breakpoints; <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
+      frame, a global variable, a closure-bound variable or a member of an object, or an element or key of its value,
+      as with \c watch in gdb (<tt>watch h.lines[1]</tt>, <tt>watch self.count</tt>); <tt>watch list [all]</tt> and
+      <tt>watch delete|enable|disable &lt;id&gt;</tt> list and change them, <tt>watch condition|hitcondition
+      &lt;id&gt; [value]</tt> set their conditions and hit conditions, and <tt>watch max &lt;n&gt; &lt;name&gt;</tt>
+      limits the elements of a watched value; a pause shows the old and new values, a change made by a thread that
+      cannot be stopped is shown with that thread, and the end of the frame of a local variable, of a closure or of
+      an object removes its data breakpoint with its last value (see @ref debugging_data_breakpoints;
+      <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") is shown as
       <tt>warning: </tt> and its description, and in JSON mode as an \c "event" object
       (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
@@ -1364,6 +1368,45 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                                 ),
                                 'desc': 'Turn a data breakpoint off without deleting it. Usage: watch disable '
                                     '<number>',
+                            ),
+                            'condition': (
+                                '*': (
+                                    'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        return DebugCommandLine::enumDataBreakpointId(dcl, path, args);
+                                    },
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.setDataBreakpointOption(pop path, "condition", args);
+                                    },
+                                ),
+                                'desc': 'Pause only when an expression is true in the frame of the thread that changed '
+                                    'the value; without an expression, the condition is removed. Usage: watch '
+                                    'condition <number> [<expression>]',
+                            ),
+                            'hitcondition': (
+                                '*': (
+                                    'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        return DebugCommandLine::enumDataBreakpointId(dcl, path, args);
+                                    },
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.setDataBreakpointOption(pop path, "hitcondition", args);
+                                    },
+                                ),
+                                'desc': 'Pause only at some changes of a data breakpoint: N (the Nth change), ==N, >N, '
+                                    '>=N, <N, <=N or %N (every Nth change); without one, it is removed. Usage: watch '
+                                    'hitcondition <number> [<hit condition>]',
+                            ),
+                            'max': (
+                                '*': (
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.createWatch(int(pop path));
+                                    },
+                                ),
+                                'desc': 'Watch a value with at most a number of elements and keys in all (at most '
+                                    '100000, the default); the data breakpoint ends when the value grows beyond it. '
+                                    'Usage: watch max <number> <name>[.key|[index]|{key}...]',
                             ),
                         ),
                         # "watch <path>" watches the path, and "watch" alone lists the data breakpoints
@@ -3737,6 +3780,20 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                             break;
                         case DebugDataBreakpointChange::Removed:
                             text += sprintf(" removed: %s (%s)", data.info.description, data.reason ?? "ended");
+                            if (exists data.last) {
+                                text += sprintf("; its last value was %s", data.last.text ?? "NOTHING");
+                            }
+                            break;
+                        case DebugDataBreakpointChange::Changed:
+                            # a change made by a thread that the debugger cannot stop, as one with no debug events
+                            text += sprintf(": %s changed from %s to %s by %s", data.info.description,
+                                data.old.text ?? "NOTHING", data.new.text ?? "NOTHING",
+                                exists data.writertid
+                                    ? sprintf("thread %d, which cannot be stopped", data.writertid)
+                                    : "code that cannot be stopped");
+                            break;
+                        case DebugDataBreakpointChange::Options:
+                            text += ": " + DebugCommandLine::formatDataBreakpointOptions(data.info);
                             break;
                         case DebugDataBreakpointChange::Delete:
                             text += " deleted";
@@ -3878,8 +3935,46 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             @since DebugCmdLine 0.1.3
         */
         static public string formatDataBreakpointHit(hash<auto> hit) {
-            return sprintf("%s changed from %s to %s", hit.description, hit.old.text ?? "NOTHING",
+            string rv = sprintf("%s changed from %s to %s", hit.description, hit.old.text ?? "NOTHING",
                 hit.new.text ?? "NOTHING");
+            if (hit.foreign) {
+                rv += exists hit.writertid
+                    ? sprintf(" by thread %d, which cannot be stopped", hit.writertid)
+                    : " by code that cannot be stopped";
+            }
+            return rv;
+        }
+
+        #! Returns the text of the condition and the hit condition of a data breakpoint
+        /** @param d a data breakpoint, as the debug server gives it
+
+            @since DebugCmdLine 0.1.3
+        */
+        static public string formatDataBreakpointOptions(hash<auto> d) {
+            list<string> l = ();
+            if (d.condition) {
+                l += sprintf("condition: %s", d.condition);
+            }
+            if (d.hitCondition) {
+                l += sprintf("hitcondition: %s", d.hitCondition);
+            }
+            return l ? l.join(", ") : "no condition";
+        }
+
+        #! Sets or removes the condition or the hit condition of a data breakpoint
+        /** @param id the ID of the data breakpoint
+            @param cmd \c condition or \c hitcondition
+            @param args the words of the value; without words, the option is removed
+
+            @since DebugCmdLine 0.1.3
+        */
+        public setDataBreakpointOption(softint id, string cmd, softlist args) {
+            # the value as it is written, with its quotes and spaces
+            string value = getRawArgs();
+            doCommand({
+                "cmd": sprintf("program//databreakpoint/%d/%s/set", id, cmd),
+                "value": args ? value : NOTHING,
+            }, False);
         }
 
         #! Returns the current names of the threads of the debugged programs, if the debug server gives them
@@ -3941,7 +4036,8 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
 
             @since DebugCmdLine 0.1.3
         */
-        public hash<auto> createWatch() {
+        public hash<auto> createWatch(*int max_elements) {
+            # with "watch max <n> <path>", the raw arguments are the path after the number
             string text = getRawArgs();
             if (!text.val()) {
                 throw "DEBUG-COMMAND", "the variable is missing: watch <name>[.key|[index]|{key}...]";
@@ -3955,6 +4051,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     "cmd": "program/" + pgm_id + "/databreakpoint//create",
                     "root": {"global": pv.name},
                     "path": pv.path,
+                    "maxElements": max_elements,
                 }, False).result;
             }
             # a local variable of the current frame, or a global variable
@@ -3964,6 +4061,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 "tid": tid,
                 "root": inlist(pv.name, locals) ? {"local": pv.name} : {"global": pv.name},
                 "path": pv.path,
+                "maxElements": max_elements,
             }, False).result;
         }
 
@@ -3984,11 +4082,35 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         /** @since DebugCmdLine 0.1.3
         */
         static public string formatDataBreakpoint(hash<auto> d) {
-            string place = d.local
-                ? sprintf("local variable of thread %d, frame %d", d.tid, d.frame ?? 0)
-                : sprintf("global variable of program %d", d.programId);
-            return sprintf("%d: %s (%s; %s)", d.id, d.description, place,
+            string place;
+            switch (d.kind) {
+                case "member":
+                    place = sprintf("member of an object, program %d", d.programId);
+                    break;
+                case "closure":
+                    place = sprintf("closure variable of thread %d", d.tid);
+                    break;
+                default:
+                    place = d.local
+                        ? sprintf("local variable of thread %d, frame %d", d.tid, d.frame ?? 0)
+                        : sprintf("global variable of program %d", d.programId);
+                    break;
+            }
+            string rv = sprintf("%d: %s (%s; %s", d.id, d.description, place,
                 d.active === False ? "ended" : (d.enabled ? "enabled" : "disabled"));
+            if (exists d.elements) {
+                rv += sprintf("; %d element%s", d.elements, d.elements == 1 ? "" : "s");
+            }
+            if (d.condition) {
+                rv += sprintf("; condition: %s", d.condition);
+            }
+            if (d.hitCondition) {
+                rv += sprintf("; hitcondition: %s", d.hitCondition);
+            }
+            if (d.hits) {
+                rv += sprintf("; hits: %d", d.hits);
+            }
+            return rv + ")";
         }
 
         static public softlist enumBreakpointId(DebugCommandLine dcl, softlist path, softlist args) {

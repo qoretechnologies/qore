@@ -212,6 +212,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("a program ended while the create command waits for its thread ends", \terminateWhileCreateTest());
         addTestCase("data breakpoints through the protocol", \dataBreakpointProtocolTest());
         addTestCase("data breakpoint targets and values", \dataBreakpointFormatTest());
+        addTestCase("data breakpoint conditions, members and foreign writers", \dataBreakpointOptionsTest());
         set_return_value(main());
     }
 
@@ -905,17 +906,36 @@ sub init() {
         hash<auto> r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"local": "x"}});
         assertEq(DebugResponseType::Response, r.type);
         assertEq({"supported": True, "description": "x", "accesstypes": ("write",), "canpersist": False,
-            "local": True}, r.result);
+            "local": True, "kind": "local", "elements": 0}, r.result);
         r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "gh"},
             "path": ("a",)});
         assertTrue(r.result.supported);
         assertEq("gh.a", r.result.description);
         assertFalse(r.result.local);
-        # the members of objects cannot be watched
+        assertEq("global", r.result.kind);
+        # a hash is given with its number of elements
+        r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "gh"}});
+        assertEq("gh (1 element)", r.result.description);
+        assertEq(1, r.result.elements);
+        # a member of an object
         r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "go"},
             "path": ("m",)});
+        assertTrue(r.result.supported);
+        assertEq("member", r.result.kind);
+        assertEq("go.m", r.result.description);
+        # a member is given by its name, not by a list index
+        r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "go"},
+            "path": (0,)});
         assertFalse(r.result.supported);
-        assertRegex("go is an object of class Foo: the members of objects cannot be watched", r.result.reason);
+        assertRegex("go is an object of class Foo: a member of an object is given by its name", r.result.reason);
+        # more elements than allowed, an invalid maximum
+        r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "gh"},
+            "maxElements": 0});
+        assertFalse(r.result.supported);
+        r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"global": "gh"},
+            "maxElements": "x"});
+        assertFalse(r.result.supported);
+        assertRegex("maxElements", r.result.reason);
         # only the write access type
         r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/info", "tid": tid, "root": {"local": "x"},
             "access": "read"});
@@ -941,8 +961,8 @@ sub init() {
         r = dataThreadCmd(d, {"cmd": "thread/databreakpoint/create", "tid": tid, "root": {"local": "x"}});
         assertEq(DebugResponseType::Response, r.type);
         hash<auto> x = r.result;
-        assertEq({"programId": pgm_id, "var": "x", "path": (), "local": True, "description": "x", "access": "write",
-            "enabled": True, "active": True, "tid": tid, "frame": 0}, x - "id");
+        assertEq({"programId": pgm_id, "var": "x", "path": (), "local": True, "description": "x", "kind": "local",
+            "access": "write", "enabled": True, "active": True, "elements": 0, "tid": tid, "frame": 0}, x - "id");
         e = d.events.get(60s);
         assertEq(DebugEventCmd::DataBreakpoint, e.cmd);
         assertEq(DebugDataBreakpointChange::Create, e.event);
@@ -952,8 +972,8 @@ sub init() {
         ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create", "root": {"global": "g"}});
         assertEq(DebugResponseType::Response, ret.type);
         hash<auto> g = ret.result;
-        assertEq({"programId": pgm_id, "var": "g", "path": (), "local": False, "description": "g", "access": "write",
-            "enabled": True, "active": True}, g - "id");
+        assertEq({"programId": pgm_id, "var": "g", "path": (), "local": False, "description": "g", "kind": "global",
+            "access": "write", "enabled": True, "active": True, "elements": 0}, g - "id");
         assertEq(DebugDataBreakpointChange::Create, d.events.get(60s).event);
         ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create", "root": {"global": "gh"},
             "path": ("a",)});
@@ -1076,6 +1096,188 @@ sub init() {
         d.removeProgram(pc);
         assertEq((), d.processCommand(CX, {"cmd": "program//databreakpoint//list"}).result);
         d.addProgram(pc);
+        assertEq((), d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//list"}).result);
+    }
+
+    #! The conditions and hit conditions of data breakpoints, members of objects that are deleted, and the changes of
+    #! writers that cannot be stopped, through the protocol (qore#5565)
+    dataBreakpointOptionsTest() {
+        DataBreakpointDebugProgramControl d();
+        d.registerConnection(CX);
+        on_exit d.unregisterConnection(CX);
+
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.parse("our int g;
+class Foo {
+    public {
+        int m = 1;
+    }
+}
+our *Foo go;
+sub loop() {
+    for (int i = 1; i <= 6; ++i) {
+        g = i;
+    }
+    int n = 1;
+    n++;
+}
+sub set_m(int v) {
+    go.m = v;
+    int n = 1;
+    n++;
+}
+sub drop_go() {
+    remove go;
+    int n = 1;
+    n++;
+}
+sub init() {
+    g = 0;
+    go = new Foo();
+}
+", "dbp-opt.q");
+        pgm.callFunction("init");
+        ProgramControl pc = pgm.getProgram();
+        int pgm_id = pc.getProgramId();
+        d.addProgram(pc);
+        on_exit d.removeProgram(pc);
+
+        # a condition and a hit condition given when the data breakpoint is created: g is even (evaluated in the frame
+        # of the writer), every second time
+        hash<auto> ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "g"}, "condition": "g % 2 == 0", "hitCondition": "%2"});
+        assertEq(DebugResponseType::Response, ret.type);
+        hash<auto> g = ret.result;
+        assertEq("g % 2 == 0", g.condition);
+        assertEq("%2", g.hitCondition);
+        assertEq(DebugDataBreakpointChange::Create, d.events.get(60s).event);
+        # invalid options are refused, and no data breakpoint is added
+        ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "g"}, "hitCondition": "x"});
+        assertEq("BREAKPOINT-HIT-CONDITION-ERROR", ret.result.err);
+        ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "g"}, "condition": 1});
+        assertEq("DEBUG-HANDLER-ERROR", ret.result.err);
+        ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "g"}, "maxElements": "many"});
+        assertEq("DATA-BREAKPOINT-ERROR", ret.result.err);
+        assertEq((g.id,), map $1.id, d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//list"})
+            .result);
+        assertEq(0, d.events.size(), "no event of a command that failed");
+
+        # the get and set commands of the options
+        assertEq("g % 2 == 0", d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/condition/get"})
+            .result);
+        assertEq("ok", d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/hitcondition/set",
+            "value": "%2"}).result);
+        hash<auto> e = d.events.get(60s);
+        assertEq(DebugDataBreakpointChange::Options, e.event);
+        assertEq("%2", e.info.hitCondition);
+        ret = d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/hitcondition/set", "value": "<"});
+        assertEq("BREAKPOINT-HIT-CONDITION-ERROR", ret.result.err);
+        ret = d.processCommand(CX, {"cmd": "program//databreakpoint/x/condition/get"});
+        assertEq(DebugResponseType::Error, ret.type);
+        ret = d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/condition/unknown"});
+        assertEq(DebugResponseType::Error, ret.type);
+
+        # g = 2, 4 and 6 meet the condition; the hit condition stops at the second and the fourth of them: 4 only, as
+        # the count restarted when the hit condition was set
+        Counter done(1);
+        bool resumed;
+        on_exit if (!resumed) {
+            d.unregisterConnection(CX);
+            assertFalse(done.waitForZero(60s), "the debugged thread ends");
+        }
+        background sub () {
+            on_exit done.dec();
+            pgm.callFunction("loop");
+        }();
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.func == DebugDataBreakpointFunc; });
+        int tid = e.tid;
+        assertEq((g.id,), map $1.id, e.hits);
+        assertEq("3", e.hits[0].old.text);
+        assertEq("4", e.hits[0].new.text);
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        e = nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::Interrupt && e.func == "detach";
+        });
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        resumed = True;
+        done.waitForZero();
+        assertEq(3, d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/list"}).result[0].hits);
+
+        # removing the options
+        assertEq("ok", d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/condition/set"}).result);
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.cmd == DebugEventCmd::DataBreakpoint; });
+        assertEq(DebugDataBreakpointChange::Options, e.event);
+        assertFalse(exists e.info.condition);
+        assertFalse(exists e.info.hits, "the hits are counted again");
+        assertEq("", d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/condition/get"}).result);
+        assertEq("ok", d.processCommand(CX, {"cmd": "program//databreakpoint/" + g.id + "/delete"}).result);
+        assertEq(DebugDataBreakpointChange::Delete, nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::DataBreakpoint;
+        }).event);
+
+        # a member of an object, written by another program that is not debugged: no thread stops, and the clients get
+        # a changed event at the next event of a debugged thread
+        ret = d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//create",
+            "root": {"global": "go"}, "path": ("m",)});
+        hash<auto> m = ret.result;
+        assertEq("member", m.kind);
+        assertEq("go.m", m.description);
+        assertEq(DebugDataBreakpointChange::Create, nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::DataBreakpoint;
+        }).event);
+        Program p2(PO_NEW_STYLE);
+        p2.parse("sub write_m(object o, int v) { o.m = v; }", "foreign.q");
+        p2.callFunction("write_m", pgm.getGlobalVariable("go"), 42);
+        done = new Counter(1);
+        resumed = False;
+        background sub () {
+            on_exit done.dec();
+            pgm.callFunction("set_m", 43);
+        }();
+        # the change of the other program is reported at the first event of the thread, without a stop
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.cmd == DebugEventCmd::DataBreakpoint; });
+        assertEq(DebugDataBreakpointChange::Changed, e.event);
+        assertEq(m.id, e.info.id);
+        assertTrue(e.foreign);
+        assertEq(gettid(), e.writertid);
+        assertEq("1", e.old.text);
+        assertEq("42", e.new.text);
+        # the change of the debugged thread stops it
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.func == DebugDataBreakpointFunc; });
+        tid = e.tid;
+        assertEq("42", e.hits[0].old.text);
+        assertEq("43", e.hits[0].new.text);
+        assertFalse(exists e.hits[0].foreign);
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        e = nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::Interrupt && e.func == "detach";
+        });
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": tid});
+        resumed = True;
+        done.waitForZero();
+
+        # the object is deleted: the data breakpoint is removed with its last value
+        done = new Counter(1);
+        resumed = False;
+        background sub () {
+            on_exit done.dec();
+            pgm.callFunction("drop_go");
+        }();
+        e = nextDataEvent(d, bool sub (hash<auto> e) { return e.cmd == DebugEventCmd::DataBreakpoint; });
+        assertEq(DebugDataBreakpointChange::Removed, e.event);
+        assertEq(m.id, e.info.id);
+        assertFalse(e.info.active);
+        assertEq("the object of the member was deleted", e.reason);
+        assertEq("43", e.last.text);
+        e = nextDataEvent(d, bool sub (hash<auto> e) {
+            return e.cmd == DebugEventCmd::Interrupt && e.func == "detach";
+        });
+        dataThreadCmd(d, {"cmd": "thread/go/run", "tid": e.tid});
+        resumed = True;
+        done.waitForZero();
         assertEq((), d.processCommand(CX, {"cmd": "program/" + pgm_id + "/databreakpoint//list"}).result);
     }
 
