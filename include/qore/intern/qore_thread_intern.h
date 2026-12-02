@@ -2069,10 +2069,14 @@ struct QoreImmediateCallerInfo {
     running code was then called through code that restricted code chose; or if an object that code restricted from a
     domain that a host grant lends (file system, network, external information) created had a method called then (an
     object runs its class's code, but such an object was created outside any grant: the objects that a lent method
-    creates for its borrower are lent and have none of those restrictions).  The provenance of a reference or object
-    is applied by the code that calls it, so it makes that code's frame restricted, not the frame of its target: a
-    call reference of restricted code to library code makes its caller's frame end the run of trusted code
-    (\a trusted_frame), while the library code that it reaches is still that library's code.
+    creates for its borrower are lent and have none of those restrictions); or if the thread runs for restricted
+    code: the sandbox that it inherited from the code that started it, or the sandbox context of the operation or task
+    that it continues, is restricted (qore_sandbox_context_is_restricted()), or the code that started the thread or
+    submitted its work had functional-domain restrictions (ThreadData::thread_caller_restrictions; qore#8256).  The
+    provenance of a reference or object is applied by the code that calls it, so it makes that code's frame
+    restricted, not the frame of its target: a call reference of restricted code to library code makes its caller's
+    frame end the run of trusted code (\a trusted_frame), while the library code that it reaches is still that
+    library's code.
 
     It is unknown, and the function returns -1, if the walk reaches the start of the thread, a module initialization
     barrier (the initialization of library code, a trusted build), or the start of work that the thread runs for

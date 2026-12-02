@@ -12148,6 +12148,28 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     for (size_t i = 0; i <= j && !restricted; ++i) {
         restricted = tainted[i] != 0;
     }
+    // nor do they run for restricted code that started the thread (the sandbox that the thread inherited) or whose
+    // operation or task the thread continues (the thread's sandbox context): every frame of the thread runs for that
+    // code, which is below the start of the thread or of the work, where the walk stops (qore#8256); not the contexts
+    // that the thread had when a module initialization barrier was set, as for the restrictions of the calling code
+    if (!restricted) {
+        const ThreadData::ModuleInitBarrier* cmib = qore_get_caller_module_init_barrier(td);
+        for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+            if (ctx && !(cmib && (ctx == cmib->sandbox_context || ctx == cmib->inherited_sandbox_context))
+                    && qore_sandbox_context_is_restricted(ctx)) {
+                restricted = true;
+                break;
+            }
+        }
+        // and the functional-domain restrictions of the code that started the thread or submitted the work that it
+        // runs (ThreadData::thread_caller_restrictions), which a restricted Program without a sandbox gives the
+        // thread instead of a sandbox context; the in-module domain only marks the Programs of modules
+        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(QDOM_IN_MODULE);
+        if (!restricted && !cmib && !!(td->thread_caller_restrictions & restricting)) {
+            restricted = true;
+        }
+    }
     info.pgm = pgm;
     info.pgm_id = pgm->getProgramId();
     if (!module && foreign && code_pgm != pgm && qore_immediate_caller_is_module_pgm(self_pgm)) {
