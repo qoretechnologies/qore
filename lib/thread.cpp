@@ -12125,6 +12125,51 @@ static bool qore_immediate_caller_pgm_restricted(const QoreProgram* pgm, bool fo
     return qore_program_code_is_untrusted(pgm);
 }
 
+//! returns true if \a pgm is the Program of library module code (a module loaded by name from a trusted directory)
+static bool qore_immediate_caller_pgm_is_library_module(const QoreProgram* pgm) {
+    return qore_immediate_caller_is_module_pgm(pgm)
+        && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
+}
+
+bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
+    assert(ctx);
+    const QoreParseOptions restricting = qore_restricting_domain_options();
+    return ctx->restricted || !!(ctx->origin_restrictions & restricting) || ctx->origin_sandboxed
+        || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
+}
+
+void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
+    facts = QoreThreadOriginFacts();
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    const QoreParseOptions restricting = qore_restricting_domain_options();
+    // not what the thread had when a module initialization barrier was set: the code that loads library code is not
+    // the caller of its initialization (see qore_caller_sandbox_state_intern())
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+        if (!ctx) {
+            continue;
+        }
+        if (mib && (ctx == mib->sandbox_context || ctx == mib->inherited_sandbox_context)) {
+            facts.under_barrier = true;
+            continue;
+        }
+        if (qore_sandbox_context_is_untrusted(ctx)) {
+            facts.untrusted_context = true;
+        }
+    }
+    QoreParseOptions restrictions = td->thread_caller_restrictions & restricting;
+    if (mib) {
+        if (restrictions) {
+            facts.under_barrier = true;
+        }
+    } else {
+        facts.caller_restrictions = restrictions;
+    }
+}
+
 int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     info = QoreImmediateCallerInfo();
     ThreadData* td = thread_data.get();
@@ -12285,6 +12330,18 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     for (size_t i = 0; i <= j && !restricted; ++i) {
         restricted = tainted[i] != 0;
     }
+    // nor, for an immediate caller that is not library module code, do they run for code that is not trusted that
+    // started the thread or submitted the work that it runs, below the start of the thread or of the work, where the
+    // walk stops (qore#8256): the thread's sandbox contexts and the restrictions of that code.  Library module code
+    // is the same code whatever thread it runs on, as when it is called synchronously by restricted code: the answer
+    // is per frame (a library-to-library handover, such as a grant of HttpClientCreatorProof, works in a thread or a
+    // task of a tenant as it does in the tenant's own calls)
+    QoreThreadOriginFacts facts;
+    qore_get_thread_origin_facts(facts);
+    const bool origin_untrusted = facts.untrusted_context || !!facts.caller_restrictions;
+    if (!restricted && !(module && pp->library_module)) {
+        restricted = origin_untrusted;
+    }
     info.pgm = pgm;
     info.pgm_id = pgm->getProgramId();
     if (!module && foreign && code_pgm != pgm && qore_immediate_caller_is_module_pgm(self_pgm)) {
@@ -12300,10 +12357,13 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     info.restricted = restricted;
     info.frame = static_cast<int64>(n - j);
     if (!restricted) {
-        // the unbroken run of trusted code below it, as far as the caller is known
+        // the unbroken run of trusted code below it, as far as the caller is known; where the thread runs for code
+        // that is not trusted, only library module code is trusted below it, as any other code there is restricted
+        // as an immediate caller (qore#8256)
         size_t k = j;
         while (k + 1 <= visible && frame_pgm(k + 1) && !tainted[k + 1]
-                && !qore_immediate_caller_pgm_restricted(frame_pgm(k + 1), foreign)) {
+                && !qore_immediate_caller_pgm_restricted(frame_pgm(k + 1), foreign)
+                && (!origin_untrusted || qore_immediate_caller_pgm_is_library_module(frame_pgm(k + 1)))) {
             ++k;
         }
         info.trusted_frame = static_cast<int64>(n - k);
