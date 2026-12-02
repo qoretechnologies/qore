@@ -1758,6 +1758,20 @@ public:
     QoreSandboxManager* pending_creator_sandbox = nullptr;
     //! the policy manager of \c pending_creator_sandbox (referenced), or nullptr
     QoreSandboxManager* pending_creator_policy = nullptr;
+    //! the sandbox of the code that created the Program or added code to it as it will be once the pending code is
+    //! committed: \c creator_sandbox_manager combined with \c pending_creator_sandbox (referenced), or nullptr
+    /** Made by pendCreatorSandbox() and returned by getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox())
+        in the thread that holds the parse lock, so that module code that the parse or the commit of the pending code
+        runs (a class handler of a namespace) sees the sandbox of the code that added the pending code, also when
+        other code commits it (qore#8243).  Accessed with the parse lock held.
+    */
+    QoreSandboxManager* pending_creator_view = nullptr;
+    //! \c creator_policy_manager combined with \c pending_creator_policy, as \c pending_creator_view (referenced),
+    //! or nullptr
+    QoreSandboxManager* pending_policy_view = nullptr;
+    //! true while \c pending_creator_view or \c pending_policy_view is set; read without the parse lock, so that a
+    //! thread that holds no parse lock of the Program does not check whether it holds it (qore#8243)
+    std::atomic<bool> pending_creator_set{false};
     //! true if restricted code was on the call stack of the code that parsed the pending code (qore#7635); with the
     //! parse lock held
     /** The parsing code acts for the restricted code, also when a manager that trusts its code governs it, which is
@@ -3159,10 +3173,14 @@ public:
     //! Returns references to the Program's own sandbox manager and to the sandbox of the code that created it
     /** Allocates nothing; the caller must call deref() on each pointer returned that is not nullptr.  The managers
         govern the Program's code together (see \c creator_sandbox_manager).  If \a own_additive is not nullptr, it is
-        set to \c own_manager_additive as it was when \a own was read (under the same lock).
+        set to \c own_manager_additive as it was when \a own was read (under the same lock).  If \a pending is not
+        nullptr, it is set to a reference to the sandbox of the code that added the pending code to the Program
+        (\c pending_creator_sandbox, or \c pending_creator_policy for \a policy) if the calling thread holds the
+        parse lock: it governs the code that the thread parses and commits with the managers returned, as it governs
+        all of the Program's code once the code is committed (qore#8243); otherwise to nullptr.
     */
     DLLLOCAL void getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator, bool policy = false,
-            bool* own_additive = nullptr);
+            bool* own_additive = nullptr, QoreSandboxManager** pending = nullptr);
 
     //! Returns a ref'd pointer to the sandbox manager set with QoreProgram::setSandboxManager(), or nullptr
     DLLLOCAL QoreSandboxManager* getOwnSandboxManagerRef();
