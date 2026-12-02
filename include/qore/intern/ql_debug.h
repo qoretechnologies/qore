@@ -325,6 +325,10 @@ DLLLOCAL bool qore_dbg_h3_client_take_bodiless_items();
 //! negotiation result was recorded (qore#7223); read with dbg_is_http2_poll_count()
 DLLLOCAL void qore_dbg_note_is_http2_poll();
 
+//! Returns true once for each of the RST_STREAM submissions of an ended HTTP/2 response body that
+//! dbg_h2_fail_rst_submits() makes fail (qore#7280)
+DLLLOCAL bool qore_dbg_h2_take_rst_submit_failure();
+
 //! Returns the bytes of progress that dbg_quic_simulate_stream_progress() adds to the acknowledged byte count of a
 //! stream for this read of the count (0 when no progress is simulated for the stream)
 DLLLOCAL int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id);

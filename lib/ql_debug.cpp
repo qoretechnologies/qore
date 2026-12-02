@@ -26923,6 +26923,32 @@ static QoreValue f_dbg_socket_stream_records(const QoreListNode* params, Runtime
     return qore_socket_object_private(sock).dbgGetStreamRecordCounts(get_param_value(params, 1).getAsBigInt(), xsink);
 }
 
+namespace {
+//! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
+std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
+}
+
+bool qore_dbg_h2_take_rst_submit_failure() {
+    int64_t n = dbg_h2_rst_submit_failures.load(std::memory_order_acquire);
+    while (n > 0) {
+        if (dbg_h2_rst_submit_failures.compare_exchange_weak(n, n - 1, std::memory_order_acq_rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! makes the next RST_STREAM submissions of ended HTTP/2 response bodies fail, as when nghttp2 is out of memory
+/** For the end of a body that a bound ended (Http2Session::endBoundBody(), qore#7280).  DEBUG builds only.
+
+    @param count the number of submissions that fail; zero or less ends the simulation
+*/
+static QoreValue f_dbg_h2_fail_rst_submits(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t count = get_param_value(params, 0).getAsBigInt();
+    dbg_h2_rst_submit_failures.store(count > 0 ? count : 0, std::memory_order_release);
+    return QoreValue();
+}
+
 //! holds or releases the writes of the HTTP/2 session of a socket, as when its client stops reading (qore#7653)
 /** The session's output stays in its send buffer, so that tests can keep the end of a response there.  DEBUG builds
     only.
@@ -43828,6 +43854,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_io_uring_defer_completions", f_dbg_io_uring_defer_completions, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_h2_fail_rst_submits", f_dbg_h2_fail_rst_submits, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_socket_hold_h2_writes", f_dbg_socket_hold_h2_writes, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", boolTypeInfo,
         QORE_PARAM_NO_ARG, "hold");

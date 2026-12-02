@@ -23784,9 +23784,23 @@ SocketHttp2SendStreamingResponsePollOperation::~SocketHttp2SendStreamingResponse
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     QoreHashNode* rv = continuePollIntern(xsink);
+    if (Http2Session* session = h2_session.get()) {
+        // the progress of the response renews the controller's timeout while the connection's bounds are set, which
+        // then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+        checkProgress(*session);
+        // a response that is done or has failed waits for its client no more
+        if (!rv) {
+            if (*xsink) {
+                endRateWaitOnRelease();
+            } else {
+                endClientWait(*session);
+            }
+        }
+    }
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread
-    if ((*xsink) && input_stream && !need_reassign) {
+    // released from another thread; so does one that is done, which a wrapping operation can abort later from another
+    // thread (qore#7280)
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && !need_reassign) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
         input_stream->unassignThread(&release_xsink);
@@ -23794,6 +23808,108 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
         input_stream = nullptr;
     }
     return rv;
+}
+
+// sets the poll timeout of an operation's poll info to at most the given time in milliseconds
+static void poll_info_limit_timeout(QoreHashNode& rv, int ms, ExceptionSink* xsink) {
+    QoreValue ptv = rv.getKeyValue("poll_timeout_ms");
+    if (ptv.isNullOrNothing() || ptv.getAsBigInt() > ms) {
+        rv.setKeyValue("poll_timeout_ms", static_cast<int64>(ms), xsink);
+    }
+}
+
+// a streamed response that waits for its client is bounded by the connection's minimum rate while the connection's
+// bounds are set, as the sends of handler threads (Socket::checkHttp2StreamSendRate()) and the bodies that the I/O
+// thread pumps are (qore#7280)
+QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreHashNode* rv, Http2Session& session,
+        ExceptionSink* xsink) {
+    if (!rv || !session.hasInputStreamSendBound()) {
+        return rv;
+    }
+    rate_waiting = true;
+    // the rate of the connection is that of its bounds; the bodies that a verdict ends are ended by the connection's
+    // operation, which their bounds wake in time
+    bool verdict;
+    bool ended = session.checkStreamSendRate(stream_id, true, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session);
+    }
+    if (ended) {
+        rv->deref(xsink);
+        endForRate(session, xsink);
+        return nullptr;
+    }
+    // checked again in time without a socket event: a client that takes nothing sends nothing
+    int ms = session.getSendRateCheckIntervalMs();
+    if (ms >= 0) {
+        poll_info_limit_timeout(*rv, ms, xsink);
+    }
+    return rv;
+}
+
+bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session) {
+    if (!rate_waiting) {
+        return false;
+    }
+    rate_waiting = false;
+    bool verdict;
+    bool rv = session.checkStreamSendRate(stream_id, false, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session);
+    }
+    return rv;
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endRateEndedBodies(Http2Session& session) {
+    // a verdict of this operation also ends the connection's other waiting bodies, which otherwise wait for the
+    // connection's own operation: this operation runs on the I/O thread, so it resets those whose end is not in the
+    // connection's send buffer yet and sends their RST_STREAM frames at once.  A body whose end is already buffered
+    // can only be ended with the connection: it is left for the connection's operation, which ends the connection
+    // with HTTP2-SEND-BOUND-ERROR; this operation reports only its own error
+    session.endRateEndedBodiesWithoutBufferedEnd();
+    ExceptionSink send_xsink;
+    session.sendPendingData(0, &send_xsink);
+    // an error writing the frames is the connection's; it is found by its next operation
+    send_xsink.clear();
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endForRate(Http2Session& session, ExceptionSink* xsink) {
+    rate_waiting = false;
+    long long min_rate = static_cast<long long>(session.getSendMinRate());
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "HTTP/2 response on stream %d ended: the client took less than the minimum "
+        "rate of %lld bytes/s", stream_id, min_rate);
+    // the stream is reset, which releases its buffered data; the error of the reset cannot be handled further
+    ExceptionSink rst_xsink;
+    qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_CANCEL, &rst_xsink);
+    rst_xsink.clear();
+    xsink->raiseException("STREAM-SEND-TIMEOUT", "HTTP/2 stream %d: the client took less than the minimum rate of "
+        "%lld bytes/s; " QLLD " bytes of the response were read from its InputStream", stream_id, min_rate,
+        (int64)bytes_sent);
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endRateWaitOnRelease() {
+    if (rate_waiting) {
+        rate_waiting = false;
+        if (Http2Session* session = h2_session.get()) {
+            session->endStreamSendRateWait(stream_id);
+        }
+    }
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::checkProgress(Http2Session& session) {
+    if (!session.hasInputStreamSendBound()) {
+        return;
+    }
+    // the bytes of the stream that nghttp2 has taken within the client's credit for it, and those read from the
+    // source: the progress of this response alone, not that of the connection's other streams, so that a stream that
+    // the client gives no credit is not kept by another one that moves (data that the client does not take is not
+    // read, as the stream's flow control holds it); a stream that is gone has made no more progress
+    int64_t taken = session.streamTakenBytes(stream_id);
+    uint64_t progress = (taken > 0 ? static_cast<uint64_t>(taken) : 0) + static_cast<uint64_t>(bytes_sent);
+    if (progress > last_progress) {
+        last_progress = progress;
+        timeout_renewal = true;
+    }
 }
 
 // a connection with a pumped response body waiting for its client is woken to check the bounds of the body even without
@@ -23936,6 +24052,12 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                         return nullptr;
                     }
                     if (poll_rv == 0) {
+                        // the response waits for its source, not for its client, which a verdict reached while it
+                        // waited for the client ends all the same (qore#7280)
+                        if (endClientWait(*session)) {
+                            endForRate(*session, xsink);
+                            return nullptr;
+                        }
                         // Stream not ready: register fd with event loop and
                         // retry reading on next continuePoll() call.
                         std::vector<std::pair<int, int>> extra_fds{{stream_fd, SOCK_POLLIN}};
@@ -24004,12 +24126,13 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                 int rv = http2_flush_with_input(*session, xsink);
                 if (*xsink) return nullptr;
 
+                // the data waits for the client to read the connection (qore#7280)
                 if (rv > 0) {
-                    return getSocketPollInfoHash(xsink, rv);
+                    return waitForClient(getSocketPollInfoHash(xsink, rv), *session, xsink);
                 }
 
                 if (session->hasPendingData()) {
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    return waitForClient(getSocketPollInfoHash(xsink, SOCK_POLLOUT), *session, xsink);
                 }
 
                 if (session->wantWrite()) {
@@ -24031,7 +24154,8 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                     int32_t conn_window = session->getStreamRemoteWindowSize(0);
                     if ((stream_window >= 0 && stream_window == 0) || conn_window == 0) {
                         ss_state = SS_RECV_WINDOW;
-                        return getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                        // the data waits for the client's credit (qore#7280)
+                        return waitForClient(getSocketPollInfoHash(xsink, SOCK_POLLIN), *session, xsink);
                     }
                 }
 
@@ -24054,8 +24178,8 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                 int rv = session->receiveData(0, xsink, &events);
                 if (*xsink) return nullptr;
                 if (events) {
-                    // Would block - poll for read
-                    return getSocketPollInfoHash(xsink, events);
+                    // Would block - poll for read; the data waits for the client's credit (qore#7280)
+                    return waitForClient(getSocketPollInfoHash(xsink, events), *session, xsink);
                 }
                 if (rv == 1) {
                     // Peer closed connection during streaming response
