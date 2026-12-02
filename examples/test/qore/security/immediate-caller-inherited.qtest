@@ -29,8 +29,9 @@
     HttpClientCreatorProof that library code makes is taken by the library code that it calls in its window there too.
     The run of trusted code below library code on a tenant's thread, task or asynchronous I/O callback takes in only
     library code: the host's code there is restricted.  A completion callback of a poll operation that a tenant
-    submitted runs for the tenant as its threads do; a tenant that is restricted cannot set a signal handler.  The
-    checks are in immediate-caller/immediate-caller-inherited-worker.q, which asks from the host Program's code, directly and
+    submitted runs for the tenant as its threads do; a sandboxed tenant (also one whose sandbox trusts its code
+    with uncontrolled APIs) cannot set a signal handler.  The checks are in
+    immediate-caller/immediate-caller-inherited-worker.q, which asks from the host Program's code, directly and
     through library code (immediate-caller/lib, a trusted module directory), and is run in each execution mode, on the
     IR tier and as a program compiled with qcc, and in immediate-caller/immediate-caller-callbacks-worker.q (the
     callbacks), which runs with signal handling.
@@ -194,17 +195,20 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
     }
 
-    #! the callbacks worker in each execution mode: it runs with signal handling, so without -b
+    #! the callbacks worker in each execution mode: it runs with signal handling if this test does (not under -b, as
+    #! with valgrind), and checks the signal cases only then
     testCallbacks() {
         string expected = (map $1 + "\n", CallbackExpected, Option::HAVE_SIGNAL_HANDLING || $1 !~ /-signal-/).join("");
+        # the worker has signal handling exactly when this test has it
+        string opts = (Option::HAVE_SIGNAL_HANDLING ? "" : " -b") + " --enable-debug";
         string prefix = makePrefix(dir + DirSep + "lib");
         string worker = quote(dir + DirSep + "immediate-caller-callbacks-worker.q");
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + " --enable-debug --exec-mode=" + mode
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + opts + " --exec-mode=" + mode
                 + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
         }
-        assertEq(expected, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
-            + " --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+        assertEq(expected, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + opts + " --exec-mode=tiered "
+            + worker + " ir"), ExecModeHarness::IRTierName);
     }
 
     #! the worker compiled with qcc

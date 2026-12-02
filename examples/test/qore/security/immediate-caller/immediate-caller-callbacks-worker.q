@@ -68,7 +68,7 @@ Program sub tenant(bool sandboxed, string mode, bool trusting = False) {
 #! has the tenant register the callback \a cb, which runs \a c, and triggers it
 auto sub trigger(Program p, string cb, code c) {
     if (cb == "signal") {
-        # code that is restricted or acts for restricted code cannot set a signal handler (a process-wide registry):
+        # sandboxed code (the sandboxed and the trusting tenants) cannot set a signal handler (a process-wide registry):
         # the tenant's handler then never runs
         try {
             return p.callFunction("t_signal", c);
