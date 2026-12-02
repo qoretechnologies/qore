@@ -318,7 +318,8 @@ f.close();
 # name:result:calls of the runtime helper in the jit mode (N = 50): the calls that need binding make a call each, the
 # others none; -2: not counted
 hash<string, list<auto>> expected = {
-    "hsz": (50, 50),
+    # a callee that only reads its hash<auto> parameter takes the fast entry for a narrower container (qore#8015, step 2b)
+    "hsz": (50, 0),
     "hcopy": (101, 50),
     "subclass": ("sub", 50),
     "softint": (250, 50),
