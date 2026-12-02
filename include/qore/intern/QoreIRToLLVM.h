@@ -3334,7 +3334,37 @@ private:
     llvm::CallInst* emitNativeCall(llvm::FunctionCallee fn, llvm::ArrayRef<llvm::Value*> args,
             const AbstractQoreFunctionVariant* callee, llvm::Module& module, llvm::Function* llvm_func,
             const llvm::Twine& name = "", llvm::Value* arg_cleanups = nullptr, int nargs = 0,
-            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false);
+            const FastEntryTakeOver* take_over = nullptr, bool ref_params_bound = false,
+            bool context_installed = false);
+
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a method of an object, or
+    //! nullptr if the call is made through the runtime (qore#8154)
+    /** The call (a DotEvalMethodDirect whose operand 0 is the receiver and whose operands from 1 are the arguments) takes
+        the fast entry only if the method is a user method (not static, not copy()) of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_operands_need_no_binding(): unwidened, as for a function) and
+        need no check for NOTHING.  The class of the receiver is checked when the call runs
+        (emitJitMethodFastEntryOrFallback()).  A call of a method of the current object (a CallMethodDirect or an
+        InvokeMethodDirect, qore#8168) has no receiver operand: its arguments are the operands from \a arg_start 0.
+    */
+    const BatchCalleeInfo* jitMethodFastEntry(const QoreIRInstruction* inst, int nargs, const QoreMethod* method,
+            const QoreClass* qc, const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
+            bool call_gives_args, int arg_start = 1) const;
+
+    //! Emits the call of the fast entry of a method of an object on a receiver of exactly the class of the call, with
+    //! the runtime call as the fallback (qore#8154)
+    /** The call enters the context of the method first (qore_rt_try_enter_native_method_jit_v1()); a receiver for which it
+        refuses (an override or a subclass, a weak reference, an object being destroyed or deleted, a Program that is
+        sandboxed or has a thread entry handler pending, a parameterized class) takes the fallback, which the caller
+        emits with \a emit_fallback after the arguments that the fast entry took without boxing are stored in the array
+        of the call.  The result has the return kind of the fast entry.  \a receiver is nullptr for a call of a method of
+        the current object (qore#8168), which enters it with qore_rt_try_enter_native_method_self_jit_v1().
+    */
+    llvm::Value* emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
+            llvm::Value* receiver, llvm::Function* fast_fn, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs,
+            const std::function<llvm::Value*()>& emit_fallback, std::string& error);
 
     //! Emits a call that AOT-compiled code makes directly to a native entry of user code, with its frame
     /** As emitNativeCall(); the callee is the call target of \a target_slot in this function's context, and the

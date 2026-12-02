@@ -142,7 +142,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa`, `bench-implicit.q`'s `mi ms si` and `bench.q`'s `fp ff`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
@@ -178,6 +178,8 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-owning.q` | `sf_try_w` `s_try_w` `m_try_w` `mf_try_w` `sf_w` `sf_try_r` | a call that owns a temporary list argument that the method writes: a final static, a static, an instance and a final instance method in a try block, a final static method outside one, a final static method that only reads it (qore#7043, #6860) |
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |
 | `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
+| `bench-objpseudo.q` | `ou` `oc` `ot` | pseudo-methods of objects whose class has no method of the name (qore#8144): `uniqueHash()` of a `Socket` local, `className()` of an object of a user class, `typeCode()` of an object in an untyped local |
+| `bench-objmethod.q` | `om` `sm` `dm` | calls at a pseudo-method call site of objects whose class defines a method of the name (qore#8160): `className()` of an `object` local of a class that defines it, `uniqueHash()` of a `Socket` local holding an object of a subclass that defines it; an ordinary method of an object in an untyped local (a call by a name that is not that of a pseudo-method) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
 | `bench-implicit.q` | `mi` `ms` `si` | `map` of an int list and of a string list, `select` of an int list, over 4 elements, whose expressions read `$2` (`NOTHING` for `map` and `select`), so that each element pushes and pops a list of implicit arguments in the compiled modes, which do so only when an expression needs the list (the AST interpreter always does; qore#7917) |
 | `bench-dispatch.q` | `qp` `qs` `vm` `cp` | method calls that native code dispatches at run time (qore#8060): `Queue::push()` and `Queue::size()` of a builtin class, a method of a class called on an object of a subclass that overrides it (found by name), `copy()` of an object |
