@@ -101,7 +101,6 @@
     code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
     <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
 
-
     @par Library Modules Set Their Own Parse Options
     A library module on the process-wide module path sets its own parse options regardless of which %Program loads it first.
     Calls retain the caller's functional-domain restrictions. If a restricted %Program loads \c HttpServerUtil first,
@@ -1615,11 +1614,6 @@
     variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
     @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
 
-    @par JIT Optimization and Debug Information
-    The JIT generates machine code at the @ref jit_optimization_level "selected optimization level", and debugger support
-    is off by default unless you enable @ref jit_debugging "QORE_JIT_DEBUG_INFO" to let gdb and lldb show compiled
-    functions and their source lines (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
-
     @par Password Hashing and Key Derivation
     @ref password_hashing "Password hashing functions" generate and verify Argon2id, scrypt, bcrypt and PBKDF2
     hashes in their @ref password_hash_formats "interoperable formats". For raw key bytes, use @ref Qore::argon2id()
@@ -2442,7 +2436,7 @@
     A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or
     all of its parameters without a default value, but not one with only some of them, so that modules mapping methods
     whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
-    (<a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
+    <a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -3284,8 +3278,7 @@
     - @ref qorecryptointro "QoreCrypto": envelope encryption for sensitive long-lived records
     - @ref qoreguardrailsintro "QoreGuardrails": input/output guardrails for AI chat endpoints
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
-    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types, abstract provider classes and an
-      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context (<a href="https://github.com/qoretechnologies/qore/issues/8157">issue 8157</a>)
+    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types and abstract provider classes
     - @ref qorellmutilsintro "QoreLlmUtils": pluggable LLM backend abstraction for chat completions
     - @ref qoremediautilsintro "QoreMediaUtils": provider-neutral generative media (image and video)
     - @ref qoremlutilsintro "QoreMLUtils": hyperparameter optimization and model explainability
@@ -3395,12 +3388,15 @@
 
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
+    - @ref Qore::Program::existsFunction() "Program::existsFunction()" and @ref Qore::exists_function() "exists_function()"
+      now find a function by any name, including a namespace-qualified one, under which
+      @ref Qore::Program::callFunction() "Program::callFunction()" can call it; such names previously returned
+      @ref False (<a href="https://github.com/qoretechnologies/qore/issues/8293">issue 8293</a>)
 
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;
       <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
-
 
     - a read of <tt>self.</tt><em>member</em> in a method of a deleted object raises \c OBJECT-ALREADY-DELETED, as a
       read of the member by its name does, instead of giving no value after running the class's member gate on the
@@ -3416,7 +3412,6 @@
       @ref Qore::Reflection::AbstractReflectionFunction::getCodeFlagList() "getCodeFlagList()" now return the flags
       common to visible user variants (such as \c CF_DEPRECATED and \c CF_USES_EXTRA_ARGS), and
       @ref Qore::Reflection::AbstractReflectionFunction::getDomain() "getDomain()" uses the defining Program's parse options (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
-
 
     - a closure declared with a modifier other than \c synchronized, such as <tt>deprecated sub () {}</tt>, is no longer
       created as synchronized (@ref closure_modifiers; <a href="https://github.com/qoretechnologies/qore/issues/8202">issue 8202</a>)
