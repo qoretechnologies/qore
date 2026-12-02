@@ -269,7 +269,7 @@ static void checkExplicitExit(const char* mode) {
     QoreProgramHelper pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES, xsink);
     const char* source = signal
         ? "set_signal_handler(SIGUSR1, sub(int sig) { if (gettid() != 0) { abort(); } exit(17); });"
-          "kill(getpid(), SIGUSR1); while (True) { usleep(1000); }"
+          "kill(getpid(), SIGUSR1); Counter never(1); never.waitForZero();"
         : active ? "if (num_threads() != 2) { abort(); } exit(17);"
         : "if (num_threads() != 1) { abort(); } exit(17);";
     pgm->parse(source, "explicit-exit", &xsink);
