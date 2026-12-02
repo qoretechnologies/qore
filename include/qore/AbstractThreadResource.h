@@ -33,6 +33,8 @@
 
 #define _QORE_ABSTRACTTHREADRESOURCE_H
 
+class QoreProgram;
+
 #include <qore/AbstractPrivateData.h>
 
 //! base class for saving data using Qore's thread resource management system

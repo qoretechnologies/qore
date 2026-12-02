@@ -2452,6 +2452,11 @@
     whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
     <a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
 
+    @par Read-Only Copy of the Startup Environment
+    @ref Qore::get_startup_environment() "get_startup_environment()" and the C++ functions
+    \c qore_get_startup_environment() and \c qore_get_startup_environment_value() return the environment as it was
+    when the library was initialized, which later changes do not affect (issue #8215).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -3405,6 +3410,10 @@
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
 
+    - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
+      operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
+      @ref Qore::SSLPrivateKey "SSLPrivateKey" error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8271">issue 8271</a>)
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
     - @ref Qore::Program::existsFunction() "Program::existsFunction()" and @ref Qore::exists_function() "exists_function()"

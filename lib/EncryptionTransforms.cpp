@@ -102,6 +102,7 @@ public:
         }
 
         state = STATE_OK;
+        QoreOpenSSLErrorScope err_scope;
 
         EVP_CipherInit_ex(*ctx, ce.cipher_type, nullptr, nullptr, nullptr, do_crypt);
 
@@ -182,6 +183,7 @@ public:
             return std::make_pair(0, 0);
         }
 
+        QoreOpenSSLErrorScope err_scope;
         if (!src) {
             // if the input is done
             int tmplen;
@@ -387,6 +389,7 @@ const EVP_CIPHER* q_lookup_cipher(const char* cipher) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_CIPHER* c = EVP_CIPHER_fetch(nullptr, cipher, nullptr);
     if (c) {
         cipher_cache[cipher] = c;

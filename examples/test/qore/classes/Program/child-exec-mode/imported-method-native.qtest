@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../../TestInterpreter.qm
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class ImportedMethodNativeTest
+
+#! qore#8273: the code of a Program in AST or IR mode is never compiled to native code, also when a child Program runs it
+/** A child Program in IR mode imports two classes of its parent and calls a method through a receiver of the base
+    class; its IR interpreter runs the method inline, which counts its calls.  When the method's Program ran in AST
+    mode, its calls promoted it to native code (only the IR mode of the method's Program was checked).  Now only the
+    code of a Program in JIT or tiered mode is compiled to native code: ExecModeHarness::run() refuses a run in AST or
+    IR mode that compiles anything, and requires native code in JIT mode.
+*/
+class ImportedMethodNativeTest inherits QUnit::Test {
+    public {
+        #! the script: the parent's mode is given on the command line, the child's is IR
+        const Script = "%modern
+class B { int next(int v) { return v + 1; } }
+class D inherits B { int next(int v) { return v + 2; } }
+Program foreign(PO_NO_INHERIT_USER_CLASSES | PO_NO_CHILD_PO_RESTRICTIONS);
+foreign.importClass(\"B\");
+foreign.importClass(\"D\");
+foreign.setExecMode(EM_IR);
+foreign.parse(\"%modern\\nint sub call(*B receiver, int value) { value = receiver.next(value); return value; }\\n\",
+    \"foreign\");
+D d();
+B b();
+int t = 0;
+for (int i = 0; i < 16; ++i) {
+    t += foreign.callFunction(\"call\", d, i) + foreign.callFunction(\"call\", b, i);
+}
+printf(\"%d\\n\", t);
+";
+
+        #! the script of the JIT child: the parent's mode is given on the command line, the child's is JIT
+        const JitChildScript = "%modern
+int sub parentNext(int v) { return v + 3; }
+Program child(PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_CHILD_PO_RESTRICTIONS);
+child.importFunction(\"parentNext\");
+child.setExecMode(EM_JIT);
+child.parse(\"%modern\\nint sub call(int value) { int t = 0; for (int i = 0; i < 8; ++i) { t += parentNext(value + i); }\"
+    \" return t; }\\n\", \"child\");
+int t = 0;
+for (int i = 0; i < 16; ++i) {
+    t += child.callFunction(\"call\", i);
+}
+printf(\"%d\\n\", t);
+";
+    }
+
+    constructor() : QUnit::Test("imported method native code", "1.0") {
+        addTestCase("a child Program in IR mode does not make native code of its parent's methods",
+            \childRunsParentMethods());
+        addTestCase("a child Program in JIT mode does not make native code of its parent's functions",
+            \jitChildCallsParentFunction());
+        set_return_value(main());
+    }
+
+    #! writes a script to a file in a directory and returns its path
+    private static string writeScript(string dir, string name, string script) {
+        string path = dir + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(script);
+        f.close();
+        return path;
+    }
+
+    #! The batch of a native function of a JIT child does not compile its parent's functions (the batch callees)
+    /** The child's own code is compiled in every mode, so the trace is checked for the parent's function only.
+    */
+    jitChildCallsParentFunction() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        TmpDir dir("qore-imported-function-native-");
+        string path = writeScript(dir.path, "imported-function-native.qr", JitChildScript);
+        # each call: 8 * value + 28 + 24; 16 calls with 0..15: 8 * 120 + 16 * 52
+        string expected = "1792\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+                "%s -b --exec-mode=%s %s", libdir, libdir, qore_bin, mode, path));
+            assertEq(expected, r.out, mode);
+            assertEq(0, r.rc, mode + " exit status");
+            # the child compiles its own code, as its mode requires
+            assertTrue((select r.trace, $1 =~ /'call@/).size() > 0, mode + ": the child's code is native code");
+            list<string> parent_native = select r.trace, $1 =~ /'parentNext@/;
+            if (mode == "ast" || mode == "ir") {
+                assertEq((), parent_native, mode + ": the parent's function is not native code");
+            }
+        }
+    }
+
+    childRunsParentMethods() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        TmpDir dir("qore-imported-method-native-");
+        string path = dir.path + "/imported-method-native.qr";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(Script);
+        f.close();
+        # 16 calls of D::next() and of B::next() with 0..15: 2 * 120 + 16 * 2 + 16 * 1
+        string expected = "288\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # AST and IR mode: no native code (the methods of the AST-mode parent were compiled); JIT mode: native
+            # code (the parent's top-level code); tiered mode: either
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --exec-mode=%s "
+                "%s", libdir, libdir, qore_bin, mode, path));
+            assertEq(expected, out, mode);
+        }
+    }
+}

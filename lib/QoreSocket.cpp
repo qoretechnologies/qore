@@ -56,6 +56,7 @@
 #include <qore/QoreSocket.h>
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -6128,6 +6129,7 @@ SSLSocketHelper::~SSLSocketHelper() {
 int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, QoreSSLCertificate* cert,
         QoreSSLPrivateKey* pkey) {
     SSLSocketReferenceHelper ssrh(this);
+    QoreOpenSSLErrorClearer err_clearer;
 
     assert(!ssl);
     assert(!ctx);
@@ -6381,7 +6383,7 @@ int SSLSocketHelper::setAlpnProtocols(const std::vector<std::string>& protocols)
     }
 
     // Set ALPN protocols for client
-    ERR_clear_error();
+    QoreOpenSSLErrorScope err_scope;
     if (SSL_set_alpn_protos(ssl, alpn_wire_format.data(), alpn_wire_format.size()) != 0) {
         return -1;
     }
@@ -12987,6 +12989,7 @@ SSLSocketHelper* SSLSocketHelper::wireTls() {
 
 bool SSLSocketHelper::startStaging(ExceptionSink* xsink) {
     assert(!outer && !staged);
+    QoreOpenSSLErrorScope err_scope;
     BIO* writer = nullptr;
     BIO* network = nullptr;
     // Only the writer-to-network direction is used. The read BIO stays connected to the socket.
@@ -13054,6 +13057,7 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
             // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
             // or reset the connection can be read
             write_failed.store(true, std::memory_order_release);
+            ERR_clear_error();
             xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "could not send a buffered TLS record");
             return -1;
         }

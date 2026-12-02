@@ -33,6 +33,9 @@
 
 #define _QORE_QOREABSTRACTLOGGERINTERFACE_H
 
+class QoreStringNode;
+class ExceptionSink;
+
 #include <qore/AbstractPrivateData.h>
 
 //! Minimal abstract logger interface for use in libqore

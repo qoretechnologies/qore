@@ -65,6 +65,7 @@
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
@@ -35718,6 +35719,20 @@ static QoreValue f_dbg_closure_call_cache_program_misses(const QoreListNode* par
     return qore_dbg_closure_call_cache_program_misses.load(std::memory_order_relaxed);
 }
 
+//! returns the number of evaluations of the generic arithmetic and bitwise opcodes (AddAny, SubAny, MulAny, AndAny,
+//! OrAny, XorAny) by the IR interpreter that computed the result without an AST operator node (qore#8275)
+static QoreValue f_dbg_ir_generic_arith_fast_evals(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_ir_generic_arith_fast_evals.load(std::memory_order_relaxed);
+}
+
+//! returns the number of evaluations of the generic arithmetic and bitwise opcodes by the IR interpreter through an
+//! AST operator node (qore#8275)
+static QoreValue f_dbg_ir_generic_arith_node_evals(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_ir_generic_arith_node_evals.load(std::memory_order_relaxed);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
@@ -40041,6 +40056,17 @@ static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+// defined in Http2Session.cpp
+DLLLOCAL QoreListNode* qore_dbg_http2_session_states();
+
+//! Debug-only: returns a description of every live HTTP/2 session of the process and of each of its streams
+/** One string for each session (client and server), with a line for each stream (see Http2Session::describeState());
+    a test prints it when an HTTP/2 request fails, so that the state of the server's stream is known (qore#7826)
+*/
+static QoreValue f_dbg_http2_session_states(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http2_session_states();
+}
+
 //! the bytes that bounded CONNECT stream Queues have no room for, and the most since dbg_quic_connect_queue_watch()
 //! (issue #5877)
 static std::atomic<int64_t> qore_dbg_quic_connect_queue_pending{0};
@@ -43370,7 +43396,44 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
         ? std::numeric_limits<int64>::max() : size);
 }
 
+//! Debug-only: reads every thread's call stack while another thread is parked in a frame that it has just published
+/** The first other thread that then publishes a call stack location with one of the given call names (and, if
+    \a callers is not empty, called by a frame with one of those call names) waits right after publishing it until the
+    stacks have been read, so that a test can observe a frame that is far too short for a concurrent reader to see
+    (a walk of the stack of a thread that keeps calling observes that thread after its next pop; see
+    QoreThreadList::walkCallStack()).  Only one thread can wait in this function at a time.  DEBUG builds only.
+
+    The timeout covers the wait for a thread to park, not the read of the stacks, which takes the locks of the thread
+    list and of each thread's Program: a name of a call made while the thread holds one of them (a call made by a parse
+    commit of its Program, for example) would block the reader, and the parked thread with it, for ever.
+
+    @param names the call names of the location (as in CallStackInfo::function)
+    @param callers the call names of the caller's frame, or an empty list for any caller
+    @param timeout_ms the maximum time to wait for a thread to publish a matching location
+
+    @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" (a native call that published its
+    frame without a runtime helper) or \c "ordinary", the kind of call that published the location, \c stacks:
+    every thread's call stack (as returned by get_all_thread_call_stacks()) read while the thread was parked
+
+    @throw DBG-STACK-PARK-TIMEOUT no other thread published a matching location within the timeout
+    @throw DBG-STACK-PARK-ERROR another thread is already waiting in this function, or invalid arguments
+*/
+static QoreValue f_dbg_read_stacks_at_frame(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreListNode* names = get_param_value(params, 0).get<const QoreListNode>();
+    const QoreListNode* callers = get_param_value(params, 1).get<const QoreListNode>();
+    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+    return qore_dbg_read_stacks_at_frame(names, callers, timeout_ms, xsink);
+}
+
+//! Debug-only: peeks at the head of the current thread's OpenSSL error queue (0 if empty; qore#8271)
+static QoreValue f_dbg_ssl_peek_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(ERR_peek_error());
+}
+
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -44195,6 +44258,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_closure_call_cache_program_misses", f_dbg_closure_call_cache_program_misses,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_generic_arith_fast_evals", f_dbg_ir_generic_arith_fast_evals, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_generic_arith_node_evals", f_dbg_ir_generic_arith_node_evals, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
@@ -44509,6 +44576,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http2_session_states", f_dbg_http2_session_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     qns.addBuiltinVariant("dbg_quic_connect_queue_watch", f_dbg_quic_connect_queue_watch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threshold", QC_QUEUE->getOrNothingTypeInfo(),
         QORE_PARAM_NO_ARG, "queue");
@@ -44855,6 +44924,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_add_runtime_static_var_class", f_dbg_add_runtime_static_var_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "value");
+    qns.addBuiltinVariant("dbg_ssl_peek_error", f_dbg_ssl_peek_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
 }
 
 #undef QDOM_DEBUG_HOOK

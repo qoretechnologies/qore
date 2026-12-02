@@ -32,6 +32,8 @@
 #ifndef _QORE_QOREBUILTINSRCLOC_H
 #define _QORE_QOREBUILTINSRCLOC_H
 
+#include <qore/common.h>
+
 //! RAII helper that records a .qpp source location for the duration of
 //! its scope, so that builtin variant constructors running inside can
 //! stash it on the variant.  <tt>qpp</tt> emits one of these around each

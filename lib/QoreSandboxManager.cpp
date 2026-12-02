@@ -2492,11 +2492,25 @@ QoreSandboxManager* QoreSandboxManager::createWebSafe() {
 //------------------------------------------------------------------------------
 
 void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator,
-        bool policy, bool* own_additive) {
+        bool policy, bool* own_additive, QoreSandboxManager** pending) {
     own = nullptr;
     creator = nullptr;
     if (own_additive) {
         *own_additive = false;
+    }
+    if (pending) {
+        *pending = nullptr;
+        // the sandbox of the code that added the pending code governs the code that the thread that holds the parse
+        // lock parses and commits, before it is attached to the Program when the code is committed: module code that
+        // the parse or the commit runs (a class handler) is governed by it, also when other code commits the code
+        // (qore#8243).  The pending managers are only changed with the parse lock held, by the thread that holds it
+        if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
+            QoreSandboxManager* sm = policy ? pending_creator_policy : pending_creator_sandbox;
+            if (sm) {
+                sm->ref();
+                *pending = sm;
+            }
+        }
     }
     // Almost every program has no manager, and this runs at every cancellation point of every thread running in
     // the program, so that is decided without sm_lock.  A manager set concurrently is found by the next lookup,
@@ -2959,27 +2973,66 @@ int qore_program_private::pendCreatorSandbox(QoreParseCreatorSandbox& pcs, Excep
         }
         return QoreSandboxComposition::combine({pending, add});
     };
-    // both are made before either is changed, so that a failure changes neither
+    // the sandbox of the code that created the Program or added code to it as it will be once the pending code is
+    // committed (see addCreatorSandbox()), referenced, or nullptr
+    auto view = [](QoreSandboxManager* kept, QoreSandboxManager* pending) -> QoreSandboxManager* {
+        if (!pending || (kept && QoreSandboxComposition::same(kept, pending))) {
+            if (kept) {
+                kept->ref();
+            }
+            return kept;
+        }
+        if (!kept) {
+            pending->ref();
+            return pending;
+        }
+        return QoreSandboxComposition::combine({kept, pending});
+    };
+    // all are made before any is changed, so that a failure changes nothing
     ReferenceHolder<QoreSandboxManager> sm(nullptr, nullptr);
     ReferenceHolder<QoreSandboxManager> policy(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> sm_view(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> policy_view(nullptr, nullptr);
     try {
         sm = combine(pending_creator_sandbox, pcs.sm);
         policy = combine(pending_creator_policy, pcs.policy);
+        if (sm || policy) {
+            QoreSandboxManager* kept_ptr;
+            QoreSandboxManager* kept_policy_ptr;
+            getCreatorSandboxRefs(kept_ptr, kept_policy_ptr);
+            ReferenceHolder<QoreSandboxManager> kept(kept_ptr, nullptr);
+            ReferenceHolder<QoreSandboxManager> kept_policy(kept_policy_ptr, nullptr);
+            sm_view = view(*kept, sm ? *sm : pending_creator_sandbox);
+            policy_view = view(*kept_policy, policy ? *policy : pending_creator_policy);
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return -1;
     }
-    if (sm) {
-        if (pending_creator_sandbox) {
-            pending_creator_sandbox->deref(nullptr);
+    if (sm || policy) {
+        if (sm) {
+            if (pending_creator_sandbox) {
+                pending_creator_sandbox->deref(nullptr);
+            }
+            pending_creator_sandbox = sm.release();
         }
-        pending_creator_sandbox = sm.release();
-    }
-    if (policy) {
-        if (pending_creator_policy) {
-            pending_creator_policy->deref(nullptr);
+        if (policy) {
+            if (pending_creator_policy) {
+                pending_creator_policy->deref(nullptr);
+            }
+            pending_creator_policy = policy.release();
         }
-        pending_creator_policy = policy.release();
+        for (QoreSandboxManager* m : {pending_creator_view, pending_policy_view}) {
+            if (m) {
+                m->deref(nullptr);
+            }
+        }
+        pending_creator_view = sm_view.release();
+        pending_policy_view = policy_view.release();
+        pending_creator_set.store(true, std::memory_order_release);
+        // a thread whose sandbox lookups found no manager in its contexts looks again (see
+        // ProgramThreadCountContextHelper::sandboxChainClear())
+        qore_sandbox_manager_generation.fetch_add(1, std::memory_order_seq_cst);
     }
     // code that restricted code calls is restricted for the classes that it declares, also when a manager of a Program
     // that trusts its code governs it: such code acts for the restricted code (qore#7635)
@@ -3049,6 +3102,19 @@ void qore_program_private::releaseRetiredCreatorSandbox(ExceptionSink* xsink) {
 }
 
 void qore_program_private::getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
+    // in the thread that parses or commits pending code, the sandbox as it will be once the code is committed: module
+    // code that the parse or the commit runs sees the sandbox of the code that added the pending code (qore#8243)
+    if (pending_creator_set.load(std::memory_order_acquire) && parsingLocked()) {
+        creator = pending_creator_view;
+        policy = pending_policy_view;
+        if (creator) {
+            creator->ref();
+        }
+        if (policy) {
+            policy->ref();
+        }
+        return;
+    }
     getCreatorSandboxRefs(creator, policy);
     if (creator || policy) {
         return;
@@ -3072,6 +3138,13 @@ bool qore_program_private::pendingCreatorSandboxIsRestricted() const {
 void qore_program_private::dropPendingCreatorSandbox() {
     pending_restricted_caller = false;
     pending_restricted_mark = false;
+    pending_creator_set.store(false, std::memory_order_release);
+    for (QoreSandboxManager** m : {&pending_creator_view, &pending_policy_view}) {
+        if (*m) {
+            (*m)->deref(nullptr);
+            *m = nullptr;
+        }
+    }
     if (pending_creator_sandbox) {
         pending_creator_sandbox->deref(nullptr);
         pending_creator_sandbox = nullptr;

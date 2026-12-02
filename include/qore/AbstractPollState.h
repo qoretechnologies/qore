@@ -33,6 +33,10 @@
 
 #define _QORE_INTERN_ABSTRACTPOLLSTATE_H
 
+#include <qore/QoreValue.h>
+
+#include <qore/common.h>
+
 #include <vector>
 
 //! Descriptor for an extra fd that a poll-state wants the controller to watch.

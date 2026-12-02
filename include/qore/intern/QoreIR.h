@@ -4313,6 +4313,26 @@ public:
     std::vector<QoreIRValue> release_values;
 };
 
+//! Returns true if the value defined by \a def is the element of a functional loop whose IteratorNext releases the
+//! Phi \a phi_id with it (QoreIRIteratorNextInstruction::release_values)
+/** Such a Phi (<tt>($2 ?? $1).n</tt>) does not take the element's reference over from the slot of the IteratorNext:
+    the slot keeps the element until the loop takes the next one, and the Phi holds a reference of its own, which the
+    temp scope of the loop's code can release when it ends; the element is then released when the AST interpreter
+    releases it, after the accumulator of a fold that the expression's value replaced (qore#8258)
+*/
+DLLLOCAL inline bool qore_ir_phi_released_with_element(const QoreIRInstruction* def, uint32_t phi_id) {
+    if (!def || def->opcode != QoreIROpcode::IteratorNext) {
+        return false;
+    }
+    const auto* next = static_cast<const QoreIRIteratorNextInstruction*>(def);
+    for (const QoreIRValue& v : next->release_values) {
+        if (v.id == phi_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class QoreIROnBlockExitInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(OnBlockExit)

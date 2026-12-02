@@ -33,11 +33,17 @@
 
 #define _QORE_TYPEDHASHDECL_H
 
+#include <qore/common.h>
+
 // forward references
 class typed_hash_decl_private;
 class QoreExternalMemberBase;
 class QoreExternalProgramLocation;
 class QoreProgram;
+class QoreHashNode;
+class QoreTypeInfo;
+class ExceptionSink;
+class QoreNamespace;
 
 //! typed hash declaration
 /** @since %Qore 0.8.13

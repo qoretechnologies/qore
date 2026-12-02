@@ -32,6 +32,22 @@
 
 #define _QORE_QOREREFLECTION_H
 
+#include <qore/QoreParseOptions.h>
+
+class QoreExternalProgramLocation;
+class QoreClass;
+class QoreNamespace;
+class QoreProgram;
+class QoreTypeInfo;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 //! external wrapper class for function and call variants
 /** @since %Qore 0.9
 */

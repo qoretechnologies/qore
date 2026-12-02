@@ -40,6 +40,7 @@
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
+#include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/QC_EventNotifier.h"
@@ -62,6 +63,7 @@
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/ql_compression.h"
 
@@ -3658,7 +3660,10 @@ struct qore_httpclient_priv {
 
         // Generate cnonce (16 random bytes → hex)
         unsigned char cnonce_bytes[16];
-        RAND_bytes(cnonce_bytes, sizeof(cnonce_bytes));
+        {
+            QoreOpenSSLErrorScope err_scope;
+            RAND_bytes(cnonce_bytes, sizeof(cnonce_bytes));
+        }
         char cnonce_hex[33];
         for (int i = 0; i < 16; ++i) {
             snprintf(cnonce_hex + i * 2, 3, "%02x", cnonce_bytes[i]);
@@ -6739,6 +6744,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 future_obj->deref(xsink);
 
                 if (*xsink) {
+                    // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
+                    qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
                     // the request future's timeout is this client's own "timeout" option expiring; report
                     // the SOCKET-TIMEOUT that the HTTPClient methods document rather than the future's
                     // implementation-level error code

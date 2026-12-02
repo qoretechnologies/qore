@@ -4787,7 +4787,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::AddAny
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
                             || is_new_container(def_inst[inc.value.id]->opcode))))
-                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]) {
+                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
+                    && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
             }
         }
@@ -4808,7 +4809,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (const auto& inc : phi->incoming) {
                     uint32_t id = inc.value.id;
                     if (!inc.value.isValid() || id >= counts.size() || phi_takes_incoming[id] || phi_uses[id] != 1
-                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]) {
+                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]
+                            || qore_ir_phi_released_with_element(def_inst[id], phi->result.id)) {
                         continue;
                     }
                     // the result container of map and hash map: a new list or hash (issue #6262)
@@ -25437,6 +25439,148 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
     return QoreValue();
 }
 
+#ifdef DEBUG
+//! the evaluations of the generic arithmetic and bitwise opcodes (AddAny, SubAny, MulAny, AndAny, OrAny, XorAny) by
+//! evalBinary() that ir_generic_arith_fast() computed (dbg_ir_generic_arith_fast_evals(); qore#8275)
+std::atomic<int64_t> qore_dbg_ir_generic_arith_fast_evals{0};
+//! the evaluations of the generic arithmetic and bitwise opcodes by evalBinary() through an AST operator node
+//! (dbg_ir_generic_arith_node_evals(); qore#8275)
+std::atomic<int64_t> qore_dbg_ir_generic_arith_node_evals{0};
+#endif
+
+//! counts an evaluation of a generic arithmetic or bitwise opcode through an AST operator node (debug builds)
+static inline void ir_count_generic_arith_node_eval() {
+#ifdef DEBUG
+    qore_dbg_ir_generic_arith_node_evals.fetch_add(1, std::memory_order_relaxed);
+#endif
+}
+
+//! the kinds of the operands of a generic arithmetic or bitwise opcode that ir_generic_arith_fast() computes
+enum class IRArithOperandKind : unsigned char {
+    Int,        //!< an inline (48-bit) int
+    Nothing,    //!< NOTHING
+    Float,      //!< an inline float
+    Other,      //!< any other value: the operator node computes the operation
+};
+
+//! returns the kind of an operand of a generic arithmetic or bitwise opcode for ir_generic_arith_fast()
+/** Only the inline representations: an int out of the inline range and a float stored as a node are Other, and the
+    operator node computes their operations
+*/
+static inline IRArithOperandKind ir_arith_operand_kind(const QoreValue& v) {
+    if (v.isInt()) {
+        return IRArithOperandKind::Int;
+    }
+    // NOTHING is the value with no bits set (QoreValue::VAL_NOTHING)
+    if (!v.rawBits()) {
+        return IRArithOperandKind::Nothing;
+    }
+    if (v.isFloat()) {
+        return IRArithOperandKind::Float;
+    }
+    return IRArithOperandKind::Other;
+}
+
+//! returns the value of an operand of kind Int, Nothing or Float as QoreValue::getAsBigInt() gives it
+static inline int64 ir_arith_operand_int(const QoreValue& v, IRArithOperandKind kind) {
+    switch (kind) {
+        case IRArithOperandKind::Int:
+            return v.getInt();
+        case IRArithOperandKind::Float:
+            // saturated; NaN gives 0, as QoreValue::getAsBigInt() converts a float
+            return q_float_to_int64(v.getDouble());
+        default:
+            assert(kind == IRArithOperandKind::Nothing);
+            return 0;
+    }
+}
+
+//! returns the value of an operand of kind Int, Nothing or Float as QoreValue::getAsFloat() gives it
+static inline double ir_arith_operand_float(const QoreValue& v, IRArithOperandKind kind) {
+    switch (kind) {
+        case IRArithOperandKind::Float:
+            return v.getDouble();
+        case IRArithOperandKind::Int:
+            return static_cast<double>(v.getInt());
+        default:
+            assert(kind == IRArithOperandKind::Nothing);
+            return 0.0;
+    }
+}
+
+//! Computes a generic arithmetic or bitwise opcode for two operands that are inline ints, inline floats or NOTHING
+//! without an AST operator node, with the result that the operator gives (qore#8275)
+/** The cases of QorePlusOperatorNode, QoreMinusOperatorNode and QoreMultiplicationOperatorNode::evalImpl() for these
+    types, in their order:
+    - x - NOTHING: x itself (the minus operator's first case; a float -0.0 stays -0.0)
+    - a float operand: the float operation on both operands converted with getAsFloat() (NOTHING is 0.0, so
+      x + NOTHING is x + 0.0, which is 0.0 for -0.0)
+    - NOTHING with NOTHING: NOTHING
+    - an int operand: the int operation on both operands converted with getAsBigInt() (NOTHING is 0); the operations
+      wrap on overflow, as the operators' int64 operations do in the code that the compilers generate for them and as
+      the native code of the opcodes does (QoreIRToLLVM::emitAnyArithFastPath())
+
+    and of QoreBinaryAndOperatorNode, QoreBinaryOrOperatorNode and QoreBinaryXorOperatorNode::evalImpl(), which apply
+    no plugin operation to these types: the int operation on both operands converted with getAsBigInt() (NOTHING is 0,
+    so NOTHING & NOTHING is 0; a float is converted saturated).
+
+    @return true with the result in \a result, or false if an operand is of another type (or a value of these types
+    that is not stored inline), whose operation the caller evaluates with the operator node
+*/
+static inline bool ir_generic_arith_fast(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
+        QoreValue& result) {
+    IRArithOperandKind lk = ir_arith_operand_kind(left);
+    if (lk == IRArithOperandKind::Other) {
+        return false;
+    }
+    IRArithOperandKind rk = ir_arith_operand_kind(right);
+    if (rk == IRArithOperandKind::Other) {
+        return false;
+    }
+#ifdef DEBUG
+    qore_dbg_ir_generic_arith_fast_evals.fetch_add(1, std::memory_order_relaxed);
+#endif
+    switch (op) {
+        case QoreIROpcode::AddAny:
+        case QoreIROpcode::SubAny:
+        case QoreIROpcode::MulAny: {
+            // the minus operator gives its left operand itself for a right operand with no value, before every other
+            // case
+            if (op == QoreIROpcode::SubAny && rk == IRArithOperandKind::Nothing) {
+                result = left;
+                return true;
+            }
+            if (lk == IRArithOperandKind::Float || rk == IRArithOperandKind::Float) {
+                double l = ir_arith_operand_float(left, lk);
+                double r = ir_arith_operand_float(right, rk);
+                result = QoreValue(op == QoreIROpcode::AddAny ? l + r : (op == QoreIROpcode::SubAny ? l - r : l * r));
+                return true;
+            }
+            if (lk == IRArithOperandKind::Nothing && rk == IRArithOperandKind::Nothing) {
+                result = QoreValue();
+                return true;
+            }
+            // two's complement wrapping, without the undefined behavior of a signed overflow
+            uint64_t l = static_cast<uint64_t>(ir_arith_operand_int(left, lk));
+            uint64_t r = static_cast<uint64_t>(ir_arith_operand_int(right, rk));
+            result = QoreValue(static_cast<int64>(op == QoreIROpcode::AddAny
+                ? l + r : (op == QoreIROpcode::SubAny ? l - r : l * r)));
+            return true;
+        }
+        case QoreIROpcode::AndAny:
+        case QoreIROpcode::OrAny:
+        case QoreIROpcode::XorAny: {
+            int64 l = ir_arith_operand_int(left, lk);
+            int64 r = ir_arith_operand_int(right, rk);
+            result = QoreValue(op == QoreIROpcode::AndAny ? (l & r) : (op == QoreIROpcode::OrAny ? (l | r) : (l ^ r)));
+            return true;
+        }
+        default:
+            assert(false);
+            return false;
+    }
+}
+
 QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink) {
     switch (op) {
@@ -25445,6 +25589,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::AddFloat:
             return QoreValue(left.getAsFloat() + right.getAsFloat());
         case QoreIROpcode::AddAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QorePlusOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25509,6 +25658,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::SubFloat:
             return QoreValue(left.getAsFloat() - right.getAsFloat());
         case QoreIROpcode::SubAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QoreMinusOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25546,6 +25700,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::MulFloat:
             return QoreValue(left.getAsFloat() * right.getAsFloat());
         case QoreIROpcode::MulAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QoreMultiplicationOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25605,23 +25764,44 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::AndInt:
             return QoreValue(left.getAsBigInt() & right.getAsBigInt());
         case QoreIROpcode::AndAny: {
-            ValueHolder node(QoreValue(new QoreBinaryAndOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryAndOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::OrInt:
             return QoreValue(left.getAsBigInt() | right.getAsBigInt());
         case QoreIROpcode::OrAny: {
-            ValueHolder node(QoreValue(new QoreBinaryOrOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryOrOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::XorInt:
             return QoreValue(left.getAsBigInt() ^ right.getAsBigInt());
         case QoreIROpcode::XorAny: {
-            ValueHolder node(QoreValue(new QoreBinaryXorOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryXorOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::AddAssignInt:
             // a char operand is added as its one-character string is (qore_plus_equals_int_operand())

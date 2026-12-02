@@ -30,6 +30,13 @@
 #ifndef _QORE_REGEX_INTERFACE_H
 #define _QORE_REGEX_INTERFACE_H
 
+class QoreString;
+class QoreStringNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 #include <memory>
 
 #define QRE_CASELESS           0x00000008u  /* C       */
