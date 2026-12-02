@@ -168,8 +168,8 @@
     When called, a call reference to an object method will be executed in the context of the object originally referenced. Object method call references do not prolong the lifetime of an object; if the object is deleted (for example, by going out of scope), then if called the call reference will cause an \c OBJECT-ALREADY-DELETED exception to be thrown.\n\n
     @anchor call_reference_pseudo_method
     A reference made with a value that is not an object calls what a call of the method with the value calls: a
-    @ref closure "closure" or call reference in a hash under the name of the method, or the pseudo-method of the
-    value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
+    @ref closure "closure" or call reference in a hash under the name of the method (see @ref hash_code_member_calls),
+    or the pseudo-method of the value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
     reference holds the value it was made with: a call does not see a later change of the variable.  If the type of
     the expression cannot have the method, a parse exception is thrown; if the value has none at run time, a
     \c PSEUDO-METHOD-DOES-NOT-EXIST exception, as for a call.  A reference to a method that the class of an object

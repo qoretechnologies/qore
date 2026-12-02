@@ -273,8 +273,10 @@ string host = config.at("host");
     @note
     - a hash whose \c "at" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it
       instead of this method, as for every pseudo-method of a hash: <tt>h.at("x")</tt> then calls the closure in
-      \c h.at with the argument \c "x"; use <hash>::hasKey() and the @ref hash_element_operator "hash element operator"
-      (<tt>h{key}</tt>) where the hash can hold such keys
+      \c h.at with the argument \c "x"; a call that this method does not accept, such as <tt>h.at()</tt>, is
+      resolved at run time when the hash can hold code under the key (see @ref hash_code_member_calls); use
+      <hash>::hasKey() and the @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>) where the hash can
+      hold such keys
     - see <hash>::get() for a read that returns a default value instead of raising an exception
     - like <hash>::firstValue() and <hash>::lastValue(), this method is not a @ref const_methods "const method", as
       the value that it returns can be an alias of a value of the hash, so it cannot be called on a readonly
@@ -329,8 +331,10 @@ int timeout = config.get("timeout", 30);
     @note
     - a hash whose \c "get" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it
       instead of this method, as for every pseudo-method of a hash: <tt>h.get("x", 1)</tt> then calls the closure in
-      \c h.get with the arguments \c "x" and \c 1; use <hash>::hasKey() and the
-      @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>) where the hash can hold such keys
+      \c h.get with the arguments \c "x" and \c 1; a call that this method does not accept, such as
+      <tt>h.get()</tt>, is resolved at run time when the hash can hold code under the key (see
+      @ref hash_code_member_calls); use <hash>::hasKey() and the @ref hash_element_operator "hash element operator"
+      (<tt>h{key}</tt>) where the hash can hold such keys
     - a missing \a default_value argument is reported when the call is made, not when it is parsed, also for a
       receiver whose type is known at parse time
     - like <hash>::firstValue() and <hash>::lastValue(), this method is not a @ref const_methods "const method", as
