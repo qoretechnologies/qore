@@ -2806,14 +2806,16 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     link is a creation of its path, which needs create and write access to the path (and read access for a file opened
     for reading and writing, which stays readable through the object at the path).  Code that a policy governs can link
     only an unnamed file that was created under a policy, in a directory where its own policy allows creating and
-    writing files (\c FILESYSTEM-ACCESS-DENIED otherwise), and the same applies to changing the mode of an unnamed file
-    with @ref Qore::File::chmod() "File::chmod()", the mode that it gets with its name.  The rule compares directories,
+    writing files (\c FILESYSTEM-ACCESS-DENIED otherwise), and the same applies to changing the mode or the owner of an
+    unnamed file with @ref Qore::File::chmod() "File::chmod()" or @ref Qore::File::chown() "File::chown()", which it
+    keeps when it gets its name.  The rule compares directories,
     not creators: code that may create files in the directory where an unnamed file was created, and that is lent the
     file, can link it and then read it at its path where its policy allows reading, also when it was opened for writing
     only and another sandbox wrote it; code that lends an unnamed file whose data must stay unreadable to the borrower
-    must therefore not lend it to code that may create files in that directory. @ref Qore::File::chmod() "File::chmod()"
-    under a policy also refuses a file without a name that the policy can check, such as a standard stream that another
-    file was redirected to.
+    must therefore not lend it to code that may create files in that directory.  Under a policy,
+    @ref Qore::File::chmod() "File::chmod()" and @ref Qore::File::chown() "File::chown()" check both the name of a file
+    and the file that it is open on, which the name may no longer reach, and refuse a file without a name that the
+    policy can check, such as a standard stream that another file was redirected to.
 
     @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()" and the exclusive \c create action of
     the @ref filedataproviderintro "FileDataProvider" module work this way in a directory where the policy in force for

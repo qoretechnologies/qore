@@ -668,15 +668,9 @@ int QoreFile::chown(uid_t owner, gid_t group, ExceptionSink* xsink) {
     }
 
     // changing the owner is a write to the file, whatever access it was opened with; the sandbox policy must allow
-    // it as for chown()
-    if (!priv->filename.empty()) {
-        // a name that derives from the process's current directory is named relative to it for code that is not
-        // given host directories that it did not give itself (qore#7662)
-        QoreHostDirBaseMessageScopeHelper msg_scope(priv->cwd_base);
-        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-        if (smh && !smh->checkFilesystemAccess(priv->filename.c_str(), QSEC_WRITE, xsink)) {
-            return -1;
-        }
+    // it as for chown(), for the file that the descriptor refers to (qore#8259)
+    if (priv->checkAttributeChangePolicy("change the owner of", xsink)) {
+        return -1;
     }
 
     int rc = fchown(priv->fd, owner, group);
@@ -700,36 +694,8 @@ int qore_qf_private::chmod(int mode, ExceptionSink* xsink) {
 
     // changing the mode is a write to the file, whatever access it was opened with; the sandbox policy must allow it
     // as for chmod()
-    {
-        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-        if (smh) {
-            if (!filename.empty()) {
-                // a name that derives from the process's current directory is named relative to it for code that is
-                // not given host directories that it did not give itself (qore#7662)
-                QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
-                if (!smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
-                    return -1;
-                }
-                // the mode of the file that the descriptor refers to is changed, which the name may no longer reach
-                // (a link that it was opened through, a directory of its path renamed since): the policy must allow
-                // writing that file too
-                if (q_check_opened_file_policy(*smh.get(), fd, filename.c_str(), QSEC_WRITE, xsink)) {
-                    return -1;
-                }
-            } else if (unnamed) {
-                // an unnamed file has no name yet: its mode may be changed by code that could link it, as the mode
-                // is the one that it gets with its name
-                if (checkUnnamedPolicy(*smh.get(), "change the mode of the unnamed file", xsink)) {
-                    return -1;
-                }
-            } else {
-                // a file without a name that the policy can check (a standard stream, also one that another file
-                // was redirected to) is outside the policy
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot change the mode of the file: it has no "
-                    "name that the security policy can be applied to");
-                return -1;
-            }
-        }
+    if (checkAttributeChangePolicy("change the mode of", xsink)) {
+        return -1;
     }
 
 #ifdef _Q_WINDOWS
@@ -743,6 +709,35 @@ int qore_qf_private::chmod(int mode, ExceptionSink* xsink) {
     }
     return 0;
 #endif
+}
+
+int qore_qf_private::checkAttributeChangePolicy(const char* what, ExceptionSink* xsink) const {
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        return 0;
+    }
+    if (!filename.empty()) {
+        // a name that derives from the process's current directory is named relative to it for code that is not
+        // given host directories that it did not give itself (qore#7662)
+        QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
+        if (!smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
+            return -1;
+        }
+        // the file that the descriptor refers to is changed, which the name may no longer reach (a link that it was
+        // opened through, a directory of its path renamed since): the policy must allow writing that file too
+        return q_check_opened_file_policy(*smh.get(), fd, filename.c_str(), QSEC_WRITE, xsink);
+    }
+    if (unnamed) {
+        // an unnamed file has no name yet: it may be changed by code that could link it, as it gets its name with
+        // the attributes that it has then
+        std::string action = std::string(what) + " the unnamed file";
+        return checkUnnamedPolicy(*smh.get(), action.c_str(), xsink);
+    }
+    // a file without a name that the policy can check (a standard stream, also one that another file was redirected
+    // to) is outside the policy
+    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s the file: it has no name that the security policy "
+        "can be applied to", what);
+    return -1;
 }
 
 #ifdef QORE_HAVE_UNNAMED_FILES
@@ -859,10 +854,8 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
     if (checkNonBlock(xsink)) {
         return -1;
     }
-    close_intern();
-    const QoreEncoding* enc = cs ? cs : charset;
-    do_open_event_unlocked(dir, flags, mode, enc);
 
+    // the file that is open stays open until the unnamed file has been created: any refusal or error leaves it open
     int nfd;
 #ifdef DEBUG
     // test hook: a file system without unnamed files
@@ -902,6 +895,9 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         return -1;
     }
 
+    close_intern();
+    const QoreEncoding* enc = cs ? cs : charset;
+    do_open_event_unlocked(dir, flags, mode, enc);
     fd = nfd;
     is_open = true;
     unnamed = true;

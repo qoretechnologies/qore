@@ -293,6 +293,17 @@ bool sub allowed(string path, int modes) {
         assertEq((), listNames(base), "nothing is created");
         assertThrows("FILE-LINK-ERROR", "not been opened", \f.linkUnnamed(), base + DirSep + "x");
         assertEq((), listNames(base), "nothing is created");
+
+        # a file that is open stays open when the unnamed file cannot be created
+        string prev = base + DirSep + "prev";
+        File g();
+        g.open2(prev, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        assertThrows("UNNAMED-FILE-UNSUPPORTED", \g.openUnnamed(), base);
+        assertTrue(g.isOpen(), "the previous file is still open");
+        assertEq(prev, g.getFileName(), "the previous file is still the file of the object");
+        g.write("still open");
+        g.close();
+        assertEq("still open", readFile(prev));
     }
 
     errorTest() {
@@ -553,7 +564,11 @@ bool sub allowed(string path, int modes) {
         sandbox.parse("string sub link(File f, string path) { try { f.linkUnnamed(path); return \"ok\"; } "
             "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }\n"
             "string sub chmod_file(File f, int mode) { try { f.chmod(mode); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }\n"
+            "string sub chown_file(File f, int gid) { try { f.chown(-1, gid); return \"ok\"; } "
             "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "lent");
+        # the process's own group: a change that needs no privilege, so that only the policy can refuse it
+        int gid = getgid();
         # trusted code writes data to an unnamed file opened for writing only, and lends it: the tenant cannot give
         # the data a name that it can read
         File f();
@@ -564,6 +579,9 @@ bool sub allowed(string path, int modes) {
         # nor change the mode that the file gets when the trusted code links it
         assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no filesystem policy governed",
             sandbox.callFunction("chmod_file", f, 06777));
+        # or its owner
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no filesystem policy governed",
+            sandbox.callFunction("chown_file", f, gid));
         f.linkUnnamed(hidden + DirSep + "published");
         f.close();
         assertEq(0600, hstat(hidden + DirSep + "published").mode & 07777, "the mode is unchanged");
@@ -584,12 +602,15 @@ bool sub allowed(string path, int modes) {
         int mode = of.hstat().mode & 07777;
         assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*directory that the file was created in",
             sandbox.callFunction("chmod_file", of, 06777));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*directory that the file was created in",
+            sandbox.callFunction("chown_file", of, gid));
         assertEq(mode, of.hstat().mode & 07777, "the mode is unchanged");
         assertEq((), listNames(tenant), "nothing is created");
 
         # an unnamed file that the other sandbox created where the tenant may create files too can be linked
         of = other_sandbox.callFunction("open", tenant);
         assertEq("ok", sandbox.callFunction("chmod_file", of, 0640));
+        assertEq("ok", sandbox.callFunction("chown_file", of, gid));
         assertEq("ok", sandbox.callFunction("link", of, tenant + DirSep + "shared"));
         assertEq(0640, hstat(tenant + DirSep + "shared").mode & 07777);
         assertEq("other data", readFile(tenant + DirSep + "shared"));
@@ -619,17 +640,21 @@ bool sub allowed(string path, int modes) {
             "sm.addFilesystemAllowedPath(ARGV[0], QSEC_ALL);\n"
             "Program p(PO_NEW_STYLE);\n"
             "p.setSandboxManager(sm);\n"
-            "p.parse(\"string sub run(string path) { try { File f(); f.open2(path, O_CREAT | O_WRONLY, 0600); "
-            "f.redirect(stdout); f.chmod(0666); return \\\"ok\\\"; } catch (hash<ExceptionInfo> ex) { "
-            "return ex.err + \\\": \\\" + ex.desc; } }\", \"tenant\");\n"
+            "p.parse(\"string sub run(string path, bool own) { try { File f(); f.open2(path, O_CREAT | O_WRONLY, 0600); "
+            "f.redirect(stdout); if (own) { f.chown(-1, getgid()); } else { f.chmod(0666); } return \\\"ok\\\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \\\": \\\" + ex.desc; } }\", \"tenant\");\n"
             "File r();\n"
             "r.open2(ARGV[1], O_CREAT | O_WRONLY | O_TRUNC);\n"
-            "r.write(p.callFunction(\"run\", ARGV[0] + \"/x\"));\n");
+            "r.write(p.callFunction(\"run\", ARGV[0] + \"/x\", False) + \"\\n\");\n"
+            "r.write(p.callFunction(\"run\", ARGV[0] + \"/y\", True) + \"\\n\");\n");
         int rc = system(sprintf("'%s' '%s' '%s' '%s' > '%s'", TestInterpreter::qore_interpreter(), fixture, allowed,
             result, out));
         assertEq(0, rc, "the child ran");
-        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*no name that the security policy can be applied to",
-            readFile(result));
+        list<string> results = readFile(result).split("\n");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no name that the security policy can be applied to",
+            results[0]);
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no name that the security policy can be applied to",
+            results[1]);
         assertEq(0600, hstat(out).mode & 07777, "the mode of the file of stdout is unchanged");
     }
 
@@ -683,32 +708,43 @@ bool sub allowed(string path, int modes) {
         Program sandbox(PO_NEW_STYLE);
         sandbox.setSandboxManager(manager);
         sandbox.parse('
-string sub swapped(string secret, string rw) {
+string sub swapped(string secret, string rw, *int gid) {
     try {
-        mkdir(rw + "/a");
-        string lnk = rw + "/a/lnk";
+        # a directory of its own for each call
+        string d = rw + (exists gid ? "/owner" : "/mode");
+        mkdir(d);
+        mkdir(d + "/a");
+        string lnk = d + "/a/lnk";
         symlink(secret, lnk);
         File f();
         f.open2(lnk, O_RDONLY);
         # the name now reaches a file of the sandbox, the descriptor still the read-only file
-        rename(rw + "/a", rw + "/b");
-        mkdir(rw + "/a");
+        rename(d + "/a", d + "/b");
+        mkdir(d + "/a");
         File g();
         g.open2(lnk, O_CREAT | O_WRONLY, 0600);
-        f.chmod(0666);
+        if (exists gid) {
+            f.chown(-1, gid);
+        } else {
+            f.chmod(0666);
+        }
         return "ok";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
 }
-string sub removed(string secret, string rw) {
+string sub removed(string secret, string rw, *int gid) {
     try {
         string lnk = rw + "/lnk2";
         symlink(secret, lnk);
         File f();
         f.open2(lnk, O_RDONLY);
         unlink(lnk);
-        f.chmod(0606);
+        if (exists gid) {
+            f.chown(-1, gid);
+        } else {
+            f.chmod(0606);
+        }
         return "ok";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
@@ -729,6 +765,10 @@ string sub own(string rw) {
         assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
         assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("removed", secret, rw));
         assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
+        # File::chown() changes the file of the descriptor too (the process's own group, so that only the policy can
+        # refuse it)
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("swapped", secret, rw, getgid()));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("removed", secret, rw, getgid()));
         # a file of its own
         assertEq("ok", sandbox.callFunction("own", rw));
         assertEq(0640, hstat(rw + DirSep + "own").mode & 07777);

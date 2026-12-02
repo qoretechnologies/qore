@@ -418,8 +418,8 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
     No name has to be removed for that, so a @ref Qore::SandboxManager "sandbox" filesystem policy that allows creating
     files in the directory, but not deleting them, is enough (see @ref sandbox_unnamed_files).
 
-    If the %File was open, it is closed before the unnamed file is created, once the arguments and the policy allow
-    the creation (a refusal of either leaves it open).  The file has no name until it is linked:
+    If the %File was open, it is closed only once the unnamed file has been created: an error or a refusal leaves it
+    open.  The file has no name until it is linked:
     ReadOnlyFile::getFileName() returns @ref nothing for it.
 
     @par Example:
@@ -571,11 +571,11 @@ f.chmod(0640);
     before calling this method to avoid this exception
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
     the file: both its name and the file that it is open on, which the name may no longer reach (a link that it was
-    opened through, or a directory of its path renamed since), must allow writing; for an unnamed file, a policy governs the calling code, and
-    the file was created by code that no policy governed, or in a directory where the policy of the calling code
-    does not allow creating and writing files (as for File::linkUnnamed()); or a policy governs the calling code, and
-    the file has no name that the policy can be applied to (ex: a standard stream that another file was redirected
-    to)
+    opened through, or a directory of its path renamed since), must allow writing; for an unnamed file, a policy
+    governs the calling code, and the file was created by code that no policy governed, or in a directory where the
+    policy of the calling code does not allow creating and writing files (as for File::linkUnnamed()); or a policy
+    governs the calling code, and the file has no name that the policy can be applied to (ex: a standard stream that
+    another file was redirected to)
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
 
@@ -1218,8 +1218,11 @@ f.chown(0, 0);
     @throw FILE-CHOWN-ERROR %File is not open or the chown operation failed
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT before calling this method to avoid this exception
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
-    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow
-    the file to be written
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
+    the file, as for File::chmod(): both its name and the file that it is open on must allow writing; for an unnamed
+    file, the policy of the calling code must allow creating and writing files in the directory where code that a
+    policy governed created it; a file without a name that the policy can be applied to (ex: a standard stream that
+    another file was redirected to) is refused
  */
 nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
 #ifdef HAVE_CHOWN
