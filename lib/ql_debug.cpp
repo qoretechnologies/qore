@@ -26567,6 +26567,53 @@ static QoreValue f_dbg_close_socket_directly(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
+//! Debug-only: arms the step hold of a socket poll operation at a point (qore#8298)
+/** The next step of the operation that reaches the point waits there until dbg_poll_step_release() releases it: at 0,
+    a step that qore_socket_poll_op_continue() has admitted, before it calls the operation; at 1, the step of the
+    asynchronous I/O controller, after it returned or was refused
+*/
+static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    int64 point = get_param_value(params, 1).getAsBigInt();
+    if (point < 0 || point > 1) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATION, xsink)), xsink);
+    if (!op) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "the object is not a socket poll operation");
+        }
+        return QoreValue();
+    }
+    // the pointer only identifies the operation: the test keeps the object while the hold is armed
+    qore_dbg_poll_step_arm(static_cast<int>(point), *op);
+    return QoreValue();
+}
+
+//! Debug-only: waits until a step is held at the point; returns false if none is held within the timeout
+static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    if (point < 0 || point > 1) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    return qore_dbg_poll_step_wait_held(static_cast<int>(point),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()));
+}
+
+//! Debug-only: releases the step held at the point, and disarms it
+static QoreValue f_dbg_poll_step_release(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    if (point < 0 || point > 1) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    qore_dbg_poll_step_release(static_cast<int>(point));
+    return QoreValue();
+}
+
 //! Fails one generation-wake allocation on the given socket and returns its current number of subscribed wakes.
 static QoreValue f_dbg_socket_generation_wake(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
@@ -43816,6 +43863,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QoreValue(0), "stage");
     qns.addBuiltinVariant("dbg_close_socket_directly", f_dbg_close_socket_directly, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_poll_step_hold", f_dbg_poll_step_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, QC_ABSTRACTPOLLOPERATION->getTypeInfo(), QORE_PARAM_NO_ARG, "op",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_poll_step_wait_held", f_dbg_poll_step_wait_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_poll_step_release", f_dbg_poll_step_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_close_socket_at_next_ssl_io", f_dbg_close_socket_at_next_ssl_io,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

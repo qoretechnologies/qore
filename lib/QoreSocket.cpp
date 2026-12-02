@@ -17747,40 +17747,114 @@ namespace {
 template <typename T>
 class SocketPollStepEnd {
 public:
-    DLLLOCAL SocketPollStepEnd(T& op, ExceptionSink* xsink, bool release_on_error) : op(op), xsink(xsink),
-            had_error(static_cast<bool>(*xsink)), release_on_error(release_on_error) {
+    DLLLOCAL SocketPollStepEnd(T& op, ExceptionSink* xsink) : op(op), xsink(xsink),
+            had_error(static_cast<bool>(*xsink)) {
     }
 
     DLLLOCAL ~SocketPollStepEnd() {
-        op.endStep(!had_error && static_cast<bool>(*xsink), release_on_error);
+        op.endStep(!had_error && static_cast<bool>(*xsink));
     }
 
 private:
     T& op;
     ExceptionSink* xsink;
     bool had_error;
-    bool release_on_error;
 };
+
+//! makes an admitted step of @p op, whose begin and end @p ops makes
+template <typename T>
+QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink, bool* rejected) {
+    if (ops.beginStep(xsink)) {
+        if (rejected) {
+            *rejected = true;
+        }
+        return nullptr;
+    }
+    SocketPollStepEnd<T> end(ops, xsink);
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::Admitted, op);
+#endif
+    return op->continuePoll(xsink);
+}
 }
 
-QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool release_on_error) {
+QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected) {
+    if (rejected) {
+        *rejected = false;
+    }
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        if (ops.beginStep(xsink)) {
-            return nullptr;
-        }
-        SocketPollStepEnd<qore_socket_poll_socket_operation_base_ops> end(ops, xsink, release_on_error);
-        return op->continuePoll(xsink);
+        return qore_socket_poll_op_step(op, ops, xsink, rejected);
     }
     if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        if (accept_op->beginStep(xsink)) {
-            return nullptr;
-        }
-        SocketPollStepEnd<SocketAcceptPollSocketOperationBase> end(*accept_op, xsink, release_on_error);
-        return op->continuePoll(xsink);
+        return qore_socket_poll_op_step(op, *accept_op, xsink, rejected);
     }
     return op->continuePoll(xsink);
 }
+
+#ifdef DEBUG
+namespace {
+//! the step holds of the tests (qore_dbg_poll_step_hold())
+struct QoreDbgPollStepHolds {
+    QoreThreadLock m;
+    QoreCondition cond;
+    //! per point: the operation armed, whether a thread is held there, whether it is released
+    const SocketPollOperationBase* armed[2] = {nullptr, nullptr};
+    bool held[2] = {false, false};
+    bool released[2] = {false, false};
+};
+
+QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
+    static QoreDbgPollStepHolds holds;
+    return holds;
+}
+}
+
+void qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint point, const SocketPollOperationBase* op) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    int i = static_cast<int>(point);
+    AutoLocker al(h.m);
+    if (!op || h.armed[i] != op) {
+        return;
+    }
+    // one hold per arming
+    h.armed[i] = nullptr;
+    h.held[i] = true;
+    h.cond.broadcast();
+    while (!h.released[i]) {
+        h.cond.wait(h.m);
+    }
+    h.held[i] = false;
+    h.released[i] = false;
+    h.cond.broadcast();
+}
+
+void qore_dbg_poll_step_arm(int point, const SocketPollOperationBase* op) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    h.armed[point] = op;
+    h.released[point] = false;
+}
+
+bool qore_dbg_poll_step_wait_held(int point, int timeout_ms) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    while (!h.held[point]) {
+        if (h.cond.wait(h.m, timeout_ms)) {
+            return h.held[point];
+        }
+    }
+    return true;
+}
+
+void qore_dbg_poll_step_release(int point) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    h.armed[point] = nullptr;
+    h.released[point] = true;
+    h.cond.broadcast();
+}
+#endif
 
 void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op) {
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
@@ -17809,8 +17883,7 @@ int qore_socket_poll_socket_operation_base_ops::beginStepImpl(SocketPollSocketOp
     return 0;
 }
 
-void qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error,
-        bool release_on_error) {
+void qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error) {
     if (!b->sock) {
         return;
     }
@@ -17818,9 +17891,7 @@ void qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOpe
     b->step_active = false;
     if (error) {
         b->ended_with_error = true;
-        if (release_on_error) {
-            b->releaseNonBlockClaimLocked();
-        }
+        b->releaseNonBlockClaimLocked();
     } else if (b->goalReached()) {
         b->releaseNonBlockClaimLocked();
     }
