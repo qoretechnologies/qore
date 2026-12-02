@@ -215,6 +215,12 @@ DLLLOCAL bool qore_weak_local_container_store(const LocalVar* lv, const Abstract
 */
 DLLLOCAL void qore_data_watch_note_write(const Var* var);
 
+//! notes that the current thread wrote a member of an object watched by a data breakpoint (qore#5565)
+/** Called by the write of a member of an object whose watched bit is set (qore_object_private::checkSharedChange(),
+    qore_object_private::setValueIntern()); as qore_data_watch_note_write()
+*/
+DLLLOCAL void qore_data_watch_note_object_write(const QoreObject* obj);
+
 // structure for global variables
 class QoreTypeDeclRefs;
 //! Deletes the references of Var::refTypeDecls() (qore#7680)

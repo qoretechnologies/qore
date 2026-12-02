@@ -8121,6 +8121,9 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
     //! data breakpoints of local variables that ended with the scope of their variables (qore#5565)
     DLLLOCAL void onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink);
+    //! gives the debugger the changes of watched values made by writers that cannot be stopped (qore#5565)
+    DLLLOCAL void onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
+            ExceptionSink* xsink);
 
     //! the data breakpoints of the Program (qore#5565); cleared when the Program leaves its debugger
     QoreDataWatchRegistry data_watches;
@@ -9087,6 +9090,15 @@ public:
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
     }
 
+    //! tells the debugger that writers that cannot be stopped changed values watched by data breakpoints
+    //! (qore#5565)
+    DLLLOCAL void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+            const QoreListNode* hits, ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+    }
+
     //! adds a data breakpoint to a Program that the debugger debugs; returns its ID, or 0 for an error (qore#5565)
     DLLLOCAL unsigned addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
         if (checkDataBreakpointProgram(pgm, xsink)) {
@@ -9104,6 +9116,16 @@ public:
             return 0;
         }
         return id;
+    }
+
+    //! checks a data breakpoint of a Program that the debugger debugs without adding it (qore#5565)
+    DLLLOCAL QoreHashNode* checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+        if (checkDataBreakpointProgram(pgm, xsink)) {
+            return nullptr;
+        }
+        QoreHashNode* rv = nullptr;
+        pgm->priv->data_watches.add(pgm, target, xsink, &rv);
+        return rv;
     }
 
     //! removes a data breakpoint of a Program that the debugger debugs (qore#5565)

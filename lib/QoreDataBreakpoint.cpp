@@ -40,6 +40,7 @@
 #include "qore/intern/QC_DebugProgram.h"
 #include "qore/intern/LocalVar.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 #include <climits>
 #include <cmath>
@@ -57,20 +58,34 @@
     - granularity: a change is reported at the next debugger event of the thread after the statement that made it,
       never in the store, which holds the lvalue locks (the events call QoreDataWatchRegistry::check())
     - change only: a write of the same value does not stop (data_watch_reports())
-    - writers with no debugger event of the Program (a thread of another Program, a C++ thread) are not stopped and
-      not reported: the next comparison of the watch in a thread of the Program reports the change
-      (qore_data_watch_note_write() notes the writing thread only)
+    - writers with no debugger event of the Program (the code of another Program, a thread that no debugger debugs, a
+      C++ thread) are not stopped: they are recorded process-wide (dw_note_foreign()), and the next event of any thread
+      of the Program compares the watch and reports the change without stopping (QoreDataWatchRegistry::check(),
+      ThreadLocalProgramData::dbgDataBreakpoints())
     - the last change of a local variable before its scope ends is not seen: the watch ends with the frame
-      (QoreDataWatchRegistry::frameExit())
-    - comparisons are exact, of whole containers, with no limit on their size (dw_snap_equal())
+      (QoreDataWatchRegistry::frameExit()); its last snapshot is kept (DataBreakpointInfo::last_value)
+    - comparisons are exact, of whole containers, of at most QORE_DATA_BREAKPOINT_MAX_ELEMENTS elements and keys or the
+      smaller limit of the watch (dw_snap_copy(), DataWatchCount)
     - only write access is supported (dw_check_access())
 */
+
+//! the kinds of the anchors of watches; outside the anonymous namespace, as the registry's members use it
+enum DataWatchKind : unsigned char {
+    //! a global variable (a Var)
+    DW_GLOBAL,
+    //! a local variable of a frame of a thread (a slot of the thread's stack of local variables)
+    DW_LOCAL,
+    //! a closure-bound variable (a ClosureVarValue)
+    DW_CLOSURE,
+    //! a member of an object
+    DW_MEMBER,
+};
 
 namespace {
 //! decides whether a comparison reports a hit: on a change in value only, as gdb's "watch" (open question 2)
 /** @param changed true if the value differs from the snapshot
     @param written true if the thread wrote the watched variable since its last debugger event (known for global
-    variables only; local variables have no store hooks)
+    variables and members of objects only; local variables have no store hooks)
 */
 bool data_watch_reports(bool changed, bool written) {
     (void)written;
@@ -91,14 +106,28 @@ int dw_check_access(const char* access, ExceptionSink* xsink) {
     return -1;
 }
 
-//! the watched global variables that a thread wrote since its last debugger event
-/** Filled by qore_data_watch_note_write() while the variable's lock is held: it never allocates and never fails; a
-    thread that wrote more variables than it can hold compares all the watches of global variables at its next event
+//! returns the name of the kind of a watch, as DataBreakpointInfo::kind gives it
+const char* dw_kind_name(DataWatchKind k) {
+    switch (k) {
+        case DW_GLOBAL: return "global";
+        case DW_LOCAL: return "local";
+        case DW_CLOSURE: return "closure";
+        case DW_MEMBER: return "member";
+    }
+    return "unknown";
+}
+
+//! the watched global variables and objects that a thread wrote since its last debugger event
+/** Filled by qore_data_watch_note_write() and qore_data_watch_note_object_write() while the lock of the variable is
+    held or before the member is written: it never allocates and never fails; a thread that wrote more anchors than it
+    can hold compares all the watches of global variables and members at its next event
 */
 struct DataWatchWrites {
     static constexpr unsigned MAX = 8;
-    //! the variables, compared by address only, never dereferenced
-    const Var* vars[MAX] = {};
+    //! the variables and objects, compared by address only, never dereferenced
+    const void* anchors[MAX] = {};
+    //! the Program whose code was running when each anchor was written, compared by address only
+    const QoreProgram* pgms[MAX] = {};
     unsigned n = 0;
     bool overflow = false;
 
@@ -106,32 +135,81 @@ struct DataWatchWrites {
         return !n && !overflow;
     }
 
-    bool contains(const Var* v) const {
+    void add(const void* anchor, const QoreProgram* pgm) {
         if (overflow) {
-            return true;
+            return;
         }
         for (unsigned i = 0; i < n; ++i) {
-            if (vars[i] == v) {
-                return true;
+            if (anchors[i] == anchor && pgms[i] == pgm) {
+                return;
             }
         }
-        return false;
+        if (n < MAX) {
+            anchors[n] = anchor;
+            pgms[n] = pgm;
+            ++n;
+        } else {
+            overflow = true;
+        }
     }
 };
 
 thread_local DataWatchWrites data_watch_writes;
 
-//! the number of watches of each watched variable, of all Programs; a variable can be imported by several Programs
+//! a write of a watched anchor by a writer with no debugger event of a Program that watches it (decision 3)
+struct DataWatchForeignSlot {
+    //! the sequence number of the record, stored last
+    std::atomic<uint64_t> seq{0};
+    //! the variable or object written, compared by address only, never dereferenced
+    std::atomic<const void*> anchor{nullptr};
+    //! the thread that wrote it
+    std::atomic<int> tid{0};
+};
+
+//! the number of the last records of foreign writers that are kept; a registry that missed more compares all its
+//! watches of global variables and members
+constexpr unsigned DW_FOREIGN_RING = 64;
+DataWatchForeignSlot dw_foreign_ring[DW_FOREIGN_RING];
+//! the sequence number of the last record of a foreign writer; the registries compare it with the last one they
+//! processed at each event (one relaxed load)
+std::atomic<uint64_t> dw_foreign_seq{0};
+
+//! records a write by a writer with no debugger event of the Programs that watch the anchor
+/** Never allocates and never fails: called while the lock of the variable is held, or before a member is written
+*/
+void dw_note_foreign(const void* anchor) {
+    uint64_t s = dw_foreign_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+    DataWatchForeignSlot& slot = dw_foreign_ring[s % DW_FOREIGN_RING];
+    slot.anchor.store(anchor, std::memory_order_relaxed);
+    slot.tid.store(q_gettid(), std::memory_order_relaxed);
+    slot.seq.store(s, std::memory_order_release);
+}
+
+//! notes the write of a watched anchor (a Var or a QoreObject) by the current thread
+void dw_note(const void* anchor) {
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    // a thread with no debugger event of its Program cannot be stopped: a foreign writer (decision 3)
+    if (!tlpd || !tlpd->dbgIsAttached()) {
+        dw_note_foreign(anchor);
+        return;
+    }
+    data_watch_writes.add(anchor, tlpd->pgm);
+}
+
+//! the number of watches of each watched variable and object, of all Programs; a variable can be imported by several
+//! Programs, and an object can be reached from several
 std::mutex dw_watched_vars_lock;
 std::unordered_map<const Var*, unsigned> dw_watched_vars;
+std::unordered_map<const QoreObject*, unsigned> dw_watched_objs;
 //! a leaf lock: its holders take no other registered lock (only the lock of the variable whose flag they change, which
 //! no holder of that lock waits for this one under)
 QoreForkStdMutex dw_watched_vars_fork_handler(dw_watched_vars_lock, QFLR_LEAF, "data_watch_vars");
 
-//! returns true if a data breakpoint of any Program watches the variable; the variable is not dereferenced
-bool dw_var_watched(const Var* v) {
+//! returns true if a data breakpoint of any Program watches the variable or object; it is not dereferenced
+bool dw_anchor_watched(const void* a) {
     std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
-    return dw_watched_vars.find(v) != dw_watched_vars.end();
+    return dw_watched_vars.find(static_cast<const Var*>(a)) != dw_watched_vars.end()
+        || dw_watched_objs.find(static_cast<const QoreObject*>(a)) != dw_watched_objs.end();
 }
 
 //! the weak reference to an object in a snapshot, told apart from a weak reference that the value itself holds
@@ -181,6 +259,25 @@ void dw_watched_var_unref(const Var* v) {
     }
 }
 
+//! counts a watch of a member of the object and sets its watched bit; the caller holds a weak reference to it
+void dw_watched_obj_ref(QoreObject* o) {
+    std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    if (++dw_watched_objs[o] == 1) {
+        qore_object_private::get(*o)->setWatched(true);
+    }
+}
+
+//! uncounts a watch of a member of the object and clears its watched bit with the last one
+void dw_watched_obj_unref(QoreObject* o) {
+    std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    auto i = dw_watched_objs.find(o);
+    assert(i != dw_watched_objs.end());
+    if (!--i->second) {
+        dw_watched_objs.erase(i);
+        qore_object_private::get(*o)->setWatched(false);
+    }
+}
+
 typedef ThreadLocalVariableData::Block dw_lv_block_t;
 
 //! returns the slot at the given position if it is on the thread's stack of local variables, else nullptr
@@ -198,7 +295,8 @@ const LocalVarValue* dw_get_live_slot(const ThreadLocalVariableData& lvstack, co
 
 //! returns the element of the value at the path, borrowed from \a root, or no value
 /** Only hashes and lists are entered: a path that reaches another value, also an object, whose members are not read
-    (no user code runs), gives no value
+    here (no user code runs), gives no value; a path through an object is anchored at the object's member when the
+    watch is added
 */
 QoreValue dw_descend(const QoreValue& root, const QoreListNode* path) {
     QoreValue v = root;
@@ -234,17 +332,42 @@ bool dw_snap_needs_copy(qore_type_t t) {
     return t == NT_HASH || t == NT_LIST || t == NT_OBJECT;
 }
 
+//! counts the elements and keys of a value as its snapshot is made, up to a limit (decision 5)
+struct DataWatchCount {
+    //! the elements of lists and the keys of hashes, recursively
+    size_t n = 0;
+    //! the most that the value can have
+    size_t limit;
+    //! true when the value has more than \a limit: the copy is abandoned
+    bool over = false;
+
+    DataWatchCount(size_t limit) : limit(limit) {
+    }
+
+    //! counts the elements of a container; returns false if the value has more than the limit
+    bool add(size_t elements) {
+        n += elements;
+        if (n > limit) {
+            over = true;
+        }
+        return !over;
+    }
+};
+
 //! returns the snapshot of a value: hashes and lists copied recursively, objects as weak references
 /** A copy, not a reference: a reference would make the next write of the container copy it, which changes the
     identity that weak references to it see; an object is kept by identity, without extending its life
+
+    @param cnt counts the elements and keys; when the value has more than its limit, the copy is abandoned and no
+    value is returned, with no exception
 */
-QoreValue dw_snap_copy(const QoreValue& v, ExceptionSink* xsink) {
+QoreValue dw_snap_copy(const QoreValue& v, ExceptionSink* xsink, DataWatchCount& cnt) {
     switch (v.getType()) {
         case NT_OBJECT:
             return new DataWatchSnapshotRef(const_cast<QoreObject*>(v.get<const QoreObject>()));
 
         case NT_HASH: {
-            if (q_check_stack(xsink)) {
+            if (!cnt.add(v.get<const QoreHashNode>()->size()) || q_check_stack(xsink)) {
                 return QoreValue();
             }
             ReferenceHolder<QoreHashNode> h(v.get<const QoreHashNode>()->copy(), xsink);
@@ -256,8 +379,8 @@ QoreValue dw_snap_copy(const QoreValue& v, ExceptionSink* xsink) {
                 while (i.next()) {
                     QoreValue e = i.get();
                     if (dw_snap_needs_copy(e.getType())) {
-                        ValueHolder c(dw_snap_copy(e, xsink), xsink);
-                        if (*xsink) {
+                        ValueHolder c(dw_snap_copy(e, xsink, cnt), xsink);
+                        if (*xsink || cnt.over) {
                             for (auto& r : repl) {
                                 r.second.discard(xsink);
                             }
@@ -276,15 +399,15 @@ QoreValue dw_snap_copy(const QoreValue& v, ExceptionSink* xsink) {
         }
 
         case NT_LIST: {
-            if (q_check_stack(xsink)) {
+            if (!cnt.add(v.get<const QoreListNode>()->size()) || q_check_stack(xsink)) {
                 return QoreValue();
             }
             ReferenceHolder<QoreListNode> l(v.get<const QoreListNode>()->copy(), xsink);
             for (size_t i = 0, e = l->size(); i < e; ++i) {
                 QoreValue& ev = l->getEntryReference(i);
                 if (dw_snap_needs_copy(ev.getType())) {
-                    QoreValue c = dw_snap_copy(ev, xsink);
-                    if (*xsink) {
+                    QoreValue c = dw_snap_copy(ev, xsink, cnt);
+                    if (*xsink || cnt.over) {
                         c.discard(xsink);
                         return QoreValue();
                     }
@@ -360,6 +483,13 @@ bool dw_snap_equal(const QoreValue& cur, const QoreValue& snap, ExceptionSink* x
     }
 }
 
+//! raises the exception of a value with more elements than a watch allows
+void dw_raise_too_many(const char* var, size_t limit, const char* what, ExceptionSink* xsink) {
+    xsink->raiseException("DATA-BREAKPOINT-ERROR", "the value watched for '%s' has more than %u elements and keys "
+        "in all, which data breakpoints cannot %s; watch a smaller part of it", var, static_cast<unsigned>(limit),
+        what);
+}
+
 #ifdef DEBUG
 //! the gate of qore_dbg_arm_data_watch_compare_gate() (tests)
 struct DataWatchCompareGate {
@@ -408,36 +538,36 @@ void qore_dbg_release_data_watch_compare_gate() {
 #endif
 
 void qore_data_watch_note_write(const Var* var) {
-    DataWatchWrites& w = data_watch_writes;
-    if (w.contains(var)) {
-        return;
-    }
-    if (w.n < DataWatchWrites::MAX) {
-        w.vars[w.n++] = var;
-    } else {
-        w.overflow = true;
-    }
+    dw_note(var);
+}
+
+void qore_data_watch_note_object_write(const QoreObject* obj) {
+    dw_note(obj);
 }
 
 //! a watch
 struct QoreDataWatchRegistry::Watch {
     unsigned id = 0;
+    //! the kind of the anchor
+    DataWatchKind kind = DW_GLOBAL;
     //! the target (a Qore::DataBreakpointTarget hash), referenced
     QoreHashNode* target = nullptr;
-    //! the path into the value, referenced, or nullptr
+    //! the path into the value of the anchor, referenced, or nullptr
     QoreListNode* path = nullptr;
     bool enabled = true;
-    //! true when a watch of a local variable has gone out of scope
+    //! true when the watch has ended (see expire())
     bool expired = false;
+    //! the reason why the watch ended: "scope", "object", "closure" or "size" (static strings)
+    const char* end_reason = nullptr;
 
     //! a global variable: the variable that holds the value, referenced
     Var* gvar = nullptr;
     //! true once the watch of the global variable is counted in dw_watched_vars
     bool counted = false;
 
-    //! a local variable: the data of its thread in the Program; nullptr once the watch has expired
+    //! a local variable: the data of its thread in the Program; nullptr once the watch has ended
     ThreadLocalProgramData* tlpd = nullptr;
-    //! the thread of a local variable
+    //! the thread of a local or closure-bound variable
     int tid = 0;
     //! the position of the variable on the thread's stack of local variables (compared, never dereferenced unless
     //! found on the stack)
@@ -448,6 +578,21 @@ struct QoreDataWatchRegistry::Watch {
     //! the depth of the frame of the local variable (the frame count of the thread's stack in the frame)
     int depth = 0;
 
+    //! a closure-bound variable, referenced
+    ClosureVarValue* cvv = nullptr;
+
+    //! a member of an object: the object, with a weak reference (QoreObject::tRef())
+    QoreObject* obj = nullptr;
+    //! the name of the member
+    std::string member;
+    //! true once the watch of the object is counted in dw_watched_objs
+    bool obj_counted = false;
+
+    //! the most elements and keys that the value can have
+    size_t max_elements = QORE_DATA_BREAKPOINT_MAX_ELEMENTS;
+    //! the elements and keys of the snapshot
+    size_t elements = 0;
+
     //! the snapshot of the watched value (see dw_snap_copy()), owned
     QoreValue snapshot;
     //! false for a watch of a local variable enabled from another thread: the thread takes the snapshot at its next
@@ -457,28 +602,53 @@ struct QoreDataWatchRegistry::Watch {
     uint64_t gen = 0;
 
     bool isLocal() const {
-        return !gvar;
+        return kind == DW_LOCAL;
+    }
+
+    //! returns true for the watches that the events check for a deleted object or a released variable
+    bool isShared() const {
+        return kind == DW_CLOSURE || kind == DW_MEMBER;
+    }
+
+    //! returns the variable or object that the writers note, or nullptr
+    const void* anchor() const {
+        return kind == DW_GLOBAL ? static_cast<const void*>(gvar)
+            : (kind == DW_MEMBER ? static_cast<const void*>(obj) : nullptr);
     }
 };
 
 //! a watch compared by a thread at an event, copied with references from the registry
 struct QoreDataWatchRegistry::Candidate {
     unsigned id = 0;
+    DataWatchKind kind = DW_GLOBAL;
     uint64_t gen = 0;
     bool written = false;
+    //! true if a writer with no debugger event of the Program changed the anchor: a change does not stop
+    bool foreign = false;
+    //! the thread of the foreign writer, if known
+    int writer_tid = 0;
     bool take_snapshot = false;
     Var* gvar = nullptr;
     const void* block = nullptr;
     int index = -1;
     const void* decl = nullptr;
     int depth = 0;
+    ClosureVarValue* cvv = nullptr;
+    //! with a weak reference
+    QoreObject* obj = nullptr;
+    std::string member;
+    size_t max_elements = QORE_DATA_BREAKPOINT_MAX_ELEMENTS;
     QoreListNode* path = nullptr;
     QoreValue snapshot;
 
     // results
     bool expired = false;
+    const char* end_reason = nullptr;
     bool update = false;
     bool hit = false;
+    //! the new value has more elements than the watch allows: the watch ends after the hit
+    bool too_big = false;
+    size_t elements = 0;
     QoreValue new_snapshot;
     QoreValue new_value;
     // set when the hit is reported
@@ -489,6 +659,14 @@ struct QoreDataWatchRegistry::Candidate {
         if (gvar) {
             gvar->deref(xsink);
             gvar = nullptr;
+        }
+        if (cvv) {
+            cvv->deref(xsink);
+            cvv = nullptr;
+        }
+        if (obj) {
+            obj->tDeref();
+            obj = nullptr;
         }
         if (path) {
             path->deref(xsink);
@@ -509,7 +687,7 @@ struct QoreDataWatchRegistry::Candidate {
     }
 };
 
-QoreDataWatchRegistry::QoreDataWatchRegistry() {
+QoreDataWatchRegistry::QoreDataWatchRegistry() : foreign_seen(dw_foreign_seq.load(std::memory_order_acquire)) {
 }
 
 QoreDataWatchRegistry::~QoreDataWatchRegistry() {
@@ -528,19 +706,24 @@ void QoreDataWatchRegistry::unlink(Watch& w) {
     if (w.enabled && !w.expired) {
         deactivate(w);
     }
-    if (w.isLocal() && !w.expired) {
+    if (w.expired) {
+        return;
+    }
+    if (w.isLocal()) {
         assert(w.tlpd);
         w.tlpd->dbg_data_watches.fetch_sub(1, std::memory_order_relaxed);
+    } else if (w.isShared()) {
+        shared_count.fetch_sub(1, std::memory_order_relaxed);
     }
 }
 
-bool QoreDataWatchRegistry::expire(Watch& w) {
-    assert(w.isLocal());
+bool QoreDataWatchRegistry::expire(Watch& w, const char* reason) {
     if (w.expired) {
         return false;
     }
     unlink(w);
     w.expired = true;
+    w.end_reason = reason;
     w.tlpd = nullptr;
     return true;
 }
@@ -556,6 +739,15 @@ void QoreDataWatchRegistry::release(std::unique_ptr<Watch> w) {
         }
         w->gvar->deref(&xsink);
     }
+    if (w->obj) {
+        if (w->obj_counted) {
+            dw_watched_obj_unref(w->obj);
+        }
+        w->obj->tDeref();
+    }
+    if (w->cvv) {
+        w->cvv->deref(&xsink);
+    }
     if (w->target) {
         w->target->deref(&xsink);
     }
@@ -563,12 +755,13 @@ void QoreDataWatchRegistry::release(std::unique_ptr<Watch> w) {
         w->path->deref(&xsink);
     }
     w->snapshot.discard(&xsink);
-    // a snapshot holds no object strongly; only the last reference of a global variable whose Program has released
-    // it can run destructors
+    // a snapshot holds no object strongly; only the last reference of a global or closure-bound variable whose code
+    // has released it can run destructors
     xsink.handleExceptions();
 }
 
-unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink,
+        QoreHashNode** check) {
     // the target
     QoreValue v = target->getKeyValue("var");
     QoreStringDataHelper var(v);
@@ -598,6 +791,18 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
         local = true;
         frame = static_cast<int>(v.getAsBigInt());
     }
+    size_t max_elements = QORE_DATA_BREAKPOINT_MAX_ELEMENTS;
+    bool max_given = false;
+    v = target->getKeyValue("max_elements");
+    if (!v.isNothing()) {
+        if (v.getType() != NT_INT || v.getAsBigInt() < 1 || v.getAsBigInt() > QORE_DATA_BREAKPOINT_MAX_ELEMENTS) {
+            xsink->raiseException("DATA-BREAKPOINT-ERROR", "the most elements ('max_elements') must be an integer "
+                "from 1 to %d", QORE_DATA_BREAKPOINT_MAX_ELEMENTS);
+            return 0;
+        }
+        max_elements = static_cast<size_t>(v.getAsBigInt());
+        max_given = true;
+    }
 
     std::unique_ptr<Watch> w(new Watch);
     // releases the watch if it is not added
@@ -607,8 +812,10 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
             release(std::move(w));
         }
     } wguard{w};
+    w->max_elements = max_elements;
 
     // the path: hash keys and list indices
+    ReferenceHolder<QoreListNode> full_path(xsink);
     v = target->getKeyValue("path");
     if (!v.isNothing()) {
         if (v.getType() != NT_LIST) {
@@ -637,12 +844,19 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
             np->push(new QoreStringNode(key.c_str()), xsink);
         }
         if (!np->empty()) {
-            w->path = np.release();
+            full_path = np.release();
         }
     }
 
+    // the variable
     qore_program_private* pp = qore_program_private::get(*pgm);
     ValueHolder root_holder(xsink);
+    const Var* storage = nullptr;
+    ClosureVarValue* cvv = nullptr;
+    ThreadLocalProgramData* tlpd = nullptr;
+    dw_lv_block_t* lv_block = nullptr;
+    const LocalVarValue* slot = nullptr;
+    int f = frame;
     if (!local) {
         const qore_ns_private* vns = nullptr;
         Var* gv;
@@ -667,22 +881,16 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
                 return 0;
             }
         }
-        const Var* storage = gv->getStorage();
+        storage = gv->getStorage();
         if (storage->isThreadLocal()) {
             xsink->raiseException("DATA-BREAKPOINT-ERROR", "global variable '%s' is a thread_local variable, which "
                 "data breakpoints do not support", var.c_str());
             return 0;
         }
-        storage->ref();
-        w->gvar = const_cast<Var*>(storage);
-        // the flag is set before the snapshot: a write after the snapshot notes its thread
-        dw_watched_var_ref(storage);
-        w->counted = true;
         root_holder = storage->eval();
     } else {
-        int f = frame;
         bool aot_code = false;
-        ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(f, xsink, &aot_code);
+        tlpd = ProgramThreadCountContextHelper::getContextFrame(f, xsink, &aot_code);
         if (*xsink) {
             return 0;
         }
@@ -696,13 +904,12 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
                 "program", frame);
             return 0;
         }
-        dw_lv_block_t* b;
         int p;
-        if (tlpd->lvstack.getFrame(f, b, p)) {
+        if (tlpd->lvstack.getFrame(f, lv_block, p)) {
             xsink->raiseException("DATA-BREAKPOINT-ERROR", "frame %d does not exist in the current thread", frame);
             return 0;
         }
-        const LocalVarValue* slot = nullptr;
+        dw_lv_block_t* b = lv_block;
         while (b && !slot) {
             while (p) {
                 --p;
@@ -725,35 +932,181 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
                 p = b->pos;
             }
         }
-        if (!slot || !slot->local_var) {
-            xsink->raiseException("DATA-BREAKPOINT-ERROR", "there is no local variable '%s' in frame %d (closure-bound "
-                "variables are not supported)", var.c_str(), frame);
+        lv_block = b;
+        if (slot && slot->local_var) {
+            const LocalVar* lv = static_cast<const LocalVar*>(slot->local_var);
+            // AOT-compiled native code that keeps the variable in its own storage leaves no value to compare
+            if (aot_code && (lv->getAOTNativeStorage() & LocalVar::AOT_NATIVE_WRITES)) {
+                xsink->raiseException("DATA-BREAKPOINT-ERROR", "local variable '%s' of frame %d is kept in native "
+                    "storage by AOT-compiled code, so its value cannot be watched", var.c_str(), frame);
+                return 0;
+            }
+            root_holder = slot->eval(xsink);
+            if (*xsink) {
+                return 0;
+            }
+        } else {
+            slot = nullptr;
+            // a closure-bound variable of the frame
+            ThreadClosureVariableStack::Block* cb;
+            int cp;
+            if (!tlpd->cvstack.getFrame(f, cb, cp)) {
+                while (cb && !cvv) {
+                    while (cp) {
+                        --cp;
+                        ClosureVarValue* c = cb->var[cp].cvv;
+                        if (!c) {
+                            cb = nullptr;
+                            break;
+                        }
+                        if (c->id && !strcmp(c->id, var.c_str())) {
+                            cvv = c;
+                            break;
+                        }
+                    }
+                    if (cvv || !cb) {
+                        break;
+                    }
+                    cb = cb->prev;
+                    if (cb) {
+                        cp = cb->pos;
+                    }
+                }
+            }
+            if (!cvv) {
+                xsink->raiseException("DATA-BREAKPOINT-ERROR", "there is no local variable '%s' in frame %d",
+                    var.c_str(), frame);
+                return 0;
+            }
+            root_holder = cvv->eval(xsink);
+            if (*xsink) {
+                return 0;
+            }
+        }
+    }
+
+    // the innermost object on the path: the watch is anchored at its member, as an object has identity, and the hashes
+    // and lists before it are values with none (see design/debugger-data-breakpoints.md)
+    QoreObject* aobj = nullptr;
+    std::string amember;
+    size_t anchor_steps = 0;
+    {
+        // the values read on the path, which keep the objects on it alive while it is followed
+        std::vector<ValueHolder> held;
+        QoreValue cur = *root_holder;
+        for (size_t i = 0, e = full_path ? full_path->size() : 0; i < e; ++i) {
+            QoreValue step = full_path->retrieveEntry(i);
+            if (cur.getType() == NT_OBJECT) {
+                if (step.getType() == NT_INT) {
+                    xsink->raiseException("DATA-BREAKPOINT-ERROR", "path element %d: the value is an object of class "
+                        "'%s', whose members are given by their names, not by a list index", static_cast<int>(i),
+                        cur.get<const QoreObject>()->getClassName());
+                    return 0;
+                }
+                QoreObject* o = const_cast<QoreObject*>(cur.get<const QoreObject>());
+                QoreStringDataHelper key(step);
+                if (qore_object_private::get(*o)->checkMemberForDataWatch(key.c_str(), xsink)) {
+                    return 0;
+                }
+                bool deleted;
+                held.emplace_back(qore_object_private::get(*o)->getMemberValueForDataWatch(key.c_str(), deleted),
+                    xsink);
+                if (deleted) {
+                    xsink->raiseException("DATA-BREAKPOINT-ERROR", "the object of class '%s' on the path of the "
+                        "target has been deleted", o->getClassName());
+                    return 0;
+                }
+                if (aobj) {
+                    aobj->tDeref();
+                    w->obj = nullptr;
+                }
+                aobj = o;
+                // the weak reference is held by the watch from now on, so that its guard releases it
+                aobj->tRef();
+                w->obj = aobj;
+                amember = key.c_str();
+                anchor_steps = i + 1;
+                cur = *held.back();
+                continue;
+            }
+            if (step.getType() == NT_INT) {
+                if (cur.getType() != NT_LIST || static_cast<size_t>(step.getAsBigInt())
+                        >= cur.get<const QoreListNode>()->size()) {
+                    break;
+                }
+                cur = cur.get<const QoreListNode>()->retrieveEntry(step.getAsBigInt());
+                continue;
+            }
+            if (cur.getType() != NT_HASH) {
+                break;
+            }
+            QoreStringDataHelper key(step);
+            cur = cur.get<const QoreHashNode>()->getKeyValue(key.c_str());
+        }
+    }
+
+    // the anchor
+    if (aobj) {
+        w->kind = DW_MEMBER;
+        w->member = amember;
+        if (full_path && anchor_steps < full_path->size()) {
+            ReferenceHolder<QoreListNode> rest(new QoreListNode(autoTypeInfo), xsink);
+            for (size_t i = anchor_steps, e = full_path->size(); i < e; ++i) {
+                rest->push(full_path->retrieveEntry(i).refSelf(), xsink);
+            }
+            w->path = rest.release();
+        }
+        // the bit is set before the snapshot: a write after the snapshot notes its thread
+        dw_watched_obj_ref(aobj);
+        w->obj_counted = true;
+        bool deleted;
+        root_holder = qore_object_private::get(*aobj)->getMemberValueForDataWatch(amember.c_str(), deleted);
+        if (deleted) {
+            xsink->raiseException("DATA-BREAKPOINT-ERROR", "the object of class '%s' on the path of the target has "
+                "been deleted", aobj->getClassName());
             return 0;
         }
-        const LocalVar* lv = static_cast<const LocalVar*>(slot->local_var);
-        // AOT-compiled native code that keeps the variable in its own storage leaves no value to compare
-        if (aot_code && (lv->getAOTNativeStorage() & LocalVar::AOT_NATIVE_WRITES)) {
-            xsink->raiseException("DATA-BREAKPOINT-ERROR", "local variable '%s' of frame %d is kept in native "
-                "storage by AOT-compiled code, so its value cannot be watched", var.c_str(), frame);
-            return 0;
+    } else {
+        if (full_path) {
+            w->path = full_path->listRefSelf();
         }
-        w->tlpd = tlpd;
-        w->tid = q_gettid();
-        w->block = b;
-        w->index = static_cast<int>(slot - &b->var[0]);
-        w->decl = slot->local_var;
-        // the frame of index f has the frame boundary of depth (frame count - f)
-        w->depth = tlpd->lvstack.getFrameCount() - f;
-        root_holder = slot->eval(xsink);
-        if (*xsink) {
-            return 0;
+        if (storage) {
+            w->kind = DW_GLOBAL;
+            storage->ref();
+            w->gvar = const_cast<Var*>(storage);
+            // the flag is set before the snapshot: a write after the snapshot notes its thread
+            dw_watched_var_ref(storage);
+            w->counted = true;
+            root_holder = storage->eval();
+        } else if (cvv) {
+            w->kind = DW_CLOSURE;
+            w->cvv = cvv->refSelf();
+            w->tid = q_gettid();
+        } else {
+            assert(slot);
+            w->kind = DW_LOCAL;
+            w->tlpd = tlpd;
+            w->tid = q_gettid();
+            w->block = lv_block;
+            w->index = static_cast<int>(slot - &lv_block->var[0]);
+            w->decl = slot->local_var;
+            // the frame of index f has the frame boundary of depth (frame count - f)
+            w->depth = tlpd->lvstack.getFrameCount() - f;
         }
     }
 
     // the snapshot
-    w->snapshot = dw_snap_copy(dw_descend(*root_holder, w->path), xsink);
-    if (*xsink) {
-        return 0;
+    {
+        DataWatchCount cnt(max_elements);
+        w->snapshot = dw_snap_copy(dw_descend(*root_holder, w->path), xsink, cnt);
+        if (*xsink) {
+            return 0;
+        }
+        if (cnt.over) {
+            dw_raise_too_many(var.c_str(), max_elements, "watch", xsink);
+            return 0;
+        }
+        w->elements = cnt.n;
     }
     w->snapshot_valid = true;
 
@@ -763,17 +1116,43 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
         return 0;
     }
     nt->setKeyValue("var", new QoreStringNode(var.c_str()), xsink);
-    if (w->path) {
-        nt->setKeyValue("path", w->path->refSelf(), xsink);
+    if (full_path) {
+        nt->setKeyValue("path", full_path->refSelf(), xsink);
     }
     if (local) {
         nt->setKeyValue("frame", static_cast<int64>(frame), xsink);
     }
     nt->setKeyValue("access", new QoreStringNode("write"), xsink);
+    if (max_given) {
+        nt->setKeyValue("max_elements", static_cast<int64>(max_elements), xsink);
+    }
     if (*xsink) {
         return 0;
     }
     w->target = nt.release();
+
+    // a check: the information of the watch, which the guard releases
+    if (check) {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclDataBreakpointInfo, xsink), xsink);
+        if (*xsink) {
+            return 0;
+        }
+        h->setKeyValue("id", 0, xsink);
+        h->setKeyValue("target", w->target->hashRefSelf(), xsink);
+        h->setKeyValue("enabled", false, xsink);
+        h->setKeyValue("active", true, xsink);
+        h->setKeyValue("kind", new QoreStringNode(dw_kind_name(w->kind)), xsink);
+        if (w->kind == DW_LOCAL || w->kind == DW_CLOSURE) {
+            h->setKeyValue("tid", static_cast<int64>(w->tid), xsink);
+        }
+        h->setKeyValue("elements", static_cast<int64>(w->elements), xsink);
+        h->setKeyValue("last_value", w->snapshot.refSelf(), xsink);
+        if (*xsink) {
+            return 0;
+        }
+        *check = h.release();
+        return 0;
+    }
 
     w->id = qore_breakpoint_ops::allocateBreakpointId();
     unsigned id = w->id;
@@ -785,6 +1164,8 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
         // the thread of a local variable ends the watch when its frame ends, also when it is disabled
         if (ref.isLocal()) {
             ref.tlpd->dbg_data_watches.fetch_add(1, std::memory_order_relaxed);
+        } else if (ref.isShared()) {
+            shared_count.fetch_add(1, std::memory_order_relaxed);
         }
     }
     return id;
@@ -810,7 +1191,12 @@ int QoreDataWatchRegistry::remove(unsigned id, ExceptionSink* xsink) {
 
 int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* xsink) {
     Var* gvar = nullptr;
+    ClosureVarValue* cvv = nullptr;
+    QoreObject* obj = nullptr;
+    std::string member;
     QoreListNode* path = nullptr;
+    size_t max_elements;
+    std::string var;
     {
         std::lock_guard<std::mutex> lg(m);
         auto i = watches.find(id);
@@ -825,8 +1211,8 @@ int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* 
                 w.enabled = false;
                 return 0;
             }
-            xsink->raiseException("DATA-BREAKPOINT-ERROR", "data breakpoint %u cannot be enabled: its local "
-                "variable is out of scope", id);
+            xsink->raiseException("DATA-BREAKPOINT-ERROR", "data breakpoint %u cannot be enabled: it has ended "
+                "(reason: %s)", id, w.end_reason ? w.end_reason : "unknown");
             return -1;
         }
         if (w.enabled == enabled) {
@@ -846,23 +1232,64 @@ int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* 
             activate(w);
             return 0;
         }
-        // the snapshot of a global variable is taken now, without the lock
-        w.gvar->ref();
-        gvar = w.gvar;
+        // the snapshot of a global or closure-bound variable or a member is taken now, without the lock
+        if (w.gvar) {
+            w.gvar->ref();
+            gvar = w.gvar;
+        } else if (w.cvv) {
+            cvv = w.cvv->refSelf();
+        } else {
+            assert(w.obj);
+            w.obj->tRef();
+            obj = w.obj;
+            member = w.member;
+        }
         if (w.path) {
             path = w.path->listRefSelf();
         }
+        max_elements = w.max_elements;
+        QoreValue tv = w.target->getKeyValue("var");
+        QoreStringDataHelper vn(tv);
+        var = vn.c_str();
     }
     ValueHolder snap(xsink);
+    bool deleted = false;
+    DataWatchCount cnt(max_elements);
     {
-        ValueHolder root(gvar->eval(), xsink);
-        snap = dw_snap_copy(dw_descend(*root, path), xsink);
+        ValueHolder root(xsink);
+        if (gvar) {
+            root = gvar->eval();
+        } else if (cvv) {
+            root = cvv->eval(xsink);
+        } else {
+            root = qore_object_private::get(*obj)->getMemberValueForDataWatch(member.c_str(), deleted);
+        }
+        if (!*xsink && !deleted) {
+            snap = dw_snap_copy(dw_descend(*root, path), xsink, cnt);
+        }
     }
-    gvar->deref(xsink);
+    if (gvar) {
+        gvar->deref(xsink);
+    }
+    if (cvv) {
+        cvv->deref(xsink);
+    }
+    if (obj) {
+        obj->tDeref();
+    }
     if (path) {
         path->deref(xsink);
     }
     if (*xsink) {
+        return -1;
+    }
+    if (deleted) {
+        xsink->raiseException("DATA-BREAKPOINT-ERROR", "data breakpoint %u cannot be enabled: the object of its "
+            "member has been deleted", id);
+        return -1;
+    }
+    if (cnt.over) {
+        dw_raise_too_many(var.c_str(), max_elements, "watch", xsink);
         return -1;
     }
     {
@@ -873,11 +1300,12 @@ int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* 
             return -1;
         }
         Watch& w = *i->second;
-        if (!w.enabled) {
+        if (!w.enabled && !w.expired) {
             QoreValue old = w.snapshot;
             w.snapshot = snap.release();
             snap = old;
             w.snapshot_valid = true;
+            w.elements = cnt.n;
             ++w.gen;
             w.enabled = true;
             activate(w);
@@ -891,10 +1319,13 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
     struct Info {
         unsigned id;
         QoreHashNode* target;
+        QoreValue last;
         bool enabled;
         bool active;
-        bool local;
+        DataWatchKind kind;
         int tid;
+        size_t elements;
+        const char* end_reason;
     };
     std::vector<Info> infos;
     struct InfoGuard {
@@ -905,6 +1336,7 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
                 if (i.target) {
                     i.target->deref(xsink);
                 }
+                i.last.discard(xsink);
             }
         }
     } iguard{infos, xsink};
@@ -913,7 +1345,8 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
         infos.reserve(watches.size());
         for (auto& i : watches) {
             const Watch& w = *i.second;
-            infos.push_back({w.id, w.target->hashRefSelf(), w.enabled, !w.expired, w.isLocal(), w.tid});
+            infos.push_back({w.id, w.target->hashRefSelf(), w.snapshot_valid ? w.snapshot.refSelf() : QoreValue(),
+                w.enabled, !w.expired, w.kind, w.tid, w.elements, w.end_reason});
         }
     }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclDataBreakpointInfo->getTypeInfo()), xsink);
@@ -927,9 +1360,16 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
         i.target = nullptr;
         h->setKeyValue("enabled", i.enabled, xsink);
         h->setKeyValue("active", i.active, xsink);
-        if (i.local) {
+        h->setKeyValue("kind", new QoreStringNode(dw_kind_name(i.kind)), xsink);
+        if (i.kind == DW_LOCAL || i.kind == DW_CLOSURE) {
             h->setKeyValue("tid", static_cast<int64>(i.tid), xsink);
         }
+        h->setKeyValue("elements", static_cast<int64>(i.elements), xsink);
+        if (i.end_reason) {
+            h->setKeyValue("end_reason", new QoreStringNode(i.end_reason), xsink);
+        }
+        h->setKeyValue("last_value", i.last, xsink);
+        i.last = QoreValue();
         rv->push(h.release(), xsink);
         if (*xsink) {
             return nullptr;
@@ -952,6 +1392,7 @@ void QoreDataWatchRegistry::clear() {
         }
         old.swap(watches);
         assert(!count.load(std::memory_order_relaxed));
+        assert(!shared_count.load(std::memory_order_relaxed));
     }
     for (auto& i : old) {
         release(std::move(i.second));
@@ -962,7 +1403,7 @@ void QoreDataWatchRegistry::frameExit(ThreadLocalProgramData* tlpd, int depth, s
     std::lock_guard<std::mutex> lg(m);
     for (auto& i : watches) {
         Watch& w = *i.second;
-        if (w.isLocal() && w.tlpd == tlpd && w.depth >= depth && expire(w) && expired) {
+        if (w.isLocal() && w.tlpd == tlpd && w.depth >= depth && expire(w, "scope") && expired) {
             expired->push_back(w.id);
         }
     }
@@ -973,25 +1414,32 @@ void QoreDataWatchRegistry::dropThread(ThreadLocalProgramData* tlpd) {
     for (auto& i : watches) {
         Watch& w = *i.second;
         if (w.isLocal() && w.tlpd == tlpd) {
-            expire(w);
+            expire(w, "scope");
         }
     }
 }
 
 QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, ExceptionSink* xsink, bool report,
-        std::vector<unsigned>* expired) {
-    // the watched global variables that the thread wrote since its last event
+        std::vector<unsigned>* expired, QoreListNode** foreign) {
+    if (foreign) {
+        *foreign = nullptr;
+    }
+    // the watched global variables and objects that the thread wrote since its last event
     DataWatchWrites& tw = data_watch_writes;
     bool owns = tlpd->dbg_data_watches.load(std::memory_order_relaxed);
-    if (tw.empty() && !owns) {
+    bool shared = shared_count.load(std::memory_order_relaxed);
+    // the records of writers with no debugger event of the Program, only when the changes can be reported
+    bool foreign_pending = report && foreign
+        && dw_foreign_seq.load(std::memory_order_acquire) != foreign_seen.load(std::memory_order_relaxed);
+    if (tw.empty() && !owns && !shared && !foreign_pending) {
         return nullptr;
     }
     DataWatchWrites writes = tw;
     tw.n = 0;
     tw.overflow = false;
-    // the writes of the variables that this Program's watches compare; the others are kept for the events of the
-    // Programs that watch them (an imported variable, or a watch being added)
+    // the writes of the anchors that this Program's watches compare; the others are handled below
     bool matched[DataWatchWrites::MAX] = {};
+    const QoreProgram* pgm = tlpd->pgm;
 
     std::vector<Candidate> cands;
     // releases the references of the candidates
@@ -1005,57 +1453,145 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
         }
     } cguard{cands, xsink};
 
+    // the anchors and threads of the foreign writers since the last event of the Program that processed them
+    std::vector<std::pair<const void*, int>> frecs;
+    bool foverflow = false;
     {
         std::lock_guard<std::mutex> lg(m);
+        if (foreign_pending) {
+            uint64_t seen = foreign_seen.load(std::memory_order_relaxed);
+            uint64_t cur = dw_foreign_seq.load(std::memory_order_acquire);
+            if (cur - seen > DW_FOREIGN_RING) {
+                // more records than the ring keeps: every watch of a global variable or member is compared
+                foverflow = true;
+                seen = cur;
+            } else {
+                while (seen < cur) {
+                    uint64_t s = seen + 1;
+                    DataWatchForeignSlot& slot = dw_foreign_ring[s % DW_FOREIGN_RING];
+                    // a record whose writer has not stored it yet is processed at a later event
+                    if (slot.seq.load(std::memory_order_acquire) != s) {
+                        break;
+                    }
+                    frecs.emplace_back(slot.anchor.load(std::memory_order_relaxed),
+                        slot.tid.load(std::memory_order_relaxed));
+                    seen = s;
+                }
+            }
+            foreign_seen.store(seen, std::memory_order_relaxed);
+        }
         for (auto& i : watches) {
             Watch& w = *i.second;
-            if (!w.enabled || w.expired) {
+            if (w.expired) {
+                continue;
+            }
+            // the object of a member deleted, or a closure-bound variable that only the watch holds: no code can
+            // change the value any more (also for a watch that is disabled)
+            if (w.kind == DW_MEMBER && !w.obj->isValid()) {
+                if (expire(w, "object") && expired) {
+                    expired->push_back(w.id);
+                }
+                continue;
+            }
+            if (w.kind == DW_CLOSURE && w.cvv->references.load(std::memory_order_acquire) <= 1) {
+                if (expire(w, "closure") && expired) {
+                    expired->push_back(w.id);
+                }
+                continue;
+            }
+            if (!w.enabled) {
                 continue;
             }
             bool written = false;
-            if (w.isLocal()) {
-                if (w.tlpd != tlpd) {
-                    continue;
-                }
-            } else {
-                bool found = writes.overflow;
-                for (unsigned wi = 0; wi < writes.n; ++wi) {
-                    if (writes.vars[wi] == w.gvar) {
-                        matched[wi] = true;
-                        found = true;
+            bool fgn = false;
+            int wtid = 0;
+            switch (w.kind) {
+                case DW_LOCAL:
+                    if (w.tlpd != tlpd) {
+                        continue;
                     }
+                    break;
+                case DW_CLOSURE:
+                    // only a thread that runs the code of the variable (its frame or a closure that holds it) can
+                    // write it, except through a reference
+                    if (!tlpd->cvstack.hasCvv(w.cvv)) {
+                        continue;
+                    }
+                    break;
+                case DW_GLOBAL:
+                case DW_MEMBER: {
+                    const void* a = w.anchor();
+                    bool found = writes.overflow;
+                    for (unsigned wi = 0; wi < writes.n; ++wi) {
+                        if (writes.anchors[wi] == a) {
+                            matched[wi] = true;
+                            found = true;
+                        }
+                    }
+                    if (!found) {
+                        if (foverflow) {
+                            fgn = true;
+                        } else {
+                            for (auto& r : frecs) {
+                                if (r.first == a) {
+                                    fgn = true;
+                                    wtid = r.second;
+                                }
+                            }
+                        }
+                        if (!fgn) {
+                            continue;
+                        }
+                    }
+                    written = true;
+                    break;
                 }
-                if (!found) {
-                    continue;
-                }
-                written = true;
             }
             cands.emplace_back();
             Candidate& c = cands.back();
             c.id = w.id;
+            c.kind = w.kind;
             c.gen = w.gen;
             c.written = written;
+            c.foreign = fgn;
+            c.writer_tid = wtid;
             c.take_snapshot = !report || !w.snapshot_valid;
             if (w.gvar) {
                 w.gvar->ref();
                 c.gvar = w.gvar;
             }
+            if (w.cvv) {
+                c.cvv = w.cvv->refSelf();
+            }
+            if (w.obj) {
+                w.obj->tRef();
+                c.obj = w.obj;
+                c.member = w.member;
+            }
             c.block = w.block;
             c.index = w.index;
             c.decl = w.decl;
             c.depth = w.depth;
+            c.max_elements = w.max_elements;
             if (w.path) {
                 c.path = w.path->listRefSelf();
             }
             c.snapshot = w.snapshot.refSelf();
         }
     }
-    // a write of a variable that no watch watches any more is dropped; an overflow is not kept, as every watch of a
-    // global variable of this Program was compared
+    // the writes of anchors that this Program's watches do not compare: a write that the code of this Program made is
+    // a foreign write for the Programs that watch the anchor (decision 3); a write that the code of another Program
+    // made is kept for the events of that Program; a write of an anchor that no watch watches any more is dropped; an
+    // overflow is not kept, as every watch of a global variable or member of this Program was compared
     if (!writes.overflow) {
         for (unsigned wi = 0; wi < writes.n; ++wi) {
-            if (!matched[wi] && dw_var_watched(writes.vars[wi])) {
-                qore_data_watch_note_write(writes.vars[wi]);
+            if (matched[wi] || !dw_anchor_watched(writes.anchors[wi])) {
+                continue;
+            }
+            if (writes.pgms[wi] == pgm) {
+                dw_note_foreign(writes.anchors[wi]);
+            } else {
+                tw.add(writes.anchors[wi], writes.pgms[wi]);
             }
         }
     }
@@ -1071,33 +1607,57 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
         pending.push_back(&c);
     }
     bool hits = false;
+    bool foreign_hits = false;
     for (unsigned round = 0; !pending.empty() && round < 100; ++round) {
         bool any = false;
         for (Candidate* cp : pending) {
             Candidate& c = *cp;
             ValueHolder root(xsink);
-            if (c.gvar) {
-                root = c.gvar->eval();
-            } else {
-                if (tlpd->lvstack.getFrameCount() < c.depth) {
-                    c.expired = true;
-                    any = true;
-                    continue;
+            switch (c.kind) {
+                case DW_GLOBAL:
+                    root = c.gvar->eval();
+                    break;
+                case DW_CLOSURE:
+                    root = c.cvv->eval(xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
+                    break;
+                case DW_MEMBER: {
+                    bool deleted;
+                    root = qore_object_private::get(*c.obj)->getMemberValueForDataWatch(c.member.c_str(), deleted);
+                    if (deleted) {
+                        c.expired = true;
+                        c.end_reason = "object";
+                        any = true;
+                        continue;
+                    }
+                    break;
                 }
-                const LocalVarValue* slot = dw_get_live_slot(tlpd->lvstack, c.block, c.index);
-                if (!slot || slot->frame_boundary || slot->local_var != c.decl) {
-                    c.expired = true;
-                    any = true;
-                    continue;
-                }
-                // a block-scoped variable whose block has exited, which is instantiated again when the block is
-                // entered again: no value to compare until then
-                if (slot->block_cleared) {
-                    continue;
-                }
-                root = slot->eval(xsink);
-                if (*xsink) {
-                    return nullptr;
+                case DW_LOCAL: {
+                    if (tlpd->lvstack.getFrameCount() < c.depth) {
+                        c.expired = true;
+                        c.end_reason = "scope";
+                        any = true;
+                        continue;
+                    }
+                    const LocalVarValue* slot = dw_get_live_slot(tlpd->lvstack, c.block, c.index);
+                    if (!slot || slot->frame_boundary || slot->local_var != c.decl) {
+                        c.expired = true;
+                        c.end_reason = "scope";
+                        any = true;
+                        continue;
+                    }
+                    // a block-scoped variable whose block has exited, which is instantiated again when the block is
+                    // entered again: no value to compare until then
+                    if (slot->block_cleared) {
+                        continue;
+                    }
+                    root = slot->eval(xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
+                    break;
                 }
             }
             QoreValue cur = dw_descend(*root, c.path);
@@ -1105,11 +1665,18 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
             data_watch_compare_gate();
 #endif
             if (c.take_snapshot) {
-                c.new_snapshot = dw_snap_copy(cur, xsink);
+                DataWatchCount cnt(c.max_elements);
+                c.new_snapshot = dw_snap_copy(cur, xsink, cnt);
                 if (*xsink) {
                     return nullptr;
                 }
-                c.update = true;
+                if (cnt.over) {
+                    c.expired = true;
+                    c.end_reason = "size";
+                } else {
+                    c.update = true;
+                    c.elements = cnt.n;
+                }
                 any = true;
                 continue;
             }
@@ -1120,10 +1687,14 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
             if (!data_watch_reports(changed, c.written)) {
                 continue;
             }
-            c.new_snapshot = dw_snap_copy(cur, xsink);
+            DataWatchCount cnt(c.max_elements);
+            c.new_snapshot = dw_snap_copy(cur, xsink, cnt);
             if (*xsink) {
                 return nullptr;
             }
+            // a new value with more elements than the watch allows is reported, and then the watch ends
+            c.too_big = cnt.over;
+            c.elements = cnt.n;
             c.new_value = cur.refSelf();
             c.update = true;
             c.hit = true;
@@ -1155,7 +1726,7 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     continue;
                 }
                 if (c.expired) {
-                    if (expire(w) && expired) {
+                    if (expire(w, c.end_reason) && expired) {
                         expired->push_back(w.id);
                     }
                     continue;
@@ -1173,18 +1744,35 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     c.take_snapshot = !report || !w.snapshot_valid;
                     c.update = false;
                     c.hit = false;
+                    c.too_big = false;
                     retry.push_back(cp);
                     continue;
                 }
-                c.old_snapshot = w.snapshot;
-                w.snapshot = c.new_snapshot;
-                c.new_snapshot = QoreValue();
-                w.snapshot_valid = true;
-                ++w.gen;
                 c.update = false;
+                if (c.too_big) {
+                    // the old value is reported and stays the last snapshot of the watch, which ends
+                    c.old_snapshot = w.snapshot.refSelf();
+                    released.push_back(c.new_snapshot);
+                    c.new_snapshot = QoreValue();
+                    ++w.gen;
+                    if (expire(w, "size") && expired) {
+                        expired->push_back(w.id);
+                    }
+                } else {
+                    c.old_snapshot = w.snapshot;
+                    w.snapshot = c.new_snapshot;
+                    c.new_snapshot = QoreValue();
+                    w.snapshot_valid = true;
+                    w.elements = c.elements;
+                    ++w.gen;
+                }
                 if (c.hit) {
                     c.target = w.target->hashRefSelf();
-                    hits = true;
+                    if (c.foreign) {
+                        foreign_hits = true;
+                    } else {
+                        hits = true;
+                    }
                 }
             }
         }
@@ -1193,14 +1781,19 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
         }
         pending.swap(retry);
     }
-    if (!hits) {
+    if (!hits && !foreign_hits) {
         return nullptr;
     }
 
-    ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclDataBreakpointHit->getTypeInfo()), xsink);
+    ReferenceHolder<QoreListNode> rv(xsink);
+    ReferenceHolder<QoreListNode> frv(xsink);
     for (auto& c : cands) {
         if (!c.hit || !c.target) {
             continue;
+        }
+        ReferenceHolder<QoreListNode>& l = c.foreign ? frv : rv;
+        if (!l) {
+            l = new QoreListNode(hashdeclDataBreakpointHit->getTypeInfo());
         }
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclDataBreakpointHit, xsink), xsink);
         if (*xsink) {
@@ -1214,10 +1807,19 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
         c.old_snapshot = QoreValue();
         h->setKeyValue("new_value", c.new_value, xsink);
         c.new_value = QoreValue();
-        rv->push(h.release(), xsink);
+        if (c.foreign) {
+            h->setKeyValue("foreign", true, xsink);
+            if (c.writer_tid) {
+                h->setKeyValue("writer_tid", static_cast<int64>(c.writer_tid), xsink);
+            }
+        }
+        l->push(h.release(), xsink);
         if (*xsink) {
             return nullptr;
         }
+    }
+    if (foreign && frv) {
+        *foreign = frv.release();
     }
     return rv.release();
 }

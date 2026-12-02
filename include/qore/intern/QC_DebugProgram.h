@@ -324,6 +324,33 @@ public:
       xsink2.clear();
    }
 
+   //! calls DebugProgram::onDataBreakpointForeignChange() (qore#5565)
+   DLLLOCAL virtual void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+         const QoreListNode* hits, ExceptionSink* xsink) override {
+      // a Program whose last reference has been released is being removed from the debugger; nothing is called
+      QoreObject* pgm_obj = qore_program_private::getProgramControl(pgm);
+      if (!pgm_obj) {
+         return;
+      }
+      ExceptionSink xsink2;
+      {
+         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xsink2);
+         args->push(pgm_obj, nullptr);
+         args->push(pgm->getStatementId(statement), nullptr);
+         args->push(hits->listRefSelf(), nullptr);
+         // as for onDataBreakpointExpired()
+         assert(qo->getProgram());
+         std::optional<QoreCancelDeferralHelper> cdh;
+         if (!qore_program_is_restricted(qo->getProgram())) {
+            cdh.emplace();
+         }
+         QoreCallbackCallerHelper caller(qo->getProgram());
+         qo->evalMethod("onDataBreakpointForeignChange", *args, &xsink2);
+      }
+      // the thread does not stop: the exceptions of the debugger are not raised to the debugged code
+      xsink2.clear();
+   }
+
    DLLLOCAL virtual void onExit(QoreProgram *pgm, const StatementBlock *blockStatement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) override {
       ExceptionSink xsink2;
       QoreValue params[2];

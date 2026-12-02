@@ -1203,6 +1203,16 @@ bool qore_shared_object_trace() {
 }
 
 int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const {
+    uint8_t gate = write_gate.load(std::memory_order_relaxed);
+    // a member of an object that a data breakpoint watches: the thread compares the watches of the object at its
+    // next debugger event (qore#5565); the write is noted before it is checked, which can only cause a comparison
+    // that finds no change
+    if (gate & WG_WATCHED) {
+        qore_data_watch_note_object_write(obj);
+    }
+    if (!(gate & WG_SHARED)) {
+        return 0;
+    }
     // only restricted code (qore#7737): code that a trusted (governed) sandbox governs creates shared objects and
     // changes them as trusted code (see qore_caller_creates_shared_objects()); fails closed: true if the governing
     // sandbox cannot be resolved; false under a module initialization barrier for the code that loads library code
@@ -2837,6 +2847,8 @@ void qore_object_mark_process_constant(QoreValue v) {
             qore_object_private* priv = qore_object_private::get(*v.get<QoreObject>());
             if (!priv->pgm) {
                 priv->process_constant = true;
+                // the bit that the member writes test (see write_gate)
+                priv->write_gate.fetch_or(qore_object_private::WG_PROCESS_CONSTANT, std::memory_order_relaxed);
             }
             break;
         }
@@ -3239,8 +3251,9 @@ int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
         const qore_class_private* member_class_ctx, QoreValue value,
         qore_type_t expected_type, ExceptionSink* xsink) {
     // a member held in external storage has no value in the object to assign; the caller uses the lvalue path, as
-    // for a shared object, whose change the lvalue path checks (qore#6843)
-    if (value.getType() != expected_type || info.getAccessors() || isShared()) {
+    // for a shared object, whose change the lvalue path checks (qore#6843), and for an object that a data breakpoint
+    // watches, whose write the lvalue path notes (qore#5565)
+    if (value.getType() != expected_type || info.getAccessors() || hasMemberWriteGate()) {
         return 0;
     }
     const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(
@@ -3372,11 +3385,17 @@ void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink
 // runtime class context
 void qore_object_private::setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
         ExceptionSink* xsink) {
-    // a constant of the whole process gets no member from any code (qore#6749); the value is consumed in any case
-    if (process_constant) [[unlikely]] {
-        val.discard(xsink);
-        raiseProcessConstantWrite(key, xsink);
-        return;
+    // one test for a constant of the whole process (qore#6749) and an object that a data breakpoint watches
+    // (qore#5565): the write of another object runs the instructions that it ran before
+    if (write_gate.load(std::memory_order_relaxed) & (WG_PROCESS_CONSTANT | WG_WATCHED)) [[unlikely]] {
+        // a constant of the whole process gets no member from any code; the value is consumed in any case
+        if (process_constant) {
+            val.discard(xsink);
+            raiseProcessConstantWrite(key, xsink);
+            return;
+        }
+        // the C++ API writes the member: the thread compares the watches of the object at its next debugger event
+        qore_data_watch_note_object_write(obj);
     }
     // a declared member held in external storage is written with its setter; the value is consumed in any case
     {
@@ -3435,6 +3454,40 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
 
     // released after the scan has repaired the sets that counted the edge to it; see ~LValueHelper
     old_value.discard(xsink);
+}
+
+QoreValue qore_object_private::getMemberValueForDataWatch(const char* member, bool& deleted) const {
+    QoreSafeVarRWReadLocker sl(rml);
+    if (status == OS_DELETED) {
+        deleted = true;
+        return QoreValue();
+    }
+    deleted = false;
+    return data->getKeyValue(member).refSelf();
+}
+
+int qore_object_private::checkMemberForDataWatch(const char* member, ExceptionSink* xsink) const {
+    const qore_class_private* cls = qore_class_private::get(*theclass);
+    // a member held in external storage has no value in the object: reading it would run code
+    if ((cls->member_write_gate && !cls->members.find(member)) || cls->findAccessorMember(member)) {
+        xsink->raiseException("DATA-BREAKPOINT-ERROR", "member '%s' of class '%s' is held in external storage "
+            "(a member gate or accessors), so it cannot be watched", member, theclass->getName());
+        return -1;
+    }
+    QoreSafeVarRWReadLocker sl(rml);
+    if (status == OS_DELETED) {
+        xsink->raiseException("DATA-BREAKPOINT-ERROR", "the object of class '%s' has been deleted",
+            theclass->getName());
+        return -1;
+    }
+    // a private:internal member is held in the data of its class, which the write of the member with another class
+    // context does not reach
+    if (!data->existsKey(member) && cls->runtimeIsMemberInternal(member)) {
+        xsink->raiseException("DATA-BREAKPOINT-ERROR", "member '%s' of class '%s' is a private:internal member, "
+            "which data breakpoints do not support", member, theclass->getName());
+        return -1;
+    }
+    return 0;
 }
 
 QoreValue qore_object_private::evalBuiltinMethodWithPrivateData(const QoreMethod& method,

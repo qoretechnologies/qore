@@ -2,8 +2,8 @@
 
 A data breakpoint ("watch") stops the thread that changes a watched value.  This file describes the mechanism in
 libqore: the registry, the detection at the debugger events, the marking of the threads that write watched global
-variables, and the API; and the protocol of `DebugProgramControl` with its clients (DAP, qdbg, qdbg-mcp).  Object
-members are not covered yet (see "Not implemented" at the end).
+variables and objects, the reporting of writers that cannot be stopped, and the API; and the protocol of
+`DebugProgramControl` with its clients (DAP, qdbg, qdbg-mcp).
 
 ## Principle: detect at the debugger events, not in the stores
 
@@ -36,6 +36,14 @@ The stop never happens inside a store, which holds the lvalue locks.
   A `thread_local` variable, whose writes take no lock, is never watched.
   `Var::removeIntern()` (`delete`/`remove` of a global variable), which tests no flag otherwise, tests the watched
   bit (one load and branch): the only exception to +0.
+- A write of a member of an object that is not watched: +0.  The watched bit (`WG_WATCHED`) is folded into
+  `qore_object_private::write_gate`, the byte that was the `shared_object` flag, beside `WG_SHARED` and
+  `WG_PROCESS_CONSTANT` (include/qore/intern/QoreObjectIntern.h).  `checkSharedChange()`, which every member write
+  runs, tests `WG_SHARED | WG_WATCHED` with one test, as it tested the flag; `setValueIntern()` tests
+  `WG_PROCESS_CONSTANT | WG_WATCHED` with one test, as it tested `process_constant` (which stays the flag that is
+  read elsewhere; `qore_object_mark_process_constant()` sets both).  Only when a bit is set do they continue in the
+  cold paths, which note the write (`qore_data_watch_note_object_write()`) before the member is written.
+  The callgrind rows and a micro benchmark of an unwatched member write check this.
 - A debugger with no watch: one relaxed load per event (`QoreDataWatchRegistry::active()`).
 - With watches: at each event of a thread that wrote a watched global variable, or that owns watches of local
   variables, one comparison per such watch.
@@ -65,7 +73,20 @@ A target is a variable and a path of hash keys (strings) and list indices (integ
   (`ProgramThreadCountContextHelper::getContextFrame()`); the frame must be a frame of the Program.  The anchor is
   the thread's `ThreadLocalProgramData`, the position of the slot (block and index on the thread's stack of local
   variables), the declaration (`LocalVar*`) and the depth of the frame (the frame count of the stack in the frame).
-  Closure-bound variables and the variables that AOT native code keeps in its own storage are refused.
+  The variables that AOT native code keeps in its own storage are refused.
+- **Closure-bound variable.**  A local variable whose slot holds a `ClosureVarValue` (a variable that a closure
+  uses) is found as a local variable, and is watched as the `ClosureVarValue`, of which the watch holds a reference.
+  It is compared by the threads whose stack of closure variables holds it (`ThreadClosureVariableStack::hasCvv()`):
+  its frame, and the closures that hold it, in any thread; the watch ends (`end_reason` `"closure"`) when only the
+  watch holds the `ClosureVarValue`.
+- **Member of an object.**  A path through an object (a key of the path where the value is an object) is anchored at
+  the innermost object of the path: the watch holds the object (with a weak reference, `tRef()`), the member name
+  and the rest of the path, and compares the member's value (`qore_object_private::getMemberValueForDataWatch()`,
+  under the object's read lock, with no user code).  `checkMemberForDataWatch()` refuses objects with a member write
+  gate or accessor members, deleted objects and private:internal members that are not in the object's data.  The
+  first watch of an object sets its `WG_WATCHED` bit (counted over all Programs in `dw_watched_objs`); the watch ends
+  (`end_reason` `"object"`) when a comparison or an event finds the object invalid (`QoreObject::isValid()`), which
+  every event of the Program checks while it has a watch of a member or a closure-bound variable (`shared_count`).
 
 The path is applied to the value at each comparison.  Hashes and lists are copy-on-write values with no identity, so
 the watch follows the variable: after `h2 = h; h.a = 1`, a watch of `h.a` stops and nothing is reported for `h2`.  A
@@ -80,7 +101,14 @@ object) gives no value; the members of objects are never read, so no user code r
   object's identity without extending its life.
 - The comparison (`dw_snap_equal()`) is a hard comparison: same type and value; hashes (with the same type, any key
   order) and lists element by element; an object by identity (with the weak reference of the snapshot).  It is exact,
-  of the whole value, with no limit on the size of containers.
+  of the whole value.  Therefore a watched value can have at most `QORE_DATA_BREAKPOINT_MAX_ELEMENTS` (100000)
+  elements and keys in all, or the watch's `max_elements`: `DataWatchCount` counts them recursively as the snapshot
+  is copied, and abandons the copy past the limit.  A larger value is refused when the watch is added; a change to a
+  larger value is reported once (with the old value as the last snapshot), and then the watch ends (`end_reason`
+  `"size"`).  Enabling a watch whose value is larger is refused (the snapshot of a global variable, a closure-bound
+  variable or a member is taken then), and a snapshot that the thread of a local variable takes at its next event
+  that finds a larger value ends the watch.  `DataBreakpointInfo::elements`
+  gives the count of the last snapshot.
 - A hit is reported only when the value changed (`data_watch_reports()`): a write of the same value does not stop.
 - The comparison reads the value with the accessors of the variables view (`Var::eval()`, which takes and releases
   the variable's read lock and returns a reference, or the slot's `eval()` in the thread of the local variable), so
@@ -106,14 +134,26 @@ was destroyed.
 - **Local variables.**  Only the thread of the variable compares them, at each of its events; its
   `ThreadLocalProgramData::dbg_data_watches` counts its watches that are in scope, enabled or not, so that the other
   threads skip them without locking the registry, and so that a frame exit ends a disabled watch too.
-- **Writers with no debugger event of the Program** (a thread of another Program writing an imported variable, a C++
-  thread, code that sets the variable with the API) are not stopped and not reported: the change is reported by the
-  next comparison of the watch in a thread of the Program, which happens when such a thread writes the variable.
+- **Members of objects.**  As global variables: a write of a member of an object with `WG_WATCHED` set notes the
+  object in the same set (`qore_data_watch_note_object_write()`), before the member is written.
+- **Writers that cannot be stopped** (decision 3): a thread with no debugger event (a thread of a Program that is not
+  debugged writing an imported variable or a member of a shared object, a C++ thread, code that sets the value with
+  the API) is recorded by `dw_note()` in a process-wide lock-free ring of 64 records (`dw_foreign_ring`: anchor and
+  TID, published by its sequence number, `dw_foreign_seq`).  A write noted by the code of a debugged Program that
+  does not watch the anchor itself is moved to the ring at that Program's next event.  Each registry keeps the last
+  sequence number it processed (`foreign_seen`); an event of any debugged thread of the Program compares the watches
+  of the recorded anchors (all watches of global variables and members if more records than the ring keeps were
+  missed), and reports their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits
+  whose `foreign` is true and whose `writer_tid` is the writer's TID.  The record of a member write is published
+  before the member is written (the note runs before the lock of the object), so an event that compares at the same
+  time can miss it; the change is then reported at the next comparison of the watch.
 
-## Scope of a local variable
+## Scope of a local variable, an object and a closure-bound variable
 
-The watch of a local variable ends (it is "expired": `DataBreakpointInfo::active` is `False`, it never stops again
-and cannot be enabled) when:
+A watch ends (it is "expired": `DataBreakpointInfo::active` is `False`, it never stops again and cannot be enabled;
+`end_reason` gives why, and `last_value` the last snapshot, which `DebugProgramControl` sends in its `removed` event)
+when the object of a member is deleted (`"object"`), when only the watch holds a closure-bound variable
+(`"closure"`), when the value grows beyond its maximum (`"size"`), and, for a local variable (`"scope"`), when:
 - its frame exits: `dbgFunctionExit()` expires the watches of the thread whose frame depth is at least the frame
   count of the stack, as the frame boundary of the function is still on the stack then
   (`QoreDataWatchRegistry::frameExit()`);
@@ -185,10 +225,14 @@ the code at the event, after an exception that the event already has.
 Each one is in one place:
 - granularity, the next event after the change: the events call `QoreDataWatchRegistry::check()`;
 - change only, not any write: `data_watch_reports()`;
-- writers with no debugger event are not stopped and not reported: `qore_data_watch_note_write()` notes the writing
-  thread only;
-- the last change of a local variable before its scope ends is not seen: `QoreDataWatchRegistry::frameExit()`;
-- exact comparisons of whole containers: `dw_snap_equal()`;
+- writers with no debugger event are not stopped; their changes are reported without a stop at the next event of
+  any debugged thread: `dw_note()` and `dw_note_foreign()`, and the foreign records in
+  `QoreDataWatchRegistry::check()`;
+- the last change of a local variable before its scope ends is not seen: `QoreDataWatchRegistry::frameExit()`; the
+  `removed` event carries the last snapshot (`DataBreakpointInfo::last_value`);
+- exact comparisons of whole containers, with at most 100000 elements and keys or `max_elements`: `dw_snap_equal()`
+  and `DataWatchCount`;
+- the members of objects use the `WG_WATCHED` bit of `qore_object_private::write_gate`;
 - write access only: `dw_check_access()`.
 
 ## Protocol (DebugProgramControl) and clients
@@ -201,22 +245,31 @@ all clients share them.  The targets use the `root` (`{"local": name}` or `{"glo
 - Commands (qlib/DebugProgramControl.qm, see the `dc_data_breakpoints` section of its docs):
   `thread/databreakpoint/create` and `thread/databreakpoint/info` run in the stopped thread (`handleInterrupt()`), as
   a local variable is looked up in a frame of the current thread: the frame is the client's frame plus `frameOffset`,
-  counted from `handleInterrupt()`, and `createDataBreakpoint()`/`checkDataBreakpoint()` add one for each method they
+  counted from `handleInterrupt()`, and `createDataBreakpoint()`/`getDataBreakpointCheck()` add one for each method they
   are called through, so they must be called directly from `handleInterrupt()`.
   `program/<id>/databreakpoint//create` adds a global variable at any time; `program/[<id>]/databreakpoint/...`
   `list`, `delete`, `enable` and `disable` work with the ID alone (`findDataBreakpointProgram()`).
-- `info` checks a target by adding and removing a data breakpoint at once, without an event, so that the runtime makes
-  all of its checks (thread-local, closure-bound and AOT-native variables, frames); `DebugProgramControl` refuses a
-  path through an object itself (the runtime would accept it and never stop) and access types other than `write`.
+- `info` checks a target with `DebugProgram::checkDataBreakpoint()`, which makes all checks of the runtime
+  (thread-local and AOT-native variables, frames, objects, the number of elements) without adding a data breakpoint,
+  and gives the kind and the number of elements, which the description shows (`"h (3 elements)"`);
+  `DebugProgramControl` refuses access types other than `write` and a list index given to an object.
+- Conditions and hit conditions are kept in `dataBkpts` (`condition`, `hitCondition`, `hits`): the `create` commands
+  take `condition`, `hitCondition` and `maxElements`, and `program/[<id>]/databreakpoint/<id>/condition|hitcondition/
+  get|set` change them.  The thread that found the change evaluates them (`checkDataBreakpointHit()`) with the local
+  variables of its frame, as `checkBreakpoint()` does for breakpoints; a hit that does not meet them is dropped, and
+  a stop with no hit left resumes.  An error of a condition keeps the hit and is sent as a console output.
 - Events: `DebugEventCmd::DataBreakpoint` with `event` (`DebugDataBreakpointChange`: `create`, `delete`, `enabled`,
-  `disabled`, `removed`) and `info`; `removed` carries `reason`.  `onDataBreakpointExpired()` removes the ended
-  watches from the registry and broadcasts `removed`; `listDataBreakpoints()` does the same for watches that ended
-  without a callback (`dropThread()`).
+  `disabled`, `options`, `changed`, `removed`) and `info`; `removed` carries `reason` (by `end_reason`) and `last`;
+  `changed` (a change by a writer that cannot be stopped, from `onDataBreakpointForeignChange()`, filtered by the
+  conditions) carries `old`, `new`, `foreign`, `tid` (the thread of the event) and `writertid`.
+  `onDataBreakpointExpired()` removes the ended watches from the registry and broadcasts `removed`;
+  `listDataBreakpoints()` does the same for watches that ended without a callback (`dropThread()`).
 - Stops: `onDataBreakpoint()` calls `handleInterrupt()` with `func` `"data"` (`DebugDataBreakpointFunc`) and the hits
   in `hits`: `id`, `description`, and `old`/`new`, each `{type, text, value?}`, where `value` is serialized only for a
   value that is not an object and has at most `DataBreakpointSerializeMax` elements and keys in all.
 - qdbg (qlib/DebugCmdLine.qm): `watch <path>` (the command's fallback inserts `create`, or `list` without arguments),
-  `watch list [all]`, `watch delete|enable|disable <id>`; a local variable of the current frame when the current
+  `watch list [all]`, `watch delete|enable|disable <id>`, `watch condition|hitcondition <id> [value]`,
+  `watch max <n> <path>`; a local variable of the current frame when the current
   thread is paused (`thread/databreakpoint/create`), otherwise a global variable (`program/<id>/databreakpoint//create`).
   The events and the stop are formatted by `formatEvent()`/`formatInterrupt()` (`formatDataBreakpointHit()`).
 - VS Code (qlib/VscDebugAdapter.qm): `supportsDataBreakpoints`; `dataBreakpointInfo` maps a `variablesReference` and
@@ -226,14 +279,18 @@ all clients share them.  The targets use the `root` (`{"local": name}` or `{"glo
   and stop (`stopId`, set at each stop by `setStoppedThread()`) of a local variable; `canPersist` is false.
   `setDataBreakpoints` keeps the data breakpoints of `dataId`s that were set before, creates the others (a local
   variable only at the stop of its `dataId`, as its frame number is only valid there), deletes those not in the
-  request, and does not verify `read`/`readWrite` access types, conditions and invalid or foreign `dataId`s.  A stop
+  request, and does not verify `read`/`readWrite` access types and invalid or foreign `dataId`s.  `condition` and
+  `hitCondition` are passed to `create`, and set again for a kept data breakpoint when they changed.  A stop
   gives the reason `"data breakpoint"`, `hitBreakpointIds` of the client's data breakpoints and the old and new values
-  in `text`; a `removed` or foreign `delete` event gives a `breakpoint` event (`changed`, not verified).
-- qdbg-mcp (qlib/DebugMcpServer): `qore_debug_set_data_breakpoint` (`variable`, `thread`, `frame`, `access`) calls the
+  in `text`; a `removed` or foreign `delete` event gives a `breakpoint` event (`changed`, not verified), and a
+  `changed` event of a data breakpoint of the client an `output` event.
+- qdbg-mcp (qlib/DebugMcpServer): `qore_debug_set_data_breakpoint` (`variable`, `thread`, `frame`, `access`,
+  `condition`, `hit_condition`, `max_elements`) calls the
   commands directly (`DebugMcpSession::setDataBreakpoint()`), so that a frame can be given without selecting it;
   `qore_debug_delete_breakpoint` deletes a data breakpoint with `watch delete` when the ID is one
   (`isDataBreakpoint()`).  A stop has the reason `"data breakpoint"` and `dataBreakpoints` with the old and new
-  values; the events of data breakpoints give `dataBreakpoint`, `change` and `variable`.
+  values; the events of data breakpoints give `dataBreakpoint`, `change` and `variable`, a `removed` event also
+  `reason` and `last`, and a `changed` event `old`, `new`, `foreign` and `writerTid`.
 
 ## Tests
 
@@ -247,5 +304,4 @@ writes the variable.
 
 ## Not implemented
 
-- Object members (a `WATCHED` bit in the object's write gate), closure-bound variables, `thread_local` variables
-  (they need a snapshot per thread), conditions and hit counts, and the reporting of writers with no debugger event.
+- `thread_local` variables (they need a snapshot per thread).

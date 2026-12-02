@@ -5024,6 +5024,15 @@ void qore_program_private::onDataBreakpointExpired(const QoreListNode* ids, Exce
     }
 }
 
+void qore_program_private::onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
+        ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+    }
+}
+
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
@@ -5436,9 +5445,16 @@ void ThreadLocalProgramData::dbgDataBreakpoints(const AbstractStatement* stateme
     ExceptionSink wsink;
     // the watches of local variables that the comparison found out of scope
     std::vector<unsigned> expired;
-    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink, true, &expired), &wsink);
-    if (!expired.empty()) {
-        dbgDataBreakpointsExpired(expired);
+    // the changes made by writers that cannot be stopped, which are reported without stopping (decision 3)
+    QoreListNode* foreign_hits = nullptr;
+    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink, true, &expired, &foreign_hits), &wsink);
+    ReferenceHolder<QoreListNode> foreign(foreign_hits, &wsink);
+    if (foreign) {
+        // the debugged code does not stop here: the exceptions of the debugger's callback are not raised to it
+        ExceptionSink fsink;
+        pp->onDataBreakpointForeignChange(statement, *foreign, &fsink);
+        fsink.clear();
+        foreign = nullptr;
     }
     if (hits) {
         printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, hits: %d, tid: %d\n", this, runState,
@@ -5476,6 +5492,11 @@ void ThreadLocalProgramData::dbgDataBreakpoints(const AbstractStatement* stateme
             runState, runToStatement, xsink && xsink->isEvent());
     }
     hits = nullptr;
+    // the watches that ended are reported after the stop, so that a change that ends a watch (a value with more
+    // elements than it allows) is reported before its end
+    if (!expired.empty()) {
+        dbgDataBreakpointsExpired(expired);
+    }
     if (wsink) {
         xsink->assimilate(wsink);
     }
@@ -7529,8 +7550,17 @@ void QoreDebugProgram::onDataBreakpoint(QoreProgram* pgm, const AbstractStatemen
 void QoreDebugProgram::onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
 }
 
+void QoreDebugProgram::onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+        const QoreListNode* hits, ExceptionSink* xsink) {
+}
+
 unsigned QoreDebugProgram::addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
     return priv->addDataBreakpoint(pgm, target, xsink);
+}
+
+QoreHashNode* QoreDebugProgram::checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target,
+        ExceptionSink* xsink) {
+    return priv->checkDataBreakpoint(pgm, target, xsink);
 }
 
 int QoreDebugProgram::removeDataBreakpoint(QoreProgram* pgm, unsigned id, ExceptionSink* xsink) {

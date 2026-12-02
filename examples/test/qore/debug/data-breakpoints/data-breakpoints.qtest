@@ -237,6 +237,19 @@ class DataDebugger inherits DebugProgram {
         rs = DebugStep;
     }
 
+    onDataBreakpointForeignChange(ProgramControl pgm, int sid, list<hash<DataBreakpointHit>> hits) {
+        m.lock();
+        on_exit m.unlock();
+        events += {"type": "foreign", "tid": gettid(), "hits": hits};
+    }
+
+    #! returns the changes of writers that cannot be stopped, as given to onDataBreakpointForeignChange()
+    list<hash<auto>> foreignEvents() {
+        m.lock();
+        on_exit m.unlock();
+        return map $1, events, $1.type == "foreign";
+    }
+
     #! returns the stops for data breakpoints
     list<hash<auto>> dataEvents() {
         m.lock();
@@ -528,7 +541,9 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(tid, exp[0].tid);
         assertEq((id,), exp[0].ids);
         assertEq((False,), exp[0].active);
-        assertThrows("DATA-BREAKPOINT-ERROR", "out of scope", \d.setDataBreakpointEnabled(), (pgm.getProgram(), id, True));
+        assertThrows("DATA-BREAKPOINT-ERROR", "has ended \\(reason: scope\\)", \d.setDataBreakpointEnabled(),
+            (pgm.getProgram(), id, True));
+        assertEq("scope", d.getDataBreakpoints(pgm.getProgram())[0].end_reason);
         d.setDataBreakpointEnabled(pgm.getProgram(), id, False);
         assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].enabled);
 
@@ -742,16 +757,20 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(0, ev[0].hits[0].old_value);
         assertEq(3, ev[0].hits[0].new_value);
         assertEq(3, imported_g);
-        # a write in the test program, which the debugger does not debug, stops no thread: the change is reported by
-        # the next comparison in a thread of the debugged program, here at a write of the same value
+        # a write in the test program, which the debugger does not debug, stops no thread: the change is reported
+        # without a stop at the next event of a thread of the debugged program, with the thread of the writer
         imported_g = 4;
         assertEq(1, d.dataEvents().size());
         tid = runInThread(pgm, "write_imported", 4);
-        ev = d.dataEvents();
-        assertEq(2, ev.size());
-        assertEq(tid, ev[1].tid);
-        assertEq(3, ev[1].hits[0].old_value);
-        assertEq(4, ev[1].hits[0].new_value);
+        assertEq(1, d.dataEvents().size(), "the write of the same value does not stop");
+        list<hash<auto>> fev = d.foreignEvents();
+        assertEq(1, fev.size());
+        assertEq(tid, fev[0].tid);
+        assertEq(id, fev[0].hits[0].id);
+        assertEq(3, fev[0].hits[0].old_value);
+        assertEq(4, fev[0].hits[0].new_value);
+        assertTrue(fev[0].hits[0].foreign);
+        assertEq(gettid(), fev[0].hits[0].writer_tid);
     }
 
     recursionTest() {

@@ -202,11 +202,29 @@ public:
        @param ids the IDs of the data breakpoints that ended: a list of integers
        @param xsink the exceptions raised here are ignored, as the thread does not stop
 
+       @since %Qore 3.0
+   */
+   DLLEXPORT virtual void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink);
+
+   //! Executed when values watched by data breakpoints were changed by writers that cannot be stopped
+   /** A writer with no debugger event of the Program (the code of another Program, a thread that no debugger debugs,
+       a C++ thread) cannot be stopped: the next debugger event of any thread of the Program compares the watched
+       values that such writers wrote, and the changes are given here, in that thread, which does not stop.
+
+       The default implementation does nothing.
+
+       @param pgm the Program
+       @param statement the statement of the event of the thread that found the changes
+       @param hits the data breakpoints whose values changed: a list of \c Qore::DataBreakpointHit hashes with
+       \c foreign set to \c True and \c writer_tid, the thread that wrote the value, if known
+       @param xsink the exceptions raised here are ignored, as the thread does not stop
+
        @note This virtual method is the last one of the class (appended in %Qore 3.0)
 
        @since %Qore 3.0
    */
-   DLLEXPORT virtual void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink);
+   DLLEXPORT virtual void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
+      const QoreListNode* hits, ExceptionSink* xsink);
 
    //! Adds a data breakpoint, which stops the thread that changes a watched value
    /** @param pgm a Program that this debugger debugs (see addProgram())
@@ -221,6 +239,20 @@ public:
        @since %Qore 3.0
    */
    DLLEXPORT unsigned addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink);
+
+   //! Checks a data breakpoint without adding it
+   /** Makes all the checks of addDataBreakpoint(), and gives what the data breakpoint would watch
+
+       @param pgm a Program that this debugger debugs (see addProgram())
+       @param target a \c Qore::DataBreakpointTarget hash, as for addDataBreakpoint()
+       @param xsink a \c DATA-BREAKPOINT-ERROR exception is raised here if the data breakpoint cannot be added
+
+       @return a \c Qore::DataBreakpointInfo hash with \c id 0 (with \c kind, \c elements and \c last_value), or
+       nullptr if an exception was raised
+
+       @since %Qore 3.0
+   */
+   DLLEXPORT QoreHashNode* checkDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink);
 
    //! Removes a data breakpoint
    /** @return 0 for OK, -1 if an exception was raised (\c DATA-BREAKPOINT-ERROR)

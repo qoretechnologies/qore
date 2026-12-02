@@ -175,8 +175,9 @@
 
     @subsection debugging_data_breakpoints Data Breakpoints
 
-    A data breakpoint stops the thread that changes a watched value: a global variable, or a local variable of a
-    frame, or an element of its value given by a path of hash keys and list indices.  A debugger adds one with
+    A data breakpoint stops the thread that changes a watched value: a global variable, a local variable of a frame, a
+    closure-bound variable or a member of an object, or an element of its value given by a path of hash keys, list
+    indices and member names.  A debugger adds one with
     @ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()" and gets the stops with
     @ref Qore::DebugProgram::onDataBreakpoint() "DebugProgram::onDataBreakpoint()", with the old and the new value of
     each data breakpoint whose value changed (@ref Qore::DataBreakpointHit "DataBreakpointHit"):
@@ -206,39 +207,73 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
       returns.
     - Only a change of the value stops: writing the value that the variable has does not, and the value is compared
       as with the @ref logical_absolute_equality_operator "=== operator": same type and value, hashes and lists element
-      by element, objects by identity.  The members of an object are not watched: a data breakpoint on a variable
-      that holds an object stops when another object is assigned.
+      by element, objects by identity: a data breakpoint on a variable that holds an object stops when another object
+      is assigned, not when a member of the object changes.  The comparison is exact, so a watched value has at most
+      100000 elements and keys in all, or fewer as given by
+      @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements": a larger value is refused
+      with \c DATA-BREAKPOINT-ERROR when the data breakpoint is added, and a change to a larger value stops once, and
+      then the data breakpoint ends (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "size").  The number of
+      elements and keys of the value is given by @ref Qore::DataBreakpointInfo::elements "DataBreakpointInfo::elements".
+    - A path through an object watches a member of the object: <tt>("o", "count")</tt> watches the member \c count of
+      the object in the variable \c o, and <tt>("h", "obj", "list", 2)</tt> the element \c 2 of the member \c list
+      of the object in the key \c obj of \c h.  The data breakpoint is anchored at the innermost object of the path,
+      which it does not keep alive, so it watches that object also when the variable is assigned another value; the
+      thread of any program that changes the member is stopped, also in another thread or with another variable
+      that holds the object.  When the object is deleted, the data breakpoint ends
+      (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "object").  The members that a class reads and
+      writes with accessors and the private:internal members of other classes cannot be watched.
+    - A closure-bound variable, a local variable that a closure uses, is given as a local variable of the frame where
+      it is visible, and is watched in all threads that run code that holds it, also after its frame ended, until no
+      closure holds it (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "closure").
     - A data breakpoint follows the variable: after <tt>h2 = h; h.a = 1</tt>, a data breakpoint on \c h.a stops, and
       nothing is reported for \c h2.
-    - A data breakpoint of a global variable stops the thread that wrote the variable.  A thread that runs no code of
-      the program (the code of another program that imports the variable, the API) is not stopped, and its change is
-      reported when a thread of the program writes the variable again.
+    - A data breakpoint of a global variable or of a member stops the thread that wrote the value.  A writer that has
+      no debugger events, as the code of another program that is not debugged and imports the variable or holds the
+      object, or a thread that runs native code, cannot be stopped: its change is reported without a stop at the next
+      debugger event of any debugged thread, with
+      @ref Qore::DebugProgram::onDataBreakpointForeignChange() "DebugProgram::onDataBreakpointForeignChange()", whose
+      hits have @ref Qore::DataBreakpointHit::foreign "foreign" set and the thread of the writer in
+      @ref Qore::DataBreakpointHit::writer_tid "writer_tid" when it is known.
     - A local variable is given with its frame in the current thread, counted as for
       @ref Qore::get_local_vars() "get_local_vars()", so a debugger adds the data breakpoint in a callback of the
       thread, where frame \c 1 is the debugged code.  The data breakpoint ends with the frame
       (@ref Qore::DataBreakpointInfo::active "DataBreakpointInfo::active" is @ref False), which the thread tells the
       debugger with @ref Qore::DebugProgram::onDataBreakpointExpired() "DebugProgram::onDataBreakpointExpired()"
-      without stopping; the last change of the variable before its frame ends is not reported.
+      without stopping (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "scope").  The last change of the
+      variable before its scope ends is not seen, as no debugger event runs between the change and the end of the
+      scope; @ref Qore::DataBreakpointInfo::last_value "DataBreakpointInfo::last_value" gives the value that the data
+      breakpoint saw last, which the debuggers show when they are told that the data breakpoint ended.
     - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
-    - \c thread_local variables, closure-bound variables and the members of objects cannot be watched.
+    - \c thread_local variables cannot be watched.
+    - @ref Qore::DebugProgram::checkDataBreakpoint() "DebugProgram::checkDataBreakpoint()" makes all checks of a data
+      breakpoint without adding it, and gives what it would watch.
     - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
       of breakpoints.
     - A program without a data breakpoint, and a write of a variable that no data breakpoint watches, run as without
       them.
 
     The debuggers of %Qore share the data breakpoints of a debugged program through the debug protocol of
-    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" (see @ref debugprogramcontrolintro):
-    - \c qdbg: <tt>watch h.lines[1]</tt> watches a local variable of the current frame, or a global variable, and
-      <tt>watch list</tt>, <tt>watch delete|enable|disable id</tt> list and change the data breakpoints; a stop shows
-      the old and new values, as in <tt>h.lines[1] changed from 2 to 5</tt> (see @ref debugging_qdbg)
-    - Visual Studio Code: "Break on Value Change" on a variable, an element or a key in the variables view, and
-      "Add Data Breakpoint" with the path of a variable, such as \c h.lines[1] (see @ref debugging_vscode)
-    - coding agents: the \c qore_debug_set_data_breakpoint tool of \c qdbg-mcp, whose stops give the old and new
-      values (see @ref debugging_mcp)
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" (see @ref debugprogramcontrolintro), which
+    adds conditions and hit conditions, as for breakpoints: a data breakpoint with a condition stops the thread only
+    when the condition is true, evaluated with the variables of the frame of the thread that changed the value, and
+    one with a hit condition only at the changes that meet it; a change by a writer that cannot be stopped is sent to
+    the clients as a \c changed event:
+    - \c qdbg: <tt>watch h.lines[1]</tt> watches a local variable of the current frame, a global variable or a member,
+      as <tt>watch self.count</tt>, and <tt>watch list</tt>, <tt>watch delete|enable|disable id</tt>,
+      <tt>watch condition|hitcondition id [value]</tt> and <tt>watch max n path</tt> list, change and limit the data
+      breakpoints; a stop shows the old and new values, as in <tt>h.lines[1] changed from 2 to 5</tt> (see
+      @ref debugging_qdbg)
+    - Visual Studio Code: "Break on Value Change" on a variable, an element, a key or a member in the variables view,
+      and "Add Data Breakpoint" with the path of a variable, such as \c h.lines[1], with a condition and a hit
+      condition (see @ref debugging_vscode)
+    - coding agents: the \c qore_debug_set_data_breakpoint tool of \c qdbg-mcp, with \c condition, \c hit_condition and
+      \c max_elements, whose stops give the old and new values (see @ref debugging_mcp)
 
     A data breakpoint of a local variable is set while its thread is paused, in a frame of the pause; one of a global
-    variable at any time.  When the frame of a local variable ends, its data breakpoint is removed, and the debuggers
-    are told.  Data breakpoints are not kept in saved sessions, as they refer to the variables of a run.
+    variable at any time.  When the frame of a local variable, the object of a member or the last closure of a
+    closure-bound variable ends, or the value grows beyond its maximum, its data breakpoint is removed, and the
+    debuggers are told why, with its last value.  Data breakpoints are not kept in saved sessions, as they refer to
+    the variables of a run.
 
     @subsection debugging_warnings Warnings
 
