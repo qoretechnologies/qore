@@ -10133,10 +10133,12 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         if (entry.source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
                     : (!source_pgm && !ns && ns_deleted))) {
-            entry.release();
+            // the error is raised before the entry is released, as the source Program reference released with it
+            // can be the last one (qore#8207)
             xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
                 "that owns class '%s' has already been deleted and therefore cannot be accessed at "
                 "runtime", name.c_str(), nme, name.c_str());
+            entry.release();
             return nullptr;
         }
         QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
@@ -10211,9 +10213,13 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         }
     }
 
+    // the errors below are raised while the entry and the source Program reference are held, as they read the class
+    // and the method, and the reference released with the entry can be the last one, whose release clears the Program
+    // (qore#8207)
     if (inaccessible) {
+        raiseInaccessibleMethodError(nme, w, xsink);
         entry.release();
-        return raiseInaccessibleMethodError(nme, w, xsink);
+        return nullptr;
     }
 
     //printd(5, "QoreClass::getMethodForEval() %s::%s() found method %p class %s\n", name.c_str(), nme, w, w->getClassName());
@@ -10221,8 +10227,8 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     // check for illegal explicit call: the constructor or destructor of the class that declares the method, which
     // can be a base class of this class, as for a destructor that only a base class declares (qore#6783)
     if (qore_class_private::isConstructorOrDestructor(*w)) {
-        entry.release();
         xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL", "explicit calls to ::%s() methods are not allowed", nme);
+        entry.release();
         return nullptr;
     }
 
