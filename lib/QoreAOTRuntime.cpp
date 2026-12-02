@@ -2532,10 +2532,18 @@ const FunctionEntry* qore_aot_resolve_function_entry_for_static_call_fallback(
 
     if (qc) {
         qore_class_private* qcp = qore_class_private::get(*const_cast<QoreClass*>(qc));
-        if (qcp && qcp->ns) {
+        // the path is read under the lock that is taken before the namespace is destroyed; no reference to the
+        // Program that owns it is taken, as its release could delete the Program under a resolver lock (qore#8155)
+        if (qcp) {
             std::string ns_path;
-            qcp->ns->getPath(ns_path);
-            addAOTFunctionCandidate(candidates, std::move(ns_path), method_name);
+            bool found = false;
+            qcp->withNamespaceLocked([&ns_path, &found](const qore_ns_private& cns) {
+                cns.getPath(ns_path);
+                found = true;
+            });
+            if (found) {
+                addAOTFunctionCandidate(candidates, std::move(ns_path), method_name);
+            }
         }
     }
 
@@ -2622,13 +2630,22 @@ static const QoreClass* findAOTClassByPathInContext(QoreProgram* pgm, const char
     }
 
     AOTClassRef ref = decodeAOTClassRef(class_path);
-    if (class_ctx && class_ctx->ns && isAOTUnqualifiedRelativeClassRef(ref)) {
-        for (const qore_ns_private* ns = class_ctx->ns; ns; ns = ns->parent) {
+    if (class_ctx && isAOTUnqualifiedRelativeClassRef(ref)) {
+        // the paths of the namespace of the class context and of its parents are read under the lock that is taken
+        // before the namespace is destroyed, and used after it is released; no reference to the Program that owns it
+        // is taken, as its release could delete the Program under a resolver lock (qore#8155)
+        std::vector<std::string> ns_paths;
+        class_ctx->withNamespaceLocked([&ns_paths](const qore_ns_private& ctx_ns) {
+            for (const qore_ns_private* ns = &ctx_ns; ns; ns = ns->parent) {
+                std::string ns_path;
+                ns->getPath(ns_path);
+                ns_paths.push_back(std::move(ns_path));
+            }
+        });
+        for (std::string& ns_path : ns_paths) {
             if (qore_check_cancel(nullptr, "AOT contextual class lookup")) {
                 return nullptr;
             }
-            std::string ns_path;
-            ns->getPath(ns_path);
             if (ns_path.empty()) {
                 continue;
             }
@@ -4933,8 +4950,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                 if (ref1 && method_name) {
                     if (trace_slot_reg) {
                         std::string ctx_ns_path;
-                        if (call_class_ctx && call_class_ctx->ns) {
-                            call_class_ctx->ns->getPath(ctx_ns_path, true);
+                        // read under the lock that is taken before the namespace is destroyed (qore#8155)
+                        if (call_class_ctx) {
+                            call_class_ctx->withNamespaceLocked([&ctx_ns_path](const qore_ns_private& ctx_ns) {
+                                ctx_ns.getPath(ctx_ns_path, true);
+                            });
                         }
                         fprintf(stderr, "[aot-slot-reg] '%s': expr[%d] STATIC_METHOD_CALL context class='%s' "
                             "ns='%s' receiver='%s'\n", name, i,

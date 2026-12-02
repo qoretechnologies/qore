@@ -119,6 +119,19 @@ predicates use the same namespace reader guard instead of taking parse ownership
 of the incidental thread-current Program. Deleted-Program rejection, private
 access, and illegal explicit constructor/destructor checks remain in place.
 
+The declaring namespace is shared by all copies of a class and is destroyed with
+the Program that owns it while copies in other Programs are in use (qore#8155).
+`qore_class_private::decl_ns` is private and atomic and written under `dataLock()`; the owning
+Program is looked up once under that lock, which `namespaceDeleted()` also takes
+before the namespace is destroyed, and cached with its ID.  Readers that need only
+the Program (`QoreClass::getProgram()`, the method-call context) use the cache and
+reference the Program by ID; readers that dereference the namespace (the lock
+above, `getNamespace()`, `getNamespacePath()`) go through
+`qore_class_private::enterNamespace()`, which enters the owning Program without
+switching to it unless the thread is in it already, as a Program destroys its
+namespaces only once no thread is in it.  A root namespace clears the namespace of
+the classes declared in its tree before its own data is destroyed.
+
 Cold AOT calls also build their slot contexts at runtime. That construction uses
 Program access and a namespace reader lock, not parse ownership. The existing
 per-variant and per-metadata resolver mutexes serialize context publication and

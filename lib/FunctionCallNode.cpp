@@ -996,7 +996,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 err = -1;
             }
             if (!defer_body) {
-                qore_ns_private* clsns = qore_class_private::get(*qc)->ns;
+                // parse time: the parse lock of the Program of the class is held
+                qore_ns_private* clsns = qore_class_private::get(*qc)->getDeclaringNamespace();
                 NamespaceParseContextHelper nspch(clsns);
                 QoreParseClassHelper qpch(const_cast<QoreClass*>(qc));
                 if (func->parseInit(clsns) && !err) {

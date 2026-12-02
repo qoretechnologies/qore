@@ -25887,7 +25887,8 @@ static const QoreClass* qore_rt_resolve_new_object_class(const QoreClass* qc,
     }
 
     const qore_class_private* priv = qore_class_private::get(*qc);
-    QoreProgram* owner_pgm = priv && priv->ns ? priv->ns->getProgram() : nullptr;
+    // the namespace is not dereferenced, as the Program that owns it can destroy it in another thread (qore#8155)
+    QoreProgram* owner_pgm = priv ? priv->getNamespaceProgram() : nullptr;
     if (owner_pgm == exec_pgm) {
         return qc;
     }

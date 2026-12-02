@@ -17446,7 +17446,7 @@ static bool qore_ir_is_aot_string_split_call(const Instruction& inst, int nargs)
     }
     // the pseudo-class has no Program or namespace, so the call is made in the caller's Program
     const qore_class_private* cls = qore_class_private::get(*inst.qc);
-    if (!cls || cls->ns || inst.variant->getFunctionality() != QDOM_DEFAULT
+    if (!cls || cls->hasNamespace() || inst.variant->getFunctionality() != QDOM_DEFAULT
             || inst.variant->getFlags() != (QCF_RET_VALUE_ONLY | QCF_NAMED_ARGS)
             || !qore_ir_is_canonical_string_builtin_signature(inst.variant->getSignature(),
                 {stringTypeInfo, boolTypeInfo, boolTypeInfo}, true)) {
