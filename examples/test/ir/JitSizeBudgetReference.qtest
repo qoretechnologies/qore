@@ -46,7 +46,7 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
         addTestCase("a function whose lowering made no reduction is not lowered again", \testNoReduction());
         addTestCase("a small function with a table release is lowered again", \testSmallTable());
         addTestCase("a small function with step events only is decided by their bounds", \testSmallStepEvents());
-        addTestCase("a split function reports the sizes of its largest function", \testSplit());
+        addTestCase("a split function reports the effective sizes of its split", \testSplit());
         addTestCase("a batch whose owning fast entries copy reduced bodies is lowered again", \testOwningEntryBatch());
         set_return_value(main());
     }
@@ -349,13 +349,16 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
     #! of its reference lowering reports with the sizes of the modules
     testSplit() {
         string path = writeFixture("split", splitCode());
-        # the default budget, and the split threshold of JITLLVMBudget.qtest: the function is over the budget whole,
-        # and compiled split
-        hash<ExecModeHarness::ModeRunResult> r = runWith(path, NOTHING, "QORE_JIT_SPLIT_MIN_INSTS=3000");
+        # a budget that the function is over whole (it lowers to about 229000 LLVM instructions), but that the sum of
+        # the compile costs of the parts of its split is within (qore#8296; the default budget keeps it on the IR tier,
+        # as even the sum of the sizes of its parts is over the cost of one function at the default)
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 150000, "QORE_JIT_SPLIT_MIN_INSTS=3000");
         assertTrue(compiled(r.trace, "big"), "compiled split: " + r.trace.join("\n"));
-        list<string> split_lines = select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@[^']*': [0-9]+ LLVM instructions in its largest function, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\)$/;
-        assertEq(True, split_lines.size() > 0, "the reference lowering of the split function reports its largest "
-            + "function and its modules: " + r.trace.join("\n"));
+        # the effective sizes of the split (the size of one function of the same compile cost; qore#8296), and the
+        # sizes of its modules
+        list<string> split_lines = select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@[^']*': [0-9]+ LLVM instructions, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\)$/;
+        assertEq(True, split_lines.size() > 0, "the reference lowering of the split function reports its effective "
+            + "sizes and its modules: " + r.trace.join("\n"));
         assertEq(trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path))), trim(r.stdout), "result");
     }
 }

@@ -36,6 +36,7 @@
 #include "qore/intern/qore_program_private.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <functional>
@@ -1710,68 +1711,123 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
     return false;
 }
 
-//! Returns false when the lowered \a module is larger than QoreJIT::getMaxJITLLVMInstructions() (qore#7174)
-/** Checked before the module is optimized, which with the code generation takes nearly all the time of a
-    compilation; the function stays on the IR tier.
+//! The compile cost model of the LLVM budget: the K of each optimization level (qore#8296)
+/** The time of the optimization and code generation of a function of I LLVM instructions (as lowered, before any
+    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 100 to 1600
+    statements; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
+    kept as K*I + I^2 in integers.  The superlinear part (register allocation and the passes over long call chains)
+    grows with the size of each function, so the cost of a module is the sum over its functions: a split function or
+    a batch costs the sum of its parts.
 */
-static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Module& module, std::string& error) {
-    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
-    if (!budget) {
-        return true;
+static uint64_t qore_jit_cost_k(int opt_level) {
+    switch (opt_level) {
+        case 0: return 30101;
+        case 1: return 32887;
+        case 2: return 34820;
+        default: return 24636;
     }
-    const size_t count = module.getInstructionCount();
-    if (count <= budget) {
-        return true;
-    }
-    error = "function '" + func_name + "' is too large for native compilation (" + std::to_string(count)
-        + " LLVM instructions; limit " + std::to_string(budget) + "); it remains on the IR tier";
-    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %zu LLVM instructions; "
-            "limit %zu)\n", func_name.c_str(), count, budget);
-    }
-    printd(2, "QoreJIT: %s\n", error.c_str());
-    return false;
 }
 
-//! Returns false when a function of the lowered \a module of a split function is larger than
-//! QoreJIT::getMaxJITLLVMInstructions() (qore#6379)
-/** The code generation of a module costs more than linearly in the size of its largest function, not in the size of
-    the module: the module of a function split into \a helpers helpers is checked by the size of its largest function
+//! The cost of a function of \a count LLVM instructions, in units of K*instructions (qore_jit_cost_k(); qore#8296)
+static uint64_t qore_jit_function_cost(uint64_t count, uint64_t k) {
+    // a count over this bound is over every budget; the product cannot overflow below it
+    constexpr uint64_t max_count = 1000000000;
+    if (count > max_count) {
+        count = max_count;
+    }
+    return k * count + count * count;
+}
+
+//! The cost of the defined functions of a module (qore#8296)
+/** \a extra instructions are added to its largest function: the cost is convex in the size of a function, so that is
+    the most that \a extra instructions anywhere in the module can cost.  Sets \a largest to the size of the largest
+    function (with \a extra) and \a coordinator to that of the largest function that is not a helper of a split
+    function (named <function>_outline_<n>), if not null.
 */
-static bool jit_check_llvm_function_budget(const std::string& func_name, const llvm::Module& module, size_t helpers,
-        std::string& error) {
-    size_t largest = 0;
-    // the coordinator: the function of the module that is not a helper (named <function>_outline_<n>)
+static uint64_t qore_jit_module_cost(const llvm::Module& module, uint64_t k, uint64_t extra = 0,
+        size_t* largest_ptr = nullptr, size_t* coordinator_ptr = nullptr) {
+    uint64_t cost = 0;
+    uint64_t largest = 0;
     size_t coordinator = 0;
     for (const llvm::Function& f : module) {
-        // not a cancellation point: this only sums the sizes of the module's functions, bounded by the module's size
-        if (!f.isDeclaration()) {
-            size_t count = static_cast<size_t>(f.getInstructionCount());
-            largest = std::max(largest, count);
+        // not a cancellation point: bounded by the size of the module
+        if (f.isDeclaration()) {
+            continue;
+        }
+        uint64_t count = static_cast<uint64_t>(f.getInstructionCount());
+        cost += qore_jit_function_cost(count, k);
+        largest = std::max(largest, count);
+        if (coordinator_ptr) {
             llvm::StringRef name = f.getName();
             size_t pos = name.rfind("_outline_");
             bool helper = pos != llvm::StringRef::npos && pos + 9 < name.size()
                 && name.substr(pos + 9).find_first_not_of("0123456789") == llvm::StringRef::npos;
             if (!helper) {
-                coordinator = std::max(coordinator, count);
+                coordinator = std::max(coordinator, static_cast<size_t>(count));
             }
         }
     }
-    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+    // the extra instructions in the largest function
+    if (extra) {
+        cost += qore_jit_function_cost(largest + extra, k) - qore_jit_function_cost(largest, k);
+    }
+    if (largest_ptr) {
+        *largest_ptr = static_cast<size_t>(largest + extra);
+    }
+    if (coordinator_ptr) {
+        *coordinator_ptr = coordinator;
+    }
+    return cost;
+}
+
+//! The effective size of a module of cost \a cost: the smallest size of one function whose cost is at least \a cost
+//! (qore#8296)
+/** A budget at the effective size of a module lets it compile, and one under it does not; for a module of one function,
+    it is the size of that function
+*/
+static uint64_t qore_jit_effective_size(uint64_t cost, uint64_t k) {
+    long double d = sqrtl(static_cast<long double>(k) * k + 4.0L * cost);
+    uint64_t n = static_cast<uint64_t>((d - k) / 2);
+    while (n && qore_jit_function_cost(n - 1, k) >= cost) {
+        --n;
+    }
+    while (qore_jit_function_cost(n, k) < cost) {
+        ++n;
+    }
+    return n;
+}
+
+//! Returns false when the compile cost of the lowered \a module is over QoreJIT::getMaxJITLLVMInstructions() of its
+//! optimization level (qore#7174, qore#6379, qore#8296)
+/** Checked before the module is optimized, which with the code generation takes nearly all the time of a
+    compilation; the function stays on the IR tier.  The cost of the module is the sum of the costs of its functions
+    (qore_jit_module_cost()): a function of one LLVM function compiles natively up to the budget's size exactly, and
+    the parts of a split function (\a helpers helpers) or the members of a batch are summed, as their times are.
+*/
+static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Module& module, int opt_level,
+        size_t helpers, std::string& error) {
+    const uint64_t k = qore_jit_cost_k(opt_level);
+    size_t largest = 0;
+    size_t coordinator = 0;
+    const uint64_t cost = qore_jit_module_cost(module, k, 0, &largest, &coordinator);
+    if (helpers && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %zu LLVM instructions; coordinator %zu; module "
             "%zu)\n", func_name.c_str(), helpers + 1, largest, coordinator,
             static_cast<size_t>(module.getInstructionCount()));
     }
-    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
-    if (!budget || largest <= budget) {
+    const uint64_t budget = QoreJIT::getMaxJITLLVMInstructions(opt_level);
+    if (!budget || cost <= qore_jit_function_cost(budget, k)) {
         return true;
     }
-    error = "function '" + func_name + "' is too large for native compilation (a function of its split has "
-        + std::to_string(largest) + " LLVM instructions; limit " + std::to_string(budget)
-        + "); it remains on the IR tier";
+    // the size of one function of the same cost: the size of the module's function if it has one
+    const uint64_t size = qore_jit_effective_size(cost, k);
+    error = "function '" + func_name + "' is too large for native compilation (" + std::to_string(size)
+        + " LLVM instructions" + (helpers ? " of compile cost in its split" : "") + "; limit "
+        + std::to_string(budget) + "); it remains on the IR tier";
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %zu LLVM instructions in a "
-            "function; limit %zu)\n", func_name.c_str(), largest, budget);
+        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %llu LLVM instructions%s; "
+            "limit %llu)\n", func_name.c_str(), static_cast<unsigned long long>(size), helpers ? " in its split" : "",
+            static_cast<unsigned long long>(budget));
     }
     printd(2, "QoreJIT: %s\n", error.c_str());
     return false;
@@ -1793,14 +1849,14 @@ using qore_jit_lower_t = std::function<bool(llvm::LLVMContext& ctx, llvm::Module
     QoreIRToLLVM::SizeReductions& reductions, std::string& error)>;
 
 //! Returns the size that the LLVM budget of a module is checked on: that of the module, or of its largest function
-//! for a split function (see jit_check_llvm_budget(), jit_check_llvm_function_budget())
+//! for a split function (for the bounds of the step events and the reports of QORE_JIT_TIMING)
 static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_helpers) {
     if (!split_helpers) {
         return static_cast<size_t>(module.getInstructionCount());
     }
     size_t size = 0;
     for (const llvm::Function& f : module) {
-        // not a cancellation point: bounded by the size of the module, as in jit_check_llvm_function_budget()
+        // not a cancellation point: bounded by the size of the module
         if (!f.isDeclaration()) {
             size = std::max(size, static_cast<size_t>(f.getInstructionCount()));
         }
@@ -1832,19 +1888,24 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     threw an exception, with \a error set: the function then stays on the IR tier
 */
 static const llvm::Module* qore_jit_budget_module(const std::string& func_name, const llvm::Module& module,
-        size_t split_helpers, const QoreIRToLLVM::SizeReductions& reductions, const llvm::DataLayout& data_layout,
-        const qore_jit_lower_t& lower, QoreJITReferenceModule& ref, std::string& error) {
-    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
+        size_t split_helpers, int opt_level, const QoreIRToLLVM::SizeReductions& reductions,
+        const llvm::DataLayout& data_layout, const qore_jit_lower_t& lower, QoreJITReferenceModule& ref,
+        std::string& error) {
+    const uint64_t budget = QoreJIT::getMaxJITLLVMInstructions(opt_level);
     if (!budget || !reductions.any()) {
         return &module;
     }
-    const size_t size = qore_jit_budget_size(module, split_helpers);
     // the bounds of the step events bound the difference to the code of the size reference mode only for the bodies
-    // that the lowerings made, in a function that is not split
+    // that the lowerings made, in a function that is not split; the budget is a compile cost (qore#8296), which the
+    // instructions that the step events saved add most to when they are all in the largest function
     const bool bounded = !split_helpers && !reductions.table_exits && !reductions.body_changes;
-    if (bounded
-            && (size > budget || (reductions.step_saved_max <= budget && size <= budget - reductions.step_saved_max))) {
-        return &module;
+    if (bounded) {
+        const uint64_t k = qore_jit_cost_k(opt_level);
+        const uint64_t limit = qore_jit_function_cost(budget, k);
+        if (qore_jit_module_cost(module, k) > limit
+                || qore_jit_module_cost(module, k, reductions.step_saved_max) <= limit) {
+            return &module;
+        }
     }
     std::string ref_error;
     bool ok = false;
@@ -1870,23 +1931,22 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         }
         return nullptr;
     }
-    const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
 #ifdef DEBUG
     // the step events save a number of instructions in the bounds that they record
     if (bounded) {
+        const size_t size = qore_jit_budget_size(module, split_helpers);
+        const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
         assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
     }
 #endif
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        if (split_helpers) {
-            fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions in its largest function, "
-                "%zu as lowered (module: %zu, %zu as lowered)\n", func_name.c_str(), ref_size, size,
-                static_cast<size_t>(ref.module->getInstructionCount()),
-                static_cast<size_t>(module.getInstructionCount()));
-        } else {
-            fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions, %zu as lowered\n",
-                func_name.c_str(), ref_size, size);
-        }
+        // the effective sizes (qore_jit_effective_size()), which the budget is compared with (qore#8296)
+        const uint64_t k = qore_jit_cost_k(opt_level);
+        fprintf(stderr, "[JIT] size reference lowering of '%s': %llu LLVM instructions, %llu as lowered (module: %zu, "
+            "%zu as lowered)\n", func_name.c_str(),
+            static_cast<unsigned long long>(qore_jit_effective_size(qore_jit_module_cost(*ref.module, k), k)),
+            static_cast<unsigned long long>(qore_jit_effective_size(qore_jit_module_cost(module, k), k)),
+            static_cast<size_t>(ref.module->getInstructionCount()), static_cast<size_t>(module.getInstructionCount()));
     }
     return ref.module.get();
 }
@@ -2323,13 +2383,14 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         return false;
     }
 
+    // the optimization level is read from the Program while the lowering phase lasts; the size budget depends on it
+    // (qore#8296)
+    const int opt_level = getEffectiveJITOptLevel(func.pgm);
+
     // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186)
     QoreJITReferenceModule reference;
-    const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count, reductions,
-        jit->getDataLayout(), lower, reference, error);
-
-    // the optimization level is read from the Program while the lowering phase lasts
-    const int opt_level = getEffectiveJITOptLevel(func.pgm);
+    const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count, opt_level,
+        reductions, jit->getDataLayout(), lower, reference, error);
 
     // From here on, the compile works on the self-contained module only, and a background compile can be detached by
     // the teardown of a Program that it refers to (see bgEndLowering()): nothing below reads func or any other data of
@@ -2337,13 +2398,12 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     bgEndLowering();
 
     // a function whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier;
-    // the code generation of a split function is bounded by the size of the largest of its functions; the size is
-    // that of the code before the reductions of its size (qore_jit_budget_module(), qore#8186)
+    // the compile cost of a split function is the sum of its functions' (qore#8296); the size is that of the code
+    // before the reductions of its size (qore_jit_budget_module(), qore#8186)
     if (!budget_module) {
         return false;
     }
-    if (!split_helper_count ? !jit_check_llvm_budget(func_name, *budget_module, error)
-            : !jit_check_llvm_function_budget(func_name, *budget_module, split_helper_count, error)) {
+    if (!jit_check_llvm_budget(func_name, *budget_module, opt_level, split_helper_count, error)) {
         if (over_llvm_budget && !split_helper_count) {
             *over_llvm_budget = true;
         }
@@ -3047,8 +3107,12 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
     // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186); a member
     // that fails to lower in the size reference mode leaves the batch on the IR tier, as an exception there does
+    // the optimization level is read from the Program while the lowering phase lasts; the size budget depends on it
+    // (qore#8296)
+    const int opt_level = getEffectiveJITOptLevel(root_func.pgm);
+
     QoreJITReferenceModule reference;
-    const llvm::Module* budget_module = qore_jit_budget_module(root_func_name, *module, 0, reductions,
+    const llvm::Module* budget_module = qore_jit_budget_module(root_func_name, *module, 0, opt_level, reductions,
         jit->getDataLayout(),
         [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool ref, QoreIRToLLVM::SizeReductions& ref_reductions,
                 std::string& lerror) -> bool {
@@ -3061,9 +3125,6 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             return rc > 0;
         }, reference, error);
 
-    // the optimization level is read from the Program while the lowering phase lasts
-    const int opt_level = getEffectiveJITOptLevel(root_func.pgm);
-
     // From here on, the compile works on the self-contained module only, and a background compile can be detached by
     // the teardown of a Program that it refers to (see bgEndLowering()): nothing below reads root_func, rewrite_root,
     // the IR of the callees or any other data of a Program; callees is read only for the batch_only flags, which the
@@ -3075,7 +3136,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     if (!budget_module) {
         return false;
     }
-    if (!jit_check_llvm_budget(root_func_name, *budget_module, error)) {
+    if (!jit_check_llvm_budget(root_func_name, *budget_module, opt_level, 0, error)) {
         if (over_llvm_budget) {
             *over_llvm_budget = true;
         }
@@ -3342,15 +3403,25 @@ uint64_t QoreJIT::getMaxJITIRInstructions() {
     return budget;
 }
 
-uint64_t QoreJIT::getMaxJITLLVMInstructions() {
-    // function-local so the value cannot be read before its initializer runs, and is computed once
-    static constinit QoreLazyValue<uint64_t> budget_setting([]() -> uint64_t {
-        constexpr uint64_t default_max = 150000;
+uint64_t QoreJIT::getDefaultMaxJITLLVMInstructions(int opt_level) {
+    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296)
+    switch (opt_level) {
+        case 0: return 73000;
+        case 1: return 64000;
+        case 2: return 66000;
+        default: return 52000;
+    }
+}
+
+uint64_t QoreJIT::getMaxJITLLVMInstructions(int opt_level) {
+    // function-local so the value cannot be read before its initializer runs, and is computed once; -1 for the
+    // defaults of the optimization levels
+    static constinit QoreLazyValue<int64_t> budget_setting([]() -> int64_t {
         QoreEnvironmentValue env_holder("QORE_JIT_MAX_LLVM_INSTRUCTIONS");
         const char* env = env_holder.c_str();
         if (!env || !*env) {
             // no size limit was asked for with the IR budget: none for the lowered size either
-            return QoreJIT::getMaxJITIRInstructions() ? default_max : 0;
+            return QoreJIT::getMaxJITIRInstructions() ? -1 : 0;
         }
         // only an unsigned decimal integer, as for QORE_JIT_MAX_IR_INSTRUCTIONS
         const char* start = env;
@@ -3359,17 +3430,18 @@ uint64_t QoreJIT::getMaxJITLLVMInstructions() {
             ++start;
         }
         if (*start < '0' || *start > '9') {
-            return default_max;
+            return -1;
         }
         char* end = nullptr;
         unsigned long long value = strtoull(start, &end, 10);
-        if (!end || end == start || *end) {
-            return default_max;
+        if (!end || end == start || *end || value > static_cast<unsigned long long>(INT64_MAX)) {
+            return -1;
         }
         // 0 means "no limit"
-        return static_cast<uint64_t>(value);
+        return static_cast<int64_t>(value);
     });
-    return budget_setting.get();
+    const int64_t setting = budget_setting.get();
+    return setting < 0 ? getDefaultMaxJITLLVMInstructions(opt_level) : static_cast<uint64_t>(setting);
 }
 
 //! Returns the value of the environment variable \a name, an unsigned decimal integer, or \a default_value
