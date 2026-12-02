@@ -399,6 +399,11 @@ public:
     */
     std::atomic<unsigned> dbg_data_watches{0};
 
+    //! true if the thread wrote watched global variables or members at the events of the Program that its set of
+    //! writes could not hold since its last event of the Program, which then compares all its data breakpoints of
+    //! global variables and members (qore#5565); read and written only by the thread
+    bool dbg_writes_overflow = false;
+
     //! Makes the function exit event of a frame running native code that returns (issue #6602)
     /** Called by qore_jit_debug_frame_return() while the frame is the top of the call stack (\a top); the frame
         makes its exit event if it was running when the debugger attached

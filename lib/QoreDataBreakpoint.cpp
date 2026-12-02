@@ -121,10 +121,9 @@ const char* dw_kind_name(DataWatchKind k) {
 //! the watched global variables and objects that a thread wrote since its last debugger event
 /** Filled by qore_data_watch_note_write() while the lock of the variable is held, and by
     qore_data_watch_note_object_write_pre() before the member is stored: it never allocates and never fails.  A write
-    at the events of a Program whose anchors the set cannot hold marks the set as overflowed for that Program, which
-    compares all its watches of global variables and members at its next event of the thread; the marks of the other
-    Programs are kept until their own events.  With more such Programs than the set can mark, it has overflowed for
-    every Program, until the next event of any of them
+    at the events of a Program that the set cannot hold sets the thread's mark of overflow in the Program
+    (ThreadLocalProgramData::dbg_writes_overflow), which makes it compare all the Program's watches of global variables
+    and members at its next event of the Program; the entries of the other Programs are kept until their own events
 */
 struct DataWatchWrites {
     static constexpr unsigned MAX = 8;
@@ -133,11 +132,6 @@ struct DataWatchWrites {
     //! the Program whose code was running when each anchor was written, compared by address only
     const QoreProgram* pgms[MAX] = {};
     unsigned n = 0;
-    //! the Programs for which the set has overflowed, compared by address only
-    const QoreProgram* overflow_pgms[MAX] = {};
-    unsigned overflow_n = 0;
-    //! the set has overflowed for every Program
-    bool overflow = false;
 
     //! the result of add()
     enum AddResult {
@@ -145,43 +139,15 @@ struct DataWatchWrites {
         DW_NOTED,
         //! the anchor is noted now
         DW_ADDED,
-        //! the set has overflowed for the Program: the write is not held
-        DW_OVERFLOW,
+        //! the set is full: the write is not held
+        DW_FULL,
     };
 
     bool empty() const {
-        return !n && !overflow_n && !overflow;
-    }
-
-    //! returns true if the set has overflowed for the Program
-    bool overflowed(const QoreProgram* pgm) const {
-        if (overflow) {
-            return true;
-        }
-        for (unsigned i = 0; i < overflow_n; ++i) {
-            if (overflow_pgms[i] == pgm) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    //! marks the set as overflowed for the Program
-    void setOverflow(const QoreProgram* pgm) {
-        if (overflowed(pgm)) {
-            return;
-        }
-        if (overflow_n < MAX) {
-            overflow_pgms[overflow_n++] = pgm;
-        } else {
-            overflow = true;
-        }
+        return !n;
     }
 
     AddResult add(const void* anchor, const QoreProgram* pgm) {
-        if (overflowed(pgm)) {
-            return DW_OVERFLOW;
-        }
         for (unsigned i = 0; i < n; ++i) {
             if (anchors[i] == anchor && pgms[i] == pgm) {
                 return DW_NOTED;
@@ -193,8 +159,7 @@ struct DataWatchWrites {
             ++n;
             return DW_ADDED;
         }
-        setOverflow(pgm);
-        return DW_OVERFLOW;
+        return DW_FULL;
     }
 };
 
@@ -293,8 +258,10 @@ DataWatchNote dw_note_pre(const void* anchor) {
                 return {anchor, tlpd->pgm};
             }
             break;
-        case DataWatchWrites::DW_OVERFLOW:
-            // not held, so not recorded again at the thread's next event
+        case DataWatchWrites::DW_FULL:
+            // the thread compares all the Program's watches of global variables and members at its next event of the
+            // Program; the write is not held, so not recorded again then
+            tlpd->dbg_writes_overflow = true;
             return {anchor, tlpd->pgm};
     }
     return {};
@@ -1637,16 +1604,16 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
     // the records of writers with no debugger event of the Program, only when the changes can be reported
     bool foreign_pending = report && foreign
         && dw_foreign_seq.load(std::memory_order_acquire) != foreign_seen.load(std::memory_order_relaxed);
-    if (tw.empty() && !owns && !shared && !foreign_pending) {
+    if (tw.empty() && !tlpd->dbg_writes_overflow && !owns && !shared && !foreign_pending) {
         return nullptr;
     }
     DataWatchWrites writes = tw;
     tw.n = 0;
-    tw.overflow_n = 0;
-    tw.overflow = false;
     const QoreProgram* pgm = tlpd->pgm;
-    // the set has overflowed for this Program: all its watches of global variables and members are compared
-    bool overflowed = writes.overflowed(pgm);
+    // the thread wrote more anchors at the events of this Program than the set holds: all its watches of global
+    // variables and members are compared
+    bool overflowed = tlpd->dbg_writes_overflow;
+    tlpd->dbg_writes_overflow = false;
 
     std::vector<Candidate> cands;
     // releases the references of the candidates
@@ -1822,14 +1789,9 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
     // watch the anchors, if another Program has watches of global variables or members: they got a record when an
     // anchor was first noted since the last event, and none of the later writes, whose value they compare now (a
     // write that the set did not hold got a record of its own).  A write that the thread made at the events of
-    // another Program, and the mark of a set that overflowed for another Program, are kept for the next event of that
-    // Program; a write of an anchor that no watch watches any more is dropped
+    // another Program is kept for the next event of that Program (whose mark of overflow is in the thread's data in
+    // that Program); a write of an anchor that no watch watches any more is dropped
     bool others = dw_others_watch(*this);
-    for (unsigned oi = 0; oi < writes.overflow_n; ++oi) {
-        if (writes.overflow_pgms[oi] != pgm) {
-            tw.setOverflow(writes.overflow_pgms[oi]);
-        }
-    }
     for (unsigned wi = 0; wi < writes.n; ++wi) {
         bool own = writes.pgms[wi] == pgm;
         if ((own && !others) || !dw_anchor_watched(writes.anchors[wi])) {

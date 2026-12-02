@@ -137,10 +137,10 @@ was destroyed.
 
 - **Global variables.**  A write of a watched variable (`Var::getLValueFlagged()`, `Var::removeIntern()`) calls
   `qore_data_watch_note_write()`, which records the variable in a `thread_local` set of the writing thread (eight
-  entries with the Program whose code wrote them, then a mark of overflow for that Program, which makes the thread
-  compare all the watches of global variables and members of the Program at its next event of the Program; the marks
-  of the other Programs, and their entries, are kept until their own events; with more than eight Programs marked,
-  the set has overflowed for all of them until the next event of any of them).  It runs while
+  entries with the Program whose code wrote them; a write that it cannot hold sets the thread's mark of overflow in
+  that Program, `ThreadLocalProgramData::dbg_writes_overflow`, which makes the thread compare all the watches of
+  global variables and members of the Program at its next event of the Program; the entries of the other Programs are
+  kept until their own events, and each mark is freed with the thread's data in its Program).  It runs while
   the variable's lock is held: it never allocates, never fails and never calls the debugger.  At the thread's next
   event, `QoreDataWatchRegistry::check()` takes the set and compares only the watches of those variables.  So the
   thread that made the change stops, not another thread that happens to step first.  A read through an lvalue (an
