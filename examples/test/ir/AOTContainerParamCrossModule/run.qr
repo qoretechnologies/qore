@@ -7,13 +7,10 @@
 
 try {
     auto r = CpConsumer::run();
-    # the value that the provider returns may be a container that this script writes another type to
-    if (r.typeCode() == NT_HASH) {
-        r.s = "x";
-        printf("%y\n", r.size());
-    } else {
-        printf("%y\n", r);
-    }
+    # the provider returns a no-narrow hash, to which this script writes a value of another type: the provider that
+    # returns {"s": 1} gives 1, and the one that returns a copy of its parameter {"n": 1} gives 2
+    r.s = "x";
+    printf("%d\n", r.size());
 } catch (hash<ExceptionInfo> ex) {
     printf("%s\n", ex.err);
 }
