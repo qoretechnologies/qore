@@ -41856,6 +41856,19 @@ static QoreValue f_dbg_call_pseudo_method(const QoreListNode* params, RuntimeCon
 
 // defined in JITRuntime.cpp (debug builds)
 DLLLOCAL void qore_dbg_jit_force_deopt(bool on);
+#ifdef DEBUG
+DLLLOCAL extern std::atomic<int64> qore_dbg_jit_lv_path_delete_count;
+#endif
+
+//! returns the number of deletes through an lvalue path of two or more steps that the JIT runtime finished, so that a
+//! test can show that its code ran in native code (qore#7882); -1 in a build without debugging
+static QoreValue f_dbg_jit_lv_path_delete_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return (int64)qore_dbg_jit_lv_path_delete_count.load(std::memory_order_relaxed);
+#else
+    return (int64)-1;
+#endif
+}
 
 //! forces the AST retry of the bodies of the fast calls of the current thread while \a on (qore#7394)
 static QoreValue f_dbg_jit_force_deopt(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -41864,6 +41877,8 @@ static QoreValue f_dbg_jit_force_deopt(const QoreListNode* params, RuntimeConfig
 }
 
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

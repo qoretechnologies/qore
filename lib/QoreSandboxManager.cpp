@@ -3714,25 +3714,57 @@ static FILE* qore_registered_mark_trace_open() {
     if (!strcmp(v, "1") || !strcmp(v, "stderr")) {
         return stderr;
     }
-    // created readable by the owner only, whatever the umask: it names the classes and members of the host; a
-    // symbolic link is not followed
-    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd >= 0) {
-        // an existing file keeps its owner and permissions: a warning if others can read it, or another user owns it
-        struct stat st;
-        if (!fstat(fd, &st) && (st.st_uid != geteuid() || (st.st_mode & 077))) {
-            fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: warning: '%s' is owned by another user or readable by "
-                "others (mode %03o); the log names the classes and members of the host\n", v,
-                (unsigned)(st.st_mode & 0777));
+    // created readable and writable by the owner only, whatever the umask: it names the classes and members of the
+    // host.  A symbolic link is not followed (also /dev/stderr and /dev/fd/N, which are links: only "1" and "stderr"
+    // log to the standard error output), and the file is opened without waiting, so that a FIFO cannot block the
+    // initialization of the library; anything but a regular file is refused
+    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    if (fd < 0) {
+        if (errno == ELOOP) {
+            fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is a symbolic link: the mark trace is off\n",
+                v);
+        } else {
+            fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot open '%s' (%s): the mark trace is off\n", v,
+                strerror(errno));
         }
+        return nullptr;
     }
-    FILE* f = fd < 0 ? nullptr : fdopen(fd, "a");
+    struct stat st;
+    if (fstat(fd, &st)) {
+        fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot stat '%s' (%s): the mark trace is off\n", v,
+            strerror(errno));
+        close(fd);
+        return nullptr;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is not a regular file: the mark trace is off\n",
+            v);
+        close(fd);
+        return nullptr;
+    }
+    // appends to a regular file are made as usual
+    int fl = fcntl(fd, F_GETFL);
+    if (fl >= 0 && (fl & O_NONBLOCK)) {
+        fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    }
+    // an existing file keeps its owner and permissions: a warning for each way in which others can reach the log
+    if (st.st_uid != geteuid()) {
+        fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: warning: '%s' is owned by another user (uid %u)\n", v,
+            (unsigned)st.st_uid);
+    }
+    if (st.st_mode & (S_IRGRP | S_IROTH)) {
+        fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: warning: '%s' is readable by its group or by others (mode %03o): "
+            "the log names the classes and members of the host\n", v, (unsigned)(st.st_mode & 0777));
+    }
+    if (st.st_mode & (S_IWGRP | S_IWOTH)) {
+        fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: warning: '%s' is writable by its group or by others (mode %03o): "
+            "others can add to or change the log\n", v, (unsigned)(st.st_mode & 0777));
+    }
+    FILE* f = fdopen(fd, "a");
     if (!f) {
         fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot open '%s' (%s): the mark trace is off\n", v,
             strerror(errno));
-        if (fd >= 0) {
-            close(fd);
-        }
+        close(fd);
     }
     return f;
 }

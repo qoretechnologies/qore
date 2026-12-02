@@ -722,43 +722,44 @@ restricted one of shared objects (qore#7879):
 
 The object that a registered callback is bound to (qore#7882): the marking walk of code that no sandbox governs (a
 host registration, `qore_registered_mark_before_store()`, and the propagation of a host store into a registered
-object, `LValueHelper::markRegisteredWrite()`) does not follow the edge from a call reference to the object that it
-is bound to (the object of a method reference, the object of a closure created in a method) when
+object, `LValueHelper::markRegisteredWrite()`) does not follow the edge from a call reference to the object that it is
+bound to (the object of a method reference, the object of a closure created in a method) when
 `QoreRegisteredGraphMarker::skipsBoundObject()` holds: the reference records no provenance, no origin restrictions,
 and its code is not a sandboxed Program's (the test of `QoreDetachedValueCheck::checkCallReference()`); the object
 passes the registration check's tests of the object itself (`qore_registered_object_is_detached()`), has no sandbox
 owner, and was not created in a detached call (`qore_object_private::created_detached`, set from the `undetached`
 context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
 still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
-registration of governed code accepts only references with no provenance, created in a detached call, and marks
-their objects.  The object of a host callback, and what it holds, are the host's (a server's application object
-bound to its signal handler); a host that hands it to governed code is responsible for it, as for references
-(qore#8185).  A call reference created in a detached call is marked in the provenance side table
-(`qore_call_reference_created_detached()`, a set next to the provenance contexts, erased with them), so the
-object that it is bound to is followed whatever its own marks (the object of the host that the host gave the tenant).
-A copy takes the provenance and owner of its source (`setCopyProvenance()`); a copy that code that a sandbox governs
-makes, whose own creation recorded a context or an owner, is marked `created_detached` too, so that a copy of an
-object of the host is not the host's own.  Condition (b) decides on its own for an object that host or trusted code
-creates while it serves the
-tenant (it records the tenant's provenance, has no owner and was not created in a detached call) and for an object of
-a builtin class whose only record is the restrictions of its creator (`builtin_origin`); a test shows it with a debug
-hook (`dbg_registration_ignore_object_test()`).  Condition (c) does not decide on its own: an owner is set only for
-a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
+registration of governed code accepts only references with no provenance, created in a detached call, and marks their
+objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
+reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
+a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its
+own marks (the object of the host that the host gave the tenant).  A copy takes the provenance and owner of its source
+(`setCopyProvenance()`); a copy that code that a sandbox governs makes, whose own creation recorded a context or an
+owner, is marked `created_detached` too, so that a copy of an object of the host is not the host's own.  Condition (b)
+decides on its own for an object that host or trusted code creates while it serves the tenant (it records the tenant's
+provenance, has no owner and was not created in a detached call); a test shows it with a debug hook
+(`dbg_registration_ignore_object_test()`).  It also refuses the skip for an object that records the restrictions of
+its creator for its builtin methods (`builtin_origin`), which no test isolates.  Condition (c) does not decide on its
+own: an owner is set only for a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
 `SandboxManager::transferObjectToCaller()` transfers only an object created while the sandboxed caller was served,
 which records its provenance; the test stays, as it is cheap and fails safe.  A governed walk still follows bound
-objects, also the
-hand-out walk (`qore_registered_object_hand_out()`, governed for code that a sandbox governs): governed code that
-reads a registered value that holds a host callback marks that callback's object then (it fails safe; a server
-whose host callback is reachable from a registered value it hands out to tenants gets its object marked). 
-`QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
-marks, with its class, the registration or change and the member path, for the audit of the roots of a process; it is
-read once at startup, the walk tests one static pointer when it is off, and it records strings only.  A file is
-created with mode 0600 (`open()` with `O_CREAT | O_APPEND | O_CLOEXEC`, then `fdopen()`); an existing file keeps its
-mode and must be protected by the host, as the log names the classes and members of the host (a symbolic link is not
-followed, and a warning is printed for a file that another user owns or that others can read).  No Qore API reads
-the log.  Child processes inherit the environment variable, and log to the same file.  The release of a call
-reference makes two relaxed loads to find whether it has an entry in the provenance registry (the counts of the
-provenance contexts and of the detached set).
+objects, also the hand-out walk (`qore_registered_object_hand_out()`, governed for code that a sandbox governs):
+governed code that reads a registered value that holds a host callback marks that callback's object then (it fails
+safe; a server whose host callback is reachable from a registered value it hands out to tenants gets its object
+marked).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk marks,
+with its class, the registration or change and the member path, for the audit of the roots of a process; it is read
+once at startup, the walk tests one static pointer when it is off, and it records strings only.  A file is opened with
+`O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK` and mode 0600, then `fdopen()`; a symbolic link
+(also `/dev/stderr` and `/dev/fd/N`: only `1` and `stderr` log to the standard error output) and anything but a
+regular file (a FIFO, a device) are refused, and `O_NONBLOCK` is cleared for the appends to a regular file, so that a
+FIFO cannot block the initialization of the library.  An existing file keeps its owner and mode and must be protected
+by the host, as the log names the classes and members of the host: a warning is printed for a file that another user
+owns, one for read access and one for write access of its group or others.  No Qore API reads the log.  Child
+processes inherit the environment variable, and log to the same file.  The release of a call reference makes two
+relaxed loads to find whether it has an entry in the provenance registry (the counts of the provenance contexts and of
+the detached set).
 
 Where it is enforced:
 
