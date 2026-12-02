@@ -2595,9 +2595,11 @@ int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_s
         uint64_t value);
 
 //! Returns the class of an override that AOT code calls inline, if its call target admits it (#5578 step 5a-3)
-/** The part of qore_rt_object_has_exact_aot_override_v1() that depends on the call targets only, which do not change
-    while the context is live, so that AOT code fetches it once per invocation of the function: the override's class,
-    with a class ID other than the base class's, whose method runs in the context's Program.  Weak in generated code.
+/** The part of qore_rt_object_has_exact_aot_override_v1() that does not depend on the receiver, so that AOT code
+    fetches it once per invocation of the function: the override's class, with a class ID other than the base class's,
+    whose method runs in the context's Program (its variant's Program and its class's source Program, which a deletion
+    of that Program started during the invocation does not change for the calls that the invocation makes, as for a
+    call that was entered before it).  Weak in generated code.
 
     @return the override's class, or nullptr if the override is not admitted
 */

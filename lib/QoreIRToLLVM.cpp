@@ -15764,9 +15764,9 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             }
         }
         if (!overrides.empty()) {
-            // the class of each override is read from its call target once per invocation and the receiver's class
-            // once per call, for all of the call's overrides (#5578 step 5a-3); QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST
-            // checks each override with the combined guard
+            // the class of each override, which does not depend on the receiver, is read once per invocation and the
+            // receiver's class once per call, for all of the call's overrides (#5578 step 5a-3);
+            // QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST checks each override with the combined guard
             const bool hoist = !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
             // weak: a runtime without the helpers takes the ordinary call
             auto weak_helper = [&](const char* name, llvm::FunctionType* ft) {

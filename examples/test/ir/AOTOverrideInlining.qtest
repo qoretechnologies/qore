@@ -117,15 +117,25 @@ class AOTOverrideInliningTest inherits QUnit::Test {
                         name + ": override class: " + label);
                     # the helpers are weak: a runtime without them takes the ordinary call
                     if (inlined) {
-                        assertRegex(combined ? "icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null"
-                            : "icmp ne ptr @qore_rt_get_live_aot_override_receiver_class_v1, null", fn,
-                            name + ": weak helpers: " + label);
+                        if (combined) {
+                            assertRegex("icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null", fn,
+                                name + ": weak guard: " + label);
+                        } else {
+                            assertRegex("icmp ne ptr @qore_rt_get_live_aot_override_receiver_class_v1, null", fn,
+                                name + ": weak receiver class helper: " + label);
+                            assertRegex("icmp ne ptr @qore_rt_get_aot_override_class_v1, null", fn,
+                                name + ": weak override class helper: " + label);
+                            # the storage of each override's class is cleared at the function's entry, where no helper
+                            # is called
+                            assertRegex("store ptr null, ptr %override_target_class_slot", fn,
+                                name + ": the override class is read once per invocation: " + label);
+                        }
                     }
                 }
                 foreach string name in (Unguarded) {
                     assertFalse(regex(body(ir, name),
-                        "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"),
-                        name + ": no override guard: " + label);
+                        "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                        "|@qore_rt_get_aot_override_class_v1"), name + ": no override guard: " + label);
                 }
                 hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
                     "QORE_JIT_TIMING=1");
@@ -163,8 +173,8 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             string obj = obj_dir + "/" + file + ".qo";
             string ir = compile("-c --context=" + quote(dir), obj, dir + "/" + file);
             assertFalse(regex(ir,
-                "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"),
-                file + ": no override guard");
+                "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                "|@qore_rt_get_aot_override_class_v1"), file + ": no override guard");
             objs += obj;
         }
         string mod_dir = tmp.path + "/mod";
