@@ -127,6 +127,29 @@ public:
         return b->var + p;
     }
 
+    //! returns the next entry of the stack, or nullptr if a new block cannot be allocated; the stack is then unchanged
+    /** For a variable that takes a value (thread_instantiate_lvar(QoreValue)), whose caller releases the value then
+        (failInstantiation(), qore#8324): the value is not prepared for the failure on the fast path
+    */
+    DLLLOCAL LocalVarValue* instantiateOrNull() noexcept {
+        Block* b = curr;
+        if (__builtin_expect(b->pos == QORE_THREAD_STACK_BLOCK, 0)) {
+            b = nextBlockOrNull();
+            if (!b) {
+                return nullptr;
+            }
+        }
+        unsigned p = b->pos;
+        b->pos = p + 1;
+        return b->var + p;
+    }
+
+    //! makes the next block the current one as nextBlock(); returns nullptr if it cannot be allocated
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlockOrNull() noexcept;
+
+    //! releases \a nval, the value of a variable whose entry could not be allocated, and throws std::bad_alloc
+    [[noreturn]] DLLLOCAL static QORE_INTERN_NOINLINE QORE_INTERN_COLD void failInstantiation(QoreValue nval);
+
     DLLLOCAL void uninstantiate(ExceptionSink* xsink) {
         uninstantiateIntern();
         curr->var[curr->pos].uninstantiate(xsink);

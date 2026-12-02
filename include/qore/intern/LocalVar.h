@@ -997,20 +997,26 @@ public:
     */
     DLLLOCAL void instantiateHidden(QoreValue nval) {
         assert(!closure_use);
-        LocalVarValue* val = thread_instantiate_lvar();
+        LocalVarValue* val = thread_instantiate_lvar(nval);
         val->set(name.c_str(), this, typeInfo, nval, true, false);
         val->hidden = true;
     }
 
+    //! instantiates the variable with \a nval, which it takes
+    /** @throw std::bad_alloc if the variable cannot be instantiated; it has taken \a nval then as well, which is
+        released (thread_discard_unbound_value()): the caller never releases a value that it gave to the variable
+        (qore#8324)
+    */
     DLLLOCAL void instantiateIntern(QoreValue nval, bool assign, const QoreTypeInfo* runtimeTypeInfo = nullptr) {
         // a weakly designated container is bound as a copy of its own (qore#7342); a variable instantiated without a
         // value has none to test
         if (assign && qore_weak_shared(nval)) [[unlikely]] {
+            // takes the value, also when the copy fails
             nval = qore_weak_share_copy(nval, nullptr);
         }
         if (!closure_use) {
             const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : typeInfo;
-            LocalVarValue* val = thread_instantiate_lvar();
+            LocalVarValue* val = thread_instantiate_lvar(nval);
             val->set(name.c_str(), this, ti, nval, assign, false);
         } else {
             // Closure/thread-safe storage must retain the lvalue-only auto! marker. Without it,
@@ -1021,6 +1027,9 @@ public:
     }
 
     //! Creates storage whose constraint belongs to this invocation, before publishing it on the thread stack.
+    /** @throw std::bad_alloc if the storage cannot be created; \a nval is then unchanged, and the caller releases it
+        (thread_instantiate_closure_var())
+    */
     DLLLOCAL ClosureVarValue* createClosureValue(const QoreTypeInfo* runtimeTypeInfo, QoreValue& nval,
             bool assign) const {
         const QoreTypeInfo* ti = runtimeTypeInfo ? runtimeTypeInfo : getTypeInfoForLValue();

@@ -132,12 +132,6 @@ public:
         }
     }
 
-    DLLLOCAL ClosureVarValue* instantiate(const char* id, const QoreTypeInfo* typeInfo, QoreValue& nval,
-            bool assign, uint64_t order, bool read_only = false) {
-        ClosureVarValue* cvar = new ClosureVarValue(id, typeInfo, nval, assign, read_only);
-        return instantiateNew(cvar, order);
-    }
-
     //! Publishes newly created storage; an existing capture uses instantiate() without acquiring a frame reference.
     DLLLOCAL ClosureVarValue* instantiateNew(ClosureVarValue* cvar, uint64_t order) {
         // no other thread can see the variable yet
