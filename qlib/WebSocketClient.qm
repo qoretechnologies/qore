@@ -9594,10 +9594,15 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(frame_data);
         } catch (hash<ExceptionInfo> ex) {
+            # The transport session can disappear after the stream's state check. HTTP2-ERROR and QUIC-ERROR
+            # also report other send failures, so only translate their missing-session errors.
             if (ex.err == "HTTPCLIENT-STREAM-CLOSED"
                     || ex.err == "HTTPCLIENT-STATE-ERROR"
                     || ex.err == "HTTP2-STATE-ERROR"
-                    || ex.err == "HTTP3-STATE-ERROR") {
+                    || ex.err == "HTTP3-STATE-ERROR"
+                    || ex.err == "HTTP3-CONNECTION-CLOSED"
+                    || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || (ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
                 logError("send failed: %s: %s", ex.err, ex.desc);
                 throw "WEBSOCKET-ERROR",

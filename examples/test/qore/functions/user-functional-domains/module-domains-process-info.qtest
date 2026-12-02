@@ -23,9 +23,10 @@
     get the process's values, as in a module loaded first by an unrestricted Program, for every later caller.  The
     module's code reads its own variables as they are, whoever calls it (a module that gives them to a caller asks
     SandboxManager::callerMayReadExternalInfo() first, as Util does), so what it reads no longer depends on which
-    Program loaded it first; the variables of a Program restricted from external information stay empty.  A module
-    that does not declare EXTERNAL_INFO, or one loaded by its path (not library code), keeps the restriction that it
-    inherited and its empty variables (qore#6954).
+    Program loaded it first; the variables of a Program restricted from external information stay empty
+    (qore#6954).  Since qore#6874 a library module inherits no restrictions from the Program that loads it, so a
+    library module that does not declare EXTERNAL_INFO reads the process's values too; a module loaded by its path
+    (not library code) keeps the restriction that it inherited and its empty variables.
 */
 class ModuleDomainsProcessInfoTest inherits QUnit::Test {
     private {
@@ -64,7 +65,7 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
         addTestCase("a library module declaring EXTERNAL_INFO loaded first by a restricted Program", \testDeclared());
         addTestCase("the AOT image of a library module declaring EXTERNAL_INFO loaded first by a restricted Program",
             \testDeclaredAot());
-        addTestCase("a library module not declaring EXTERNAL_INFO keeps the restriction", \testUndeclared());
+        addTestCase("a library module not declaring EXTERNAL_INFO has its own options", \testUndeclared());
         addTestCase("a module loaded by its path keeps the restriction", \testByPath());
         addTestCase("an application that embeds the library without a command line", \testEmbeddedHost());
         set_return_value(main());
@@ -140,9 +141,11 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
     }
 
     testUndeclared() {
-        # the module's Program is restricted from external information if a restricted Program loads it first
-        check("restricted-first", "Q6954NoInfo", "Q6954NoInfo", fixture_dir, Empty, "undeclared");
-        check("unrestricted-first", "Q6954NoInfo", "Q6954NoInfo", fixture_dir, processValues(), "undeclared");
+        # a library module is parsed with its own options whatever Program loads it first (qore#6874): its Program is
+        # not restricted from external information, also when it does not declare the domain
+        foreach string order in (Orders) {
+            check(order, "Q6954NoInfo", "Q6954NoInfo", fixture_dir, processValues(), "undeclared");
+        }
     }
 
     #! an application that embeds the library and never gives it a command line (qore_setup_argv()): the process has

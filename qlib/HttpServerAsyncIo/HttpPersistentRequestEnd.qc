@@ -61,9 +61,10 @@ public class HttpPersistentRequestEnd {
         a caller can hold locks of its own.  It never raises an exception.
     */
     setEnded() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (ended) {
                 return;
             }
@@ -89,9 +90,10 @@ public class HttpPersistentRequestEnd {
     */
     requestReturned(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
             code<nothing(code<nothing()>)> runner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (self.runner) {
                 return;
             }
@@ -108,19 +110,21 @@ public class HttpPersistentRequestEnd {
 
     #! Returns @ref True if the notification has been made or is being made
     bool isNotified() {
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        AutoLock m_al(m);
         return notified;
     }
 
     #! Makes the notification once; called without the lock held when the request has returned and ended
     private:internal notify() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         HttpAsyncTarget t;
         hash<HttpConnectionInfo> i;
         code<nothing(code<nothing()>)> r;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (notified) {
                 return;
             }

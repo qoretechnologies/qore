@@ -72,6 +72,16 @@ string sub example(string str) {
     as @ref nothing, and one of type @ref softlist_type "softlist<int>" or <tt>*softlist&lt;int&gt;</tt> as an empty
     list.  The @ref instanceof "instanceof operator" does not match a deleted object either.
 
+    @anchor deleted_object_member_reads
+    A read of a member of a deleted object gives no value when the object is reached from outside it (through a
+    variable, a member, a list element or a hash value that holds it, with the \c . or <tt>{}</tt> operators, also
+    with @ref exists "exists"), as a deleted object is no value; in a method of the deleted object, a read of a member
+    of \c self (by its name, or as <tt>self.</tt><em>member</em>) raises \c OBJECT-ALREADY-DELETED, as a method call or
+    a member write on a deleted object does, and in a @ref closure "closure" of the deleted object a read of a member by
+    its name does, while \c self is no value there (so <tt>self.</tt><em>member</em> gives no value); this holds in
+    every @ref execution_modes "execution mode" and in compiled code, and no member gate or accessor of a deleted
+    object runs.
+
     @section overloading_named_arguments Named Arguments And Overloading
     Named-argument calls are resolved by applying the argument names to each accessible candidate variant's own
     parameter list before the normal type scoring runs. A candidate is rejected if a name is unknown for that variant,

@@ -4795,6 +4795,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     }
 
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+    // the stream and streaming-send reservation of the acquire is released once, by this code (qore#7309)
+    HttpStreamReservation reservation(conn, true);
     auto close_and_evict_conn = [&]() {
         ExceptionSink close_xsink;
         mgr.closeAndEvict(conn, &close_xsink);
@@ -4811,7 +4813,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     }
 
     if (conn->getProtocol() != HttpClientProtocol::H2) {
-        conn->releaseStreamReservation(true);
+        reservation.release();
         xsink->raiseException("HTTP2-ERROR", "HTTP/2 connection required for extended CONNECT");
         return nullptr;
     }
@@ -4836,8 +4838,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         end_streaming_send();
         close_channel_raw();
     };
+    // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
+    // after it
+    reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
         conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink), xsink);
+    reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
         return nullptr;
@@ -5021,6 +5027,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     }
 
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+    // the stream and streaming-send reservation of the acquire is released once, by this code (qore#7309)
+    HttpStreamReservation reservation(conn, true);
     auto close_and_evict_conn = [&]() {
         ExceptionSink close_xsink;
         mgr.closeAndEvict(conn, &close_xsink);
@@ -5038,7 +5046,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     }
 
     if (conn->getProtocol() != HttpClientProtocol::H3) {
-        conn->releaseStreamReservation(true);
+        reservation.release();
         restore_forced_h3();
         xsink->raiseException("HTTP3-ERROR", "HTTP/3 connection required for extended CONNECT");
         return nullptr;
@@ -5064,8 +5072,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         end_streaming_send();
         close_channel_raw();
     };
+    // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
+    // after it
+    reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
         conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink), xsink);
+    reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
         restore_forced_h3();
@@ -6201,6 +6213,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // (which derefs the pool's ref) while we're blocking on pushSendData
             // or the Future/Channel wait.
             ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+            // the stream and streaming-send reservation of the acquire is released once, by this code (qore#7309)
+            HttpStreamReservation reservation(conn, true);
             auto close_and_evict_conn = [&]() {
                 ExceptionSink close_xsink;
                 mgr.closeAndEvict(conn, &close_xsink);
@@ -6240,9 +6254,13 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     channel_raw = nullptr;
                 }
             };
+            // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is
+            // released after it
+            reservation.streamingSendSubmitted();
             ReferenceHolder<QoreHashNode> submit_result(
                 conn->submitRequestStreamingSend(meth, msgpath, *nh,
                     streaming_recv, channel_raw, xsink, event_sink), xsink);
+            reservation.release();
             if (*xsink || !submit_result) {
                 close_channel_raw();
                 close_and_evict_if_unusable();
@@ -7863,6 +7881,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         return nullptr;
     }
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+    // the stream reservation of the acquire is released once, by this code (qore#7309)
+    HttpStreamReservation reservation(conn);
 
     conn->waitForReadyOrError(timeout_ms, xsink);
     if (*xsink || conn->isClosed()) {
@@ -7892,8 +7912,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     QoreChannel* channel_raw = nullptr;
     int64_t stream_id = conn->submitRequestStreaming(meth, msgpath, *nh,
         body_ptr, body_len, channel_raw, xsink, event_sink);
+    reservation.release();
     if (*xsink || stream_id < 0) {
-        mgr.releaseConnection(conn);
         return nullptr;
     }
     ReferenceHolder<QoreChannel> channel(channel_raw, xsink);
@@ -8453,7 +8473,11 @@ public:
     }
 
     //! Constructor for connect mode (connection still CONNECTING)
-    /** @param pending_mgr the owning manager, needed to morph an ALPN-negotiating
+    /** The operation owns the stream reservation that the acquire took on @a pending_conn: it is released by
+        clearPendingUnlocked() once the connection is decided, or handed over when an ALPN-negotiating connection is
+        morphed (see finalizePendingConn(); qore#7309)
+
+        @param pending_mgr the owning manager, needed to morph an ALPN-negotiating
         connection into its concrete H1/H2 form once it reports ready
     */
     HttpClientConnMgrPollOp(HttpClientConnectionBase* pending_conn,
@@ -8517,11 +8541,12 @@ public:
 
     //! Releases pending-state refs and the stream reservation.
     /** Called when the poll op is destroyed, aborted, or has successfully
-        transitioned out of WAITING_CONNECT.  After a successful submit in
-        WAITING_CONNECT → WAITING_RESPONSE, the caller nulls @ref pending_conn
-        and @ref pending_mgr because @c submitRequestWithAction releases the
-        stream reservation internally; if those pointers are still set here
-        the reservation is released.
+        transitioned out of WAITING_CONNECT.  The operation owns the stream
+        reservation of @ref pending_conn while @ref pending_mgr is set: the
+        submit in WAITING_CONNECT releases it after @c submitRequestWithAction
+        returns, whatever its result (no submit releases a reservation,
+        qore#7309), and clears @ref pending_mgr; if both pointers are still
+        set here, the request was abandoned and the reservation is released.
 
         @par Ownership contract
         pending_headers, pending_body, pending_promise refs were consumed by
@@ -8740,15 +8765,22 @@ public:
                 "HTTPClient has been deleted; poll operation aborted");
             done = true;
             phase = Phase::DONE;
-            // The manager is owned by the HTTPClient that was destroyed —
-            // don't call releaseConnection on it.  But our own ref on
-            // pending_conn (acquired in the WAITING_CONNECT ctor) is still
-            // valid via the connection's own refcount, so deref it here.
+            // The manager's releaseConnection() is not called for the client that was destroyed, but the stream
+            // reservations that the operation owns are released once on the connections themselves, which our own
+            // references keep alive: the one of pending_conn while pending_mgr is set (the request's, or the
+            // connect's in connect mode, qore#7309) and the one of a redirect connection that was not installed;
+            // then the references are released
             if (pending_conn) {
+                if (pending_mgr) {
+                    pending_conn->releaseStreamReservation();
+                }
                 pending_conn->deref(xsink);
                 pending_conn = nullptr;
             }
             pending_mgr = nullptr;
+            if (request && request->task_conn) {
+                request->task_conn->releaseStreamReservation();
+            }
             releaseTaskConnUnlocked(xsink, false);
             clearPendingUnlocked(xsink);
             return nullptr;
@@ -9039,6 +9071,11 @@ public:
             pending_conn->deref(&dx);
             dx.clear();
             pending_conn = concrete;
+            // the reservation of the transitional connection was handed over: the operation owns the one on the
+            // concrete connection, or none without reserve_stream (qore#7309)
+            if (!reserve_stream) {
+                pending_mgr = nullptr;
+            }
         } else {
             // finalizeAsyncConnection() added a reference we do not need — this
             // operation already holds one for pending_conn.
@@ -9186,9 +9223,12 @@ public:
         int64_t stream_id = pending_conn->submitRequestWithAction(
             pending_method.c_str(), pending_path.c_str(), pending_headers,
             body_ptr, body_len, action, xsink);
+        // the stream reservation of the request is released once, after the submit, whatever its result: the submit
+        // releases none (qore#7309); clearPendingUnlocked() releases no reservation without pending_mgr
+        pending_mgr->releaseConnection(pending_conn);
+        pending_mgr = nullptr;
         if (*xsink || stream_id < 0) {
-            // submitRequestWithAction deref'd the action on failure but did
-            // NOT release the stream reservation — clearPending does that.
+            // submitRequestWithAction deref'd the action on failure
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -9201,18 +9241,16 @@ public:
             close_submitted_on_done = true;
         }
 
-        // Successful submit: the connection has consumed its reservation
-        // (submitRequestWithAction called releaseStreamReservation
-        // internally).  Release our own connection ref explicitly unless it
-        // has been transferred to submitted_conn for a header-only streaming
-        // poll.  Then null pending_conn/mgr so clearPending does NOT
-        // double-release the stream reservation.  Drop the other pending refs
-        // — the future + notifier remain and will be used by WAITING_RESPONSE.
+        // Successful submit: the reservation was released above.  Release our
+        // own connection ref explicitly unless it has been transferred to
+        // submitted_conn for a header-only streaming poll, and null
+        // pending_conn so that clearPending does not release it again.  Drop
+        // the other pending refs — the future + notifier remain and will be
+        // used by WAITING_RESPONSE.
         if (!pending_streaming_response) {
             pending_conn->deref(xsink);
         }
         pending_conn = nullptr;
-        pending_mgr = nullptr;
         clearPendingUnlocked(xsink);
         phase = Phase::WAITING_RESPONSE;
         return getSocketPollInfoHash(xsink, SOCK_POLLIN);
@@ -9532,11 +9570,13 @@ public:
             ExceptionSink* xsink) {
         ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
         HttpClientConnectionManagerBase& mgr = *request->mgr;
+        // the stream reservation of the acquire is released once by this code, after the submit, or handed over to
+        // the operation's pending connection below (qore#7309)
+        HttpStreamReservation reservation(conn);
 
         ReferenceHolder<QorePromise> promise(new QorePromise(), xsink);
         ReferenceHolder<QoreFuture> new_future(promise->getFuture(xsink), xsink);
         if (*xsink) {
-            mgr.releaseConnection(conn);
             return -1;
         }
 
@@ -9555,6 +9595,9 @@ public:
                     return -1;
                 }
                 if (concrete != conn) {
+                    // the reservation of the transitional connection was handed over to the concrete one
+                    reservation.dismiss();
+                    reservation.reset(concrete);
                     conn_holder = concrete;
                     conn = concrete;
                 } else {
@@ -9565,7 +9608,6 @@ public:
             if (conn->isReady()) {
                 ReferenceHolder<QoreObject> notifier_obj(getReferencedSocketObject(xsink), xsink);
                 if (!notifier_obj || *xsink) {
-                    mgr.releaseConnection(conn);
                     return -1;
                 }
                 AbstractAsyncAction* action = request->streaming_response
@@ -9579,8 +9621,8 @@ public:
                     request->target.c_str(), request->headers,
                     request->body ? request->body->getPtr() : nullptr,
                     request->body ? request->body->size() : 0, action, xsink);
+                reservation.release();
                 if (*xsink || stream_id < 0) {
-                    mgr.releaseConnection(conn);
                     return -1;
                 }
                 if (request->streaming_response) {
@@ -9596,7 +9638,6 @@ public:
             // the connection is still connecting: send the request once it is ready
             QoreObject* notifier_obj = getReferencedSocketObject(xsink);
             if (!notifier_obj) {
-                mgr.releaseConnection(conn);
                 return -1;
             }
             // registerReadyNotifier() consumes both references whatever it returns
@@ -9607,6 +9648,8 @@ public:
             // decided between the check and the registration; check again
         }
 
+        // the operation owns the reservation from now on (see clearPendingUnlocked())
+        reservation.dismiss();
         pending_conn = conn_holder.release();
         pending_mgr = request->mgr;
         pending_method = request->method;
@@ -9966,7 +10009,11 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // fast-path synchronous submit drops the ref at the end; slow-path
     // WAITING_CONNECT transfers the ref to the poll op's pending_conn slot.
     bool conn_local_ref_held = true;
+    // the stream reservation of the acquire is released once by this code, after the submit, or handed over to the
+    // poll operation for its deferred submit (qore#7309); it is released before the local reference
+    HttpStreamReservation reservation(conn);
     auto release_local_conn_ref = [&]() {
+        reservation.release();
         if (conn_local_ref_held) {
             ExceptionSink rel_xsink;
             conn->deref(&rel_xsink);
@@ -9981,7 +10028,6 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     ReferenceHolder<QoreEventNotifier> notifier_holder(
         new QoreEventNotifier(xsink), xsink);
     if (*xsink || !notifier_holder->isValid()) {
-        mgr.releaseConnection(conn);
         release_local_conn_ref();
         return nullptr;
     }
@@ -9991,7 +10037,6 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     QorePromise* promise_raw = *promise_holder;
     ReferenceHolder<QoreFuture> future_holder(promise_holder->getFuture(xsink), xsink);
     if (*xsink) {
-        mgr.releaseConnection(conn);
         release_local_conn_ref();
         return nullptr;
     }
@@ -10143,9 +10188,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             return nullptr;
         }
         if (concrete != conn) {
+            // the reservation of the transitional connection was handed over to the concrete one
+            reservation.dismiss();
             release_local_conn_ref();
             conn = concrete;
             conn_local_ref_held = true;  // adopt the reference finalize returned
+            reservation.reset(concrete);
         } else {
             ExceptionSink dx;
             concrete->deref(&dx);  // drop the extra reference finalize added
@@ -10174,6 +10222,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 #endif
         int64_t stream_id = conn->submitRequestWithAction(method, msgpath,
             *nh, data, size, action, xsink);
+        // released after the submit, whatever its result
+        reservation.release();
 #ifdef DEBUG
         // tests hold a failed submit to order it with a close that invalidates the connection
         if (*xsink) {
@@ -10186,7 +10236,6 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             return deferred_submit_error();
         }
         if (*xsink || stream_id < 0) {
-            mgr.releaseConnection(conn);
             release_local_conn_ref();
             return nullptr;
         }
@@ -10235,12 +10284,13 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 #endif
             int64_t stream_id = conn->submitRequestWithAction(method,
                 msgpath, *nh, data, size, action, xsink);
+            // released after the submit, whatever its result
+            reservation.release();
             if (closed_submit_error()) {
                 // closed by the server meanwhile: reported by the poll operation, as above
                 return deferred_submit_error();
             }
             if (*xsink || stream_id < 0) {
-                mgr.releaseConnection(conn);
                 release_local_conn_ref();
                 return nullptr;
             }
@@ -10255,6 +10305,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             QoreHashNode* headers_raw = nh.release();  // ref consumed
             BinaryNode* body_raw = body_node_ref();  // nullable, ref consumed
             QorePromise* promise_raw_consumed = promise_holder.release();
+            // the poll operation owns the reservation from now on (see clearPendingUnlocked())
+            reservation.dismiss();
             poller = new HttpClientConnMgrPollOp(conn, mgr_holder,
                 std::string(method), std::string(msgpath),
                 headers_raw, body_raw, promise_raw_consumed,
@@ -10553,9 +10605,11 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         return err_rv.release();
     }
 
-    // The manager slot is released immediately; the connect-mode poll op takes
-    // a reference of its own to observe the final READY/CLOSED state.
-    mgr.releaseConnection(conn);
+    // The connect-mode poll op takes a reference of its own to observe the final
+    // READY/CLOSED state, and the stream reservation of the acquire: it releases
+    // it once the connection is decided, or hands it over when it morphs an
+    // ALPN-negotiating connection (qore#7309: it released it here, and the poll
+    // op released it again)
 
     // Create poll op — no future for connect, just notifier signaling
     QoreEventNotifier* notifier_for_op = *notifier_holder;
@@ -11159,6 +11213,51 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
     AutoLocker al(priv->m);
     http_priv->setEventQueueUnlocked(xsink, q, arg, with_data);
 }
+
+#ifdef DEBUG
+//! the connection whose stream dbg_http_client_stream_hold() holds (referenced), and the lock that protects it
+static std::mutex dbg_stream_hold_m;
+static HttpClientConnectionBase* dbg_stream_hold_conn = nullptr;
+
+int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> l(dbg_stream_hold_m);
+    if (action > 0) {
+        if (dbg_stream_hold_conn) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stream_hold(): a stream is held already");
+            return -1;
+        }
+        con_info target;
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr;
+        {
+            AutoLocker al(b->priv->m);
+            target = b->http_priv->connection;
+            mgr = b->http_priv->getConnMgr(xsink);
+        }
+        if (*xsink || !mgr) {
+            return -1;
+        }
+        HttpClientConnectionBase* conn = mgr->acquireConnectionAsyncRef(target.ssl ? "https" : "http",
+            target.host.c_str(), target.port, xsink);
+        if (!conn || *xsink) {
+            return -1;
+        }
+        dbg_stream_hold_conn = conn;
+        return conn->getPendingStreamCount();
+    }
+    if (!dbg_stream_hold_conn) {
+        return -1;
+    }
+    if (action < 0) {
+        HttpClientConnectionBase* conn = dbg_stream_hold_conn;
+        dbg_stream_hold_conn = nullptr;
+        conn->releaseStreamReservation();
+        int64 rv = conn->getPendingStreamCount();
+        conn->deref(xsink);
+        return rv;
+    }
+    return dbg_stream_hold_conn->getPendingStreamCount();
+}
+#endif
 
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;

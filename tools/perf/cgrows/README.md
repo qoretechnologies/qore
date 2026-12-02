@@ -146,6 +146,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
+|`CGROW_QCC_FLAGS`|(none)|extra flags that the aot modes give to `qcc` (separate words), ex: `-g` to measure code compiled with debugging (qore#7697)|
 
 ## Rows
 
@@ -172,7 +173,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-gen.q` | `gr` `gc` `cr` `cc` `gn` `gl` `gh` `gk` `gm` `gx` `gv` | generic code at runtime (qore#6126): generic locals, closures, calls, classes, casts, with concrete controls (`cr`, `cc`) |
 | `bench-weak-assignment.q` | `member` `hash` `list` `variable` | a weak assignment (`:=`) from a public member, a hash key, a list element and a local (qore#7301) |
 | `bench-loop.q` | `tw` `tf` `te` `tn` | tight loops of an integer addition (the cancellation check of each iteration, qore#5578): `while`, `for`, `foreach` over a range, a `for` loop of 4 iterations in a `for` loop |
-| `bench-ref.q` | `rf` `ru` `rw` `rh` `rm` `rs` | calls with reference parameters (qore#7271): a function with a `reference<int>` parameter, an untyped `reference` parameter, one that assigns through its `reference<int>` parameter, one with a `reference<hash<auto>>` parameter, a method and a static method with a `reference<int>` parameter |
+| `bench-ref.q` | `rf` `ru` `rw` `rh` `rm` `rs` `rr` `rp` | calls with reference parameters (qore#7271): a function with a `reference<int>` parameter, an untyped `reference` parameter, one that assigns through its `reference<int>` parameter, one with a `reference<hash<auto>>` parameter, a method and a static method with a `reference<int>` parameter; a function that reads its `reference<int>` parameter, and one that reads its `int` parameter three times (qore#8274) |
 | `bench-temporary.q` | `tl` `th` `thc` | a temporary `list<int>` pair read with an index of `(x & 1)`, a temporary `hash<string, int>` read with a key that a conditional chooses from two literals, and with a constant key (qore#5578) |
 | `bench-owning.q` | `sf_try_w` `s_try_w` `m_try_w` `mf_try_w` `sf_w` `sf_try_r` | a call that owns a temporary list argument that the method writes: a final static, a static, an instance and a final instance method in a try block, a final static method outside one, a final static method that only reads it (qore#7043, #6860) |
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |

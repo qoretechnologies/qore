@@ -33,6 +33,10 @@
 
 %no-child-restrictions
 %allow-injection
+# the test methods call the code that tests give them (assertThrows() and the like), which can be a call reference to
+# a builtin that only code allowed to use the debugger may use: a library module has its own options, not those of
+# the Program that loads it (qore#6874), so the module allows it itself
+%allow-debugger
 
 %requires Util
 
@@ -3183,12 +3187,20 @@ public class DependencyInjectedTest inherits QUnit::Test {
     }
 
     #! creates the injected test object
-    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts) : QUnit::Test(name, version, \p_argv, opts) {
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
+        system cannot create the object (qore#6874)
+    */
+    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+            : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }
 
     #! creates the injected test object
-    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) : QUnit::Test(name, version, \p_argv, opts) {
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
+        system cannot create the object (qore#6874)
+    */
+    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+            : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }
 

@@ -2154,9 +2154,13 @@ fi
 # use the same build binary rather than the system-installed qore.
 export QORE_EXECUTABLE="$QORE"
 
-# Every valgrind that a test starts reads its options from VALGRIND_OPTS as well: the suppressions of the reports of
-# the libraries that Qore uses that are not errors of Qore (LLVM's JIT; see examples/test/valgrind.supp) apply to all
-# of them; the options of the caller's environment come after, so that they can add to them
+# Every Valgrind started by a test reads VALGRIND_OPTS. Keep the caller's options last.
+# Oracle's legacy provider is unloaded before Memcheck reports its allocations at exit.
+case ${QORE_DB_CONNSTR_ORACLE:-${QORE_DB_CONNSTR:-}} in
+    oracle:*)
+        VALGRIND_OPTS="--keep-debuginfo=yes --num-callers=36 --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind-oracle-ic23.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+        ;;
+esac
 export VALGRIND_OPTS="--suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 
 # Keep qore tests hermetic by default. Developer shells often have Qorus or

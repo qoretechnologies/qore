@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  HTTPClient's requests release the stream reservation of their connection exactly once (qore#7309), with another
+    reservation of the same HTTP/2 connection held: the connect-only poll operation of a connection that was not ready
+    released the reservation of its connect twice (when it started and when it ended), and so released the other
+    reservation.  The cases also cover the connect of a client deleted before it ended (which abandoned its
+    reservation), streamed sends, HTTP/2 extended CONNECT and WebSocket upgrade requests.  The other reservation is
+    taken with the DEBUG-build hook dbg_http_client_stream_hold(); the cases skip in other builds.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientReservationOwnerTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! An HTTP/2 server with prior knowledge (h2c) that answers each request without a body with 204 No Content
+/** The server can hold its SETTINGS frame, which keeps the client's connection from becoming ready, until
+    @ref sendSettings() is called, and it can answer the first request of each connection with a redirect to
+    \c "/next" on the same server.
+*/
+class H2ProbeServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stopping;
+        #! Receives a value when the server may send its SETTINGS frame
+        Queue settings_gate();
+        bool hold_settings;
+        bool redirect_first;
+        #! the HTTP/1.1 requests received (a WebSocket upgrade request is made on a connection of its own)
+        int h1_requests = 0;
+        bool tunnel = False;
+    }
+
+    const Preface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const FrameData = 0;
+    const FrameHeaders = 1;
+    const FrameSettings = 4;
+    const FramePing = 6;
+    const FlagEndStream = 0x1;
+    const FlagAck = 0x1;
+    const FlagEndHeaders = 0x4;
+
+    constructor(bool hold_settings = False, bool redirect_first = False) {
+        self.hold_settings = hold_settings;
+        self.redirect_first = redirect_first;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    #! Lets the server send its SETTINGS frame
+    sendSettings() {
+        settings_gate.push(True);
+    }
+
+    #! Makes the server answer a request whose HEADERS frame does not end the stream (an extended CONNECT) at once
+    #! with 200 and keep the stream open; otherwise such a request is answered when its body has been received
+    setTunnel() {
+        AutoLock al(m);
+        tunnel = True;
+    }
+
+    #! Returns the number of HTTP/1.1 requests received
+    int getH1Requests() {
+        AutoLock al(m);
+        return h1_requests;
+    }
+
+    #! Ends the accept loop and waits until the connections, which the client must have closed, have been served
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        settings_gate.push(True);
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket conn;
+            try {
+                conn = listener.accept(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    conn.close();
+                    return;
+                }
+            }
+            running.inc();
+            background serve(conn);
+        }
+    }
+
+    private static binary frame(int type, int flags, int stream, *binary payload) {
+        int len = payload ? payload.size() : 0;
+        binary rv = parse_hex_string(sprintf("%06x%02x%02x%08x", len, type, flags, stream & 0x7fffffff));
+        if (payload) {
+            rv += payload;
+        }
+        return rv;
+    }
+
+    private serve(Socket conn) {
+        on_exit {
+            conn.close();
+            running.dec();
+        }
+        try {
+            binary preface = conn.recvBinary(Preface.size(), HangGuard);
+            if (preface != Preface) {
+                serveHttp1(conn, preface);
+                return;
+            }
+            if (hold_settings) {
+                settings_gate.get(HangGuard);
+            }
+            # SETTINGS_ENABLE_CONNECT_PROTOCOL (0x8) = 1, for extended CONNECT requests (RFC 8441)
+            conn.send(frame(FrameSettings, 0, 0, <000800000001>));
+            bool redirect = redirect_first;
+            while (True) {
+                binary hdr = conn.recvBinary(9, HangGuard);
+                int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+                int type = hdr[3];
+                int flags = hdr[4];
+                int stream = ((hdr[5] & 0x7f) << 24) | (hdr[6] << 16) | (hdr[7] << 8) | hdr[8];
+                *binary payload = len ? conn.recvBinary(len, HangGuard) : NOTHING;
+                switch (type) {
+                    case FrameSettings:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FrameSettings, FlagAck, 0));
+                        }
+                        break;
+                    case FramePing:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FramePing, FlagAck, 0, payload));
+                        }
+                        break;
+                    case FrameData:
+                        # the end of a request body: the request is answered with 204
+                        if (flags & FlagEndStream) {
+                            conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
+                        }
+                        break;
+                    case FrameHeaders:
+                        if (!(flags & FlagEndStream)) {
+                            bool is_tunnel;
+                            {
+                                AutoLock al(m);
+                                is_tunnel = tunnel;
+                            }
+                            if (is_tunnel) {
+                                # ":status: 200" is entry 8 of the HPACK static table; the stream stays open
+                                conn.send(frame(FrameHeaders, FlagEndHeaders, stream, <88>));
+                            }
+                        } else {
+                            if (redirect) {
+                                redirect = False;
+                                # literals without indexing with the names of the HPACK static table: ":status"
+                                # (entry 8) "302" and "location" (entry 46) "/next"
+                                conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream,
+                                    <0803> + binary("302") + <0f1f05> + binary("/next")));
+                            } else {
+                                # ":status: 204" is entry 9 of the HPACK static table
+                                conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
+                            }
+                        }
+                        break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Answers an HTTP/1.1 request (a WebSocket upgrade request) with 400 and closes the connection
+    private serveHttp1(Socket conn, binary start) {
+        string req = start.toString();
+        while (req !~ /\r\n\r\n$/) {
+            req += conn.recv(1, HangGuard);
+        }
+        {
+            AutoLock al(m);
+            ++h1_requests;
+        }
+        conn.send("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+}
+
+class HttpClientReservationOwnerTest inherits QUnit::Test {
+    constructor() : Test("HttpClientReservationOwnerTest", "1.0") {
+        addTestCase("startPollConnect() on a connection that is not ready releases its reservation once",
+            \testConnectNotReady());
+        addTestCase("startPollConnect() on a ready connection releases its reservation once", \testConnectReady());
+        addTestCase("startPollSendRecv() on a connection that is not ready releases its reservation once",
+            \testSendRecvNotReady());
+        addTestCase("startPollSendRecv() on a ready connection releases its reservation once",
+            \testSendRecvReady());
+        addTestCase("send() releases its reservation once", \testSend());
+        addTestCase("startPollSendRecv() with a redirect releases its reservations once",
+            \testSendRecvRedirect());
+        addTestCase("send() with a redirect releases its reservations once", \testSendRedirect());
+        addTestCase("a connect of a deleted client releases its reservation once", \testConnectDeletedClient());
+        addTestCase("a streamed send releases its reservation once", \testStreamedSend());
+        addTestCase("an HTTP/2 extended CONNECT releases its reservation once", \testHttp2Connect());
+        addTestCase("a WebSocket upgrade keeps the reservations of the client's connection",
+            \testWebSocketUpgrade());
+        set_return_value(main());
+    }
+
+    #! Runs a test with an h2c client of the server, with the other reservation released at its end
+    private run(bool hold_settings, code<nothing(H2ProbeServer, HTTPClient)> test, bool redirect_first = False) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that holds the other reservation is only in debug builds");
+        }
+        H2ProbeServer server(hold_settings, redirect_first);
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hc.setHttp2Mode("h2c");
+        on_exit hc.disconnect();
+        # the other reservation is released at the end in any case
+        on_exit call_function("dbg_http_client_stream_hold", -1);
+        test(server, hc);
+    }
+
+    #! Reserves the other stream of the client's connection; returns the reservations of the connection
+    private int hold(HTTPClient hc) {
+        return call_function("dbg_http_client_stream_hold", hc, 1);
+    }
+
+    #! Returns the reservations of the connection whose other stream is held
+    private int count(HTTPClient hc) {
+        return call_function("dbg_http_client_stream_hold", hc, 0);
+    }
+
+    private hash<SocketPollResultInfo> exec(HTTPClient hc, AbstractPollOperation spop) {
+        return AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": hc,
+            "spop": spop,
+            "owner": sprintf("http-client-reservation-owner-%d", getpid()),
+            "to": HangGuard,
+        });
+    }
+
+    #! Makes the client's connection ready with a request
+    private ready(HTTPClient hc) {
+        assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the connection is ready");
+    }
+
+    testConnectNotReady() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            AbstractPollOperation spop = hc.startPollConnect();
+            assertEq(2, count(hc), "the connect reserved a stream of the same connection");
+            server.sendSettings();
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the connect succeeds");
+            assertTrue(spop.goalReached(), "the connection is ready");
+            assertEq(1, count(hc), "the connect released its reservation only");
+        });
+    }
+
+    testConnectReady() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            assertEq(1, hold(hc), "the other reservation");
+            AbstractPollOperation spop = hc.startPollConnect();
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the connect succeeds");
+            assertEq(1, count(hc), "the connect released its reservation only");
+        });
+    }
+
+    testSendRecvNotReady() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+            AbstractPollOperation spop = hc.startPollSendRecv("GET", "/");
+            assertEq(2, count(hc), "the request reserved a stream of the same connection");
+            server.sendSettings();
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the request succeeds");
+            assertEq(204, spop.getOutput().code, "the request is answered");
+            assertEq(1, count(hc), "the request released its reservation only");
+        });
+    }
+
+    testSendRecvReady() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            assertEq(1, hold(hc), "the other reservation");
+            AbstractPollOperation spop = hc.startPollSendRecv("GET", "/");
+            assertEq(1, count(hc), "the submitted request released its reservation only");
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the request succeeds");
+            assertEq(204, spop.getOutput().code, "the request is answered");
+            assertEq(1, count(hc), "the other reservation is kept");
+        });
+    }
+
+    #! the redirected request is sent on the same connection, with a reservation of its own
+    testSendRecvRedirect() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            assertEq(1, hold(hc), "the other reservation");
+            AbstractPollOperation spop = hc.startPollSendRecv("GET", "/");
+            hash<SocketPollResultInfo> result = exec(hc, spop);
+            assertNothing(result.ex, "the request succeeds");
+            assertEq(204, spop.getOutput().code, "the redirected request is answered");
+            assertEq(1, count(hc), "the requests released their reservations only");
+        }, True);
+    }
+
+    testSendRedirect() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            # the connection is made ready without a request; the blocking send() submits on a ready connection
+            hc.connect();
+            assertEq(1, hold(hc), "the other reservation");
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the redirected request is answered");
+            assertEq(1, count(hc), "the requests released their reservations only");
+        }, True);
+    }
+
+    testSend() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            assertEq(1, hold(hc), "the other reservation");
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the request is answered");
+            assertEq(1, count(hc), "the request released its reservation only");
+        });
+    }
+
+    #! the connect-only poll operation of a client that is deleted before it ends releases the reservation that it
+    #! owns once (it abandoned it)
+    testConnectDeletedClient() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that holds the other reservation is only in debug builds");
+        }
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hc.setHttp2Mode("h2c");
+        # the other reservation is released at the end in any case, also after the client was deleted
+        on_exit call_function("dbg_http_client_stream_hold", -1);
+        assertEq(1, hold(hc), "the other reservation of a connection that is not ready");
+        AbstractPollOperation spop = hc.startPollConnect();
+        assertEq(2, count(hc), "the connect reserved a stream of the same connection");
+        delete hc;
+        assertThrows("OBJECT-ALREADY-DELETED", \spop.continuePoll());
+        assertEq(1, call_function("dbg_http_client_stream_hold", 0),
+            "the operation of the deleted client released its reservation only");
+    }
+
+    #! a request whose body is sent with a send callback (a streaming send) releases its reservation once
+    testStreamedSend() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            assertEq(1, hold(hc), "the other reservation");
+            list<string> chunks = ("first", "second");
+            code send_callback = auto sub () {
+                return chunks ? shift chunks : NOTHING;
+            };
+            hash<auto> rv = hc.sendWithSendCallback(send_callback, "POST", "/");
+            assertEq(204, rv.status_code, "the streamed request is answered");
+            assertEq(1, count(hc), "the streamed request released its reservation only");
+        });
+    }
+
+    #! an HTTP/2 extended CONNECT (a streaming send that keeps its stream open) releases its reservation once
+    testHttp2Connect() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            server.setTunnel();
+            assertEq(1, hold(hc), "the other reservation");
+            *hash<auto> rv = hc.sendHttp2Connect("/tunnel", NOTHING, "websocket");
+            assertEq(200, rv.status_code, "the tunnel is open");
+            assertEq(1, count(hc), "the CONNECT request released its reservation only");
+        });
+    }
+
+    #! a WebSocket upgrade request of an HTTP/2 client is made on an HTTP/1.1 connection of its own: the
+    #! reservations of the client's connection are not touched
+    testWebSocketUpgrade() {
+        run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            ready(hc);
+            assertEq(1, hold(hc), "the other reservation");
+            hash<auto> hdr = {
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "13",
+            };
+            *hash<auto> rv;
+            *hash<ExceptionInfo> err;
+            try {
+                rv = hc.send(NOTHING, "GET", "/ws", hdr);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(1, server.getH1Requests(), "the upgrade request was received on an HTTP/1.1 connection");
+            assertTrue(exists err || rv.status_code == 400, "the refused upgrade ends with the server's answer");
+            assertEq(1, count(hc), "the reservations of the client's connection are kept");
+            assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the client's connection is used again");
+            assertEq(1, count(hc), "the request released its reservation only");
+        });
+    }
+}

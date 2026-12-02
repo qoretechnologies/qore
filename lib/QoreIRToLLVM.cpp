@@ -1128,13 +1128,43 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     return state == 2;
 }
 
+//! Returns true if a parameter of a container type takes an argument of another container type of its kind, because
+//! the callee never reaches the parameter (qore#8015)
+/** A hash, hash<auto>, list or list<auto> parameter accepts every hash or list, but the compiled body of a fast entry
+    keeps its parameters in allocas whose values the analysis takes to have the declared type, which the call-site test
+    (acceptsInputUnchecked()) guaranteed: a narrower container (hash<auto> h = {"a": 1}; g(h), of type
+    hash<string, int>) breaks that where the body reads the parameter (a copy into a hash<auto!> local was compiled
+    without the strip of the type).  A body that never reaches the parameter (QoreIRFunction::unreferenced_param_locals)
+    cannot observe the value, so the argument is passed as it is.
+
+    The call skips the conversion that binding makes, which for a plain hash or list parameter copies the narrower
+    container without its complex types (map_get_plain_hash(), copy_strip_complex_types()): the only way that
+    conversion can fail is an allocation failure, so the difference is not observable by a program except where an
+    allocation fails (dbg_fail_allocation() can tell the two calls apart).  A hash<auto> or list<auto> parameter is
+    accepted unchanged by binding as well
+*/
+static bool qore_ir_fast_entry_container_param_unreached(const UserVariantBase* uvb, const LocalVar* param,
+        const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
+    if (!arg_ti || !param || QORE_ENV_IS_SET("QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY")) {
+        return false;
+    }
+    qore_type_t arg_type = QoreTypeInfo::getSingleType(arg_ti);
+    if (!(((param_ti == hashTypeInfo || param_ti == autoHashTypeInfo) && arg_type == NT_HASH)
+            || ((param_ti == listTypeInfo || param_ti == autoListTypeInfo) && arg_type == NT_LIST))) {
+        return false;
+    }
+    const QoreIRFunction* callee_ir = uvb ? uvb->getCachedIR() : nullptr;
+    return callee_ir && callee_ir->unreferenced_params_computed
+        && callee_ir->unreferenced_param_locals.count(reinterpret_cast<const void*>(param));
+}
+
 //! qore_ir_fast_entry_args_need_no_binding() without clearing @a date_kind_guards when it returns false
 static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
         const QoreValue& expr, int arg_start, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation,
         const QoreTypeInfo* receiver_type_info, std::vector<uint8_t>* date_kind_guards,
-        bool runtime_reference_params) {
+        bool runtime_reference_params, bool unreached_containers) {
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     if (!uvb || arg_start < 0 || nargs < 0 || qore_ir_fast_entry_refuses_given_args(call_gives_args, variant)) {
         return false;
@@ -1195,7 +1225,9 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (!arg_ti) {
                 return false;
             }
-            if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
+            if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
+                    || (unreached_containers
+                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
@@ -1231,18 +1263,27 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
 */
 /** With \a runtime_reference_params, the arguments of parameters of a reference type are not checked: the caller of a
     reference parameter fast entry binds them (BatchCalleeInfo::ref_fast_entry)
+
+    With \a unreached_containers false, a container argument is not accepted for a container parameter that the callee
+    never reaches (see qore_ir_fast_entry_container_param_unreached(), qore#8015): the call of a function of another
+    module (BatchCalleeInfo::cross_module) is made through the fast entry that the provider registered, which the
+    consumer's code was compiled against without the provider's body, and the contract of the entry (its hash) records
+    no fact about a parameter's use, so a provider rebuilt so that it reads the parameter keeps the entry, and the
+    consumer, which was not rebuilt, would pass the argument as it is to a body that depends on its type
 */
 static bool qore_ir_fast_entry_args_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
         const QoreValue& expr, int arg_start, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation =
             nullptr, const QoreTypeInfo* receiver_type_info = nullptr,
-        std::vector<uint8_t>* date_kind_guards = nullptr, bool runtime_reference_params = false) {
+        std::vector<uint8_t>* date_kind_guards = nullptr, bool runtime_reference_params = false,
+        bool unreached_containers = true) {
     if (date_kind_guards) {
         date_kind_guards->clear();
     }
     if (qore_ir_fast_entry_args_need_no_binding_impl(call_gives_args, variant, expr, arg_start, nargs,
-            explicit_type_param_instantiation, receiver_type_info, date_kind_guards, runtime_reference_params)) {
+            explicit_type_param_instantiation, receiver_type_info, date_kind_guards, runtime_reference_params,
+            unreached_containers)) {
         return true;
     }
     // an ineligible call needs no checks
@@ -18198,11 +18239,13 @@ static bool setExpressionFallbackError(std::string& error,
 
 void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host) {
-    // AOT native code is program-independent: it cannot bake the program-specific
-    // attached-debugger gate or the StatementBlock context, so the hook is JIT-only.
-    // (AOT debug-step support would require resolving both from the runtime execution
-    // context — a separate follow-up; AOT keeps its current no-op behavior here.)
+    // AOT native code is program-independent: it cannot bake the program-specific attached-debugger gate or the
+    // StatementBlock context; code compiled with debugging (qcc -g) resolves both at run time (qore#5567), code
+    // compiled without it has no hook
     if (aot_mode) {
+        if (aot_debugger_checks == AOTDebuggerChecks::All) {
+            emitAOTDebugStepHook(module, llvm_func, inst, synthetic, folded_host);
+        }
         return;
     }
     // Need the owning program's debugger gate slot, and for a block-entry event a resolvable source location.
@@ -18306,6 +18349,63 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
         // the event stores the statement's location (qore_rt_dbg_step()): the code's is restored
         emitRuntimeLocationStore(last_runtime_loc);
     }
+    builder->CreateBr(cont);
+    builder->SetInsertPoint(cont);
+}
+
+//! The step event of a statement of AOT native code compiled with debugging (qore#5567)
+/** A function that was already running when a debugger attached keeps running its native code (only a call made after
+    the attach runs the function's debug IR, UserVariantBase::materializeAOTDebugIR()), so the code compiled with
+    debugging has the step hook of each statement: while no debugger is attached anywhere in the process
+    (qore_rt_aot_direct_call_mode < 2, the gate of the debugger checks of its calls), it is one load and a branch that
+    is not taken; with one, a cold call of qore_rt_dbg_step_aot(), which resolves the statement from its file and line
+    in the Program that runs the code, as the IR interpreter resolves the statements of AOT debug IR.  The declaration
+    of the helper is a source of the AOT runtime identity, so an image with the hook runs only on a runtime with that
+    identity (and an image without it is refused by such a runtime): the helper is referenced weakly only so that, with
+    immediate binding, an image reaches the identity check on a runtime without it, as with the native method entries
+    (qore_rt_try_enter_native_method_v1()); it is not a fallback.  An executable linked statically with libqore
+    (qcc -S) references it strongly, as a weak reference does not take the object that defines it out of the archive.
+*/
+void QoreIRToLLVM::emitAOTDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host) {
+    // a block's event, and an operation's folded step, have no statement event of their own here: the statements of
+    // the block step, and so does the statement that holds the operation
+    if (synthetic || folded_host || !inst->loc || !inst->loc->getFile()) {
+        return;
+    }
+    // the line of the statement: the instructions of top-level code have their location without its cached line
+    const int32_t start_line = inst->cached_start_line >= 0 ? inst->cached_start_line : inst->loc->start_line;
+    if (start_line <= 0) {
+        return;
+    }
+    const bool static_link = qore_aot_compile_static_link();
+    auto* mode_gv = llvm::cast<llvm::GlobalVariable>(module.getOrInsertGlobal("qore_rt_aot_direct_call_mode",
+        i32_type));
+    if (!static_link) {
+        mode_gv->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    }
+    mode_gv->setAlignment(llvm::Align(4));
+    llvm::LoadInst* mode = builder->CreateAlignedLoad(i32_type, mode_gv, llvm::Align(4), "aot_dbg_mode");
+    mode->setAtomic(llvm::AtomicOrdering::Monotonic);
+    llvm::Value* attached = builder->CreateICmpUGE(mode, llvm::ConstantInt::get(i32_type, 2), "aot_dbg_attached");
+    auto step = module.getOrInsertFunction("qore_rt_dbg_step_aot",
+        llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
+    if (!static_link) {
+        auto* step_fn = llvm::cast<llvm::Function>(step.getCallee());
+        step_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+        attached = builder->CreateAnd(attached, builder->CreateIsNotNull(step_fn));
+    }
+    llvm::BasicBlock* fire = llvm::BasicBlock::Create(ctx, "aot_dbg_fire", llvm_func);
+    llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx, "aot_dbg_cont", llvm_func);
+    // the hook is cold: code runs without a debugger nearly always
+    builder->CreateCondBr(attached, fire, cont, llvm::MDBuilder(ctx).createBranchWeights(1, 2000));
+    builder->SetInsertPoint(fire);
+    // the file name of the statement, as the Program that runs the code knows it (its statement index)
+    llvm::Value* file = builder->CreateGlobalString(inst->loc->getFile(), "aot_dbg_file");
+    const int64_t abs_line = static_cast<int64_t>(start_line) + inst->loc->offset;
+    builder->CreateCall(step, {file, llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line)), xsink_arg});
+    // an exception that the debugger raises at the event is the only request that the native frame honors
+    emitExceptionCheck(module, llvm_func, inst);
     builder->CreateBr(cont);
     builder->SetInsertPoint(cont);
 }
@@ -30474,7 +30574,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             generic_specialization_matches)
                         && (qore_ir_fast_entry_args_need_no_binding(call_gives_args && !aot_take_over,
                                 aot_direct_variant, direct_inst->expr, arg_start,
-                                nargs, concrete_inst, nullptr, date_kind_guards_out)
+                                nargs, concrete_inst, nullptr, date_kind_guards_out, false,
+                                !it->second.cross_module)
                             || (fused_aggregate_projection
                                 && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
                                     aot_direct_variant, direct_inst->expr,
@@ -32410,6 +32511,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_getter_member.empty()
                         && direct_inst->aot_string_consumer
                             == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_SELF_GETTER_IMPORT")) {
                     aot_self_getter = &it->second;
@@ -32688,6 +32790,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it->second.implicit_self_method
                         && nargs == 0
                         && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_SELF_GETTER_IMPORT")) {
                     aot_self_getter = &it->second;
@@ -33482,6 +33585,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
                         && nargs == 0 && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_OBJECT_GETTER_IMPORT")) {
                     aot_object_getter = &it->second;
                     const QoreTypeInfo* return_type =
@@ -33498,6 +33602,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::getUniqueReturnClass(
                             base_facts->type_info) == direct_inst->qc
                         && it != batch_callees->end()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !it->second.object_set_get_member.empty()
                         && it->second.object_set_get_param >= 0
                         && it->second.object_set_get_param < nargs
@@ -33532,6 +33637,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_compound_get_member.empty()
                         && it->second.object_compound_get_param >= 0
                         && it->second.object_compound_get_param < nargs
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_COMPOUND_GET_IMPORT")
                         && isFastMethodCallEligible(
@@ -33575,6 +33681,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             direct_inst->variant, direct_inst->expr,
                             current_ir_func, inst->operands, 1, nargs)
                         && !fastEntryOperandsNeedLiveGuard(it->second, inst->operands, 1, nargs)
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_METHOD_SUMMARY_IMPORT")) {
                     // the summary computes the result from the arguments, unchecked: one that can be no value for
@@ -34485,6 +34592,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
                         && nargs == 0 && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_OBJECT_GETTER_IMPORT")) {
                     aot_object_getter = &it->second;
                     const QoreTypeInfo* return_type =
@@ -34501,6 +34609,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::getUniqueReturnClass(
                             base_facts->type_info) == invoke_inst->qc
                         && it != batch_callees->end()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !it->second.object_set_get_member.empty()
                         && it->second.object_set_get_param >= 0
                         && it->second.object_set_get_param < nargs
@@ -34535,6 +34644,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_compound_get_member.empty()
                         && it->second.object_compound_get_param >= 0
                         && it->second.object_compound_get_param < nargs
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_COMPOUND_GET_IMPORT")
                         && isFastMethodCallEligible(
