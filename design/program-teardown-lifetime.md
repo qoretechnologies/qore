@@ -100,7 +100,7 @@ drain comes before the first of the Program's data is deleted, its constants: in
 `qore_program_private::waitForTerminationAndClear()` once its threads have ended, without `plock` (a compile does not
 take it; the threads that enter the Program meanwhile are waited for again before the constants are cleared), and
 again at the start of `del()`, which then normally finds nothing to wait for.  The lowering reads the Program's data,
-such as its constants and global variables, which were deleted before the drain until issue #8319
+such as its constants and global variables, so they are deleted only after the drain
 (`constant-teardown-bg-compile.qtest` stops a compile at the start of its lowering, deletes the Program, and checks
 that its constant and global variable are alive while the teardown waits).
 `qore_program_private::runWithRegisteredPrograms()` looks the Programs up by ID (`QoreIRFunction::pgm_id`) in
