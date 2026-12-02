@@ -580,6 +580,50 @@ static void my_module_delete() {
 }
     @endcode
 
+    @subsection module_call_context Running Work for a Caller on a Worker Thread
+
+    A module that hands the work of its callers to a long-lived worker thread of its own must run each piece of work
+    in the context of the call that submitted it: for that call's application (timers and cancellations belong to
+    it), under its parse-option restrictions and its sandbox, with its caller.  A worker thread serves no caller by
+    itself, so without this the work runs for no application under the worker's own restrictions.
+
+    QoreCallContext (\c qore/QoreCallContext.h, feature macro \c _QORE_HAS_CALL_CONTEXT) captures the context in
+    the submitting call; QoreCallContextHelper applies it on the worker around the work and restores the worker's own
+    context in its destructor, also when the work throws; QoreCallContext::run() runs a callback of the caller in it.
+    They are the C++ counterpart of the language API \c get_call_context() and \c with_call_context(), with the same
+    capture and the same fail-closed rules: a refused context (an empty one, one whose application or %Program no
+    longer exists, one of another %Program on a restricted worker, or one that would remove a restriction or replace
+    the sandbox or application of a restricted worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and
+    applies nothing.  Keep the helper in a named variable and check it: if its bool operator is false, the work must
+    not run, as code after it runs with the worker's own privileges (the class is \c [[nodiscard]], so compilers warn
+    about an unnamed temporary).  Release the last copy of a context on a thread that %Qore knows: a context kept in a
+    global or static object is released in the module's delete function (see @ref qore_module_teardown), not by a
+    static destructor, which can run after %Qore has released the data of the thread (when the module is not unloaded
+    with \c dlclose(), or modules stay loaded because a foreign thread is still in module code); the library ends the
+    process if the last copy of a context is released on a thread that it does not know.
+
+    @code{.cpp}
+// in the builtin function that submits the work (the caller's thread)
+queue.push(Work{QoreCallContext(), std::move(request)});
+
+// on the worker thread (a Qore thread, or a foreign thread registered with QoreForeignThreadHelper)
+ExceptionSink xsink;
+{
+    QoreCallContextHelper cch(work.ctx, &xsink);
+    if (cch) {
+        process(work.request, &xsink);
+    }
+}
+    @endcode
+
+    The worker does not need to enter the caller's %Program: on a trusted worker thread (without restrictions, a
+    sandbox or an application of its own), the helper enters the %Program that the context was captured in, if the
+    thread does not run in it; make the worker a foreign thread or a thread started by unrestricted code, as a thread
+    started from restricted code inherits its restrictions.  QoreSandboxCapture and QoreSandboxCaptureHelper
+    (\c qore/QoreSandboxManager.h) carry the sandbox alone; use them for an object whose later operations must be
+    checked against the policy of the code that created it.  See QoreCallContext for the lifetime and threading
+    rules, and the section on worker threads of the interruptible I/O module guide of the language reference.
+
     @subsection module_cpp_api_dev Sharing a C++ API Between Modules
 
     A module can publish a C++ API for other binary modules to consume, without the API having to be moved into
@@ -618,6 +662,10 @@ static void my_module_delete() {
     - to read the environment with the C library directly (iterate \c environ, pass \c environ to \c posix_spawn()
       or \c execve(), or call a third-party function that reads the environment): QoreEnvironmentReadLock, which
       excludes changes to the environment for its lifetime
+    - to read a setting that code running later must not be able to change (for example a security-relevant setting
+      of the administrator): qore_get_startup_environment_value() or qore_get_startup_environment(), the read-only
+      copy of the environment that the library made when it was initialized, which needs no lock and is available on
+      every platform (\c _QORE_HAS_STARTUP_ENVIRONMENT)
 
     @code{.cpp}
 // a setting read from the environment: the value is copied under the lock

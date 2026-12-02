@@ -376,7 +376,9 @@ public:
         return /*runState != DBG_RS_STOPPED &&*/ runState != DBG_RS_DETACH;
     }
 
-    DLLLOCAL bool runtimeCheck() const {
+    //! inlined explicitly: the IR interpreter tests it for each instruction of a function that can be debugged, and
+    //! GCC's decision to inline it depended on the size of the libqore unit (qore#8024; tools/hot-inlining.txt)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeCheck() const {
         return runState != DBG_RS_DETACH
             || attachFlag.load(std::memory_order_acquire)
             || breakFlag.load(std::memory_order_acquire);
@@ -827,6 +829,24 @@ public:
     */
     std::vector<std::string> unavailable_try_modules;
 
+    //! a module that a %requires or a successful %try-module directive parsed into the Program loaded
+    struct ParseModuleImport {
+        //! the request as the directive gave it, without its version requirement (a name or a path)
+        std::string spec;
+        //! the name of the module, or of the builtin feature
+        std::string name;
+        //! the path that a request by a relative path (ex: \c "./Other.qm") names, as the module loader resolves it
+        //! (against the script dir of the parse); empty for other requests
+        std::string path;
+        //! true if a directive reexports it (%requires(reexport), %try-reexport-module)
+        bool reexport;
+    };
+    //! the modules that the module directives of the Program's parse loaded, in parse order, without duplicates
+    /** Every directive parsed, also in an included file; a failed %try-module request is not one.  An AOT module or
+        program imports these into its Program and reexports those marked so, as the source does (qore#8195)
+    */
+    std::vector<ParseModuleImport> parse_module_imports;
+
     //! the options that the Program's directives gave each module that they loaded, in the order of the directives
     /** For each module that a %requires or %try-module directive of the Program loaded, the parse options that it
         gave the module to inherit then (not the options that relieve restrictions); recorded once per module, for the
@@ -1232,6 +1252,9 @@ public:
         //! the Program is marked, and the thread waits for the threads that entered it to leave; the Program's lock
         //! is held, and the hook must not wait
         BeforeFinalWait,
+        //! the thread waits for other threads to leave the Program (waitForAllThreadsToTerminateIntern(), also before
+        //! the cleanup callback); the Program's lock is held, and the hook must not wait
+        WaitForThreads,
     };
     //! debug-only hook called while a Program is torn down, before its data is deleted
     typedef void (*dbg_teardown_hook_t)(QoreProgram* pgm, DbgTeardownPoint point);
@@ -1362,6 +1385,35 @@ public:
         if (dbg_record_hook_t hook = dbg_record_hook.load(std::memory_order_acquire)) {
             hook(site, pp, tid);
         }
+    }
+
+    //! counts runtime entries, exits, and context switches into this Program for regression tests (qore#8207)
+    std::atomic<int64_t> dbg_entry_count{0};
+    std::atomic<int64_t> dbg_exit_count{0};
+    std::atomic<int64_t> dbg_context_switch_count{0};
+
+    DLLLOCAL void dbgNoteEntry() {
+        dbg_entry_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void dbgNoteExit() {
+        dbg_exit_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void dbgNoteContextSwitch() {
+        dbg_context_switch_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetEntryCount() const {
+        return dbg_entry_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetExitCount() const {
+        return dbg_exit_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetContextSwitchCount() const {
+        return dbg_context_switch_count.load(std::memory_order_relaxed);
     }
 #endif
 
@@ -1531,8 +1583,10 @@ public:
     int64 module_own_dom = QDOM_DEFAULT;
     //! the domains of \c module_own_dom that apply, as the module is library code (see setModuleOwnDomains()): the
     //! module's own code may use the functionality of these domains for any caller, also when a call is resolved at
-    //! run time (see qore_relieve_module_declared_domains())
-    int64 module_trusted_dom = QDOM_DEFAULT;
+    //! run time (see qore_relieve_module_declared_domains()); never a domain of a restriction locked for restricted
+    //! code (locked_restrictions, see setModuleOwnDomainsIntern(), qore#7916); written under the write lock of the
+    //! parse options and po_mutex, read without a lock (atomic)
+    std::atomic<int64> module_trusted_dom{QDOM_DEFAULT};
     //! the restrictions that a user module header adds to the module's Program while its header is parsed
     //! (MOD_HEADER_PO), which do not apply to the functional domains declared on user code (see
     //! qore_program_private::parseDeniedDomains())
@@ -1655,6 +1709,12 @@ public:
     //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present,
     //! qore_owner_rules_present)
     DLLLOCAL void setSandboxedFlag() {
+        // before the Program's flag: a reader that finds the Program sandboxed (acquire) finds both process-wide
+        // flags set (qore#6842, qore#7374)
+        qore_note_sandbox_seen();
+#ifdef DEBUG
+        qore_dbg_sandbox_mark_counted();
+#endif
         qore_sandboxed_code_present.store(true, std::memory_order_release);
         qore_owner_rules_present.store(true, std::memory_order_release);
         sandboxed.store(true, std::memory_order_release);
@@ -2194,7 +2254,10 @@ public:
         that code can do; the other positive options give capabilities (\c PO_NO_CHILD_PO_RESTRICTIONS,
         \c PO_ALLOW_INJECTION, \c PO_ALLOW_DEBUGGER, \c PO_ENABLE_DEBUG, \c PO_ALLOW_REPARSE) or allow references
         that the garbage collector does not follow (\c ALLOW_OPAQUE_REFERENCES), which the code that loads the
-        module may not have
+        module may not have.  \c PO_ALLOW_REPARSE stays a capability here, although restrictForCreator() keeps it
+        for an independent or evaluation Program of restricted code: it allows more code to be parsed into a Program
+        whose restrictions are locked for the restricted code, and only the Program that QoreRepl creates for itself
+        needs it; no holder parses more code into the Program of a module (qore#7860, qore#8122)
     */
     DLLLOCAL static const QoreParseOptions& moduleLockMaySet() {
         static const QoreParseOptions may_set = QoreParseOptions(PO_ALLOW_WEAK_REFERENCES);
@@ -2350,6 +2413,25 @@ public:
             restricted_requires.insert(spec);
         }
         (module_header_closed ? post_header_requires : pre_header_requires).insert(spec);
+    }
+
+    //! Records a module or builtin feature that a module directive of the Program's parse loaded (qore#8195)
+    /** @param spec the request, without its version requirement
+        @param name the name of the module or feature
+        @param path the path that a request by a relative path names, as the module loader resolves it, else empty
+        @param reexport true if the directive reexports it; a module requested more than once is reexported if any
+        of its directives reexports it
+    */
+    DLLLOCAL void addParseModuleImport(const char* spec, const char* name, std::string path, bool reexport) {
+        for (ParseModuleImport& i : parse_module_imports) {
+            if (i.name == name) {
+                if (reexport) {
+                    i.reexport = true;
+                }
+                return;
+            }
+        }
+        parse_module_imports.push_back(ParseModuleImport{spec, name, std::move(path), reexport});
     }
 
     //! Records the module request of a %try-module directive that failed
@@ -3346,6 +3428,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3362,6 +3447,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         if (thread_waiting) {
             pcond.broadcast();
         }
@@ -3523,6 +3611,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3552,6 +3643,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3585,6 +3679,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3736,6 +3833,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3821,6 +3921,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3847,6 +3950,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
     }
 
     //! Decrements the thread count of the given thread
@@ -3871,9 +3977,17 @@ public:
             {
                 std::lock_guard<std::mutex> cl(threadContainerLock());
                 tidmap.erase(i);
-                foreign_tids.erase(tid);
+                // the sets are empty in the usual case (no foreign thread is in the Program, and no code is parsed in
+                // it): erase() of a key from an empty std::set clears the tree through a call, about 47 instructions
+                // each, which every last exit of a thread from the Program paid, as each use of a reference or a call
+                // from another Program does (qore#5702)
+                if (!foreign_tids.empty()) {
+                    foreign_tids.erase(tid);
+                }
                 // the thread ends or leaves the Program: its TID can be given to another thread
-                parse_tids.erase(tid);
+                if (!parse_tids.empty()) {
+                    parse_tids.erase(tid);
+                }
             }
             // a thread that still holds the parse lock releases its deferred references when it releases the lock
             if (parse_tid != tid) {
@@ -3886,6 +4000,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         // Wake individual-thread waiters as well as whole-Program waiters.
         if (thread_waiting) {
             pcond.broadcast();
@@ -4231,6 +4348,10 @@ public:
 #ifdef DEBUG
             if (compile_holds) {
                 qore_program_dbg_teardown_waits_for_compile_hold();
+            }
+            // a test learns that the teardown waits for the threads in the Program
+            if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {
+                hook(pgm, DbgTeardownPoint::WaitForThreads);
             }
 #endif
             if (wait_us) {
@@ -5497,7 +5618,9 @@ public:
     /** Top-level local variables have global scope, and each thread has its own values of them; those inherited from
         a parent Program are not variables of the code of this one
     */
-    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink);
+    //! returns the top-level local variables instantiated in the current thread; with \a mark_native, a variable that
+    //! AOT-compiled code keeps in native code is given as \c "unavailable", without a value (as by get_local_vars())
+    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink, bool mark_native = false);
 
     //! Adds the names of the top-level local variables of the Program, which its code can refer to, to a list
     DLLLOCAL void addTopLevelLocalVarNames(QoreListNode& l, std::set<std::string>& names, ExceptionSink* xsink) {
@@ -6056,7 +6179,8 @@ public:
             // the header: an AOT image records the directive for such a load (qore#6352); the zone is checked as in
             // that load
             if (module_header_closed && (module_own_dom & QDOM_LOCALE_CONTROL)
-                    && !(module_trusted_dom & QDOM_LOCALE_CONTROL) && !locale_control_restricted_after_header) {
+                    && !(module_trusted_dom.load(std::memory_order_acquire) & QDOM_LOCALE_CONTROL)
+                    && !locale_control_restricted_after_header) {
                 findTimeZoneDirectiveZone(zone, &xsink);
                 if (xsink) {
                     mergeParseException(xsink);
@@ -6667,7 +6791,8 @@ public:
         // the first module's relief; the API does not reuse a container so, and without restrictions added back the
         // first declaration has removed these restrictions from the container's options for good
         if (neg && mod_header_closure_init) {
-            neg &= ~QoreParseOptions(module_trusted_dom | (module_own_dom & mod_header_dom));
+            neg &= ~QoreParseOptions(module_trusted_dom.load(std::memory_order_acquire)
+                | (module_own_dom & mod_header_dom));
         }
         if (neg && (neg & pwo.parse_options)) {
             rv |= (neg & pwo.parse_options);
@@ -7127,6 +7252,19 @@ public:
         return qore_root_ns_private::getGlobalVars(*RootNS);
     }
 
+    //! returns the variables of the Program with a value for each thread, with the current thread's values (qore#2685)
+    /** The top-level local variables that are instantiated in the thread (\c "type": \c "local" or \c "closure") and
+        the thread_local variables, by their namespace-qualified names (\c "type": \c "thread_local"), as hashes in
+        the format of get_local_vars()
+    */
+    DLLLOCAL QoreHashNode* getThreadVars(ExceptionSink* xsink);
+
+    //! sets the current thread's value of a top-level local variable or of a thread_local variable (qore#2685)
+    /** @return 0 for OK, -1 if an exception was raised (UNKNOWN-VARIABLE if the name is neither, also for a global
+        variable that is not thread_local; AOT-FRAME-ERROR if AOT-compiled code keeps the variable in native code)
+    */
+    DLLLOCAL int setThreadVarValue(const char* name, QoreValue val, ExceptionSink* xsink);
+
     DLLLOCAL LocalVar* createLocalVar(const char* name, const QoreTypeInfo* typeInfo);
 
     //! creates a local variable with runtime_metadata_lock and the stripe lock (threadContainerLock()) held
@@ -7263,6 +7401,12 @@ public:
         function has no parameter for are moved into its \c argv variable (qore#6052); the caller releases the list
     */
     DLLLOCAL QoreValue callFunctionGivenArgs(const char* name, QoreListNode* args, ExceptionSink* xsink);
+
+    //! Returns true if callFunction() with the same name and lexical policy finds a function (qore#8293)
+    /** An unqualified name, a name with a namespace path and the name of an imported function are resolved as
+        callFunction() resolves them; false if the Program cannot be accessed
+    */
+    DLLLOCAL bool existsFunction(const char* name, LexicalSemanticPolicy policy);
 
     template <bool LexicalInvocation>
     DLLLOCAL QoreValue callFunctionImpl(const char* name, const QoreListNode* args, ExceptionSink* xsink,
@@ -7794,7 +7938,7 @@ public:
     //! Returns the functional domains that a user module declares in its module header and that apply to it, as it is
     //! library code
     DLLLOCAL static int64 getModuleTrustedDomains(const QoreProgram& pgm) {
-        return pgm.priv->module_trusted_dom;
+        return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)

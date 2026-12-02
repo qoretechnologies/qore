@@ -4407,6 +4407,11 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExte
     if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
@@ -4418,6 +4423,10 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClas
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
@@ -4448,6 +4457,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
     if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);
 }
@@ -4459,6 +4473,10 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);
 }
@@ -4556,6 +4574,17 @@ bool qore_object_private::tryReadUniqueWeakMember(const std::string& name, QoreV
 
 QoreValue qore_object_private::evalMember(const char* mem, size_t len, ExceptionSink* xsink) {
     assert(strlen(mem) == len);
+    // a member of a deleted object: a read through self in a method of the deleted object (the object of the running
+    // code) raises OBJECT-ALREADY-DELETED, as a read of the member by its name does
+    // (getReferencedMemberNoMethodResolvedNoAccessor()); any other read gives no value, as a deleted object is no
+    // value, also in a closure of the deleted object, where self is no value (qore#5931); no member gate or accessor
+    // of the deleted object runs (qore#1223)
+    if (status.load(std::memory_order_acquire) == OS_DELETED) [[unlikely]] {
+        if (runtime_get_stack_object() == obj && !qore_closure_self_context(obj)) {
+            makeAccessDeletedObjectException(xsink, mem, theclass->getName());
+        }
+        return QoreValue();
+    }
     // get the current class context
     const qore_class_private* reader_ctx = runtime_get_class();
     const qore_class_private* class_ctx = reader_ctx;
@@ -5185,7 +5214,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             if (fbh.elideElements(str, count, h->size())) {
                 break;
             }
-            str.sprintf("%s: ", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
             if (hi.get().getAsString(str, foff, xsink))
                 return -1;
             if (!hi.last())
@@ -5220,7 +5250,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             // members are indented one level further than the class key
             str.concat('\n');
             str.addch(' ', indent + 2);
-            str.sprintf("%s:", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(':');
             // members are one level deeper than the object's own key line, so nested blocks are indented twice
             if (q_yaml_block_entry_value(str, hi.get(), foff - 4, xsink)) {
                 return -1;

@@ -158,8 +158,12 @@ hash<string, string> sub construct(string cls_name) {
 
     #! Returns the result of every construction of a class that the Program's sandboxing restrictions refuse
     private static hash<string, string> refused(string cls_name) {
+        # the error names the denied functional domain and the option that denies it (qore#152)
+        string domain = cls_name == "Watcher"
+            ? "DEBUGGER (requires PO_ALLOW_DEBUGGER)"
+            : "THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)";
         string err = sprintf("CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to "
-            "the '%s' class", cls_name);
+            "the '%s' class; functional domain: %s", cls_name, domain);
         return map {$1: err}, keys Constructed;
     }
 }

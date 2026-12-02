@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the worker runs each host callback in a child with an explicit execution mode
+# test-platform: macos - signal delivery, socket readiness and the async I/O completion thread
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class HostCallbackOriginTest
+
+#! Caller facts in callbacks registered by the host and on a thread with a synthetic origin (#8256)
+class HostCallbackOriginTest inherits QUnit::Test {
+    constructor() : Test("Host callback origin", "1.0", \ARGV) {
+        addTestCase("host signal handler", \signalTest());
+        addTestCase("host poll completion", \pollTest());
+        addTestCase("thread inherits a synthetic origin", \syntheticTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private checkModes(string name) {
+        string dir = get_script_dir() + DirSep + "immediate-caller";
+        # ImmAsk is the same trusted library fixture used by immediate-caller-inherited.qtest.
+        string modules = dir + DirSep + "lib";
+        if (ENV.QORE_MODULE_DIR) {
+            modules += PathSep + ENV.QORE_MODULE_DIR;
+        }
+        string cmd = "QORE_MODULE_DIR=" + quote(modules) + " " + quote(TestInterpreter::qore_interpreter())
+            + " --enable-debug --exec-mode=";
+        string worker = quote(dir + DirSep + "host-callback-origin.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("ok\n", ExecModeHarness::run_stdout(cmd + mode + " " + worker + " " + name), mode + " " + name);
+        }
+    }
+
+    signalTest() {
+        if (!HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is disabled");
+        }
+        checkModes("signal");
+    }
+
+    pollTest() {
+        checkModes("poll");
+    }
+
+    syntheticTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the synthetic caller record requires a debug build");
+        }
+        checkModes("synthetic");
+    }
+}

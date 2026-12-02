@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6874Reexport.qm - test module: a library module that re-exports Q6874Sleep (qore#6874)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires(reexport) Q6874Sleep
+
+module Q6874Reexport {
+    version = "1.0";
+    desc = "test module re-exporting a module that uses PROCESS_CONTROL";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace Q6874Reexport {
+    #! returns a fixed string
+    public string sub name() {
+        return "reexport";
+    }
+}

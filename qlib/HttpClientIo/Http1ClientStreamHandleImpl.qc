@@ -176,13 +176,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready
         if (!conn.isReady()) {
             if (notifier) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 releaseReservationIfHeld();
                 streaming = False;
                 request_body_streaming = False;
@@ -192,13 +185,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             }
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 streaming = False;
                 request_body_streaming = False;
                 remove data_channel;
@@ -211,7 +197,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 streaming = False;
                 request_body_streaming = False;
                 remove data_channel;
@@ -230,14 +216,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             # the connection of a request that asked for an upgrade is closed when the handle is released, unless
             # the caller takes its socket over (qore#7500)
             upgrade_requested = Http1ClientConnection::hasUpgradeHeader(headers);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             streaming = False;
             request_body_streaming = False;
@@ -280,13 +259,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 streaming = False;
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
                 throwConnectWaitExpired(ready_wait);
@@ -297,7 +269,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 streaming = False;
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
@@ -309,14 +281,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             streaming = False;
             rethrow;
@@ -366,9 +331,11 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
     #! Reads data from the streaming connection
     /** @param timeout_ms timeout for waiting for data
 
-        @return data chunk (binary), end-of-stream sentinel hash, or NOTHING on timeout
+        @return data chunk (binary), end-of-stream sentinel hash, or NOTHING on timeout (never for a stream that has
+        ended)
 
-        @throw HTTPCLIENT-STREAM-CLOSED if the stream has been closed
+        @throw HTTPCLIENT-STREAM-CLOSED if the stream has been closed, including a read made after the end of the
+        stream was returned while the end is still arriving (qore#8145)
     */
     auto readData(*timeout timeout_ms) {
         timeout wait_timeout = timeout_ms ?? -1;
@@ -379,6 +346,11 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # Check for terminal state with empty channel
         {
             AutoLock al(lock);
+            # the end of the stream was returned: no more is delivered, also while the I/O thread has not closed
+            # the channel after the end yet (qore#8145)
+            if (stream_end_returned) {
+                throw "HTTPCLIENT-STREAM-CLOSED", sprintf("stream %d has been closed", stream_id);
+            }
             if ((state == HttpClientStreamState::Error
                     || state == HttpClientStreamState::Cancelled)
                     && data_channel.empty()) {
@@ -392,26 +364,17 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 sprintf("stream %d has been closed", stream_id);
         }
 
-        # @ref Qore::Thread::Channel::recv() treats timeout_ms <= 0 as infinite
-        # wait.  A caller that passes 0 explicitly wants a non-blocking peek
-        # (matching the other HTTP reader APIs where 0 means "return NOTHING
-        # if no data is pending"); route through tryRecv() in that case so
-        # drain loops (e.g. DataStreamClientIo.sendDSv1Stream) don't hang.
-        try {
-            auto rv;
-            if (wait_timeout == 0ms) {
-                *hash<auto> tr = data_channel.tryRecv();
-                if (!exists tr) {
-                    return NOTHING;
-                }
-                if (!tr.has_value) {
-                    throw "HTTPCLIENT-STREAM-CLOSED",
-                        sprintf("stream %d has been closed", stream_id);
-                }
-                rv = tr.value;
-            } else {
-                rv = data_channel.recv(wait_timeout);
+        # A caller that passes 0 explicitly wants a non-blocking peek (matching the other HTTP reader APIs where 0
+        # means "return NOTHING if no data is pending"), so that drain loops (e.g. DataStreamClientIo.sendDSv1Stream)
+        # don't hang; the end of the stream arriving while the read waits raises HTTPCLIENT-STREAM-CLOSED (see
+        # takeStreamItem())
+        {
+            *hash<auto> item = takeStreamItem(data_channel, wait_timeout,
+                sprintf("stream %d has been closed", stream_id));
+            if (!item) {
+                return NOTHING;
             }
+            auto rv = item.value;
             # The poll operation pushes raw output hashes to the channel.
             # Extract body data and detect end_stream/error for the caller.
             if (rv.typeCode() == NT_HASH) {
@@ -445,21 +408,12 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 }
                 # Return end_stream sentinel
                 if (rv.end_stream) {
-                    return {"end_stream": True};
+                    return returnStreamEnd({"end_stream": True});
                 }
                 # Headers-only or other metadata — return the hash as-is
                 return rv;
             }
             return rv;
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "CHANNEL-TIMEOUT") {
-                return NOTHING;
-            }
-            if (ex.err == "CHANNEL-CLOSED") {
-                throw "HTTPCLIENT-STREAM-CLOSED",
-                    sprintf("stream %d has been closed", stream_id);
-            }
-            rethrow;
         }
     }
 

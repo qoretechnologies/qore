@@ -308,4 +308,17 @@ DLLEXPORT void qore_aot_set_module_closure_dep_sink(std::vector<std::string>* si
 */
 DLLEXPORT void qore_aot_set_optional_module_candidate_sink(std::vector<std::string>* sink);
 
+//! Makes modules unavailable in this process: a request for one of them fails, as when it is not installed (qore#7005)
+/** For qcc --without-module: a %try-module directive for such a module fails, so the code compiled takes the branch
+    for the module being unavailable, and the module is recorded among the unavailable optional modules of the
+    artifact, as on a system without the module; the artifact is an optional-module variant of the module (see
+    design/aot-optional-module-variants.md).  Called before any module is loaded, and not changed afterwards.
+
+    @param names the feature names of the modules
+*/
+DLLEXPORT void qore_aot_set_unavailable_modules(const std::vector<std::string>& names);
+
+//! Returns true if the module with the given feature name was made unavailable (qore_aot_set_unavailable_modules())
+DLLLOCAL bool qore_aot_module_unavailable(const char* name);
+
 #endif

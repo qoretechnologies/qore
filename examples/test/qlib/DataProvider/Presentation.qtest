@@ -2194,7 +2194,7 @@ class DataProviderPresentationTest inherits QUnit::Test {
         assertFalse(regex(out, "(?m)^loading provider module " + RekeyOwnerModule + "$"),
             "the other owner is not loaded: " + out);
         hash<string, string> after_module = readTreeFiles(selected);
-        # the generator record of a catalog directory is written with its catalogs (I18nGeneratorRecord.qtest)
+        # the generator record of a catalog directory is written with its catalogs (I18nGeneratorRecord.qc)
         string rekey_record = join_paths("qlib", RekeyOwnerModule + ".i18n", ".qore-generator.json");
         string pattern_record = join_paths("qlib", PatternOwnerModule + ".i18n", ".qore-generator.json");
         assertTrue(exists after_owner{rekey_record}, "re-keying records the Qore in the selected owner's directory");

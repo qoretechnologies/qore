@@ -97,7 +97,11 @@
     exported instead of inline, and the classes of qore/SocketPollOperation.h (SocketPollSocketOperationBase and its
     subclasses) have the base class SocketPollOperationMembers, which keeps the socket and goal of their objects (#6839)
     @since %Qore 3.0: 2.4, which keeps opaque registrations across value transfers and releases them when
-    a module's inline holder code takes a raw node (#6049)
+    a module's inline holder code takes a raw node (#6049); additive in 2.4 (no layout change for modules built with
+    the earlier 2.4 headers): QoreCallContext and QoreCallContextHelper with their feature macro
+    _QORE_HAS_CALL_CONTEXT (#8158; new opaque classes in the new header qore/QoreCallContext.h);
+    qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
+    _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215)
 */
 #define QORE_MODULE_API_MINOR 4
 

@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+# test-platform: macos - JIT and AOT code generation of calls through call references, threads, Program entry and the sandbox
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class CallReferenceFastAdmissionTest
+
+#! Calls through references to untyped functions, static methods and methods bound to an object (qore#5725)
+/** The runtime makes a call through a reference to a function whose parameters are untyped, through a reference to a
+    static method (\\C::m()) and through a reference bound to an object and its method (\\o.m()) without the generic
+    call path, as a direct call of the function or method from compiled code makes it, when the reference and the call
+    allow it; every other call takes the generic call path.
+
+    CallReferenceFastAdmission/CallRefAdmission.q makes the calls through references and directly, and prints for each
+    case whether they gave the same value or exception.  Its output must be the AST interpreter's in every execution
+    mode, on the IR tier and in programs compiled with qcc.  In a debug build, with the argument "report", it prints
+    whether the calls through the reference took the fast path: the admitted cases must take it in the IR and JIT
+    modes, on the IR tier and in compiled programs, and the cases that need the generic call path (arguments that need
+    binding: a narrowed container, a subclass object, a soft conversion, NOTHING, a reference; a synchronized variant,
+    a default argument, a generic class, a class of another Program, a body parsed with other parse options than its
+    Program has, a deleted object, a private method, a sandboxed caller of a module's function) must not take it.
+
+    A call through a reference to a callee that has no native code yet, which the fast call would compile before the
+    callee's body runs (the harness's synchronous compilation: with --exec-mode=jit, and with --exec-mode=tiered and
+    its threshold of 1, the first call), takes the generic call path: it runs the call on the IR tier and compiles the
+    callee when it returns, as it made every such call before qore#5725, so that a debugger that attaches while the
+    call runs finds an IR frame; the next call takes the fast path (FirstCall).
+
+    CallReferenceFastAdmission/CallRefAdmissionLent.q calls references bound to an object that the code of a class made,
+    in a Program without restrictions, in one restricted from the file system, a domain that a host grant lends, and in
+    one restricted from process control only: once the lent-domain gate of the class of the code that made a reference
+    is set, the generic call path makes its calls as the creator's calls, in the creator's class context when the
+    calling code has another one (qore#8007), so they take the generic call path; the calls of the references of the
+    other two Programs take the fast path.
+
+    CallReferenceFastAdmission/CallRefAdmissionLentScope.q: the scope's own code of a shared object calls, in an update
+    scope of the object, a reference to a method of the object's (trusted) class that changes the object, made by the
+    code of a class that restricted code declared in a Program restricted from the file system: the change is refused
+    in every mode, as the generic call path makes the call in the creator's class context, whose frame acts for
+    restricted code in the scope (qore#7795), and the calls take the generic call path; and a reference made by class
+    code while its Program restricted no lent domain takes the fast path until the Program restricts the file system
+    (Program::setParseOptions()), and the generic call path after, also when the creator's class is of another Program
+    than the calling code, whose options do not change.  A reference made by the class of a Program that the host
+    sandboxes only after it made it takes the generic call path, as its class's lent-domain gate is set; when a
+    restricted Program calls the update with it, the change that its call makes is refused in every mode, as the
+    generic call path makes it in the creator's class context, whose frame acts for restricted code in the scope.
+
+    CallReferenceFastAdmission/CallRefAdmissionDebugger.q attaches a debugger while loops call a static method and a
+    method of an object through references: every call made after it attached must give the debugger the method's
+    entry, and none takes the fast path.
+*/
+class CallReferenceFastAdmissionTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = realpath(get_script_dir() + "/CallReferenceFastAdmission");
+        string fixture = dir + "/CallRefAdmission.q";
+        string debugger_fixture = dir + "/CallRefAdmissionDebugger.q";
+        string lent_fixture = dir + "/CallRefAdmissionLent.q";
+        string lent_scope_fixture = dir + "/CallRefAdmissionLentScope.q";
+        #! True if the library has the debug functions of the report
+        bool can_report;
+
+        #! the cases of the first call of a callee that has no native code yet: they take the fast path, except where
+        #! the call compiles the callee (--exec-mode=jit, and --exec-mode=tiered with the harness's threshold of 1): the
+        #! call then takes the generic call path, which runs it on the IR tier and compiles the callee when it returns
+        #! (as it made every such call before qore#5725)
+        const FirstCall = (
+            "function, untyped, first call",
+            "static method, untyped, first call",
+            "bound method, untyped, first call",
+        );
+
+        #! the cases whose calls through the reference take the fast path in the compiled execution modes
+        const Admitted = (
+            "function, typed",
+            "function, untyped",
+            "module function, typed",
+            "module function, untyped",
+            "static method, typed",
+            "static method, untyped",
+            "bound method, typed",
+            "bound method, untyped",
+            "function, untyped, typed containers",
+            "static method, untyped, typed containers",
+            "bound method, untyped, typed containers",
+            "static method, class context",
+            "bound method, object context",
+            "bound method, current object",
+            "bound method, method releases its object",
+            "static method, exception",
+            "bound method, exception",
+            "static method, typed, one call",
+            "static method, thread entry handler",
+            "bound method, thread entry handler",
+            "other Program, module function, typed",
+            "other Program, module function, untyped",
+            "function, untyped, second call",
+            "static method, untyped, second call",
+            "bound method, untyped, second call",
+        ) + FirstCall;
+
+        #! the output of CallRefAdmissionLent.q
+        const LentExpected = "unrestricted, run_static_made: 20100\n"
+            "unrestricted, run_self: 20100\n"
+            "unrestricted, run_other_class: 20100\n"
+            "lent-gated, run_static_made: 20100\n"
+            "lent-gated, run_self: 20100\n"
+            "lent-gated, run_other_class: 20100\n"
+            "restricted, not lent-gated, run_static_made: 20100\n"
+            "restricted, not lent-gated, run_self: 20100\n"
+            "restricted, not lent-gated, run_other_class: 20100\n";
+
+        #! the report of CallRefAdmissionLent.q in a mode that takes the fast path; "lent-gated, run_self" takes the
+        #! generic call path although the generic call path makes no substitution there (the calling code is the
+        #! creator's class: qc == runtime_get_class()): the fast call declines every reference whose creator's
+        #! lent-domain gate is set, on the condition for entering evalFlagged(), which is conservative
+        const LentReport = "unrestricted, run_static_made: fast\n"
+            "unrestricted, run_self: fast\n"
+            "unrestricted, run_other_class: fast\n"
+            "lent-gated, run_static_made: generic\n"
+            "lent-gated, run_self: generic\n"
+            "lent-gated, run_other_class: generic\n"
+            "restricted, not lent-gated, run_static_made: fast\n"
+            "restricted, not lent-gated, run_self: fast\n"
+            "restricted, not lent-gated, run_other_class: fast\n";
+
+        #! the output of CallRefAdmissionLentScope.q
+        const LentScopeExpected = "scope: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
+            "scope, lent gate, not sandboxed: \"changed, the object: \\\"tenant\\\"\"\n"
+            "scope, unrestricted: \"changed, the object: \\\"tenant\\\"\"\n"
+            "gate closed: 1275\n"
+            "gate opened later: 1275\n"
+            "sandboxed later, cross-Program: \"changed, the object: \\\"tenant\\\"\"\n"
+            "restricted caller: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
+            "restricted caller, creator not restricted: \"changed, the object: \\\"tenant\\\"\"\n"
+            "gate closed, cross-Program: 1275\n"
+            "gate opened later, cross-Program: 1275\n";
+
+        #! the report of CallRefAdmissionLentScope.q in a mode that takes the fast path
+        const LentScopeReport = "scope: generic\n"
+            "scope, lent gate, not sandboxed: generic\n"
+            "scope, unrestricted: fast\n"
+            "gate closed: fast\n"
+            "gate opened later: generic\n"
+            "sandboxed later, cross-Program: generic\n"
+            "restricted caller: generic\n"
+            "restricted caller, creator not restricted: generic\n"
+            "gate closed, cross-Program: fast\n"
+            "gate opened later, cross-Program: generic\n";
+
+        #! the output of CallRefAdmissionDebugger.q
+        const DebuggerExpected = "static warm 125250 result 5050 entries after attach 62\n"
+            "bound warm 125250 result 5050 entries after attach 62\n";
+    }
+
+    constructor() : QUnit::Test("call reference fast admission", "1.0", \ARGV) {
+        can_report = backquote(sprintf("%s --enable-debug -e 'printf(\"%%y\", "
+            "exists_function(\"dbg_function_reference_fast_calls\"));' 2>/dev/null", shellQuote(qore_bin))) == "True";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("results, " + mode, sub () {
+                checkResults(ExecModeHarness::run(command(execution_mode, fixture)), execution_mode);
+            });
+        }
+        addTestCase("results, IR tier", sub () {
+            checkResults(ExecModeHarness::run_ir_tier(command("tiered", fixture)), "IR tier");
+        });
+        addTestCase("results, qcc -O0", sub () { checkQcc(0); });
+        addTestCase("results, qcc -O3", sub () { checkQcc(3); });
+        addTestCase("fast path taken", \checkReport());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("lent-gated creator, " + mode, sub () {
+                checkLent(execution_mode);
+            });
+            addTestCase("lent-gated creator in an update scope, gate opened later, " + mode, sub () {
+                checkLentScope(execution_mode);
+            });
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("debugger attached after warm-up, " + mode, sub () {
+                checkDebugger(execution_mode);
+            });
+        }
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, string script, *string arg) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s%s", shellQuote(qore_bin), mode, shellQuote(script),
+            arg ? " " + arg : "");
+    }
+
+    #! the output of the AST interpreter, which takes the generic call path for every case
+    private string astOutput() {
+        return ExecModeHarness::run(command("ast", fixture));
+    }
+
+    #! the cases match their direct calls, and the output is the AST interpreter's
+    private checkResults(string out, string label) {
+        list<string> mismatches = select out.split("\n"), $1 =~ /MISMATCH/;
+        assertEq((), mismatches, label + ": the calls through references give what the direct calls give");
+        assertEq(astOutput(), out, label);
+    }
+
+    #! the report expected in a mode that takes the fast path; \a compiles_first_call: a mode that compiles a function
+    #! on its first call (see FirstCall)
+    private string expectedReport(string out, bool compiles_first_call = False) {
+        hash<string, bool> admitted = map {$1: True}, Admitted;
+        if (compiles_first_call) {
+            admitted -= FirstCall;
+        }
+        return (map regex_subst($1, ": .*$", admitted{regex_subst($1, ": .*$", "")} ? ": fast" : ": generic"),
+            out.split("\n"), $1 != "").join("\n") + "\n";
+    }
+
+    #! compiles the fixture with qcc and returns the path of the program, or skips the test
+    private string compile(string tmp, int opt) {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string program = tmp + "/call-reference-fast-admission";
+        string output = backquote(sprintf("cd %s && %s -O%d -o %s %s 2>&1", shellQuote(dir), shellQuote(qcc_bin), opt,
+            shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        return program;
+    }
+
+    private checkQcc(int opt) {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = compile(tmp, opt);
+        string ast = astOutput();
+        string out = runProgram(sprintf("cd %s && %s", shellQuote(dir), shellQuote(program)), "output");
+        assertEq((), (select out.split("\n"), $1 =~ /MISMATCH/), "qcc: the calls through references give what the "
+            "direct calls give");
+        assertEq(ast, out, "output");
+        if (can_report) {
+            # without --enable-debug, which a compiled program sets on its Program but not on its compiled code: a
+            # method whose code has other parse options than its Program takes the generic call path (the rule of the
+            # static method fast entry, qore#5697), and so does every method of a compiled program run with it (the
+            # methods of the Programs that the fixture parses at run time have the options of their Programs)
+            assertEq(expectedReport(ast), runProgram(sprintf("cd %s && %s report", shellQuote(dir),
+                shellQuote(program)), "report"), "fast path taken");
+            string generic_methods = (map $1 =~ /thread entry handler/ ? $1
+                : regex_subst($1, "^((static|bound) method, [^:]*): fast$", "$1: generic"),
+                expectedReport(ast).split("\n"), $1 != "").join("\n") + "\n";
+            assertEq(generic_methods, runProgram(sprintf("cd %s && %s --enable-debug report", shellQuote(dir),
+                shellQuote(program)), "report with --enable-debug"), "methods whose code has other parse options");
+        }
+    }
+
+    #! runs the compiled program: it ends normally and prints nothing on stderr; returns its output
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
+    }
+
+    private checkReport() {
+        if (!can_report) {
+            testSkip("the library has no debug functions");
+        }
+        string ast = astOutput();
+        # the AST interpreter never takes the fast path
+        string generic = (map regex_subst($1, ": .*$", ": generic"), ast.split("\n"), $1 != "").join("\n") + "\n";
+        assertEq(generic, ExecModeHarness::run(command("ast", fixture, "report")), "AST");
+        string expected = expectedReport(ast);
+        assertEq(expected, ExecModeHarness::run(command("ir", fixture, "report")), "ir");
+        # tiered execution with the harness's threshold of 1 compiles a function on its first call as well
+        foreach string mode in (("jit", "tiered")) {
+            assertEq(expectedReport(ast, True), ExecModeHarness::run(command(mode, fixture, "report")), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture, "report")), "IR tier");
+    }
+
+    #! the references that the code of a class of a Program with a set lent-domain gate made take the generic call
+    #! path (qore#8007)
+    private checkLent(string mode) {
+        assertEq(LentExpected, ExecModeHarness::run(command(mode, lent_fixture)), "results");
+        if (can_report) {
+            string expected = mode == "ast"
+                ? (map regex_subst($1, ": .*$", ": generic"), LentReport.split("\n"), $1 != "").join("\n") + "\n"
+                : LentReport;
+            assertEq(expected, ExecModeHarness::run(command(mode, lent_fixture, "report")), "report");
+            if (mode == "tiered") {
+                assertEq(LentReport, ExecModeHarness::run_ir_tier(command(mode, lent_fixture, "report")),
+                    "report, IR tier");
+            }
+        }
+    }
+
+    #! the change of a shared object that a reference made by the code of a class that restricted code declared in a
+    #! lent-gated Program makes in an update scope is refused in every mode, and its calls take the generic call path;
+    #! so do the calls of a reference made before its creator's lent-domain gate was set, once it is (qore#8007,
+    #! qore#7795)
+    private checkLentScope(string mode) {
+        assertEq(LentScopeExpected, ExecModeHarness::run(command(mode, lent_scope_fixture)), "results");
+        if (can_report) {
+            string expected = mode == "ast"
+                ? (map regex_subst($1, ": .*$", ": generic"), LentScopeReport.split("\n"), $1 != "").join("\n")
+                    + "\n"
+                : LentScopeReport;
+            assertEq(expected, ExecModeHarness::run(command(mode, lent_scope_fixture, "report")), "report");
+        }
+    }
+
+    private checkDebugger(string mode) {
+        string out = ExecModeHarness::run(command(mode, debugger_fixture), ExecModeHarness::NativeCheck::None);
+        assertEq(DebuggerExpected, out);
+        if (can_report) {
+            out = ExecModeHarness::run(command(mode, debugger_fixture, "report"), ExecModeHarness::NativeCheck::None);
+            # the warm-up takes the fast path in the compiled execution modes, so the test of the calls after the
+            # attach is not vacuous there
+            string yes = mode == "ast" ? "no" : "yes";
+            assertEq(DebuggerExpected + sprintf("static fast path before attach: %s\nstatic fast calls after attach: 0\n"
+                "bound fast path before attach: %s\nbound fast calls after attach: 0\n", yes, yes), out);
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

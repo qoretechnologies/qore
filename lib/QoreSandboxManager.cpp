@@ -68,6 +68,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <type_traits>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/stat.h>
@@ -1452,7 +1453,20 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
 QoreSandboxManager::QoreSandboxManager()
     : max_threads(0), interrupt_flags(0), wall_time_limit(0), cpu_time_limit(0), max_stack_size(0),
     mem_account(new QoreSandboxMemoryAccount), active_threads(0) {
+    // a sandbox can govern code from now on: the checks of the calling code no longer answer at once for trusted code
+    // (qore#7374); set before the constructor returns, so before the manager can be published anywhere
+    qore_note_sandbox_seen();
+    QORE_ASSERT_SANDBOX_SEEN();
+#ifdef DEBUG
+    qore_dbg_sandbox_manager_counted();
+#endif
 }
+
+// the only constructor: every manager, also a composition, a copy, and one that a binary module or the embedding
+// application creates, runs it, so none exists while qore_sandbox_seen_flag is not set (qore#7374)
+static_assert(!std::is_copy_constructible<QoreSandboxManager>::value
+    && !std::is_move_constructible<QoreSandboxManager>::value,
+    "QoreSandboxManager must have only the constructor that sets qore_sandbox_seen_flag");
 
 namespace {
 //! the managers that code that is not trusted created, with the ID of the Program it ran in (issue #5659)
@@ -2040,6 +2054,127 @@ std::atomic<int> qore_sandbox_interrupt_count{0};
 std::atomic<bool> qore_sandboxed_code_present{false};
 // see QoreClassIntern.h (qore#8007)
 std::atomic<bool> qore_owner_rules_present{false};
+
+// see QoreClassIntern.h (qore#7374)
+std::atomic<bool> qore_sandbox_seen_flag{false};
+
+void qore_note_sandbox_seen() {
+    // release: the store comes before the publication of the manager or of the Program's mark in the setting thread,
+    // so every thread that finds either finds the flag set; checked first, so that the flag's cache line is written
+    // only once in the life of the process
+    if (!qore_sandbox_seen_flag.load(std::memory_order_acquire)) {
+        qore_sandbox_seen_flag.store(true, std::memory_order_release);
+    }
+}
+
+#ifdef DEBUG
+namespace {
+// the trusted-only fast path of the caller classification (qore#7374), tests only
+// true: every check runs in full, as if a sandbox had been seen
+std::atomic<bool> dbg_sandbox_force_full{false};
+// the number of classifications answered by the fast path, and of those that ran in full
+std::atomic<int64> dbg_sandbox_fast_count{0};
+std::atomic<int64> dbg_sandbox_full_count{0};
+// the pause of the next fast-path answer of a Qore thread after it found the flag not set:
+// 0: no pause, 1: the next answer of the thread pauses, 2: an answer is paused
+std::mutex dbg_sandbox_fast_lock;
+std::condition_variable dbg_sandbox_fast_cond;
+int dbg_sandbox_fast_state = 0;
+int dbg_sandbox_fast_tid = 0;
+// a cheap test of dbg_sandbox_fast_state != 0 without the lock
+std::atomic<bool> dbg_sandbox_fast_armed{false};
+// the longest hold of an answer: a test that fails before it resumes the answer does not leave the thread blocked
+constexpr std::chrono::seconds dbg_sandbox_fast_max_hold{60};
+// the managers created and the calls of qore_program_private::setSandboxedFlag()
+std::atomic<int64> dbg_sandbox_managers{0};
+std::atomic<int64> dbg_sandbox_marks{0};
+// true once qore_dbg_sandbox_seen_clear() cleared qore_sandbox_seen_flag; never cleared
+std::atomic<bool> dbg_sandbox_seen_cleared{false};
+}
+
+bool qore_dbg_sandbox_seen_was_cleared() {
+    return dbg_sandbox_seen_cleared.load(std::memory_order_acquire);
+}
+
+void qore_dbg_sandbox_manager_counted() {
+    dbg_sandbox_managers.fetch_add(1, std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_mark_counted() {
+    dbg_sandbox_marks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_setter_counts(int64& managers, int64& marks) {
+    managers = dbg_sandbox_managers.load(std::memory_order_relaxed);
+    marks = dbg_sandbox_marks.load(std::memory_order_relaxed);
+}
+
+bool qore_dbg_sandbox_fast_path_allowed() {
+    return !dbg_sandbox_force_full.load(std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_fast_path_taken() {
+    dbg_sandbox_fast_count.fetch_add(1, std::memory_order_relaxed);
+    if (!dbg_sandbox_fast_armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> lck(dbg_sandbox_fast_lock);
+    if (dbg_sandbox_fast_state != 1 || dbg_sandbox_fast_tid != q_gettid()) {
+        return;
+    }
+    dbg_sandbox_fast_state = 2;
+    dbg_sandbox_fast_cond.notify_all();
+    // bounded: the answer goes on if no resume comes in time (a test that failed before it resumed)
+    if (!dbg_sandbox_fast_cond.wait_for(lck, dbg_sandbox_fast_max_hold,
+            [] () { return dbg_sandbox_fast_state != 2; })) {
+        dbg_sandbox_fast_state = 0;
+        dbg_sandbox_fast_armed.store(false, std::memory_order_release);
+        dbg_sandbox_fast_cond.notify_all();
+    }
+}
+
+void qore_dbg_sandbox_full_check_taken() {
+    dbg_sandbox_full_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool qore_dbg_sandbox_force_full_checks(bool force) {
+    return dbg_sandbox_force_full.exchange(force, std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_check_counts(int64& fast, int64& full) {
+    fast = dbg_sandbox_fast_count.load(std::memory_order_relaxed);
+    full = dbg_sandbox_full_count.load(std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_fast_path_arm(int tid) {
+    std::lock_guard<std::mutex> lck(dbg_sandbox_fast_lock);
+    dbg_sandbox_fast_state = 1;
+    dbg_sandbox_fast_tid = tid;
+    dbg_sandbox_fast_armed.store(true, std::memory_order_release);
+}
+
+bool qore_dbg_sandbox_fast_path_wait_paused(int64 timeout_ms) {
+    std::unique_lock<std::mutex> lck(dbg_sandbox_fast_lock);
+    return dbg_sandbox_fast_cond.wait_for(lck, std::chrono::milliseconds(timeout_ms),
+        [] () { return dbg_sandbox_fast_state == 2; });
+}
+
+void qore_dbg_sandbox_fast_path_resume() {
+    std::lock_guard<std::mutex> lck(dbg_sandbox_fast_lock);
+    dbg_sandbox_fast_state = 0;
+    dbg_sandbox_fast_armed.store(false, std::memory_order_release);
+    dbg_sandbox_fast_cond.notify_all();
+}
+
+void qore_dbg_sandbox_seen_clear() {
+    // fails closed: the checks run in full from now on, so that the sandboxes that exist still govern their code
+    // while the flag is clear; only dbg_sandbox_force_full_checks(False) lets the fast path answer again
+    dbg_sandbox_force_full.store(true, std::memory_order_relaxed);
+    // before the flag is cleared (release), so that a thread that finds the flag cleared finds this set
+    dbg_sandbox_seen_cleared.store(true, std::memory_order_release);
+    qore_sandbox_seen_flag.store(false, std::memory_order_release);
+}
+#endif
 
 #ifdef DEBUG
 thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
@@ -3150,6 +3285,9 @@ static QoreProgram* qore_policy_governed_program() {
     if (!pgm || !qore_program_has_policy_sandbox(pgm) || qore_module_init_library()) {
         return nullptr;
     }
+    // the Program has a manager: the trusted-only fast paths, which answer while the flag is not set, never answer for
+    // the code that the caller refuses (qore#7374)
+    QORE_ASSERT_SANDBOX_SEEN();
     return pgm;
 }
 
@@ -3190,14 +3328,18 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(Purpose purpose) {
     // filesystem/network policy
     ptr = qore_find_thread_sandbox_policy_manager_ref();
     // and fails closed for the code of a Program that a policy governs (issue #6942); the common case of unrestricted
-    // code with no sandboxed code in the process costs one relaxed load
-    if (!ptr && qore_sandboxed_code_active()) {
+    // code with no sandboxed code in the process costs one relaxed load.  The gate is the sandbox's
+    // (qore_sandbox_owner_rules_active()): a Program that a policy governs is sandboxed, which sets it before the
+    // Program's flag; not the owner-rule gate (qore_sandboxed_code_active()), which also opens for the code of a class
+    // restricted from a lent domain where no code is sandboxed (qore#8007), whose lookup would find no governed
+    // Program
+    if (!ptr && qore_sandbox_owner_rules_active()) {
         ptr = qore_find_thread_unresolved_policy_manager_ref();
     }
 }
 
 QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm) {
-    if (sm || !qore_sandboxed_code_active()) {
+    if (sm || !qore_sandbox_owner_rules_active()) {
         return sm;
     }
     return qore_find_thread_unresolved_policy_manager_ref();
@@ -3221,7 +3363,7 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
 #endif
     // fails closed as the policy lookup does (issue #6942): the code of a Program that a policy governs whose policy
     // cannot be resolved is refused uncontrolled APIs
-    if (allows && !found && qore_sandboxed_code_active() && qore_policy_governed_program()) {
+    if (allows && !found && qore_sandbox_owner_rules_active() && qore_policy_governed_program()) {
         printd(1, "qore_sandbox_allows_uncontrolled_apis() policy unresolved; refused\n");
         return false;
     }

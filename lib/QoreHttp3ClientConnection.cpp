@@ -48,6 +48,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 #include <cstdio>
 
@@ -360,8 +361,6 @@ QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const cha
         return nullptr;
     }
 
-    releaseStreamReservation();
-
     // Wake the I/O controller so QUIC packets are produced and sent on the I/O thread.
     wakeController();
 
@@ -403,8 +402,6 @@ int64_t Http3ClientConnection::submitRequestWithAction(const char* method, const
     if (*xsink || stream_id < 0) {
         return -1;
     }
-
-    releaseStreamReservation();
 
     // Wake the I/O controller so QUIC packets are produced and sent on the I/O thread.
     wakeController();
@@ -453,8 +450,6 @@ int64_t Http3ClientConnection::submitRequestStreaming(const char* method, const 
         return -1;
     }
 
-    releaseStreamReservation();
-
     // Wake the I/O controller so QUIC packets are produced and sent on the I/O thread.
     wakeController();
 
@@ -470,26 +465,26 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
     // the poll operation is taken with a reference of its own under op_mu_, which guards the members
     Http3PollOperationReaderRef op_ref(getReferencedPollOp());
     if (!g.acquired()) {
-        releaseStreamReservation(true);
+        qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
         xsink->raiseException("HTTPCLIENT-STATE-ERROR",
             "cannot submit streaming send request: connection has been closed");
         return nullptr;
     }
     if (!op_ref || isClosed()) {
-        releaseStreamReservation(true);
+        qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
         raiseClosedSubmitError(
             "cannot submit streaming send request: connection is closed",
             xsink);
         return nullptr;
     }
     if (!isReady()) {
-        releaseStreamReservation(true);
+        qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
         xsink->raiseException("HTTPCLIENT-STATE-ERROR",
             "cannot submit streaming send request: connection is not ready");
         return nullptr;
     }
     if (!beginStreamingSend()) {
-        releaseStreamReservation(true);
+        qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
         xsink->raiseException("HTTPCLIENT-CAPACITY-ERROR",
             "cannot submit streaming send request: another streaming send "
             "request is already in progress on this connection");
@@ -509,13 +504,11 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
         QorePromise* promise_raw = *promise_holder;
         ReferenceHolder<QoreFuture> future_holder(promise_holder->getFuture(xsink), xsink);
         if (*xsink) {
-            releaseStreamReservation();
             return nullptr;
         }
         QoreProgram* pgm = getProgram();
         future_obj = qore_new_future_impl_object(pgm, future_holder.release());
         if (*xsink) {
-            releaseStreamReservation();
             return nullptr;
         }
         action = new PromiseAction(promise_raw, nullptr);
@@ -528,15 +521,12 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
         nullptr, 0, /* streaming */ true, action,
         max_concurrent_streams_, xsink);
     if (*xsink || stream_id < 0) {
-        releaseStreamReservation();
         return nullptr;
     }
 
     // Store stream_id for subsequent pushSendData/setTrailers calls
     streaming_send_stream_id = stream_id;
     setup_guard.markSubmitted();
-
-    releaseStreamReservation();
 
     // Wake the I/O controller so QUIC packets are produced and sent on the I/O thread.
     wakeController();

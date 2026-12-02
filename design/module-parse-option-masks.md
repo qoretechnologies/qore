@@ -4,9 +4,33 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 ## Rules
 
-- A user module (source `.qm` or AOT `.qmod`) inherits the restrictions of the Program that loads it **first**, and
-  is refused by it if its code uses functionality those restrictions forbid. The two forms of a module are loaded
-  under the same conditions.
+- A **library module** (a user module whose file is in a directory of the process-wide module path,
+  `QoreModuleManager::isTrustedModulePath()`, not loaded into a container of code that is not trusted, and either
+  found by the module search there or given by a path by code that is not restricted:
+  `qore_module_load_has_own_options()`, decided before the module initialization barrier hides the loader; a file in
+  such a directory that restricted code names by its path keeps the rule below, as it can be any file there) is
+  parsed and initialized with its **own**
+  options: it inherits nothing from the Program that loads it except `PO_ENABLE_DEBUG` (from a loader that may
+  control the process), neither the loader's restrictions nor its explicitly-allowed options, nor the restrictions
+  that the code of an AOT module gave it at its directive (`get_masked_module_parse_options()`; qore#6874).  It is
+  therefore the same module whichever Program loads it first.  The modules that it requires inherit from its own
+  Program, so neither do they get the loader's restrictions: a source dependency is loaded with the library module's
+  Program; an AOT module's dependencies are loaded before its initialization with the loader as the `Program` given
+  for the module search path, so their loads are marked (`QoreLibraryAOTDependencyHelper`,
+  `qore_module_load_is_library_aot_dependency()`) and do not inherit from it; and `QoreLibraryModuleLoadScope` clears
+  the AOT directive restrictions (`qore_module_dependency_restrictions`) of an enclosing load for the library module's
+  own loads.  The loader's restrictions apply to its own code: its calls of the module's members that declare a
+  functional domain are refused when parsed and when resolved at run time (`design/user-functional-domains.md`), and a
+  sandboxed caller's restrictions are composed into module code at run time (below).  A library module's public
+  members that hand a restricted capability to their caller declare the domain or check the caller (qore#6954).  A
+  module parse option mask still adds restrictions to a library module.
+- Any other user module (source `.qm` or AOT `.qmod`: loaded by a path outside the module path, found in a directory
+  that a Program added, loaded into a Program container that the API provides (`loadApplyTo*UserModule()`,
+  `loadUserModuleWithProgram()`: `get_masked_module_parse_options()` with a `target`; for a module that a library
+  module requires, the loading Program is the library module's),
+  or loaded into a container of code that is not trusted) inherits the restrictions of the Program that loads it
+  **first**, and is refused by it if its code uses functionality those restrictions forbid. The two forms of a module
+  are loaded under the same conditions.
 - A module that is already loaded is **not** checked against the restrictions of a Program that imports it: it is a
   capability that the host gave the Program. Module code (functions, methods and closures alike) runs in the module's
   Program with its own options, and only the sandbox governs it at run time: the restrictions of a sandboxed caller
@@ -26,7 +50,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 | Source module | AOT module |
 |---|---|
-| the module Program inherits the loader's restrictions (`get_masked_module_parse_options()`, `lib/ModuleManager.cpp`) and the parser refuses code that conflicts with them | the image's `FUNCTIONAL_DOMAIN` section (the compiling Program's `aot_used_dom`) is compared with the inherited restrictions (`qore_aot_module_init_impl()`, `lib/QoreAOTRuntime.cpp`) |
+| the module Program inherits the loader's restrictions, unless it is library code (`get_masked_module_parse_options()`, `lib/ModuleManager.cpp`) and the parser refuses code that conflicts with them | the image's `FUNCTIONAL_DOMAIN` section (the compiling Program's `aot_used_dom`) is compared with the inherited restrictions (`qore_aot_module_init_impl()`, `lib/QoreAOTRuntime.cpp`) |
 
 ### Reporting a refused AOT module
 

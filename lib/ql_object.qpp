@@ -289,6 +289,10 @@ auto result = call_object_method(obj, "method", arg1, arg2);
     class inherits through a \c private (hierarchy) edge cannot be called with it, also not from the code of a base
     class, and neither can a private method
 
+    @note in the code of a class with @ref private_methods "private:internal" variants of the method, on an object of
+    the class or of a subclass, this function calls the class's own method and selects among all of its variants, as
+    a call of the method in that code does (since %Qore 3.0)
+
     @since %Qore 0.8.12 as a replacement for deprecated camel-case callObjectMethod()
 
     @see
@@ -368,6 +372,10 @@ auto result = call_object_method_args(obj, "method", arglist);
     a call follows only the \c private:internal inheritance edges of the class of the calling code: a method that a
     class inherits through a \c private (hierarchy) edge cannot be called with it, also not from the code of a base
     class, and neither can a private method
+
+    @note in the code of a class with @ref private_methods "private:internal" variants of the method, on an object of
+    the class or of a subclass, this function calls the class's own method and selects among all of its variants, as
+    a call of the method in that code does (since %Qore 3.0)
 
     @since %Qore 0.8.12 as a replacement for deprecated camel-case callObjectMethodArgs()
 

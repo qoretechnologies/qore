@@ -27,15 +27,17 @@
 
 %exec-class ClassHierarchyWalkStackTest
 
-#! The walks of a deep class hierarchy that run in a thread do not overrun the thread's stack (qore#7539)
-/** The first construction of an object of a class decides whether its hierarchy has classes of another Program, a
-    private call from a class into a base class looks the base class up in the hierarchy, and the parse of a class
-    inheriting a hierarchy with a generic base class compares the generic instantiations and collects the methods of
-    the hierarchy, and the parse of a call of a method of a parent class by name looks for the classes with the name:
-    each walks the hierarchy, whose depth the parser accepts whatever the stack of the thread that runs
-    it.  These walks have stacks of their own, or fall back to one when the thread's stack is short, or check the stack
-    at each level: each succeeds or raises a stack limit exception in every thread, and never overruns the thread's
-    stack.  They run in threads with stack sizes from 128KB to 8MB.
+#! The walks of a deep class hierarchy that run in a thread do not overrun the thread's stack (qore#7539, qore#8192)
+/** The first construction of an object of a class decides whether its hierarchy has classes of another Program, and,
+    once a Program had a restriction, whether it has a builtin class (qore#8192), a private call from a class into a
+    base class looks the base class up in the hierarchy, the parse of a class inheriting a hierarchy with a generic
+    base class compares the generic instantiations and collects the methods of the hierarchy, the parse of a call of a
+    method of a parent class by name looks for the classes with the name, and the parse of a call of a method in a
+    class that sandboxed code declares looks for the paths to the method's class through the private inheritance of a
+    class that trusted code declares (qore#8192): each walks the hierarchy, whose depth the parser accepts whatever
+    the stack of the thread that runs it.  These walks have stacks of their own, or fall back to one when the thread's
+    stack is short, or check the stack at each level: each succeeds or raises a stack limit exception in every thread,
+    and never overruns the thread's stack.  They run in threads with stack sizes from 128KB to 8MB.
 */
 class ClassHierarchyWalkStackTest inherits QUnit::Test {
     public {
@@ -54,6 +56,11 @@ class ClassHierarchyWalkStackTest inherits QUnit::Test {
         addTestCase("a private call into a base class of a deep hierarchy", \privateAccessTest());
         addTestCase("the parse of a class inheriting a deep hierarchy with a generic base class", \genericParseTest());
         addTestCase("the parse of a call of a method of a parent class by name", \parentNameParseTest());
+        addTestCase("the paths of a deep hierarchy to a privately inherited class for sandboxed code",
+            \sandboxPathParseTest());
+        # last: the restriction that it gives a Program counts for the whole process
+        addTestCase("the first construction of an object of a deep hierarchy after a Program had a restriction",
+            \builtinAncestorTest());
         set_return_value(main());
     }
 
@@ -63,11 +70,13 @@ class ClassHierarchyWalkStackTest inherits QUnit::Test {
         }
     }
 
-    #! returns the source of a hierarchy of Depth public classes, with a generic base class if \a generic
-    private static string getSource(bool generic = False) {
+    #! returns the source of a hierarchy of Depth public classes, with a generic base class if \a generic, or with
+    #! a builtin base class if \a builtin
+    private static string getSource(bool generic = False, bool builtin = False) {
         string code = generic
             ? "public class G<T> {}\npublic class C0 inherits G<int> { private int priv() { return 0; } }\n"
-            : "public class C0 { private int priv() { return 0; } }\n";
+            : sprintf("public class C0 %s{ private int priv() { return 0; } }\n",
+                builtin ? "inherits Qore::Serializable " : "");
         for (int i = 1; i < Depth; ++i) {
             code += sprintf("public class C%d inherits C%d {}\n", i, i - 1);
         }
@@ -96,13 +105,18 @@ Program sub child(string src) { Program c(PO_NEW_STYLE); c.parse(src, \"child\")
     }
 
     private constructionTest() {
+        constructionIntern();
+    }
+
+    #! the first construction of an object of the hierarchy, with a builtin base class if \a builtin, in each thread
+    private constructionIntern(bool builtin = False) {
         hash<string, int> results;
         for (int kb = MinStackKb; kb <= MaxStackKb; kb *= 2) {
             # a new Program for each thread: the first construction of an object of a class walks its hierarchy
             Program pgm(PO_NEW_STYLE);
-            pgm.parse(getSource(), "chain");
+            pgm.parse(getSource(False, builtin), "chain");
             auto result = runInThread(kb, auto sub () { return pgm.callFunction("make"); });
-            string label = sprintf("%dK", kb);
+            string label = sprintf("%dK%s", kb, builtin ? " builtin" : "");
             if (result.typeCode() == NT_STRING) {
                 assertEq("STACK-LIMIT-EXCEEDED", result, label);
                 ++results.stack;
@@ -172,5 +186,59 @@ string sub f() { X x(); return x.t(); }", Depth - 1);
             }
         }
         assertGt(0, results.parsed, "the parse succeeds with a large stack");
+    }
+
+    private sandboxPathParseTest() {
+        # a hierarchy that trusted code declares: Top reaches X through the private inheritance of D
+        string code = "public class X { string xm() { return \"xm\"; } }
+public class D inherits private X {}
+public class C0 inherits D {}\n";
+        for (int i = 1; i < Depth; ++i) {
+            code += sprintf("public class C%d inherits C%d {}\n", i, i - 1);
+        }
+        code += sprintf("public class Top inherits C%d {}
+Program sub sandboxed() {
+    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+    p.importClass(\"Top\");
+    p.setSandboxManager(new SandboxManager());
+    return p;
+}", Depth - 1);
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse(code, "trusted");
+        # a class that sandboxed code declares calls a method that its hierarchy inherits privately: the parse looks
+        # for the paths from the class to X
+        string src = "class T inherits Top { string f() { return xm(); } }";
+        hash<string, int> results;
+        for (int kb = MinStackKb; kb <= MaxStackKb; kb *= 2) {
+            Program p = pgm.callFunction("sandboxed");
+            auto result = runInThread(kb, auto sub () {
+                try {
+                    p.parse(src, "sandboxed");
+                    return "parsed";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "PARSE-EXCEPTION" && ex.desc =~ /inherits privately/) {
+                        return "denied";
+                    }
+                    rethrow;
+                }
+            });
+            string label = sprintf("%dK", kb);
+            if (result == "denied") {
+                assertTrue(True, label);
+                ++results.denied;
+            } else {
+                assertEq("PARSE-STACK-LIMIT-EXCEEDED", result, label);
+                ++results.stack;
+            }
+        }
+        assertGt(0, results.denied, "the parse denies the call with a large stack");
+    }
+
+    private builtinAncestorTest() {
+        # a Program with a restriction: the first construction of an object of a class of a Program then decides
+        # whether a base class of the class is a builtin class (qore#7039)
+        Program restricted(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        constructionIntern();
+        constructionIntern(True);
     }
 }

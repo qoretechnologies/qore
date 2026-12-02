@@ -167,12 +167,15 @@ Program p(opts);
     for example, a module that calls back its caller from a thread of its own (a poller calling the methods of a
     subclass, a server handler, a WebSocket event callback, a logger appender) runs a closure or a method of the
     restricted %Program in another thread.  A Program with
-    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A user
-    module that the restricted %Program loads first inherits its restrictions and so cannot use
-    @ref background "background" (see @ref module_parse_option_masks), unless it declares the \c THREAD_CONTROL domain
-    in its module header and is library code (see the \c domains key in @ref user_module_declarations); module threads
-    come from modules that the host loaded already, from modules loaded with a parse option mask, which the host gives
-    the %Program as capabilities, and from library modules that declare the domain.
+    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A
+    library module (a module of the process-wide module path) is parsed with its own options whichever %Program loads
+    it first, so it can use @ref background "background" also when the restricted %Program loads it first; a user
+    module that is not library code and that the restricted %Program loads first inherits its restrictions and so
+    cannot use it (see @ref module_parse_option_masks); module threads come from library modules, from modules that
+    the host loaded already and from modules loaded with a parse option mask, which the host gives the %Program as
+    capabilities.  As library code runs with its own options for every %Program, also one that restricted code loads
+    it into, the directories of the process-wide module path must be writable only by those who may run unrestricted
+    code; a %Program that may load no library module at all needs @ref Qore::PO_NO_MODULES "PO_NO_MODULES".
 
     What the %Program's restrictions do guarantee when module code is involved:
     - code that the %Program authors is never run in another thread by the builtins that run code in other threads,
@@ -266,6 +269,57 @@ Program p(opts);
     @ref Qore::check_thread_callable() "check_thread_callable()", as the handler pool of
     @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" and the done callbacks of the
     WebSocket modules do.
+
+    @subsection sandbox_call_context Running Work in the Context of the Call That Submitted It
+    A thread that module code starts serves no caller of the module: it keeps the restrictions and the sandbox of the
+    code that started it, but runs for no application, so that the timers that it adds belong to no application (only
+    the host can cancel them, see @ref Qore::AsyncIoController::cancelTimer() "AsyncIoController::cancelTimer()").
+    Module code that hands the work of its callers to a long-lived worker thread of its own (through a
+    @ref Qore::Thread::Queue "Queue", for example) runs each piece of work in the context of the call that submitted
+    it with a @ref Qore::CallContext "CallContext":
+    - @ref Qore::get_call_context() "get_call_context()" captures the context in the call that submits the work: the
+      sandbox that governs the call, the application that it runs for and its restrictions, its caller, and the
+      %Program that the capturing code runs in; capturing grants nothing, so it can be done in any call
+    - @ref Qore::with_call_context() "with_call_context()" runs the work in that context on the worker thread: the
+      work runs for the application of the call (its timers belong to it, and its cancellations are checked against it)
+      with the restrictions and under the sandbox of the call; the context of the worker is restored when the work
+      returns or raises an exception
+
+    @code{.py}
+# in the call that submits the work (module code)
+work_queue.push({"ctx": get_call_context(), "work": sub () { ... }});
+
+# in the worker thread that the module started
+while (True) {
+    hash<auto> h = work_queue.get();
+    with_call_context(h.ctx, h.work);
+}
+    @endcode
+
+    A context only adds restrictions, and with_call_context() fails closed:
+    - code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
+      context of the same sandbox and application with all of its restrictions: a context of another sandbox or
+      application, or one with fewer restrictions, raises \c PERMISSION-DENIED, so that a tenant that obtains the
+      context of another tenant (from a data structure of a module that they share, for example) cannot act as that
+      tenant; a trusted worker (code without restrictions, a sandbox or an application) can run work in any context,
+      which only adds restrictions and an application to it
+    - a context can only be used in the %Program that captured it: the context of one module is not a capability of
+      another (\c CALL-CONTEXT-ERROR)
+    - the application of the context must still exist: no work runs for an application whose %Program was deleted
+      (\c CALL-CONTEXT-ERROR)
+    - the code is checked against the restrictions of the context as code that module code runs for its caller in
+      another thread is (see @ref MODULE_OWNED and @ref sandbox_thread_callables): the code of a restricted caller is
+      not run with the privileges of the module
+    - a thread that the work starts keeps the restrictions and the sandbox of the context, but not its application, as
+      any thread does that code starts (see @ref sandbox_po_threads)
+
+    A @ref Qore::CallContext "CallContext" cannot be created otherwise, changed, copied or serialized.  A context that
+    waits in a queue does not hold up the cleanup of the modules at the end of the process.
+
+    Binary modules capture and apply the same context from C++ with \c QoreCallContext and \c QoreCallContextHelper
+    (see @ref interruptible_io_call_context), with the same rules, except that a trusted worker thread of a binary
+    module (which has no %Program of its own) enters the %Program that the context was captured in instead of being
+    refused.
 
     @section sandbox_manager SandboxManager Class
 
@@ -917,6 +971,20 @@ authenticate();
     sandboxed code declares with the name and the declarations of a trusted class is another class, with no private
     access to the objects of the trusted class (see @ref private_access_class_identity).
 
+    @anchor sandbox_privileged_class_members
+    A class that holds privileges, such as a connection with its credentials, an HTTP server with its listeners, a REST
+    client or a database table, can be inherited by sandboxed code, whose subclass can call every method and use every
+    member of the class that is not \c private:internal.  The helpers of such a class and the state that only the
+    class uses are therefore \c private:internal (ex: the listener, routing and stop state of
+    @ref HttpServer::HttpServer "HttpServer"); the members and methods that remain visible to subclasses
+    (\c private, which is \c private:hierarchy) are the ones meant for them, such as the hooks of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection" that a connection class implements and the checks
+    of a lent connection's target that it calls.  A test of the standard modules
+    (\c examples/test/qlib/PrivilegedClassMembers/privileged-class-members.qtest) lists those of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection", @ref HttpServer::HttpServer "HttpServer",
+    @ref RestClient::RestClient "RestClient" and @ref SqlUtil::AbstractTable "AbstractTable", and fails for any other,
+    so that a member added later is declared \c private:internal or listed as meant for subclasses.
+
     The same applies to the code of a module that changes such state for its caller: a registry, lookup, resolver,
     serializer, codec, schema or type cache of a standard module, which every caller uses, refuses registrations,
     replacements and removals from restricted code, and from code that a sandbox with an isolation domain governs,
@@ -1519,6 +1587,18 @@ authenticate();
     breakpoint or debugger bound to it (which unassigns or detaches it), is not refused.  The %Program of a module from a trusted module directory, a %Program of the host and one of a sandbox
     without a domain are not another domain's.
 
+    An object of a class of another domain's %Program that such a build is given is refused in the same way when a
+    method of its class would run: a method called directly or by name (including a method with the name of a
+    pseudo-method, a static method called through the object and a builtin method that the class inherits), a call
+    of the name of a member that the class declares (which calls the member if it holds code), and \c methodGate()
+    raise \c SANDBOX-ISOLATION-ERROR, on every call.  The pseudo-methods of @ref Qore::zzz8objectzzz9 "<object>" and
+    of @ref Qore::zzz8valuezzz9 "<value>" called on such an object are not refused, whether the call is resolved
+    when the code is parsed or by name at run time (through a receiver typed \c object or \c auto, or
+    @ref Qore::call_object_method() "call_object_method()"): they are builtin code of no %Program that runs in the
+    context of the calling code, changes nothing and reads only what the operators on the object read (its class, its
+    public members, whether a method exists), as the operators do, which are not refused either.  A call reference that @ref Qore::zzz8objectzzz9::getCallReference()
+    "<object>::getCallReference()" returns for a method of the class is refused when it is called.
+
     A build that trusted code calls may run the code of any domain: the host can orchestrate across tenants.  A host
     that sets no domains is not affected.
 
@@ -1813,6 +1893,22 @@ authenticate();
     constructor option other than the connection's (if it has one), raises \c DATA-PROVIDER-ERROR, so that code that is given the connection cannot send its OAuth token to a server of its
     own (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>).
 
+    Connection options that name classes or code that a foreign runtime loads (Java classes, a classpath, a JDBC URL
+    with driver properties) are the choice of the code that created the connection: a connection records whether
+    that code may load classes (it is not restricted from the \c UNCONTROLLED_API functional domain, and no sandbox
+    that does not trust it with uncontrolled APIs governs it), and a module that refuses such options to code
+    restricted from uncontrolled APIs accepts them from it only with the values that such a creator gave
+    (@ref ConnectionProvider::AbstractConnection::isCreatorClassOption() "AbstractConnection::isCreatorClassOption()"
+    and @ref ConnectionProvider::AbstractConnection::isCreatorClassUrl() "AbstractConnection::isCreatorClassUrl()").
+    Restricted code can therefore use the classes of a connection that the host created and lent to it, but a value
+    that it changed, a connection that it created, copied and changed or deserialized, and a connection of a class
+    that it declared are judged as its own choice; it cannot take the snapshot of the members of a connection that
+    the host created and lent to it again either (a connection that library code creates in a method of a lent object
+    while it serves the restricted code is that code's own, as its restrictions are recorded for it).  The code that creates or deserializes a connection is its creator, also the host's code that restricted
+    code calls: the host does not deserialize connections from data that restricted code could have produced or
+    changed, nor create them from options that such code chose
+    (<a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>).
+
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for
     the creator's paths): a host that wants its tenants to use such a connection allows those paths and targets in
@@ -1869,9 +1965,9 @@ authenticate();
       default credential file, the user name and password of a proxy) are a boundary only where the embedder also
       restricts the untrusted %Program from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO",
       @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO"): a sandbox does not restrict it by default, and sandboxed code
-      that is not restricted from it reads the environment itself (@ref Qore::getenv() "getenv()", \c ENV, and the
-      expansions of library code that follow
-      @ref Qore::SandboxManager::callerMayReadExternalInfo() "callerMayReadExternalInfo()"), so for such code the
+      that is not restricted from it reads the environment itself (@ref Qore::getenv() "getenv()",
+      @ref Qore::get_startup_environment() "get_startup_environment()", \c ENV, and the expansions of library code that
+      follow @ref Qore::SandboxManager::callerMayReadExternalInfo() "callerMayReadExternalInfo()"), so for such code the
       refusal of the library to resolve them is defence in depth; an embedder that runs untrusted code therefore
       restricts its Programs from external information
     - the metadata endpoints of the clouds (IMDS, the ECS task-role endpoint, the GCP metadata server, the Azure managed
@@ -3280,7 +3376,8 @@ try {
 
     @note
     - Native code that does not reach a check point, such as a long regular expression match, a sort of a very
-      large list, or a blocking call into a library that is not interruptible, is stopped when it returns, as with
+      large list, a password hash derivation (see @ref password_hash_limits), or a blocking call into a library that
+      is not interruptible, is stopped when it returns, as with
       @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()".  A database query that a driver can cancel
       when the sandbox is interrupted is not cancelled by a timeout; the timeout is raised when the query returns.
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
@@ -3338,7 +3435,9 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
-      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).
+      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
+      Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
+      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).
 
     When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
     (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next
