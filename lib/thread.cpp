@@ -12894,7 +12894,7 @@ QoreModuleStateInitMarker::~QoreModuleStateInitMarker() {
     }
 }
 
-QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool active) {
+QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool active, bool library_dependency) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return;
@@ -12953,8 +12953,9 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         return;
     }
     // a module that is not library code, loaded while library code that code that is not trusted loaded is
-    // initialized: it is governed by the sandbox of that code
-    if (td->module_init_barriers.empty()) {
+    // initialized: it is governed by the sandbox of that code; not a dependency of a library AOT module that its
+    // compiled code requires before its initialization, which the library module's barrier covers (qore#6874)
+    if (td->module_init_barriers.empty() || library_dependency) {
         return;
     }
     const ThreadData::ModuleInitBarrier& top = td->module_init_barriers.back();

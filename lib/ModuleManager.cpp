@@ -5144,6 +5144,10 @@ std::string QoreModuleManager::findTrustedModule(const char* name, std::string* 
     return std::string();
 }
 
+//! returns true if the module load about to start in this thread is that of a dependency of a library AOT module before
+//! the module's initialization (see qore_module_load_is_library_aot_dependency(); qore#6874)
+static bool qore_module_next_load_is_library_aot_dependency(const char* feature);
+
 int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature,
         bool trusted, bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
         qore_shadow_load_e kind, const QoreModuleFoundIn* found_in) const {
@@ -5151,6 +5155,13 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
     owner = nullptr;
     owner_pgm_id = QORE_NO_PROGRAM_ID;
     if (trusted) {
+        return 0;
+    }
+    // a dependency of a library AOT module loaded before the module's initialization is required by the module's
+    // compiled code, from the directories of the module's own path scope, not chosen by the code that loads the
+    // library module: it is not that code's choice, as the module's own source would load it with its own Program
+    // (qore#6874)
+    if (kind == QSL_LOAD && qore_module_next_load_is_library_aot_dependency(feature)) {
         return 0;
     }
     // any manager, also a trusted (governed) one, as for process-wide registrations (qore#7737, qore#7745): a module
@@ -5686,6 +5697,17 @@ bool qore_module_load_is_own_library_load(const char* feature) {
     return qore_module_load_is_own(feature) && qore_module_load_has_own_options();
 }
 
+static bool qore_module_next_load_is_library_aot_dependency(const char* feature) {
+    // the load frame of the dependency is not pushed yet: the innermost one is that of the library AOT module whose
+    // dependencies are being loaded, and the feature is that of the dependency being loaded
+    return feature && library_aot_dependency_parent && module_load_frame == library_aot_dependency_parent
+        && library_aot_dependency_feature == feature;
+}
+
+bool qore_module_load_is_own_library_aot_dependency(const char* feature) {
+    return qore_module_load_is_own(feature) && qore_module_load_is_library_aot_dependency();
+}
+
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
         const QoreModuleParseOptionMask& mask, const char* feature) {
     // the module is library code, or a dependency of a library AOT module, only if the innermost load in this thread
@@ -5769,7 +5791,8 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // as checkShadowingLoad() (qore#7737); also code that trusted code loads it for: the restricted target of a
     // parse or module load in another Program (qore#7908)
     const bool untrusted_loader = trusted && qore_caller_or_switch_target_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted,
+        !trusted && !mpgm && qore_module_load_is_library_aot_dependency());
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -5802,10 +5825,14 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
-    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860); a
+    // dependency of a library AOT module that is loaded before the module's initialization is required by the
+    // module's compiled code, not by the code that loads the library module, and takes none of them, as its inherited
+    // options do not (see get_masked_module_parse_options(); qore#6874); not one loaded into a Program container
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(own_options, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options || (!mpgm && qore_module_load_is_library_aot_dependency()),
+            caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     parseOptions |= caller_restrictions;
@@ -7173,7 +7200,8 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // as checkShadowingLoad() (qore#7737); also code that trusted code loads it for: the restricted target of a
     // parse or module load in another Program (qore#7908)
     const bool untrusted_loader = trusted && qore_caller_or_switch_target_is_untrusted_module_loader();
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted,
+        !trusted && !mpgm && qore_module_load_is_library_aot_dependency());
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
@@ -7201,10 +7229,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     const char* td = p ? qore_program_ops(p).parseGetScriptDir() : nullptr;
 
-    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
+    // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860); not a
+    // dependency of a library AOT module loaded before the module's initialization (see above; qore#6874)
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(own_options, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options || (!mpgm && qore_module_load_is_library_aot_dependency()),
+            caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
@@ -7988,7 +8018,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
             && qore_caller_or_switch_target_is_untrusted_module_loader()) {
         path_pgm = nullptr;
     }
-    QoreModuleInitSandboxBarrierHelper init_barrier(trusted);
+    QoreModuleInitSandboxBarrierHelper init_barrier(trusted,
+        !trusted && !mpgm && qore_module_load_is_library_aot_dependency());
     if (init_barrier.failed()) {
         xsink.outOfMemory();
         return nullptr;
