@@ -425,3 +425,37 @@ lvalue keep the lvalue path.  `QORE_DISABLE_IR_FLOAT_LOCAL_ADD` disables it.
 `IRFloatLocalAdd.qtest` checks the native and the generic cases, with edge
 values, in every execution mode and compiled code (`qcc -O0` and `-O3`), with
 the compiled code's calls of the lvalue helper.
+
+### Generic arithmetic and bitwise opcodes in the interpreter
+
+The generic opcodes `AddAny`, `SubAny`, `MulAny`, `AndAny`, `OrAny` and
+`XorAny` (`+`, `-`, `*`, `&`, `|` and `^` on operands whose types are not
+known, or that may both be `NOTHING`: `typedOpNeedsNothingFallback()`) give
+the result of the AST operator.  `QoreIRInterpreter::evalBinary()` computes
+them without an operator node (`ir_generic_arith_fast()`) when both operands
+are inline ints, inline floats or `NOTHING`, as the bits of the values say (an
+int out of the 48-bit inline range, a float stored as a node and every other
+type take the node path), with the cases of the operators' `evalImpl()` in
+their order:
+
+- `x - NOTHING` is `x` itself (a float `-0.0` stays `-0.0`);
+- `+`, `-` and `*` with a float operand: the double operation on
+  `getAsFloat()` of both operands (`NOTHING` is `0.0`, so `-0.0 + NOTHING` is
+  `0.0`);
+- `+`, `-` and `*` of `NOTHING` and `NOTHING`: `NOTHING`;
+- `+`, `-` and `*` with an int operand: the int64 operation on `getAsBigInt()`
+  of both operands (`NOTHING` is 0), wrapping on overflow;
+- `&`, `|` and `^`: the int64 operation on `getAsBigInt()` of both operands
+  (a float converted saturated, `NOTHING` as 0: `NOTHING & NOTHING` is 0); the
+  operators apply a plugin operation only to an object or a plugin value.
+
+The operators' int64 operations wrap in the code that the compilers generate
+for them, as the native code of the opcodes does
+(`QoreIRToLLVM::emitAnyArithFastPath()`); the fast path wraps with unsigned
+arithmetic, without the undefined behavior of a signed overflow.  Every other
+operand pair is given to an operator node on the stack.  Debug builds count
+the two paths (`dbg_ir_generic_arith_fast_evals()` and
+`dbg_ir_generic_arith_node_evals()`);
+`qore/operators/generic-arith-operands.qtest` compares the results for every
+pair of operands of every type in every mode with the AST output and checks
+the counters.
