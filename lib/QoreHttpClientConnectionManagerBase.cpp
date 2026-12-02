@@ -1225,6 +1225,12 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
     // the hand-over fails if the requested reservation was refused: the caller keeps its reservation of the
     // transitional connection, which it releases as for any failed hand-over (qore#7309)
     bool failed = reserve_stream && !reserved;
+    // the error of a concrete connection that refused the reservation as it has closed (ex: a TLS error or a reset by
+    // the peer right after the negotiation); taken while the caller's reference keeps the connection alive
+    ReferenceHolder<QoreHashNode> failed_err(xsink);
+    if (failed) {
+        failed_err = concrete_raw->getReferencedErrorInfo();
+    }
 
     if (retired_swap) {
         concrete_raw->setIdleTimeoutHook(1);
@@ -1264,8 +1270,9 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
         // eviction or closeAndEvict(), each of which already dropped the pool's reference), or it was removed above
         // because the concrete connection's close notification has been sent (neg_evicted), in which case the
         // pool's reference is dropped here.  The concrete connection never enters the pool, so it is closed when the
-        // caller derefs it; one whose notification has been sent is closed already, and the caller's request on it
-        // fails with the connection's error.  The holder's reference becomes the caller's.
+        // caller derefs it; one whose notification has been sent is closed already: it refuses a requested
+        // reservation, and the hand-over fails below with the connection's error.  Otherwise the holder's reference
+        // becomes the caller's.
         // the caller's connection can outlive this manager, so it must not send its close notification here
         concrete_raw->setManager(nullptr);
         if (!failed) {
@@ -1277,10 +1284,19 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
         }
     }
     if (failed) {
-        // the holder releases a concrete connection that was not pooled
-        xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot submit a request on the connection to %s:%d: the "
-            "connection that its ALPN negotiation handed over to accepts no request (it is closed or draining)",
-            neg->getTargetHost(), neg->getTargetPort());
+        // the holder releases a concrete connection that was not pooled; a connection that closed with an error
+        // reports it, as a request on it would have
+        // note: the values can be held in inline short string storage, which has no QoreStringNode; the helpers
+        // must stay in scope while the char pointers are used
+        QoreStringDataHelper ev(failed_err ? failed_err->getKeyValue("err") : QoreValue());
+        QoreStringDataHelper dv(failed_err ? failed_err->getKeyValue("desc") : QoreValue());
+        if (ev) {
+            xsink->raiseException(ev.c_str(), "%s", dv ? dv.c_str() : "the connection closed");
+        } else {
+            xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot submit a request on the connection to %s:%d: "
+                "the connection that its ALPN negotiation handed over to accepts no request (it is closed or "
+                "draining)", neg->getTargetHost(), neg->getTargetPort());
+        }
         return nullptr;
     }
     return concrete_raw;

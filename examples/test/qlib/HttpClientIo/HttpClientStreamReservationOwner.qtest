@@ -230,6 +230,8 @@ class HttpClientStreamReservationOwnerTest inherits QUnit::Test {
         addTestCase("HTTP/2: a second request() on a stream in use is refused", \testH2ConcurrentRequest());
         addTestCase("HTTP/2: a stream cancelled while request() waits for its connection releases its reservation "
             "once", \testH2CancelDuringRequestWait());
+        addTestCase("HTTP/2: a stream cancelled while request() waits for its connection reports the cancellation "
+            "when the wait expires", \testH2CancelDuringExpiredWait());
         addTestCase("HTTP/2: the reservations of submitted, failed and cancelled requests", \testH2Counts());
         addTestCase("HTTP/1.1: the reservations of submitted, failed and cancelled requests", \testH1Counts());
         set_return_value(main());
@@ -419,6 +421,35 @@ class HttpClientStreamReservationOwnerTest inherits QUnit::Test {
         assertThrows("HTTPCLIENT-CANCELLED", "cancelled during connection setup", \a.request(), ("GET", "/a"));
         assertEq(HttpClientStreamState::Cancelled, a.getState(), "the stream is cancelled");
         assertThrows("HTTPCLIENT-STATE-ERROR", \a.request(), ("GET", "/a"));
+        checkOtherStream(b);
+    }
+
+    #! The stream is cancelled while request() waits for a connection that does not become ready: the expired wait
+    #! reports the cancellation and releases the reservation once
+    testH2CancelDuringExpiredWait() {
+        H2ProbeServer server(True);
+        on_exit server.stop();
+        HookLogger logger();
+        HttpClientConnectionManager mgr = getH2Manager(logger);
+        on_exit mgr.closeAll();
+        on_exit logger.disarm();
+
+        (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
+        HttpClientConnection conn = a.getConnection();
+        logger.arm("waitForReady\\(\\)", sub () {
+            a.cancel();
+            # cancel() leaves the reservation to the thread that waits for the connection
+            assertEq(2, conn.getPendingStreamCount(), "the reservation is kept while request() waits");
+        });
+        # the server holds its SETTINGS frame: the wait for the connection ends when the request's deadline passes
+        a.setRequestDeadline(clock_get_monotonic_us() + 250000, 250ms);
+        assertThrows("HTTPCLIENT-CANCELLED", "cancelled during connection setup", \a.request(), ("GET", "/a"));
+        assertEq(1, conn.getPendingStreamCount(), "the expired wait released the stream's reservation once");
+        assertEq(HttpClientStreamState::Cancelled, a.getState(), "the stream is cancelled");
+        assertThrows("HTTPCLIENT-STATE-ERROR", \a.request(), ("GET", "/a"));
+
+        server.sendSettings();
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
         checkOtherStream(b);
     }
 

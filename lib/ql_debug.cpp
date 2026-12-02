@@ -21854,8 +21854,26 @@ public:
         onConnectionReady();
     }
 
+    //! Sets the error that the connection reports, as a connection that closed with an error does
+    DLLLOCAL void setErrorInfo(const char* new_err, const char* new_desc) {
+        err = new_err;
+        desc = new_desc;
+    }
+
+    DLLLOCAL QoreHashNode* getReferencedErrorInfo() override {
+        if (err.empty()) {
+            return nullptr;
+        }
+        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        h->setKeyValue("err", new QoreStringNode(err), nullptr);
+        h->setKeyValue("desc", new QoreStringNode(desc), nullptr);
+        return h;
+    }
+
 private:
     std::atomic<int>* destroyed;
+    std::string err;
+    std::string desc;
 };
 
 //! A manager whose new connections have sent their close notification before they are pooled, as a connection
@@ -21996,8 +22014,10 @@ static void ut_manager_swap_reservation_refused(UnitTestCounters& c) {
         xsink.clear();
         return;
     }
-    for (int closed = 0; closed < 2; ++closed) {
-        std::string l(closed ? "a closed concrete connection" : "a draining concrete connection");
+    // 0: draining, 1: closed, 2: closed with an error, which the caller gets (as a request on it would have)
+    for (int closed = 0; closed < 3; ++closed) {
+        std::string l(closed == 2 ? "a concrete connection closed with an error"
+            : (closed ? "a closed concrete connection" : "a draining concrete connection"));
         std::atomic<int> concrete_destroyed{0};
         ReferenceHolder<UtNotifiedConnection> neg(new UtNotifiedConnection(), &xsink);
         mgr->addPooled(*neg, "unit-test.invalid:80");
@@ -22005,7 +22025,13 @@ static void ut_manager_swap_reservation_refused(UnitTestCounters& c) {
             .c_str());
         UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
         concrete->setManager(*mgr);
-        if (closed) {
+        if (closed == 2) {
+            // the connection's close notification has run, as for one that closed with a TLS error after the
+            // negotiation: the transitional entry is evicted, and the concrete connection is not pooled
+            concrete->setErrorInfo("UT-PEER-RESET", "the peer reset the connection");
+            concrete->setClosed();
+            concrete->fireCloseHook();
+        } else if (closed) {
             concrete->setClosed();
         } else {
             // pooled in the transitional connection's place, but it accepts no request
@@ -22017,8 +22043,14 @@ static void ut_manager_swap_reservation_refused(UnitTestCounters& c) {
         UT_ASSERT(c, xsink.isException(), (l + ": the caller gets an error").c_str());
         if (xsink.isException()) {
             QoreStringValueHelper err(xsink.getExceptionErr());
-            UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-STATE-ERROR"),
-                (l + ": the error of a connection that accepts no request: " + err->c_str()).c_str());
+            const char* expected = closed == 2 ? "UT-PEER-RESET" : "HTTPCLIENT-STATE-ERROR";
+            UT_ASSERT(c, !strcmp(err->c_str(), expected),
+                (l + ": the error: expected " + expected + ", got " + err->c_str()).c_str());
+            if (closed == 2) {
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(desc->c_str(), "the peer reset the connection"),
+                    (l + ": the description is the connection's: " + desc->c_str()).c_str());
+            }
         }
         xsink.clear();
         if (rv) {
@@ -39942,7 +39974,6 @@ static QoreValue f_dbg_poll_op_release_last_off_thread(const QoreListNode* param
     return rv.release();
 }
 
-//! disarms the points armed by dbg_http_hold_at() that were not reached
 //! reserves, reads or releases a stream of a connection of an HTTPClient's connection manager (qore#7309)
 /** @param hc the HTTPClient
     @param action 1: reserves a stream of a connection to the client's target, as another request of its connection
@@ -39962,6 +39993,25 @@ static QoreValue f_dbg_http_client_stream_hold(const QoreListNode* params, Runti
     return qore_http_client_object_ops(*hc).dbgStreamHold(get_param_value(params, 1).getAsBigInt(), xsink);
 }
 
+//! reads (0) or releases (-1) the stream held by dbg_http_client_stream_hold(), also after its client was deleted
+/** @param action 0: reads the reservations of the held connection; -1: releases the held reservation
+
+    @return the reservations of the held connection after the action, or -1 if none is held
+
+    @throw DBG-ARGUMENT-ERROR a stream is reserved only with a client
+*/
+static QoreValue f_dbg_http_client_stream_hold_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 action = get_param_value(params, 0).getAsBigInt();
+    if (action > 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stream_hold(): a stream is reserved only with "
+            "the HTTPClient argument");
+        return QoreValue();
+    }
+    return qore_http_client_object_ops::dbgStreamHoldImpl(nullptr, action, xsink);
+}
+
+//! disarms the points armed by dbg_http_hold_at() that were not reached
 static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
     for (DbgHttpHold& h : dbg_http_holds) {
@@ -43299,6 +43349,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_HTTPCLIENT->getTypeInfo(), QORE_PARAM_NO_ARG, "hc", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "action");
+    qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "action");
     qns.addBuiltinVariant("dbg_async_action_locks_held", f_dbg_async_action_locks_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_poll_op_release_program", f_dbg_poll_op_release_program, QCF_NO_FLAGS,

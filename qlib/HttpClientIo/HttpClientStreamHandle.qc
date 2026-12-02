@@ -343,6 +343,7 @@ public class HttpClientStreamHandle {
 
         @param waited_ms how long the readiness wait lasted, in milliseconds, for the error
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled while it waited (see @ref cancel())
         @throw HTTPCLIENT-CONNECT-ERROR the connection failed with a transport-level
         error
         @throw SOCKET-SSL-ERROR the server certificate was refused; raised as it is (see
@@ -356,11 +357,18 @@ public class HttpClientStreamHandle {
     private throwConnectWaitExpired(int waited_ms) {
         *hash<auto> err = conn.getPollOperation().getError();
         bool reserved;
+        bool cancelled;
         {
             AutoLock al(lock);
             reserved = takeReservationLocked();
+            cancelled = (state == HttpClientStreamState::Cancelled);
         }
         conn.releaseExpiredReservation(reserved);
+        # a stream cancelled while it waited (see cancel()) reports the cancellation, as when the wait ends with the
+        # connection ready
+        if (cancelled) {
+            throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+        }
         if (http_is_terminal_connection_error(err)) {
             throw err.err, err.desc, err;
         }
@@ -951,7 +959,8 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails; the description gives the error of the request, and the
         argument is that of the error (such as the start of an invalid status line of the response)
         @throw HTTPCLIENT-CANCELLED the stream was cancelled (see @ref cancel()), also while the request waited for its
-        connection to become ready
+        connection to become ready, when the wait ended with the connection ready or expired; the stream's reservation
+        is kept until the wait ends (a connection error that ends the wait is raised as it is)
         @throw HTTPCLIENT-STATE-ERROR the stream is in use (another request was made on it) or has ended; a stream whose
         request was not submitted (its wait for the connection expired, or its submit failed) can be used again
         @throw HTTPCLIENT-TIMEOUT if the request times out, also while it waits for its connection to become ready

@@ -582,6 +582,7 @@ public:
         cleanupImpl(b, xsink);
     }
 
+#ifdef DEBUG
     //! Test hook of dbg_http_client_stream_hold(): reserves, reads or releases a stream of a connection of the client
     /** @param action 1: reserves a stream of a connection to the client's target, as another request of its
         connection manager does (acquireConnectionAsyncRef(): a pooled connection, or a new one that is not ready
@@ -597,7 +598,7 @@ public:
     DLLLOCAL int64 dbgStreamHold(int64 action, ExceptionSink* xsink) {
         return dbgStreamHoldImpl(b, action, xsink);
     }
-
+#endif
 };
 
 //! The library-internal operations of QoreSSLCertificate (qore#4380)

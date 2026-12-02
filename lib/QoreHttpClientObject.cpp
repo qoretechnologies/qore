@@ -8765,15 +8765,22 @@ public:
                 "HTTPClient has been deleted; poll operation aborted");
             done = true;
             phase = Phase::DONE;
-            // The manager is owned by the HTTPClient that was destroyed —
-            // don't call releaseConnection on it.  But our own ref on
-            // pending_conn (acquired in the WAITING_CONNECT ctor) is still
-            // valid via the connection's own refcount, so deref it here.
+            // The manager's releaseConnection() is not called for the client that was destroyed, but the stream
+            // reservations that the operation owns are released once on the connections themselves, which our own
+            // references keep alive: the one of pending_conn while pending_mgr is set (the request's, or the
+            // connect's in connect mode, qore#7309) and the one of a redirect connection that was not installed;
+            // then the references are released
             if (pending_conn) {
+                if (pending_mgr) {
+                    pending_conn->releaseStreamReservation();
+                }
                 pending_conn->deref(xsink);
                 pending_conn = nullptr;
             }
             pending_mgr = nullptr;
+            if (request && request->task_conn) {
+                request->task_conn->releaseStreamReservation();
+            }
             releaseTaskConnUnlocked(xsink, false);
             clearPendingUnlocked(xsink);
             return nullptr;
@@ -11207,6 +11214,7 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
     http_priv->setEventQueueUnlocked(xsink, q, arg, with_data);
 }
 
+#ifdef DEBUG
 //! the connection whose stream dbg_http_client_stream_hold() holds (referenced), and the lock that protects it
 static std::mutex dbg_stream_hold_m;
 static HttpClientConnectionBase* dbg_stream_hold_conn = nullptr;
@@ -11249,6 +11257,7 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
     }
     return dbg_stream_hold_conn->getPendingStreamCount();
 }
+#endif
 
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;
