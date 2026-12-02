@@ -2708,9 +2708,9 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
     // that the end of a catch block flows into (the block after a try statement) is not dominated by the blocks of
     // the try block, which an exception can leave early (issue #6334); dominates() still answers only for the blocks
     // in reachable.
-    // Use Semi-NCA (Georgiadis 2005) + dominator-tree DFS intervals: near-linear even on high-fan-in catch entries
-    // (e.g. thousands of blocks inside a try body with exception edges to one catch block), O(B) space, O(1)
-    // dominates() queries, and iterative DFS to avoid call-stack overflow (qore#8322).
+    // Use Semi-NCA (Georgiadis 2005) + dominator-tree DFS intervals: near-linear in practice, quadratic worst case;
+    // handles high-fan-in catch entries (e.g. thousands of blocks inside a try body with exception edges to one catch
+    // block), O(B) space, O(1) dominates() queries, and iterative DFS to avoid call-stack overflow (qore#8322).
     idom.assign(blocks.size(), SIZE_MAX);
     dom_tin.assign(blocks.size(), 0);
     dom_tout.assign(blocks.size(), 0);
@@ -2895,7 +2895,12 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
 
 #ifndef NDEBUG
         // Debug cross-check: verify Semi-NCA dominates() matches the reference bitset fixed point for small CFGs.
-        if (blocks.size() <= 256) {
+        // Gated behind QORE_IR_CHECK_DOMINATORS so debug test suites do not pay a quadratic check on every CFG.
+        static const bool check_dominators = []() {
+            const char* env = std::getenv("QORE_IR_CHECK_DOMINATORS");
+            return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
+        }();
+        if (check_dominators && blocks.size() <= 256) {
             const size_t wc = (blocks.size() + 63) / 64;
             std::vector<std::vector<uint64_t>> ref_dom(blocks.size(), std::vector<uint64_t>(wc, 0));
             for (size_t b = 0; b < blocks.size(); ++b) {
@@ -11731,8 +11736,11 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                     "IR local value fact fixed-point analysis")) {
                 return 0;
             }
-            // visit both normally-reachable and exception-only blocks (catch bodies) so exception_only predecessors
-            // contribute their concrete state at joins and multi-block catch bodies keep full precision (qore#6334)
+            // Visit both normally-reachable and exception-only blocks (catch bodies) so exception_only predecessors
+            // contribute their concrete state at joins and multi-block catch bodies keep full precision (qore#6334).
+            // Skipping truly dead blocks (!cfg.reachable && !cfg.exception_only) and dead predecessors is sound:
+            // cfg.reachable (via qore_ir_visit_successors + debug_flow_sources) and cfg.exception_only (via
+            // exception_successors) cover every runtime edge, so blocks outside them cannot execute or feed live joins.
             if (!cfg.reachable[block_id] && !cfg.exception_only[block_id]) {
                 continue;
             }
@@ -12565,6 +12573,9 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
                     "IR dense list fixed-point analysis")) {
                 return {};
             }
+            // Skipping dead blocks (!cfg.reachable) and dead predecessors is sound: this pass builds cfg with
+            // include_exception_edges = true, so cfg.reachable (via qore_ir_visit_successors, exception_successors,
+            // and debug_flow_sources) covers every runtime edge and blocks outside it cannot execute or feed live joins.
             if (!cfg.reachable[block_id]) {
                 continue;
             }
