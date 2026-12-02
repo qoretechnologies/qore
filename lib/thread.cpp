@@ -114,6 +114,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <type_traits>
 #include <cerrno>
 #include <map>
 #include <random>
@@ -3355,8 +3356,10 @@ void ThreadEntry::abandonAfterFork() {
     lifecycle_cancel_gen = 0;
     lifecycle_cancels.clear();
     waiting_on = nullptr;
+    waiting_broadcast = nullptr;
     waiting_mutex = nullptr;
     wake_cond = nullptr;
+    wake_broadcast = nullptr;
     wake_mutex = nullptr;
     wake_next = -1;
     wake_queued = false;
@@ -20016,7 +20019,7 @@ public:
     }
 
     //! Queues a wakeup of the given entry's waiter; lck must be held and the waker started
-    void queue(ThreadEntry* entries, int tid, QoreCondition* cond, pthread_mutex_t* m) {
+    void queue(ThreadEntry* entries, int tid, void* cond, QoreCondBroadcastFn broadcast, pthread_mutex_t* m) {
         assert(started && started_pid == getpid());
         ThreadEntry& te = entries[tid];
         if (te.wake_queued) {
@@ -20024,6 +20027,7 @@ public:
             return;
         }
         te.wake_cond = cond;
+        te.wake_broadcast = broadcast;
         te.wake_mutex = m;
         te.wake_queued = true;
         te.wake_next = -1;
@@ -20108,7 +20112,8 @@ void QoreCondWaker::run() {
         te.wake_next = -1;
         te.wake_queued = false;
         te.wake_busy = true;
-        QoreCondition* cond = te.wake_cond;
+        void* cond = te.wake_cond;
+        QoreCondBroadcastFn broadcast = te.wake_broadcast;
         pthread_mutex_t* m = te.wake_mutex;
         sl.unlock();
         // the waiter cannot return from its wait while wake_busy is set, so the condition and mutex are alive;
@@ -20116,11 +20121,12 @@ void QoreCondWaker::run() {
         // checked for the request (and will see it)
         pthread_mutex_lock(m);
         pthread_mutex_unlock(m);
-        cond->broadcast();
+        broadcast(cond);
         sl.lock();
         te.wake_busy = false;
         if (!te.wake_queued) {
             te.wake_cond = nullptr;
+            te.wake_broadcast = nullptr;
             te.wake_mutex = nullptr;
         }
         done.broadcast();
@@ -20265,7 +20271,8 @@ void qore_stop_cond_waker() {
     cond_waker.stop();
 }
 
-int QoreThreadList::registerCondWait(int tid, QoreCondition* cond, pthread_mutex_t* m, bool limits_only) {
+int QoreThreadList::registerCondWait(int tid, void* cond, QoreCondBroadcastFn broadcast, pthread_mutex_t* m,
+        bool limits_only) {
     assert(tid >= 0 && tid < MAX_QORE_THREADS);
     {
         AutoLocker al(cond_waker.lck);
@@ -20276,6 +20283,7 @@ int QoreThreadList::registerCondWait(int tid, QoreCondition* cond, pthread_mutex
         ThreadEntry& te = entry[tid];
         assert(!te.waiting_on && !te.wake_queued && !te.wake_busy);
         te.waiting_on = cond;
+        te.waiting_broadcast = broadcast;
         te.waiting_mutex = m;
         te.waiting_limits_only = limits_only;
     }
@@ -20297,6 +20305,7 @@ void QoreThreadList::unregisterCondWait(int tid, pthread_mutex_t* m) {
     ThreadEntry& te = entry[tid];
     assert(te.waiting_mutex == m);
     te.waiting_on = nullptr;
+    te.waiting_broadcast = nullptr;
     te.waiting_mutex = nullptr;
     te.waiting_limits_only = false;
     if (!te.wake_queued && !te.wake_busy) {
@@ -20326,12 +20335,12 @@ void QoreThreadList::wakeCondWaiter(int tid, bool limit) {
     if (!pthread_mutex_trylock(te.waiting_mutex)) {
         // the waiter is not between its check for the request and its wait
         pthread_mutex_unlock(te.waiting_mutex);
-        te.waiting_on->broadcast();
+        te.waiting_broadcast(te.waiting_on);
         return;
     }
     // the mutex is held - possibly by the waiter about to block, or by the caller: hand the wakeup to the waker
     // thread, which was started when the waiter registered
-    cond_waker.queue(entry, tid, te.waiting_on, te.waiting_mutex);
+    cond_waker.queue(entry, tid, te.waiting_on, te.waiting_broadcast, te.waiting_mutex);
 }
 
 #ifndef NDEBUG
@@ -20405,8 +20414,19 @@ static bool qore_cancel_limits_only() {
     return td && td->dtor_cancel_defer_count;
 }
 
-int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 timeout_ms, ExceptionSink* xsink,
-        const char* operation, int (*before_block)(void*), void* before_block_arg) {
+//! The implementation of the cancellable condition waits, for any kind of condition variable with a pthread mutex
+/** @param cond the condition, woken with \a broadcast by a cancellation
+    @param broadcast wakes every waiter of \a cond
+    @param m the mutex that the caller holds and waits with
+    @param wait blocks on the condition, releasing \a m and holding it again when it returns; returns non-zero on a
+    timeout
+
+    See qore_cond_wait_cancellable() for the other parameters and the return value.
+*/
+template <typename Wait>
+static int qore_cond_wait_cancellable_intern(void* cond, QoreCondBroadcastFn broadcast, pthread_mutex_t* m,
+        ExceptionSink* xsink, const char* operation, int (*before_block)(void*), void* before_block_arg,
+        Wait wait) {
     // a fast route must never block
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     // a request made before the wait
@@ -20421,14 +20441,14 @@ int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 ti
         if (before_block && before_block(before_block_arg)) {
             return QORE_COND_RESULT_SUCCESS;
         }
-        return cond.wait2(m, timeout_ms) ? QORE_COND_RESULT_TIMEOUT : QORE_COND_RESULT_SUCCESS;
+        return wait() ? QORE_COND_RESULT_TIMEOUT : QORE_COND_RESULT_SUCCESS;
     }
 #ifdef DEBUG
     if (void (*register_hook)() = qore_cond_wait_register_hook.load()) {
         register_hook();
     }
 #endif
-    if (thread_list.registerCondWait(tid, &cond, m, qore_cancel_limits_only())) {
+    if (thread_list.registerCondWait(tid, cond, broadcast, m, qore_cancel_limits_only())) {
         if (xsink) {
             xsink->raiseErrnoException("THREAD-CREATION-FAILURE", errno, "%s: cannot start the condition waker "
                 "thread that wakes cancelled threads", operation);
@@ -20438,7 +20458,7 @@ int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 ti
         if (before_block && before_block(before_block_arg)) {
             return QORE_COND_RESULT_SUCCESS;
         }
-        return cond.wait2(m, timeout_ms) ? QORE_COND_RESULT_TIMEOUT : QORE_COND_RESULT_SUCCESS;
+        return wait() ? QORE_COND_RESULT_TIMEOUT : QORE_COND_RESULT_SUCCESS;
     }
     // a request made after the registration: either this check sees it, or the canceller sees the registration and
     // wakes the wait once it has held the mutex, which this thread holds until it blocks
@@ -20458,13 +20478,44 @@ int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 ti
         hook();
     }
 #endif
-    int rc = cond.wait2(m, timeout_ms);
+    int rc = wait();
     thread_list.unregisterCondWait(tid, m);
     // woken by a request, or a request made while waking up
     if (qore_check_cancel(xsink, operation)) {
         return QORE_COND_RESULT_INTERRUPTED;
     }
     return rc ? QORE_COND_RESULT_TIMEOUT : QORE_COND_RESULT_SUCCESS;
+}
+
+static void qore_condition_broadcast(void* cond) {
+    static_cast<QoreCondition*>(cond)->broadcast();
+}
+
+int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 timeout_ms, ExceptionSink* xsink,
+        const char* operation, int (*before_block)(void*), void* before_block_arg) {
+    return qore_cond_wait_cancellable_intern(&cond, qore_condition_broadcast, m, xsink, operation, before_block,
+        before_block_arg, [&cond, m, timeout_ms]() { return cond.wait2(m, timeout_ms); });
+}
+
+// the registry tries, locks and unlocks the mutex of a registered wait as a pthread mutex
+static_assert(std::is_same<std::mutex::native_handle_type, pthread_mutex_t*>::value,
+    "std::mutex must be a pthread mutex for its waits to be registered for a cancellation wakeup");
+
+static void qore_std_condition_broadcast(void* cond) {
+    static_cast<std::condition_variable*>(cond)->notify_all();
+}
+
+int qore_cond_wait_cancellable(std::condition_variable& cond, std::unique_lock<std::mutex>& l,
+        const std::chrono::steady_clock::time_point* deadline, ExceptionSink* xsink, const char* operation) {
+    assert(l.owns_lock());
+    return qore_cond_wait_cancellable_intern(&cond, qore_std_condition_broadcast, l.mutex()->native_handle(), xsink,
+        operation, nullptr, nullptr, [&cond, &l, deadline]() {
+            if (!deadline) {
+                cond.wait(l);
+                return 0;
+            }
+            return cond.wait_until(l, *deadline) == std::cv_status::timeout ? 1 : 0;
+        });
 }
 
 #ifdef DEBUG

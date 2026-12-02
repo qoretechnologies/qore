@@ -709,7 +709,10 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   wait for a pooled or a new connection is a cancellation point: it ends
   at once with `THREAD-CANCELLED` or `PROGRAM-INTERRUPTED` (qore#8301),
   and the caller's reservation and reference are released as on the other
-  failures.
+  failures.  So is the wait of an acquisition for another thread's creation
+  of the connection to the same origin (`create_cond_`), which reserves
+  nothing (qore#8307); it waits for up to the connect timeout (without a
+  limit for a negative one) and then takes the creation over.
 
 - **No in-band stale-detect timer** in `Http1ClientPollOperationPriv`.
   An earlier design had a 500ms (later 5s) `STALE_DETECT_TIMEOUT_MS` in

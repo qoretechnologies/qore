@@ -17,7 +17,11 @@
     both scans of the pool (the first one and the recheck after a miss), plain and streaming-send acquisitions, the
     connection's error, the timeout and the shutdown of the manager during the wait, the cancellation of the waiting
     thread, which ends the wait at once (qore#8301), the release of the caller's reservation and reference after each
-    failure, and asynchronous acquisitions, which do not wait.
+    failure, and asynchronous acquisitions, which do not wait.  They also check the wait of an acquisition for another
+    thread's creation of the connection to its origin (qore#8307): a cancellation ends it at once, with a connect
+    timeout and without one, for synchronous and asynchronous acquisitions, leaving the creation with its creator and
+    reserving nothing; the end of the creation wakes it; and the connect timeout (0 and positive) makes the waiter
+    take the creation over.
 */
 class HttpClientPoolHitReadinessTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientPoolHitReadiness", "1.0", \ARGV) {

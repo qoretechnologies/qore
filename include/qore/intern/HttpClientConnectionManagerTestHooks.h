@@ -61,6 +61,13 @@ DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionManagerBase* mgr)> qore
 */
 DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionBase* conn, bool recheck)>
     qore_http_manager_pool_hit_wait_hook;
+
+//! Called by a connection acquisition of HttpClientConnectionManagerBase that found that another thread is creating
+//! the connection for its origin, once before it waits for the creation to end, with the manager's create_lock_ held
+//! (debug builds only)
+/** Lets a unit test cancel the acquisition while it waits (qore#8307); the hook must not take the manager's locks.
+*/
+DLLLOCAL extern std::atomic<void (*)(HttpClientConnectionManagerBase* mgr)> qore_http_manager_create_wait_hook;
 #endif
 
 #endif

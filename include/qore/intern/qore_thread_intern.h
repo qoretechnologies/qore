@@ -36,6 +36,8 @@
 
 class RuntimeConfig;
 
+#include <chrono>
+#include <condition_variable>
 #include <atomic>
 #include <functional>
 #include <vector>
@@ -44,6 +46,7 @@ class RuntimeConfig;
 #include <map>
 #include <optional>
 #include <memory>
+#include <mutex>
 #include <new>
 
 #include "qore/intern/QoreSandboxLimits.h"
@@ -4237,6 +4240,28 @@ private:
 DLLLOCAL int qore_cond_wait_cancellable(QoreCondition& cond, pthread_mutex_t* m, int64 timeout_ms,
         ExceptionSink* xsink, const char* operation, int (*before_block)(void*) = nullptr,
         void* before_block_arg = nullptr);
+
+//! Waits on a std::condition_variable until it is notified, the deadline passes, or the thread is cancelled or
+//! interrupted
+/** As qore_cond_wait_cancellable(QoreCondition&, ...) for a std::condition_variable and its std::mutex, whose
+    registration for the cancellation wakeup broadcasts with std::condition_variable::notify_all() after holding the
+    mutex: a cancellation request or program interrupt wakes the wait at once, also when it is made just before the
+    thread blocks (qore#8307).  The wait can return without a notification (as any condition wait), so the caller
+    checks its own condition in a loop.
+
+    @param cond the condition to wait on
+    @param l the lock of the condition's mutex, held by the caller; it is held again when this returns, whatever the
+    result
+    @param deadline the time at which the wait times out, or nullptr to wait without a limit
+    @param xsink for the cancellation exception; may be nullptr
+    @param operation the operation named in the cancellation exception
+
+    @return QORE_COND_RESULT_SUCCESS if woken, QORE_COND_RESULT_TIMEOUT if the deadline has passed, or
+    QORE_COND_RESULT_INTERRUPTED if the thread was cancelled or interrupted (or the condition waker thread could not
+    be started), in which case an exception has been raised on \a xsink if it is not nullptr
+*/
+DLLLOCAL int qore_cond_wait_cancellable(std::condition_variable& cond, std::unique_lock<std::mutex>& l,
+        const std::chrono::steady_clock::time_point* deadline, ExceptionSink* xsink, const char* operation);
 
 //! Stops the condition waker thread; called when no thread can be waiting any more
 DLLLOCAL void qore_stop_cond_waker();

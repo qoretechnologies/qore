@@ -17,7 +17,9 @@
     server's SETTINGS frame, which makes the connection ready, or its failure, is sent while it waits.  The wait for
     a pooled connection and for a new one ends at once with THREAD-CANCELLED when the thread is cancelled, or with
     PROGRAM-INTERRUPTED when its Program is interrupted (qore#8301); the hold point \c "connect-wait" reports that
-    the request waits for its new connection.
+    the request waits for its new connection.  The wait of a request for another thread's creation of the connection
+    to the same origin ends in the same way (qore#8307): the creator is held at \c "connect-wait" with the creation
+    taken, and the hold point \c "create-wait" reports that the second request waits for the creation.
 */
 
 %modern
@@ -29,6 +31,8 @@
 
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
+#! the hang guard in milliseconds
+const HangGuardMs = 60000;
 
 #! no connect timeout: a wait for a connection that is never made ready ends only with a cancellation or interrupt,
 #! never with the connection's own connect timeout (qore#8301)
@@ -262,6 +266,10 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
             \testSendNewConnectionCancelled());
         addTestCase("a Program interrupt ends the wait of send() for its new connection",
             \testSendNewConnectionInterrupted());
+        addTestCase("a cancellation ends the wait of send() for another thread's creation of the connection",
+            \testCreateWaitCancelled());
+        addTestCase("a Program interrupt ends the wait of send() for another thread's creation of the connection",
+            \testCreateWaitInterrupted());
         addTestCase("a connect of a deleted client releases its reservation once", \testConnectDeletedClient());
         addTestCase("a streamed send releases its reservation once", \testStreamedSend());
         addTestCase("an HTTP/2 extended CONNECT releases its reservation once", \testHttp2Connect());
@@ -627,6 +635,106 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
         sm.requestInterrupt();
         # the connection is never made ready: only the interrupt ends the wait
         return result.get(HangGuard);
+    }
+
+    #! Runs a request of the client that creates its connection and holds it in its wait for the connection, with
+    #! the creation of the connection to the origin taken; returns the queue that gets its result
+    /** @param release the Counter that releases the request from the \c "connect-wait" hold point when it reaches
+        zero
+        @param other_connect a Counter of 1 that the \c "connect-wait" hold point, armed again to report only once the
+        creator is held, decrements if another request creates a connection of its own
+    */
+    private Queue startHeldCreator(HTTPClient hc, Counter release, Counter other_connect) {
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "connect-wait", reached, release);
+        Queue result();
+        runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+        assertEq(0, reached.waitForZero(HangGuard), "the creator waits for its new connection");
+        call_function("dbg_http_hold_at", "connect-wait", other_connect, new Counter());
+        return result;
+    }
+
+    #! Checks that the held creator's request is answered once it is released and its connection is made ready, and
+    #! that no reservation of the client's connection is left
+    private checkCreatorCompletes(H2ProbeServer server, HTTPClient hc, Queue creator_result, Counter release) {
+        release.dec();
+        server.sendSettings();
+        hash<auto> res = creator_result.get(HangGuard);
+        assertEq(204, res.rv.status_code, sprintf("the creator's request is answered: %y", res.ex.err));
+        assertEq(1, hold(hc), "no reservation of the client's connection is left");
+    }
+
+    #! a request waiting for another thread's creation of the connection to the origin ends with THREAD-CANCELLED when
+    #! its thread is cancelled, and the creator's connection completes (qore#8307)
+    /** No connect timeout: only the cancellation can end the wait for the creation
+    */
+    testCreateWaitCancelled() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter release(1);
+            # the creator is released on every exit
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            Counter other_connect(1);
+            Queue creator_result = startHeldCreator(hc, release, other_connect);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "create-wait", reached, new Counter());
+            Queue result();
+            int tid = runCancellable(result, hash<auto> sub () { return hc.send(NOTHING, "GET", "/"); });
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the creation of the connection");
+            # the request is made once the wait is registered for the cancellation wakeup, so that the cancellation
+            # ends the wait itself
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "create wait test", HangGuardMs),
+                "the wait for the creation of the connection is a registered cancellable wait");
+            hash<auto> res = result.get(HangGuard);
+            assertEq("THREAD-CANCELLED", res.ex.err, "the cancelled request ends with THREAD-CANCELLED");
+            # the request waited for the creation until it was cancelled: it did not take the creation over
+            assertEq(1, other_connect.getCount(), "the cancelled request created no connection of its own");
+            checkCreatorCompletes(server, hc, creator_result, release);
+        }, False, NoConnectTimeout);
+    }
+
+    #! a request of a Program whose SandboxManager requests an interrupt while the request waits for another thread's
+    #! creation of the connection to the origin ends with PROGRAM-INTERRUPTED, and the creator's connection, made
+    #! outside the Program, completes (qore#8307)
+    testCreateWaitInterrupted() {
+        run(True, sub (H2ProbeServer server, HTTPClient hc) {
+            Counter release(1);
+            # the creator is released on every exit
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+            Counter other_connect(1);
+            Queue creator_result = startHeldCreator(hc, release, other_connect);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "create-wait", reached, new Counter());
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            p.setSandboxManager(sm);
+            p.parse("hash<auto> sub do_send(HTTPClient hc) { return hc.send(NOTHING, \"GET\", \"/\"); }",
+                "create-wait-interrupt");
+            Queue result();
+            int tid = background sub () {
+                try {
+                    result.push({"rv": p.callFunction("do_send", hc)});
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"ex": ex});
+                }
+            }();
+            assertEq(0, reached.waitForZero(HangGuard), "the request waits for the creation of the connection");
+            # the interrupt is requested once the wait is registered for the cancellation wakeup, so that the
+            # interrupt ends the wait itself
+            assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, HangGuardMs),
+                "the wait for the creation of the connection is a registered cancellable wait");
+            sm.requestInterrupt();
+            hash<auto> res = result.get(HangGuard);
+            assertEq("PROGRAM-INTERRUPTED", res.ex.err, sprintf("the interrupted request ends with "
+                "PROGRAM-INTERRUPTED: %s: %s", res.ex.err, res.ex.desc));
+            # the request waited for the creation until it was interrupted: it did not take the creation over
+            assertEq(1, other_connect.getCount(), "the interrupted request created no connection of its own");
+            checkCreatorCompletes(server, hc, creator_result, release);
+        }, False, NoConnectTimeout);
     }
 
     testSend() {

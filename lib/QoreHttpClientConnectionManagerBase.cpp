@@ -55,11 +55,13 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #ifdef DEBUG
 std::atomic<void (*)(HttpClientConnectionBase*)> qore_http_manager_new_connection_hook{nullptr};
 std::atomic<void (*)(HttpClientConnectionManagerBase*)> qore_http_manager_pool_miss_hook{nullptr};
 std::atomic<void (*)(HttpClientConnectionBase*, bool)> qore_http_manager_pool_hit_wait_hook{nullptr};
+std::atomic<void (*)(HttpClientConnectionManagerBase*)> qore_http_manager_create_wait_hook{nullptr};
 #endif
 
 //! Raises the error of a new connection that closed before its first request, as its connect failed
@@ -559,7 +561,8 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
         // 2. No live connection — serialize creation per key.  First
         // thread sets `creating_[key]`, others wait on `create_cond_`
-        // up to connect_timeout.  On timeout, the waiter takes over.
+        // up to connect_timeout (without a limit if it is negative, as for
+        // the connection itself).  On timeout, the waiter takes over.
         {
             std::unique_lock<std::mutex> cl(b->create_lock_);
             if (b->creating_.count(key)) {
@@ -569,10 +572,34 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     return nullptr;
                 }
 
-                auto deadline = std::chrono::steady_clock::now()
-                    + std::chrono::milliseconds(b->opts_.connect_timeout_ms);
-                bool became_free = b->create_cond_.wait_until(cl, deadline,
-                    [b, &key]() { return b->creating_.count(key) == 0; });
+#ifdef DEBUG
+                // tests are told here that the acquisition found the key taken and waits for its creation to end,
+                // with create_lock_ held: the hook takes no lock of the manager, and the hold point is armed only to
+                // report it (qore#8307)
+                if (void (*hook)(HttpClientConnectionManagerBase*) = qore_http_manager_create_wait_hook.load()) {
+                    hook(b);
+                }
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::CreateWait);
+#endif
+                const bool no_limit = b->opts_.connect_timeout_ms < 0;
+                const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
+                    + std::chrono::milliseconds(no_limit ? 0 : b->opts_.connect_timeout_ms);
+                bool became_free = true;
+                while (b->creating_.count(key)) {
+                    if (!no_limit && std::chrono::steady_clock::now() >= deadline) {
+                        became_free = false;
+                        break;
+                    }
+                    // the wait ends at once if the thread is cancelled or its program interrupted: it is registered
+                    // for the cancellation wakeup, which notifies create_cond_ after holding create_lock_ (qore#8307);
+                    // the caller has reserved nothing yet, and the lock is held again on every result
+                    if (qore_cond_wait_cancellable(b->create_cond_, cl, no_limit ? nullptr : &deadline, xsink,
+                            "waiting for another thread to create the HTTP client connection")
+                            == QORE_COND_RESULT_INTERRUPTED) {
+                        assert(*xsink);
+                        return nullptr;
+                    }
+                }
                 if (became_free) {
                     // Another thread finished creating — loop back and
                     // try the pool scan again.
