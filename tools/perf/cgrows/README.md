@@ -180,6 +180,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
 | `bench-dispatch.q` | `qp` `qs` `vm` `cp` | method calls that native code dispatches at run time (qore#8060): `Queue::push()` and `Queue::size()` of a builtin class, a method of a class called on an object of a subclass that overrides it (found by name), `copy()` of an object |
 | `bench-file.q` | `fo` `st` `di` `fos` `sts` `dis` | file policy checks of code that no sandbox governs: a `File` open and close (2 policy lookups), `hstat()` of a file (1), `Dir::chdir()` and `listFiles()` (4); the same after a sandbox is attached to another Program, so that sandboxed code exists in the process (qore#6942) |
+| `bench-xpgm.q` | `xfr` `xcl` | a call through a reference to a function of one int parameter of another Program (from `Program::getCallReference()`), and of a closure of one int parameter that another Program created, given to the loop's function as a typed parameter; compare with `bench-funcref.q`'s `fr` and `cl` (qore#8208) |
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with
