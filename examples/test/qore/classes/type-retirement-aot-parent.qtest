@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
-# test-platform: macos - AOT module loading of a class whose parent class is in another compiled module
 
 %modern
 %no-child-restrictions

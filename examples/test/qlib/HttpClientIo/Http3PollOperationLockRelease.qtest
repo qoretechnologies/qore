@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 (QUIC) client poll operation completion actions released while other threads use it
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

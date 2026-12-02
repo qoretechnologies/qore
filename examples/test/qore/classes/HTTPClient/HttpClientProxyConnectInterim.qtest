@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - proxy CONNECT responses read from TCP and TLS sockets and TLS connections through the tunnel
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # The interim (1xx other than 101) responses of a proxy to CONNECT are skipped, and the proxy's final response

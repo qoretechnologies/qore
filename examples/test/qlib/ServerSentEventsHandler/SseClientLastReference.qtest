@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads, a live HTTP event stream and the destruction of its client in another thread
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

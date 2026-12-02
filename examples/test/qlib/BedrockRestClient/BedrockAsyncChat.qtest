@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - async I/O controller streams, the I/O-thread decoding of AWS event streams, executor threads
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

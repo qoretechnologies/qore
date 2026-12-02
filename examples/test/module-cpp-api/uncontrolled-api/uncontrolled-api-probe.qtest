@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - the cases other than the execution-mode matrix check the refusal in the test's own process
-# test-platform: macos - JIT and AOT code generation of builtin calls that a sandbox refuses
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

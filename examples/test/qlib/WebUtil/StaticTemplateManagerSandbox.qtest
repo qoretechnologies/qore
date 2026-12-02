@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the sandbox filesystem checks of the host functions that template code calls
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

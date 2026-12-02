@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections, the async I/O controller's handler pool and socket closes
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

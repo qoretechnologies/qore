@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # HttpServerH3ResponseAfterReset.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - HTTP/3 (QUIC) stream resets by the client and the close of a stream before its response
 #
 # qoretechnologies/qore#7803: a handler that answered a request after its client had given up on it (the client resets
 # the stream at the deadline of its request) had its response refused by nghttp3 with ERR_STREAM_NOT_FOUND, as the

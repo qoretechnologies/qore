@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - AOT serialization of closure IR in member initializers and its JIT/qcc execution
 
 %modern
 

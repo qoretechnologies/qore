@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # HttpServerH2StreamLimit.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - HTTP/2 connections over TLS sockets, their stream limit and the server's closing of them
 #
 # qoretechnologies/qore#7770: the server ends its half of an HTTP/2 WebSocket stream (RFC 8441) after its WebSocket
 # connection has closed; a client that then closes its WebSocket without ending its half of the stream (Chromium)

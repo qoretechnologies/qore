@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - its trusted and sandboxed code runs in Programs of the test's own process, of each mode
-# test-platform: macos - serialization by JIT-compiled and qcc-compiled native code (an executable)
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
