@@ -76,9 +76,42 @@ DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase
     @param xsink for the exceptions of the step
     @param rejected if not null, set to true if the step was refused (the operation ended, or another thread runs a
     step)
+    @param terminal if not null, set to true if the step was refused because the operation has ended or is being
+    aborted (it is never continued again), false if another caller runs its step (qore#8311)
 */
 DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
-        bool* rejected = nullptr);
+        bool* rejected = nullptr, bool* terminal = nullptr);
+
+//! Aborts a poll operation at the boundary that every caller of abort() from outside the operation uses (the
+//! Qore-language abort(), the asynchronous I/O controller, a DelegatingPollOperation; qore#8311)
+/** For an operation that claims a socket, an abort and a step never overlap: an abort requested while a step runs is
+    made when the step ends (the step's result is then discarded with SOCKET-POLL-OPERATION-ENDED), and no step
+    begins while an abort runs.  The claim is thus handed over only once no step can use the socket any more.  An
+    aborted operation has ended and is not continued again.
+*/
+DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
+
+//! Reports the refusal of a nested step to the caller of the outer step (qore_socket_poll_op_continue()), for a wrapper
+//! that makes the nested step with a refusal report of its own; \a terminal tells whether the refusal is terminal (the
+//! operation ended) or another caller runs the step (qore#8311)
+DLLLOCAL void qore_socket_poll_step_report_rejected(bool terminal);
+
+//! the outcome of a request for an abort (requestAbort() of a socket poll operation; qore#8311)
+enum : int {
+    //! the caller makes the abort now
+    QORE_POLL_ABORT_NOW = 0,
+    //! a step runs: its end makes the abort
+    QORE_POLL_ABORT_DEFERRED = 1,
+    //! an abort is pending or runs already: the request is merged with it
+    QORE_POLL_ABORT_COALESCED = 2,
+};
+
+//! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
+DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
+
+//! Returns the caller-supplied operation of the delegate step (PollPipeline::addDelegate()) that a PollPipeline runs,
+//! or nullptr
+DLLLOCAL SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op);
 
 #ifdef DEBUG
 //! the points where a test holds a step of a socket poll operation (qore#8298)
@@ -87,6 +120,10 @@ enum class QoreDbgPollStepHoldPoint : int {
     Admitted = 0,
     //! the asynchronous I/O controller's step of the operation returned (or was refused), before its result is used
     ControllerStepped = 1,
+    //! an admitted step has passed the check of its terminal state and is about to call the operation
+    Checked = 2,
+    //! a step has ended and is about to make the abort that waited for it
+    AbortDeferred = 3,
 };
 
 //! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)

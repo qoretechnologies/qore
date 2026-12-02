@@ -26652,17 +26652,20 @@ static QoreValue f_dbg_close_socket_directly(const QoreListNode* params, Runtime
 //! Debug-only: arms the step hold of a socket poll operation at a point (qore#8298)
 /** The next step of the operation that reaches the point waits there until dbg_poll_step_release() releases it: at 0,
     a step that qore_socket_poll_op_continue() has admitted, before it calls the operation; at 1, the step of the
-    asynchronous I/O controller, after it returned or was refused
+    asynchronous I/O controller, after it returned or was refused; at 2, an admitted step that has passed the check
+    of its terminal state, before it calls the operation; at 3, a step that has ended, before it makes the abort that
+    waited for it (qore#8311)
 */
 static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
     int64 point = get_param_value(params, 1).getAsBigInt();
-    if (point < 0 || point > 1) {
+    if (point < 0 || point > 3) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
+    // a native poll operation of any class (also a DelegatingPollOperation; qore#8311)
     ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
-        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATION, xsink)), xsink);
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink)), xsink);
     if (!op) {
         if (!*xsink) {
             xsink->raiseException("DBG-ARGUMENT-ERROR", "the object is not a socket poll operation");
@@ -26677,7 +26680,7 @@ static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&
 //! Debug-only: waits until a step is held at the point; returns false if none is held within the timeout
 static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point < 0 || point > 1) {
+    if (point < 0 || point > 3) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
@@ -26688,7 +26691,7 @@ static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeCo
 //! Debug-only: releases the step held at the point, and disarms it
 static QoreValue f_dbg_poll_step_release(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     int64 point = get_param_value(params, 0).getAsBigInt();
-    if (point < 0 || point > 1) {
+    if (point < 0 || point > 3) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }

@@ -200,6 +200,12 @@ protected:
     /** Also in the padding after \c set_non_block
     */
     bool step_active = false;
+    //! true from an abort that the shared abort entry (qore_socket_poll_op_abort()) took while a step ran, or that it
+    //! runs, until the abort has ended; with the socket's lock held (qore#8311)
+    /** In the last byte of the padding after \c set_non_block: no step begins while it is set, and an abort requested
+        while a step runs is made when the step ends, so that no step uses the socket after its claim was handed over
+    */
+    bool abort_pending = false;
     //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
     unsigned non_block_direction = NB_ALL;
 

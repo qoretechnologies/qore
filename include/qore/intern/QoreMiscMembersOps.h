@@ -685,14 +685,33 @@ public:
     DLLLOCAL int beginStep(ExceptionSink* xsink) {
         return beginStepImpl(b, xsink);
     }
-    //! ends a step under the socket's lock: an operation whose step raised an error has ended and releases its claim,
-    //! one that reached its goal releases its claim (qore#8298)
-    DLLLOCAL static void endStepImpl(SocketPollSocketOperationBase* b, bool error);
-    DLLLOCAL void endStep(bool error) {
-        endStepImpl(b, error);
+    //! checks under the socket's lock whether the operation was marked ended after step admission (qore#8311)
+    DLLLOCAL static int checkEndedImpl(SocketPollSocketOperationBase* b, ExceptionSink* xsink);
+    DLLLOCAL int checkEnded(ExceptionSink* xsink) {
+        return checkEndedImpl(b, xsink);
     }
-    //! ends the operation with an error without using the socket's descriptor: releases its claim and marks it ended,
-    //! as the controller does for a wait whose descriptor was closed or replaced (qore#8298)
+    //! ends a step under the socket's lock: an operation whose step raised an error or was marked ended releases its
+    //! claim, and one that reached its goal releases its claim, unless an abort is pending, which releases it; returns
+    //! QORE_POLL_STEP_ENDED if the operation was marked ended while the step succeeded and QORE_POLL_STEP_ABORT if an
+    //! abort waits for the step (qore#8298, qore#8311)
+    DLLLOCAL static int endStepImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL int endStep(bool error) {
+        return endStepImpl(b, error);
+    }
+    //! takes an abort for the shared abort entry under the socket's lock: returns a QORE_POLL_ABORT_* outcome (the
+    //! caller makes it and then calls finishAbort(), a step that runs makes it when it ends, or an abort that is
+    //! pending or runs is the same abort); a pending abort owns the disposal of the claim (qore#8311)
+    DLLLOCAL static int requestAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL int requestAbort() {
+        return requestAbortImpl(b);
+    }
+    //! ends an abort that requestAbort() took: the operation has ended and is not continued again (qore#8311)
+    DLLLOCAL static void finishAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void finishAbort() {
+        finishAbortImpl(b);
+    }
+    //! ends the operation with an error without using the socket's descriptor: marks it ended and releases its claim
+    //! unless a step is currently active (in which case endStep() releases the claim, qore#8298, qore#8311)
     DLLLOCAL static void endWithErrorImpl(SocketPollSocketOperationBase* b);
     DLLLOCAL void endWithError() {
         endWithErrorImpl(b);
