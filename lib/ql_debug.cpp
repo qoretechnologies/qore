@@ -28292,6 +28292,28 @@ static QoreValue f_dbg_async_io_pause_after_delivery(const QoreListNode* params,
         get_param_value(params, 0).getAsBool());
 }
 
+//! Debug-only: returns the timing that the async I/O controller recorded for the operation with an owner (qore#7694)
+/** Returns a hash with the members \c armed_deadline_us (the deadline that the controller armed for the operation's
+    timeout, 0 if none) and \c enqueued_us (the time at which it pushed the operation's completion to its result
+    Queue, 0 if it has not), both on the monotonic clock of clock_get_monotonic_us() in microseconds, or @ref nothing
+    if the controller has no timing for the owner (the timing of the last 4096 owners that armed a deadline is kept; an
+    owner that more than one operation was submitted with holds the timing of the last).  A waiter that returns long
+    after its operation's timeout compares its own return time with the two to tell a completion that the controller
+    enqueued late from a waiter that was resumed late.
+ */
+static QoreValue f_dbg_get_async_io_completion_timing(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper owner(get_hard_value_param(params, 0));
+    int64 armed = 0, enqueued = 0;
+    if (!AsyncIoControllerPriv::dbgGetCompletionTiming(owner->c_str(), armed, enqueued)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("armed_deadline_us", armed, xsink);
+    rv->setKeyValue("enqueued_us", enqueued, xsink);
+    return rv.release();
+}
+
 //! Debug-only: makes the next callback worker that sends the result of a continuePoll() step of an async I/O
 //! operation to the I/O thread wait after sending it, or ends that wait
 /** Tests use this to check what a thread that has received an operation's result observes before the callback
@@ -42838,6 +42860,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_generic_parent_check_steps", f_dbg_generic_parent_check_steps, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_async_io_completion_timing", f_dbg_get_async_io_completion_timing, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "owner");
     qns.addBuiltinVariant("dbg_live_internal_owner_sets", f_dbg_live_internal_owner_sets, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_class_hierarchy_walk_steps", f_dbg_class_hierarchy_walk_steps, QCF_NO_FLAGS,
