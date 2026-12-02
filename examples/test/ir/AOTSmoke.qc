@@ -11586,11 +11586,6 @@ public namespace TzPathMod {
         list<list<string>> cases = (
             # a sandbox without a time zone path budget governs the library module's code as it governs the Program
             (env, "SB=" + dir, "the %set-time-zone directive cannot name a zoneinfo file path in a restricted Program"),
-            # code that a sandbox governs names the module in the module path by its path: the module takes the
-            # Program's restrictions; with a budget, a Program that ignores the module's directive still cannot use
-            # the path of its literals, which is not its own zone
-            (env, "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod, "the time zone of a date literal is the zoneinfo "
-                "file path '" + path + "', which cannot be loaded in a restricted Program"),
             # the module outside the module path, which the module search does not find, named by its path: the
             # module takes the restrictions of the Program that loads it
             (outside_env, "MODPATH=" + mod, "the %set-time-zone directive cannot name a zoneinfo file path in a "
@@ -11610,6 +11605,19 @@ public namespace TzPathMod {
             assertRegex("^MODULE-LOAD-ERROR: ", out, name);
             assertTrue(out.find(c[2]) >= 0, name + ": " + out);
             # no date at all, in the zone's offsets or in UTC
+            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
+        }
+
+        # code that a sandbox governs names the module in the module path by its path: the load would register the
+        # module under the name of the module in the module path for every later user, so it is refused before the
+        # module is loaded at all (qore#7908), and the module's zone path is never reached
+        {
+            string c = "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod;
+            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir));
+            string name = "restricted Program [" + c + "]";
+            assertRegex("^LOAD-MODULE-ERROR: ", out, name);
+            assertTrue(out.find("cannot load module 'TzPathMod' from path") >= 0, name + ": " + out);
+            assertTrue(out.find("under the name of module") >= 0, name + ": " + out);
             assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
         }
     }
