@@ -20703,9 +20703,12 @@ static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* opera
 }
 
 QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const QoreStringNode* reason, int tid,
-        bool full) {
+        bool full, bool typed) {
     assert(hashdeclThreadCancelInfo);
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclThreadCancelInfo, nullptr), nullptr);
+    // the argument of THREAD-CANCELLED is an untyped hash (qore#8313): handlers of any exception read keys of \c arg
+    // that another error has (ex: "ex.arg.status_code ?? -1"), which raise INVALID-MEMBER on a hashdecl
+    ReferenceHolder<QoreHashNode> h(typed ? new QoreHashNode(hashdeclThreadCancelInfo, nullptr)
+        : new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
     if (scope) {
         ph->setKeyValueIntern("source", new QoreStringNode("scope"));
@@ -21346,7 +21349,7 @@ QoreHashNode* qore_thread_cancel_info() {
         bool in_scope = check_cancel_in_scope(tid, &reason_ptr);
         ReferenceHolder<QoreStringNode> reason(reason_ptr, nullptr);
         if (in_scope) {
-            return qore_make_thread_cancel_info(nullptr, *reason, tid);
+            return qore_make_thread_cancel_info(nullptr, *reason, tid, true, true);
         }
     }
     if (bits & QCR_SCOPE_CANCEL) {
@@ -21354,7 +21357,7 @@ QoreHashNode* qore_thread_cancel_info() {
         if (td) {
             if (const qore_cancel_scope* scope = qore_find_requested_scope(td)) {
                 return qore_make_thread_cancel_info(scope, nullptr, tid,
-                    scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)));
+                    scope->isCreatorProgram(qore_cancel_scope_code_program_id(td)), true);
             }
         }
     }
