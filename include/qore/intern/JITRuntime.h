@@ -2633,6 +2633,16 @@ const QoreClass* qore_rt_get_aot_override_class_v1(QoreAOTContext* ctx, int32_t 
 */
 const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext* ctx, uint64_t value);
 
+//! Returns the address of the status of an object, which AOT code reads at each call of a retained receiver
+/** For a receiver that the function holds for the whole invocation (#5578 step 5a-2): the code compares the status
+    with OS_OK (0) at each call, as qore_object_private::checkFastCallEntry() does first, and takes the receiver
+    class helper for any other status.  Weak in generated code.
+
+    @return the address of the object's status (a 32-bit integer read atomically), or nullptr if the value is not an
+    object
+*/
+const void* qore_rt_get_object_status_view_v1(uint64_t value);
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);

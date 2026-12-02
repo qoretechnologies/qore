@@ -463,6 +463,16 @@ private:
     //! override branches of such a function read the overrides' classes once per invocation (#5578 step 5a-3); in a
     //! function without a loop, whose calls run once per invocation, they check each override with the combined guard
     int aot_function_has_loop = -1;
+    //! a receiver that the function holds for the whole invocation (#5578 step 5a-2): its value at the entry, and the
+    //! storage of its class as the receiver class helper gives it and of the address of its status, which the first
+    //! call that needs them fetches (the storage is cleared at the entry)
+    struct AotRetainedReceiver {
+        llvm::Value* snapshot;
+        llvm::AllocaInst* class_slot;
+        llvm::AllocaInst* status_slot;
+    };
+    //! the retained receivers of the function being lowered, by local
+    std::unordered_map<const LocalVar*, AotRetainedReceiver> aot_retained_receivers;
     // The callee AOT contexts and fast entries of the calls of other modules' functions (qore#6035), loaded once in
     // the logical function entry like aot_call_target_contexts
     std::unordered_map<int32_t, std::pair<llvm::Value*, llvm::Value*>> aot_cross_module_targets;
@@ -2284,6 +2294,24 @@ private:
             const std::vector<uint32_t>& raw_arg_ids,
             const std::vector<llvm::Value*>& boxed_args,
             llvm::Module& module);
+
+    //! Returns true if a local holds its entry value for the whole invocation, so that no other object can be given
+    //! the address of that value while the function runs (the condition of qore#7631; design rule 3 of #5578)
+    bool isRetainedReceiverLocal(const LocalVar* local) const;
+
+    //! Collects the locals whose entry values a receiver can be: its value is the load of such a local or a PHI of
+    //! such loads (at most 16 values and 4 locals); returns false if it can be anything else
+    bool collectRetainedReceiverOwners(uint32_t value_id, std::vector<const LocalVar*>& owners) const;
+
+    //! Emits the class of the receiver of a call whose overrides the code calls inline (#5578 step 5a-2)
+    /** For a receiver that is the entry value of a retained local (collectRetainedReceiverOwners()), its class from
+        the receiver class helper is fetched once per invocation, and its status is read at each call and compared
+        with OS_OK; a receiver that is another value, or whose status is not OS_OK, takes the helper.  Returns nullptr
+        if the receiver has no retained owner.
+    */
+    llvm::Value* emitRetainedOverrideReceiverClass(uint32_t value_id, llvm::Value* value,
+        llvm::FunctionCallee receiver_helper, llvm::Module& module, llvm::Function* llvm_func);
+
     bool fastEntryNativeArgsNeedNothingGuard(const BatchCalleeInfo& info,
             const std::vector<uint32_t>& raw_arg_ids) const;
     llvm::Constant* getNothingReturnValue() const;
