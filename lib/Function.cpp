@@ -9588,12 +9588,15 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
             all_params_direct_safe = false;
         }
     }
-    // If function uses argv (variadic), inline direct path would always pass NOTHING for argv.
-    // Ineligible: must go through qore_rt_call_fast which builds argv from excess args.
-    // Direct params eligible: all params ir_only, all have slot IDs,
-    // none need TLS lvalue semantics, and not variadic.
+    // A function that uses argv (its argv variable, the implicit arguments, a closure that captures them, or a frame
+    // that a debugger can inspect: see getIRContextFlags()) binds its parameters on the runtime stack, where the call
+    // also binds argv from the excess arguments.  Every user function has an argv variable (see
+    // UserSignature::parseInitPushLocalVars()), so the variable's existence is not the test: it made the direct
+    // parameters of no parsed function eligible (qore#8300).
+    // Direct params eligible: all params ir_only, all have slot IDs, none need TLS lvalue semantics, and argv not
+    // used
     func->direct_params_eligible = all_params_ir_only && all_params_have_slots
-        && all_params_direct_safe && !signature.argvid;
+        && all_params_direct_safe && !getIRContextFlags(func).uses_argv;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
     if (func->has_throw_dismissal) {
