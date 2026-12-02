@@ -18493,6 +18493,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
         }
         qore_rt_assert_own_program_code(exec_pgm, uvb);
         QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
+        // the override belongs to the call that the lent object's grant is made for (qore#8154)
+        if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+            ptcch.refreshCapability();
+        }
         // the frame storage of the call keeps the method on the stack through the check of its return value; the native
         // body keeps an instantiation of execJITWithDeopt() of its own, which keeps its call as fast as without the
         // storage, and the IR bodies (direct parameters, or the parameters instantiated above) share another
@@ -25783,6 +25787,10 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         }
         qore_rt_assert_own_program_code(exec_pgm, uvb);
         QoreRtUserCallOverrideHelper po_override(exec_pgm, uvb, caller_pgm);
+        // the override belongs to the call that the lent object's grant is made for (qore#8154)
+        if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+            ptcch.refreshCapability();
+        }
         const bool use_native = !use_direct_params && uvb->hasCachedFunction() && !use_specialized_ir;
         // Use one call frame for the three ways to run the body. Separate instantiations of execJITWithDeopt
         // made GCC reserve more stack in every recursive method call while the return check kept that frame alive.

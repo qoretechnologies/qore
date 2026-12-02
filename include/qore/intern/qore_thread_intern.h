@@ -5239,11 +5239,33 @@ protected:
     //! set() raised an exception; see enterFailed()
     bool failed = false;
 
+public:
+    //! true if set() marked the context entered for a method of a lent object (see refreshCapability())
+    DLLLOCAL bool capabilityMarked() const {
+        return capability_marked;
+    }
+
+    //! makes the restrictions that the call of the method has set since the context was entered part of the state
+    //! that the lent object's grant starts from (qore#8154)
+    /** The method of a lent object lends the functional domains to the code that it was lent to: what counts inside the
+        grant is what is set after it.  The runtime parse options override that the call of the method's code sets (the
+        restrictions of its caller that module code runs with, see qore_set_user_call_runtime_po_override()) belongs to
+        the call that the grant is made for, as when the call enters the module's Program with the override already set
+        (CodeEvaluationHelper).  A call path that enters the object's context first and sets the override after it (the
+        inline method call of the IR interpreter and the fast method calls of the JIT runtime) calls this once the
+        override is set, so that it is not counted as the code inside the grant.  Does nothing if the context marked no
+        capability.
+    */
+    DLLLOCAL void refreshCapability();
+
 private:
     //! the part of set() after the check for a call within the current Program
     DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
     //! marks the context entered for a method of a lent object (qore#7052)
     DLLLOCAL void markCapability(const QoreObject* obj);
+
+    //! true if markCapability() pushed the context's capability frame
+    bool capability_marked = false;
 
 private:
     //! restores the thread's context as it was before set() switched it

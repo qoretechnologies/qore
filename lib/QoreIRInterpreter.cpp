@@ -7814,6 +7814,10 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         result = QoreValue();
         return true;
     }
+    // the override belongs to the call that the lent object's grant is made for (qore#8154)
+    if (__builtin_expect(ptcch.capabilityMarked(), 0)) {
+        ptcch.refreshCapability();
+    }
     unsigned num_params = sig->numParams();
     // Use the executing variant's class as the runtime class context (not
     // method->getClass()): for a method injected/synthesized into a derived
