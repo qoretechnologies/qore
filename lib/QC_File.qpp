@@ -410,6 +410,186 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
    f->open2(xsink, path->getBuffer(), flags, mode, qe);
 }
 
+//! Creates and opens an unnamed file in a directory; throws an exception on failure
+/** The file is created in the directory given without a name (Linux \c O_TMPFILE): it can be written (and read with
+    \c O_RDWR) like any open file, but it is not visible in the directory, and it disappears when it is closed, also
+    when the object is destroyed, unless File::linkUnnamed() gave it a name.  Code that must publish a file only when it
+    is complete, and never leave anything behind if it cannot, creates it here, writes it and links it to its path.
+    No name has to be removed for that, so a @ref Qore::SandboxManager "sandbox" filesystem policy that allows creating
+    files in the directory, but not deleting them, is enough (see @ref sandbox_unnamed_files).
+
+    If the %File was open, it is closed first.  The file has no name until it is linked:
+    ReadOnlyFile::getFileName() returns @ref nothing for it.
+
+    @par Example:
+    @code{.py}
+File f();
+f.openUnnamed("/var/spool/out", 0640);
+f.write(data);
+f.linkUnnamed("/var/spool/out/invoice.pdf");
+    @endcode
+
+    @par Events:
+    @ref EVENT_OPEN_FILE, @ref EVENT_FILE_OPENED, with the directory as the file name
+
+    @param dir the directory to create the file in
+    @param mode permission bits of the file, to which the process's umask is applied (as with File::open2()); see
+    File::chmod() to set them exactly
+    @param flags the access of the file: \c O_WRONLY (the default) or \c O_RDWR; no other flags are accepted
+    @param encoding the name of the @ref character_encoding "character encoding" for the %File; if this argument is
+    not given, the %File will be tagged with the @ref character_encoding "character encoding" given in the
+    @ref File::constructor() "constructor"
+
+    @throw UNNAMED-FILE-UNSUPPORTED the system or the file system of the directory cannot create unnamed files: they
+    are supported only on Linux (since 3.11), on the file systems that support \c O_TMPFILE (such as ext4, XFS, Btrfs
+    and tmpfs, but not NFS); nothing was created
+    @throw FILE-OPEN2-ERROR the file cannot be created in the directory (ex: it does not exist, or it cannot be
+    written), or \a flags is not \c O_WRONLY or \c O_RDWR; the path contains a NUL character (see
+    @ref path_nul_characters)
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
+    and writing (with \c O_RDWR also reading) in the directory
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @note
+    - the method is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, as is the whole class
+    - under a sandbox filesystem policy, the directory is opened along the path that the policy checked, without
+      following a symbolic link that replaced a component of it afterwards
+
+    @see File::linkUnnamed()
+
+    @since %Qore 3.0
+ */
+nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRONLY, *string encoding)
+        [flags=NAMED_ARGS] {
+   if (check_terminal_io(self, "File::openUnnamed", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::openUnnamed", xsink))
+      return QoreValue();
+
+   if (q_check_path(*dir, "FILE-OPEN2-ERROR", xsink)) {
+      return QoreValue();
+   }
+
+   qore_qf_private* priv = qore_qf_private::get(*f);
+   if (priv->special_file) {
+      xsink->raiseException("FILE-OPEN2-ERROR", "system files cannot be reopened");
+      return QoreValue();
+   }
+
+   const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
+   priv->openUnnamed(dir->c_str(), (int)flags, (int)mode, qe, xsink);
+}
+
+//! Gives the unnamed file opened with File::openUnnamed() a name, which must not exist
+/** The file appears at \a path, with all the data written to it, in one atomic step that never replaces an entry at
+    \a path: an existing file, directory or symbolic link (also a dangling one, which is not followed), also one
+    created concurrently, makes the call fail with \c PATH-EXISTS-ERROR, and nothing is changed.  The %File stays open;
+    ReadOnlyFile::getFileName() returns \a path afterwards.
+
+    The file can be given a name only once, and only in the file system of the directory that it was created in.
+
+    On Linux before 6.10, a process without the \c CAP_DAC_READ_SEARCH capability cannot link a file by its
+    descriptor; the file is then linked through its \c /proc/self/fd entry, which reaches the open file itself, as the
+    Linux documentation of \c O_TMPFILE describes.
+
+    @par Example:
+    @code{.py}
+File f();
+f.openUnnamed("/var/spool/out");
+f.write(data);
+try {
+    f.linkUnnamed("/var/spool/out/invoice.pdf");
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err == "PATH-EXISTS-ERROR") {
+        # another process delivered the invoice first; the unnamed file disappears when it is closed
+        f.close();
+    }
+    rethrow;
+}
+    @endcode
+
+    @param path the path of the file, which must not exist
+
+    @throw PATH-EXISTS-ERROR an entry exists at \a path; nothing was changed
+    @throw FILE-LINK-ERROR the %File is not open, it is not an unnamed file opened with File::openUnnamed(), it has
+    been linked already, \a path is on another file system (\c EXDEV), its directory does not exist, or the link
+    failed for another reason given in the message; the path contains a NUL character (see @ref path_nul_characters)
+    @throw UNNAMED-FILE-UNSUPPORTED the system requires a privilege to link the file by its descriptor, and
+    \c /proc/self/fd is not available to link it; nothing was created
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
+    and writing a file at \a path; or a policy governs the calling code, and the file was created by code that no
+    policy governed, or in a directory where the policy of the calling code does not allow creating and writing files
+    (the link would make data that other code wrote to the file readable to it at \a path)
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @note
+    - the link is a creation of \a path: a sandbox filesystem policy must allow creating and writing it, but not
+      deleting anything; the directory of \a path is pinned along the path that the policy checked, so that the file
+      is linked in the directory that the policy allowed, also if a component of the path is replaced afterwards
+    - the method is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, as is the whole class
+
+    @see File::openUnnamed()
+
+    @since %Qore 3.0
+ */
+nothing File::linkUnnamed(string path) [flags=NAMED_ARGS] {
+   if (check_terminal_io(self, "File::linkUnnamed", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::linkUnnamed", xsink))
+      return QoreValue();
+
+   if (q_check_path(*path, "FILE-LINK-ERROR", xsink)) {
+      return QoreValue();
+   }
+
+   qore_qf_private::get(*f)->linkUnnamed(path->c_str(), xsink);
+}
+
+//! Changes the permission bits of the open file
+/** The mode is set exactly, without the process's umask, through the open descriptor (\c fchmod()), so that it
+    changes the file that is open, whatever its path names now; also an unnamed file opened with
+    File::openUnnamed() before it is linked.
+
+    @par Platform Availability:
+    @ref Qore::Option::HAVE_UNIX_FILEMGT
+
+    @par Example:
+    @code{.py}
+f.chmod(0640);
+    @endcode
+
+    @param mode the permission bits of the file
+
+    @throw FILE-CHMOD-ERROR the %File is not open, or the operation failed
+    @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT
+    before calling this method to avoid this exception
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file
+    to be written (as for @ref Qore::chmod() "chmod()"; an unnamed file was allowed to be written in its directory
+    when it was created)
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @since %Qore 3.0
+ */
+nothing File::chmod(softint mode) [flags=NAMED_ARGS] {
+#ifndef _Q_WINDOWS
+   if (check_terminal_io(self, "File::chmod", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::chmod", xsink))
+      return QoreValue();
+
+   qore_qf_private::get(*f)->chmod((int)mode, xsink);
+   return QoreValue();
+#else
+   return missing_method_error("File::chmod", "UNIX_FILEMGT", xsink);
+#endif
+}
+
 //! Flushes the file's buffer to disk
 /** @par Example:
     @code{.py}

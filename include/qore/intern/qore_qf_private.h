@@ -156,6 +156,12 @@ struct qore_qf_private {
     //! a special file that owns its descriptor (the ends of File::getPipe()): it is closed by close() and with the
     //! object, while the descriptors of the standard streams are never closed
     bool owned_special = false;
+    //! an unnamed file opened with openUnnamed() that has not been linked to a name yet (qore#8259)
+    bool unnamed = false;
+    //! true if a sandbox filesystem policy governed the creation of the unnamed file (qore#8259)
+    bool unnamed_policy = false;
+    //! the canonical path of the directory of the unnamed file, if a policy governed its creation (qore#8259)
+    std::string unnamed_dir;
     const QoreEncoding* charset;
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
@@ -281,6 +287,9 @@ struct qore_qf_private {
     */
     DLLLOCAL int close_intern(bool detach = false) {
         filename.clear();
+        unnamed = false;
+        unnamed_policy = false;
+        unnamed_dir.clear();
         cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
@@ -344,6 +353,10 @@ struct qore_qf_private {
         }
         filename = file.filename;
         cwd_base = file.cwd_base;
+        // the descriptor refers to the other file now, which is unnamed only if the other file is (qore#8259)
+        unnamed = file.unnamed;
+        unnamed_policy = file.unnamed_policy;
+        unnamed_dir = file.unnamed_dir;
         // text from the new target starts in the initial shift state
         decoder.reset();
 
@@ -409,6 +422,35 @@ struct qore_qf_private {
     DLLLOCAL static int openPinned(QoreSandboxManager& sm, const char* fn, int oflags, int mode, int access_mode,
             ExceptionSink* xsink);
 #endif
+
+    //! opens an unnamed file in a directory (Linux O_TMPFILE; qore#8259)
+    /** The file has no name until linkUnnamed() gives it one; it disappears when it is closed without one.  The
+        sandbox filesystem policy must allow creating (and writing, with O_RDWR also reading) in the directory, which
+        is pinned against a concurrent change for the open
+
+        @param dir the directory of the file
+        @param flags O_WRONLY or O_RDWR
+        @param mode the mode of the file, to which the umask is applied
+        @param cs the encoding of the file, or nullptr to keep the current one
+        @param xsink for exceptions: FILE-OPEN2-ERROR, UNNAMED-FILE-UNSUPPORTED or a denial of the policy
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int openUnnamed(const char* dir, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink);
+
+    //! gives the unnamed file opened with openUnnamed() a name, which must not exist (qore#8259)
+    /** The link is made atomically and never replaces an entry at the path (\c PATH-EXISTS-ERROR); the sandbox
+        filesystem policy must allow creating and writing the path, whose directory is pinned against a concurrent
+        change for the link
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int linkUnnamed(const char* path, ExceptionSink* xsink);
+
+    //! changes the mode of the open file (fchmod(); qore#8259)
+    /** @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int chmod(int mode, ExceptionSink* xsink);
 
     DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink = nullptr) {
         if (!fn || special_file)

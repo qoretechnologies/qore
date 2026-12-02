@@ -39,12 +39,21 @@
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ModuleInfo.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
 #ifndef _Q_WINDOWS
 #include <sys/param.h>
+#endif
+#if defined(__linux__) && defined(O_TMPFILE)
+#include <sys/vfs.h>
+// unnamed files: open() with O_TMPFILE and linkat() (qore#8259)
+#define QORE_HAVE_UNNAMED_FILES 1
+#ifndef PROC_SUPER_MAGIC
+#define PROC_SUPER_MAGIC 0x9fa0
+#endif
 #endif
 #include <climits>
 #include <condition_variable>
@@ -677,6 +686,332 @@ int QoreFile::chown(uid_t owner, gid_t group, ExceptionSink* xsink) {
     return rc;
 }
 #endif
+
+int qore_qf_private::chmod(int mode, ExceptionSink* xsink) {
+    AutoLocker al(m);
+    if (checkNonBlock(xsink)) {
+        return -1;
+    }
+
+    if (!is_open) {
+        xsink->raiseException("FILE-CHMOD-ERROR", "the file has not been opened");
+        return -1;
+    }
+
+    // changing the mode is a write to the file, whatever access it was opened with; the sandbox policy must allow it
+    // as for chmod(); an unnamed file has no name yet, and the policy allowed writing in its directory when it was
+    // created
+    if (!filename.empty()) {
+        // a name that derives from the process's current directory is named relative to it for code that is not
+        // given host directories that it did not give itself (qore#7662)
+        QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+        if (smh && !smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
+            return -1;
+        }
+    }
+
+#ifdef _Q_WINDOWS
+    (void)mode;
+    xsink->raiseException("FILE-CHMOD-ERROR", "the mode of an open file cannot be changed on this platform");
+    return -1;
+#else
+    if (fchmod(fd, (mode_t)mode)) {
+        xsink->raiseErrnoException("FILE-CHMOD-ERROR", errno, "the chmod(0%o) operation failed", mode);
+        return -1;
+    }
+    return 0;
+#endif
+}
+
+#ifdef QORE_HAVE_UNNAMED_FILES
+//! true if the error of an open with O_TMPFILE means that the system or the file system cannot create unnamed files
+/** EOPNOTSUPP (ENOTSUP): a file system without unnamed files (ex: NFS, FUSE file systems); EISDIR: a kernel before
+    3.11, which does not know O_TMPFILE and opens the directory (O_DIRECTORY is part of the flag) for writing; EINVAL: a
+    kernel or file system that refuses the flag
+*/
+static bool q_unnamed_file_unsupported(int err) {
+    return err == EOPNOTSUPP || err == ENOTSUP || err == EISDIR || err == EINVAL;
+}
+
+//! the result of q_link_unnamed_fd() when the link needs a privilege and /proc cannot make it
+#define Q_LINK_UNNAMED_NO_PROC -2
+//! the result of q_link_unnamed_fd() when the link made through /proc does not name the file of the descriptor
+#define Q_LINK_UNNAMED_NOT_LINKED -3
+
+//! links the unnamed file of a descriptor to a name in a directory, which must not exist
+/** linkat() with AT_EMPTY_PATH links the descriptor's file itself; it needs CAP_DAC_READ_SEARCH before Linux 6.10
+    (ENOENT without it) and can be refused by a security module or a seccomp filter (EPERM).  The documented
+    alternative for unprivileged code is used then: linkat() of the descriptor's /proc/self/fd link with
+    AT_SYMLINK_FOLLOW, which reaches the file of the descriptor itself and not a path; it is used only if
+    /proc/self/fd is procfs and its link reaches the descriptor's file (device and inode).  Neither form follows or
+    replaces an entry at the name: an existing one (also a symbolic link) fails with EEXIST.
+
+    @param fd the descriptor of the unnamed file
+    @param sbuf the status of the descriptor's file
+    @param dirfd the directory of the name (AT_FDCWD for the current directory)
+    @param name the name in the directory
+
+    @return 0 for OK, -1 for an error of the link (errno is set), Q_LINK_UNNAMED_NO_PROC, or
+    Q_LINK_UNNAMED_NOT_LINKED
+*/
+static int q_link_unnamed_fd(int fd, const struct stat& sbuf, int dirfd, const char* name) {
+    int dbg_mode = 0;
+#ifdef DEBUG
+    // test hook: 1 uses the /proc fallback, 3 also makes /proc unavailable
+    dbg_mode = qore_dbg_file_unnamed_mode.load(std::memory_order_acquire);
+#endif
+    if (dbg_mode != 1 && dbg_mode != 3) {
+        if (!linkat(fd, "", dirfd, name, AT_EMPTY_PATH)) {
+            return 0;
+        }
+        if (errno != ENOENT && errno != EPERM) {
+            return -1;
+        }
+    }
+    char proc_path[64];
+    snprintf(proc_path, sizeof proc_path, "/proc/self/fd/%d", fd);
+    struct statfs sfs;
+    struct stat pbuf;
+    if (dbg_mode == 3 || statfs("/proc/self/fd", &sfs) || sfs.f_type != PROC_SUPER_MAGIC || stat(proc_path, &pbuf)
+            || pbuf.st_dev != sbuf.st_dev || pbuf.st_ino != sbuf.st_ino) {
+        return Q_LINK_UNNAMED_NO_PROC;
+    }
+    if (linkat(AT_FDCWD, proc_path, dirfd, name, AT_SYMLINK_FOLLOW)) {
+        return -1;
+    }
+    // the file of the descriptor has a name now
+    struct stat abuf;
+    if (fstat(fd, &abuf) || !abuf.st_nlink) {
+        return Q_LINK_UNNAMED_NOT_LINKED;
+    }
+    return 0;
+}
+#endif
+
+int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const QoreEncoding* cs,
+        ExceptionSink* xsink) {
+    if (!*dir) {
+        xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file: no directory given");
+        return -1;
+    }
+    if ((flags & ~O_ACCMODE) || ((flags & O_ACCMODE) != O_WRONLY && (flags & O_ACCMODE) != O_RDWR)) {
+        xsink->raiseException("FILE-OPEN2-ERROR", "cannot create an unnamed file in '%s': the flags must be O_WRONLY "
+            "or O_RDWR (got %d)", qore_msg_path(dir).c_str(), flags);
+        return -1;
+    }
+    // the file is created in the directory and written (and read with O_RDWR)
+    int access_mode = QSEC_CREATE | QSEC_WRITE | ((flags & O_ACCMODE) == O_RDWR ? QSEC_READ : 0);
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (smh && !smh->checkFilesystemAccess(dir, access_mode, xsink)) {
+        return -1;
+    }
+#ifndef QORE_HAVE_UNNAMED_FILES
+    (void)mode;
+    (void)cs;
+    xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot create an unnamed file in '%s': the system does not "
+        "support unnamed files (only Linux does)", qore_msg_path(dir).c_str());
+    return -1;
+#else
+    // under a policy, the directory is opened relative to its pinned parent without following a link, so that the
+    // file is created in the directory that the policy checked (qore#7518)
+    QoreSandboxPinnedPath pin;
+    int dirfd = AT_FDCWD;
+    const char* name = dir;
+    int oflags = O_TMPFILE | (flags & O_ACCMODE) | O_CLOEXEC;
+    if (smh) {
+        int rc = q_sandbox_pin_path(*smh.get(), dir, access_mode, false, pin, xsink);
+        if (rc == -1) {
+            return -1;
+        }
+        if (rc) {
+            xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot create an unnamed file in '%s'",
+                qore_msg_path(dir).c_str());
+            return -1;
+        }
+        dirfd = pin.dirfd;
+        name = pin.leaf.c_str();
+        oflags |= O_NOFOLLOW;
+    }
+
+    AutoLocker al(m);
+    if (checkNonBlock(xsink)) {
+        return -1;
+    }
+    close_intern();
+    const QoreEncoding* enc = cs ? cs : charset;
+    do_open_event_unlocked(dir, flags, mode, enc);
+
+    int nfd;
+#ifdef DEBUG
+    // test hook: a file system without unnamed files
+    if (qore_dbg_file_unnamed_mode.load(std::memory_order_acquire) == 2) {
+        nfd = -1;
+        errno = EOPNOTSUPP;
+    } else
+#endif
+    do {
+        nfd = openat(dirfd, name, oflags, mode);
+    } while (nfd < 0 && errno == EINTR);
+    if (nfd < 0) {
+        int err = errno;
+        struct stat lbuf;
+        // the directory became a link after it was checked: the open does not follow it (ELOOP, or ENOTDIR, as
+        // O_TMPFILE requires a directory)
+        if (smh && (err == ELOOP || err == ENOTDIR) && !fstatat(dirfd, name, &lbuf, AT_SYMLINK_NOFOLLOW)
+                && S_ISLNK(lbuf.st_mode)) {
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+                "checked", qore_msg_path(dir).c_str());
+        } else if (q_unnamed_file_unsupported(err)) {
+            xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot create an unnamed file in '%s': the system or "
+                "its file system does not support unnamed files (%s)", qore_msg_path(dir).c_str(), strerror(err));
+        } else {
+            xsink->raiseErrnoException("FILE-OPEN2-ERROR", err, "cannot create an unnamed file in '%s'",
+                qore_msg_path(dir).c_str());
+        }
+        return -1;
+    }
+    // the file must be a regular file without a name, as a kernel that does not know O_TMPFILE could give something
+    // else
+    struct stat sbuf;
+    if (fstat(nfd, &sbuf) || !S_ISREG(sbuf.st_mode) || sbuf.st_nlink) {
+        ::close(nfd);
+        xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot create an unnamed file in '%s': the system did not "
+            "create an unnamed file", qore_msg_path(dir).c_str());
+        return -1;
+    }
+
+    fd = nfd;
+    is_open = true;
+    unnamed = true;
+    // the policy that governed the creation is checked again when the file is linked by code that a policy governs
+    if (smh) {
+        unnamed_policy = true;
+        unnamed_dir = pin.canon;
+    }
+    // the file has no name until it is linked
+    filename.clear();
+    cwd_base.clear();
+    if (cs) {
+        charset = cs;
+    }
+    decoder.reset();
+    resetReadWait();
+    do_opened_event_unlocked(dir, flags, mode, enc);
+    return 0;
+#endif
+}
+
+int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
+    if (!*path) {
+        xsink->raiseException("FILE-LINK-ERROR", "cannot link the unnamed file: no path given");
+        return -1;
+    }
+    AutoLocker al(m);
+    if (checkNonBlock(xsink)) {
+        return -1;
+    }
+    if (!is_open) {
+        xsink->raiseException("FILE-LINK-ERROR", "cannot link the file to '%s': the file has not been opened",
+            qore_msg_path(path).c_str());
+        return -1;
+    }
+    if (!unnamed) {
+        xsink->raiseException("FILE-LINK-ERROR", "cannot link the file to '%s': it is not an unnamed file opened "
+            "with File::openUnnamed() that has not been linked yet", qore_msg_path(path).c_str());
+        return -1;
+    }
+#ifndef QORE_HAVE_UNNAMED_FILES
+    xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot link the file to '%s': the system does not support "
+        "unnamed files", qore_msg_path(path).c_str());
+    return -1;
+#else
+    struct stat sbuf;
+    if (fstat(fd, &sbuf)) {
+        xsink->raiseErrnoException("FILE-LINK-ERROR", errno, "cannot link the unnamed file to '%s'",
+            qore_msg_path(path).c_str());
+        return -1;
+    }
+    // only a file without a name is linked: a name of another file would give that file a name that the policy did
+    // not check for it
+    if (sbuf.st_nlink) {
+        unnamed = false;
+        xsink->raiseException("FILE-LINK-ERROR", "cannot link the file to '%s': it has a name already",
+            qore_msg_path(path).c_str());
+        return -1;
+    }
+
+    // the link creates a file at the path: under a policy, the path must allow creating and writing a file, and its
+    // directory is pinned, so that the file is linked in the directory that the policy checked (qore#7518)
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    QoreSandboxPinnedPath pin;
+    int dirfd = AT_FDCWD;
+    const char* name = path;
+    if (smh) {
+        // the link makes the data of the file readable at the path with the access of the code that links it: an
+        // unnamed file that code that no policy governed created, or that was created in a directory where the
+        // linking code could not have created it, and that was lent to it (opened for writing only, its data cannot
+        // be read through the object), is not linked
+        if (!unnamed_policy) {
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot link the unnamed file to '%s': the file was "
+                "created by code that no filesystem policy governed, so the security policy cannot be applied to it",
+                qore_msg_path(path).c_str());
+            return -1;
+        }
+        {
+            ExceptionSink xsink2;
+            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*smh.get(), unnamed_dir.c_str(),
+                    unnamed_dir.c_str(), QSEC_CREATE | QSEC_WRITE, &xsink2)) {
+                xsink2.clear();
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot link the unnamed file to '%s': the "
+                    "security policy does not allow creating files in the directory that the file was created in",
+                    qore_msg_path(path).c_str());
+                return -1;
+            }
+        }
+        if (!smh->checkFilesystemAccess(path, QSEC_CREATE | QSEC_WRITE, xsink)) {
+            return -1;
+        }
+        int rc = q_sandbox_pin_path(*smh.get(), path, QSEC_CREATE | QSEC_WRITE, true, pin, xsink);
+        if (rc == -1) {
+            return -1;
+        }
+        if (rc) {
+            xsink->raiseErrnoException("FILE-LINK-ERROR", errno, "cannot link the unnamed file to '%s'",
+                qore_msg_path(path).c_str());
+            return -1;
+        }
+        dirfd = pin.dirfd;
+        name = pin.leaf.c_str();
+    }
+
+    int rc = q_link_unnamed_fd(fd, sbuf, dirfd, name);
+    if (rc) {
+        int err = errno;
+        if (rc == Q_LINK_UNNAMED_NO_PROC) {
+            xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot link the unnamed file to '%s': the system "
+                "requires a privilege to link it by its descriptor, and /proc/self/fd is not available to link it",
+                qore_msg_path(path).c_str());
+        } else if (rc == Q_LINK_UNNAMED_NOT_LINKED) {
+            xsink->raiseException("FILE-LINK-ERROR", "cannot link the unnamed file to '%s': the link made through "
+                "/proc/self/fd did not give the file a name", qore_msg_path(path).c_str());
+        } else if (err == EEXIST) {
+            xsink->raiseException("PATH-EXISTS-ERROR", "cannot link the unnamed file to '%s': the target exists",
+                qore_msg_path(path).c_str());
+        } else if (err == EXDEV) {
+            xsink->raiseErrnoException("FILE-LINK-ERROR", err, "cannot link the unnamed file to '%s': the target is "
+                "on another file system than the directory that the file was created in", qore_msg_path(path).c_str());
+        } else {
+            xsink->raiseErrnoException("FILE-LINK-ERROR", err, "cannot link the unnamed file to '%s'",
+                qore_msg_path(path).c_str());
+        }
+        return -1;
+    }
+    unnamed = false;
+    filename = path;
+    return 0;
+#endif
+}
 
 #if 0
 int QoreFile::preallocate(fstore_t &fs, ExceptionSink* xsink) {

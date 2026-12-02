@@ -95,8 +95,10 @@ module FsUtil {
       target only complete, and a failed copy removes only its own temporary file
       (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - new function: @ref FsUtil::create_file_no_replace() "create_file_no_replace()", which writes a file to a
-      temporary file and renames it to its path without replacing a file there
-      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      temporary file and renames it to its path without replacing a file there, or, in a directory where the sandbox
+      filesystem policy allows creating but not deleting files, to an unnamed file that it links to its path (Linux)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>)
     - the functions that read, write, create or remove files at a path that their caller gives (and
       @ref FsUtil::make_tmp_dir() "make_tmp_dir()" and @ref FsUtil::make_tmp_file() "make_tmp_file()") are in the
       @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot call them
@@ -1202,8 +1204,9 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
 
     #! Copies a file to a target that it never replaces, also one created concurrently (qore#8069)
     /** The copy is written with create_file_no_replace_intern(): to a private temporary file in the target's
-        directory, which is renamed to the target without replacing it when it is complete; a dangling symbolic link
-        at the target is followed, and the file is created where it leads
+        directory, which is renamed to the target without replacing it when it is complete (or, in a directory where
+        the file-system policy allows creating but not deleting files, to an unnamed file that is linked to the
+        target); a dangling symbolic link at the target is followed, and the file is created where it leads
 
         @param source the file to copy
         @param destination the target, which must not exist
@@ -1245,6 +1248,17 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         another process created a file at \a path in the meantime
         (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
 
+        Renaming the temporary file, and removing it if it cannot be published, needs delete access in the directory.
+        Where the @ref Qore::SandboxManager "sandbox" filesystem policy in force for the caller allows creating (and
+        writing) files in the directory but not deleting them (see @ref sandbox_unnamed_files), the file is instead
+        created unnamed in the directory with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and
+        linked to \a path with @ref Qore::File::linkUnnamed() "File::linkUnnamed()", which never replaces a file
+        there; no name is ever removed, and if the file cannot be written or linked, the unnamed file disappears, so
+        nothing is left behind (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+        Unnamed files are supported only on Linux, on file systems that support them; elsewhere the function raises
+        \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.  Without a policy, or where the
+        policy also allows deleting in the directory, the temporary file is used.
+
         @param path the path of the file to create, which must not exist
         @param write the code that writes the data of the file to the open file that it is given; it must not close
         the file
@@ -1263,11 +1277,18 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         @throw FILE-WRITE-ERROR the file cannot be closed after it was written
         @throw RENAME-UNSUPPORTED the system cannot rename the file without replacing the target atomically (see
         @ref Qore::rename_no_replace() "rename_no_replace()")
+        @throw UNNAMED-FILE-UNSUPPORTED the file-system policy allows creating but not deleting files in the directory
+        of \a path, and the system or its file system cannot create unnamed files there (see
+        @ref Qore::File::openUnnamed() "File::openUnnamed()"); nothing was written or created
+        @throw FILE-LINK-ERROR the unnamed file cannot be linked to \a path (see
+        @ref Qore::File::linkUnnamed() "File::linkUnnamed()"); nothing was created
 
         @note
-        - an exception raised by \a write is raised again after the temporary file was removed
+        - an exception raised by \a write is raised again after the temporary file was removed (or the unnamed file
+          closed)
         - the temporary file is created in the directory of \a path, so it needs the same access to the directory as
-          the file, and the access to remove the temporary file and to rename it
+          the file, and the access to remove the temporary file and to rename it; the unnamed file needs only the
+          access to create and write files in the directory and to create \a path
         - the function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
           cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS)
 
@@ -1285,6 +1306,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
             throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path);
         }
         string dir = dirname(path);
+        # the temporary file is removed by its rename, and by the cleanup if it cannot be published, which needs delete
+        # access in the directory: where the file-system policy in force for the caller allows creating but not
+        # deleting files there, the file is created unnamed and linked to its path instead (qore#8259)
+        if (!SandboxManager::isFilesystemAccessAllowed(join_paths(dir, "." + get_random_string(16) + ".tmp"),
+                QSEC_DELETE)) {
+            create_file_no_replace_unnamed(path, dir, write, mode, exact_mode);
+            return;
+        }
         File f();
         string tmp_path;
         for (int i = 0; ; ++i) {
@@ -1334,6 +1363,42 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
         rename_no_replace(tmp_path, path);
         published = True;
+    }
+
+    #! Creates a file at a path that it never replaces as an unnamed file that is linked to the path (qore#8259)
+    /** For a directory where the file-system policy allows creating but not deleting files: no name has to be
+        removed, and an unnamed file that is not linked disappears when it is closed, so nothing is left behind on any
+        error
+    */
+    sub create_file_no_replace_unnamed(string path, string dir, code<nothing(File)> write, int mode,
+            bool exact_mode) {
+        File f();
+        try {
+            f.openUnnamed(dir, exact_mode ? 0600 : mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNNAMED-FILE-UNSUPPORTED") {
+                throw ex.err, sprintf("cannot create %y without replacing a file there: the file-system policy allows "
+                    "creating but not deleting files in %y, so a temporary file cannot be renamed there, and an "
+                    "unnamed file cannot be created there instead: %s", path, dir, ex.desc), ex.arg;
+            }
+            if (ex.err == "FILE-OPEN2-ERROR") {
+                throw ex.err, sprintf("cannot create %y: %s", path, ex.desc), ex.arg;
+            }
+            rethrow;
+        }
+        # an unnamed file that was not linked disappears when it is closed
+        on_exit f.close();
+%ifdef QoreDebug
+        # test hook (a debug build of the library only): the file was created and is not written yet
+        if (*code hook = FsUtilDebug::create_no_replace_hook) {
+            hook(path);
+        }
+%endif
+        write(f);
+        if (exact_mode) {
+            f.chmod(mode);
+        }
+        f.linkUnnamed(path);
     }
 
 %ifdef QoreDebug

@@ -212,6 +212,14 @@ DLLLOCAL void qore_dbg_quic_flush_releases_held(int64_t session_id);
 //! session has no stream ID left (NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE; qore#7443)
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
 
+//! set by dbg_file_unnamed_mode(): how File::openUnnamed() and File::linkUnnamed() behave, for tests (qore#8259)
+/** - 0: normally
+    - 1: File::linkUnnamed() links with the /proc/self/fd fallback, as when linkat(AT_EMPTY_PATH) needs a privilege
+    - 2: File::openUnnamed() fails as on a file system without unnamed files (EOPNOTSUPP)
+    - 3: File::linkUnnamed() fails as when linkat(AT_EMPTY_PATH) needs a privilege and /proc is not available
+*/
+DLLLOCAL extern std::atomic<int> qore_dbg_file_unnamed_mode;
+
 //! armed by dbg_fs_swap_on_open(): replaces a symbolic link before the next open of it that the sandbox filesystem
 //! policy checked, between the check of its name and the open (qore#7498)
 /** @param fn the name being opened; the link is replaced only if it is the name given to dbg_fs_swap_on_open()

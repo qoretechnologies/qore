@@ -38821,6 +38821,21 @@ static QoreValue f_dbg_quic_wait_dropped_client_datagrams(const QoreListNode* pa
 
 std::atomic<bool> qore_dbg_h2_fail_next_submit{false};
 
+std::atomic<int> qore_dbg_file_unnamed_mode{0};
+
+//! Debug-only: sets how File::openUnnamed() and File::linkUnnamed() behave, for tests (qore#8259): 0 normally, 1
+//! linkUnnamed() uses the /proc/self/fd fallback, 2 openUnnamed() fails as on a file system without unnamed files, 3
+//! linkUnnamed() fails as when linkat(AT_EMPTY_PATH) needs a privilege and /proc is not available; returns the
+//! previous mode
+static QoreValue f_dbg_file_unnamed_mode(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 mode = get_param_value(params, 0).getAsBigInt();
+    if (mode < 0 || mode > 3) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_file_unnamed_mode(): invalid mode " QLLD, mode);
+        return QoreValue();
+    }
+    return (int64)qore_dbg_file_unnamed_mode.exchange((int)mode, std::memory_order_acq_rel);
+}
+
 //! the link that dbg_fs_swap_on_open() replaces, and its new target; protected by dbg_fs_swap_lock
 static std::mutex dbg_fs_swap_lock;
 static std::string dbg_fs_swap_link;
@@ -43117,6 +43132,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_client_stream_blocked_watch", f_dbg_quic_client_stream_blocked_watch,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_QUEUE->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG,
         "queue");
+    qns.addBuiltinVariant("dbg_file_unnamed_mode", f_dbg_file_unnamed_mode, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");

@@ -2786,6 +2786,35 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     |@ref Qore::QSEC_CREATE "QSEC_CREATE"|16|Create new files
     |@ref Qore::QSEC_ALL "QSEC_ALL"|31|All access modes combined
 
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the policy in force for it allows an access to a path, without making it; module code uses it to choose
+    how to do an operation for its caller (see @ref sandbox_unnamed_files).
+
+    @subsection sandbox_unnamed_files Creating Files in a Directory Without Delete Access
+
+    A file that must appear at its path only complete, and that must never replace a file there, is usually written to
+    a temporary file in the same directory and renamed to its path.  Renaming removes the temporary name, which needs
+    delete access in the directory (\c QSEC_DELETE), and a temporary file that cannot be renamed cannot be removed
+    either.  In a directory where the policy allows creating and writing files but not deleting them (a drop
+    directory: \c QSEC_READ \c | \c QSEC_WRITE \c | \c QSEC_CREATE), a file is therefore created unnamed with
+    @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and given its name with
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()": no name has to be removed, a target that exists, also one
+    created concurrently, is never replaced (\c PATH-EXISTS-ERROR), and the unnamed file disappears when it is closed
+    if it cannot be linked, so nothing is left behind.
+
+    The policy governs both steps: creating the unnamed file needs create and write access to the directory, and the
+    link is a creation of its path, which needs create and write access to the path.  Code that a policy governs can
+    link only an unnamed file that was created under a policy, in a directory where its own policy allows creating and
+    writing files (\c FILESYSTEM-ACCESS-DENIED otherwise): a link would make the data that other code wrote to an
+    unnamed file opened for writing only, and lent to it, readable to it at the path.
+
+    @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()", and with it the copies of
+    @ref FsUtil::copy_file() "FsUtil::copy_file()" and @ref FsUtil::copy_path() "FsUtil::copy_path()" without
+    overwrite and the exclusive \c create action of the @ref filedataproviderintro "FileDataProvider" module, work this
+    way in a directory where the policy in force for their caller allows creating but not deleting files.  Unnamed
+    files are supported only on Linux, on file systems that support \c O_TMPFILE (such as ext4, XFS, Btrfs and tmpfs);
+    elsewhere these functions raise \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.
+
     @subsection sandbox_fs_policy Default Policy
 
     By default, unlisted paths are denied. You can change this behavior:
