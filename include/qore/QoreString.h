@@ -35,11 +35,20 @@
 
 #define _QORE_QORESTRING_H
 
+#include <qore/QoreEncoding.h>
+
+#include <qore/common.h>
+
 #include <cstdarg>
 #include <string>
 
 class DateTime;
 class BinaryNode;
+class QoreEncoding;
+class ExceptionSink;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
 
 /** @defgroup StringConcatEncoding String Concatenation Encoding Codes
 */

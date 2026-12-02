@@ -33,6 +33,8 @@
 
 #define _QORE_SYSTEMENVIRONMENT_H
 
+#include <qore/common.h>
+
 #include <cstddef>
 #include <string>
 

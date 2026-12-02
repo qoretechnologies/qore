@@ -43,6 +43,10 @@
 
 #define _QORE_QORENAMESPACE_H
 
+#include <qore/QoreClass.h>
+
+#include <qore/ParseOptionMap.h>
+
 #include <qore/QoreParseOptions.h>
 
 #include <cstdlib>

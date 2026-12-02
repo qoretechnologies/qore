@@ -33,6 +33,10 @@
 
 #define _QORE_QOREQUEUEHELPER_H
 
+#include <qore/QoreObject.h>
+
+#include <qore/QoreQueue.h>
+
 class QoreQueueHelper : QorePrivateObjectAccessHelper {
 protected:
 
