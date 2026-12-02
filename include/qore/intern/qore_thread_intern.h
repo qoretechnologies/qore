@@ -5398,6 +5398,15 @@ public:
             bool runtime) {
         set(xsink, pgm, runtime);
     }
+    //! Enters the Program with setHeld() if \a held, otherwise with set(); always inlined, as the constructor above
+    DLLLOCAL __attribute__((always_inline)) ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm,
+            bool runtime, bool held) {
+        if (held) {
+            setHeld(xsink, pgm);
+        } else {
+            set(xsink, pgm, runtime);
+        }
+    }
     //! enters the Program of a method of the given object, as set() with the object does
     DLLLOCAL ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm, bool runtime,
             const QoreObject* obj) {
@@ -5414,6 +5423,15 @@ public:
     */
     DLLLOCAL void set(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
 
+    //! enters the Program at run time as set() does, for a call that holds the Program already
+    /** The caller holds the Program for the whole call with QoreNativeCallProgramPin::pin() (QoreNativeCallProgramPin::
+        held()): the thread is counted in it (or entered it without the count as a module's Program), so the entry
+        takes no count of its own, unless code is parsed in the Program, whose refusal of runtime entries the counted
+        entry decides (see setOtherProgram()); everything else (the switch to the Program's context, its entry handler,
+        its sandbox budgets and refusals) is as for set()
+    */
+    DLLLOCAL void setHeld(ExceptionSink* xsink, QoreProgram* pgm);
+
     //! enters the Program of a method of \a obj as set() does
     /** If the call switches to the Program and the object is a capability (lent by the host, qore#7052), the context
         entered is marked as a grant that the caller walk stops at (see ThreadData::CapabilityFrame); a call within the
@@ -5425,7 +5443,7 @@ public:
     /** For the C++ API (QoreExternalProgramContextHelper): the exception propagates once the thread is as it was
         (issue #6198); the helper's destructor then finds nothing to undo.
     */
-    DLLLOCAL void setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
+    DLLLOCAL void setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false);
 
     //! Returns the data of the thread in the Program of the given frame and the index of the frame there
     /** @param frame the frame, counted from the caller of the builtin function that looks it up; set to its index
@@ -5588,7 +5606,7 @@ protected:
 
 private:
     //! the part of set() after the check for a call within the current Program
-    DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
+    DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false);
     //! marks the context entered for a method of a lent object (qore#7052)
     DLLLOCAL void markCapability(const QoreObject* obj);
 
@@ -5638,7 +5656,7 @@ private:
     DLLLOCAL QORE_INTERN_NOINLINE void finishExitWork();
 
     //! switches the thread's context to a Program that is not its current one; see set()
-    DLLLOCAL void setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
+    DLLLOCAL void setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held);
 
     //! Starts the call budgets of the sandbox managers of the Program entered (see setOtherProgram())
     /** Out of line, so that the entry into a Program that has no manager, almost every one, keeps no locals whose
@@ -6025,7 +6043,8 @@ public:
     DLLLOCAL QoreNativeCallProgramPin& operator=(const QoreNativeCallProgramPin&) = delete;
 
     //! Holds the given Program of the code to call if the call needs it; never throws
-    /** @param p the Program of the variant of the code to call (UserVariantBase::pgm); can be null
+    /** @param p the Program of the closure to call (the closure's own Program); a closure without a Program, which
+        is not expected, takes the generic call path
         @param xsink the exception sink of the call: the exceptions of destructors that run when the hold is
         released (the thread deleted the Program during the call) go there; must outlive the hold
 
@@ -6033,6 +6052,11 @@ public:
         call path: the Program's deletion has started, or the thread could not be counted in it
     */
     DLLLOCAL bool pin(QoreProgram* p, ExceptionSink* xsink);
+
+    //! returns true if the Program is held (the thread did not need a hold for it otherwise)
+    DLLLOCAL bool held() const {
+        return pgm;
+    }
 
 private:
     //! the Program held, or nullptr
