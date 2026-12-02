@@ -155,6 +155,28 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 */
 DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
 
+//! Creates the manager that denies every policy access, which the policy lookup of code that a policy governs and
+//! whose policy cannot be resolved takes (issue #6942), if it does not exist yet (qore#8286)
+/** Called before the gate of sandboxed code (qore_sandboxed_code_present) is opened (see
+    qore_program_private::setSandboxedFlag()), so that the gate is never open without the manager and the lookup,
+    which runs inside a policy check, never allocates; not at library initialization: the constructor of a manager
+    marks the process as one that has sandboxed code, which would take the fast paths of trusted code from every
+    process (qore#7374), so it is created only once a manager of the application exists.  Race-free: concurrent
+    callers keep one manager.
+
+    @throw std::bad_alloc the manager cannot be created; nothing is changed, and the gate must not be opened
+*/
+DLLLOCAL void qore_sandbox_prepare_deny_all();
+
+//! Returns true if the manager created by qore_sandbox_prepare_deny_all() exists
+DLLLOCAL bool qore_sandbox_deny_all_exists();
+
+#ifdef DEBUG
+//! Makes qore_sandbox_prepare_deny_all() fail with std::bad_alloc in the current thread if the manager does not exist
+//! yet (a debug hook; qore#8286); returns the old value
+DLLLOCAL bool qore_sandbox_dbg_set_deny_all_fails(bool fail);
+#endif
+
 //! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or a class exists whose
 //! source Program restricted a functional domain that a host grant lends (the file system, the network, external
 //! information; qore#8007); never cleared

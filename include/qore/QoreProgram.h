@@ -1178,6 +1178,9 @@ public:
         (calls ref()), and releases it when the program is destroyed or a new
         sandbox manager is set
 
+        @throw std::bad_alloc the manager that the library uses for code whose policy cannot be resolved could not be
+        created when the first Program in the process is sandboxed; nothing is changed
+
         @since %Qore 3.0
     */
     DLLEXPORT void setSandboxManager(QoreSandboxManager* sm);

@@ -1449,9 +1449,20 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
 // Sandbox Manager - Public Implementation
 //------------------------------------------------------------------------------
 
+#ifdef DEBUG
+//! true once a sandbox manager has been constructed in the process; never cleared (qore#8286)
+/** Read by qore_sandbox_prepare_deny_all() to check that the deny-all manager is created only after a manager of the
+    application has marked the process
+*/
+static std::atomic<bool> qore_dbg_sandbox_manager_constructed{false};
+#endif
+
 QoreSandboxManager::QoreSandboxManager()
     : max_threads(0), interrupt_flags(0), wall_time_limit(0), cpu_time_limit(0), max_stack_size(0),
     mem_account(new QoreSandboxMemoryAccount), active_threads(0) {
+#ifdef DEBUG
+    qore_dbg_sandbox_manager_constructed.store(true, std::memory_order_release);
+#endif
 }
 
 namespace {
@@ -2391,6 +2402,12 @@ void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, Q
 }
 
 int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool additive, bool no_replace) {
+    // the manager that denies every policy access exists before the Program can be governed by a policy, so that the
+    // policy lookup never allocates it (qore#8286); created before anything is changed, so that a failure leaves the
+    // Program as it was, and the gate of sandboxed code closed if no code was sandboxed before
+    if (sm) {
+        qore_sandbox_prepare_deny_all();
+    }
     QoreSandboxManager* old;
     // a manager set or removed can make the Program's code restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
@@ -2408,6 +2425,7 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
             // the Program's code is sandboxed from now on, also once the manager is removed or the Program deleted
             // the manager flag first: a reader that sees the Program sandboxed also sees that it has a manager
             any_sandbox_manager.store(true, std::memory_order_release);
+            // does not throw: the manager that denies every policy access was created above
             setSandboxedFlag();
         }
         own_manager_additive.store(sm && additive, std::memory_order_release);
@@ -2774,12 +2792,12 @@ int qore_program_private::getParseCreatorSandbox(QoreParseCreatorSandbox& pcs, E
     }
     pcs.sandboxed = true;
     pcs.restricted = qore_caller_has_restricted_code();
-    {
-        // the Program is sandboxed from now on (qore#7303)
-        QoreRestrictionChangeHelper rch;
-        setSandboxedFlag();
-    }
     try {
+        {
+            // the Program is sandboxed from now on (qore#7303)
+            QoreRestrictionChangeHelper rch;
+            setSandboxedFlag();
+        }
         qore_caller_sandbox_refs(pcs.sm, pcs.policy);
     } catch (std::bad_alloc&) {
         // the code would not be governed: the parse does not go ahead
@@ -3122,10 +3140,59 @@ bool qore_sandbox_dbg_set_drop_policy(bool drop) {
 }
 #endif
 
+//! the manager that denies every policy access, for code whose policy cannot be resolved; see
+//! qore_sandbox_prepare_deny_all()
+/** Kept for the life of the process once it is created: a manager with no rules and the default policy "deny"
+*/
+static std::atomic<QoreSandboxManager*> qore_deny_all_sandbox_manager{nullptr};
+
+#ifdef DEBUG
+//! set by a debug hook: the creation of the deny-all manager fails with std::bad_alloc in this thread (qore#8286)
+static thread_local bool qore_sandbox_dbg_deny_all_fail = false;
+
+bool qore_sandbox_dbg_set_deny_all_fails(bool fail) {
+    bool old = qore_sandbox_dbg_deny_all_fail;
+    qore_sandbox_dbg_deny_all_fail = fail;
+    return old;
+}
+#endif
+
+void qore_sandbox_prepare_deny_all() {
+    if (qore_deny_all_sandbox_manager.load(std::memory_order_acquire)) {
+        return;
+    }
+    // only for code that a policy can govern: a manager of the application exists already and has marked the process
+    // as one with sandboxed code (the constructor of a manager does that too, so creating this one in a process with
+    // no sandbox would take the trusted fast paths from it; qore#7374)
+#ifdef DEBUG
+    assert(qore_dbg_sandbox_manager_constructed.load(std::memory_order_acquire));
+    if (qore_sandbox_dbg_deny_all_fail) {
+        throw std::bad_alloc();
+    }
+#endif
+    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, nullptr);
+    QoreSandboxManager* expected = nullptr;
+    // several threads can sandbox their first Program at the same time: one manager is kept, and the others are
+    // released
+    if (qore_deny_all_sandbox_manager.compare_exchange_strong(expected, *sm, std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+        sm.release();
+    }
+}
+
+bool qore_sandbox_deny_all_exists() {
+    return qore_deny_all_sandbox_manager.load(std::memory_order_acquire);
+}
+
 //! Returns a reference to a manager that denies every policy access, for code whose policy cannot be resolved
+/** Never allocates: the manager was created before any Program could be governed by a policy (see
+    qore_sandbox_prepare_deny_all())
+*/
 static QoreSandboxManager* qore_ref_deny_all_sandbox_manager() {
-    // created once and kept for the life of the process: a manager with no rules and the default policy "deny"
-    static QoreSandboxManager* deny_all = new QoreSandboxManager();
+    QoreSandboxManager* deny_all = qore_deny_all_sandbox_manager.load(std::memory_order_acquire);
+    // the code is governed by a policy, so the gate of sandboxed code is open, which it is only with this manager
+    assert(deny_all);
+    assert(qore_sandbox_owner_rules_active());
     deny_all->ref();
     return deny_all;
 }
