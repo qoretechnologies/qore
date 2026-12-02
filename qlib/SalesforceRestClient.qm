@@ -1398,7 +1398,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options - (keys OAuth2DifferentOptionMap) + {
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "type": "string",
                     "desc": "The Salesforce API version to use; use `auto` (the default) to use the latest API "
@@ -1419,7 +1419,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
                     "default_value": "json",
                 }),
                 "id_service_url": <ConnectionOptionInfo>{
-                    "display_name": "ID Service URL",
+                    "display_name": "ID service URL",
                     "short_desc": "The Salesforce.com identity service URL",
                     "type": "string",
                     "desc": "The Salesforce.com identity service URL returned in the OAuth2 login process (set "
@@ -1441,7 +1441,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
                         "default_value": SalesforceRestClientBase::Defaults.oauth2_token_url,
                     }),
                 "oauth2_logout_url": <ConnectionOptionInfo>{
-                    "display_name": "OAuth2 Revocation URL",
+                    "display_name": "OAuth2 revocation URL",
                     "short_desc": "The OAuth logout / revoke token URL",
                     "type": "string",
                     "desc": "The OAuth logout / revoke token URL",

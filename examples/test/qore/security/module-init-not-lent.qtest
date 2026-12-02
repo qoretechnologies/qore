@@ -58,6 +58,7 @@ class ModuleInitNotLentTest inherits QUnit::Test {
             addTestCase("a module that a lent method loads, " + m, sub () { testLate(m); });
         }
         addTestCase("a module compiled with qcc", \testCompiled());
+        addTestCase("a deferred constant of a module compiled with qcc", \testDeferredConstant());
         set_return_value(main());
     }
 
@@ -145,6 +146,53 @@ class ModuleInitNotLentTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         p.parse("%modern\nstring sub t(object o) { return call_object_method(o, \"probe\"); }", "aot-host");
         assertEq("none", p.callFunction("t", o), "compiled module: created by the host");
+    }
+
+    #! the object that the deferred initializer of a constant of a module compiled with qcc creates is not lent, also
+    #! when a method of a lent object reads the constant first (QORE_AOT_TEST_DEFER_CONSTANT_INIT leaves every
+    #! constant of a compiled module pending at its load; a child process of the interpreter runs with it)
+    private testDeferredConstant() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
+        TmpDir tmp("qore-module-init-not-lent-deferred-");
+        string target = tmp.path + DirSep + "InitStateAot.qmod";
+        string src = normalize_dir(get_script_dir()) + DirSep + "module-init-not-lent" + DirSep + "InitStateAot.qm";
+        int status;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s --module "
+            "--strip-source -o %s %s 2>&1", quote(libdir), quote(libdir), quote(libdir), quote(qcc), quote(target),
+            quote(src)), \status);
+        assertEq(0, status, "qcc: " + out);
+        string script = tmp.path + DirSep + "deferred.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+load_module(ENV.Q7870_QMOD);
+object lender = create_object(\"InitStateAot::AotProbe\");
+Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+p.parse(\"%modern\\nstring sub t(object o) { try { return call_object_method(call_object_method(o, \\\"getNs\\\"), \\\"probe\\\"); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\\nstring sub h(object o) { return call_object_method(o, \\\"probe\\\"); }\", \"deferred\");
+printf(\"deferred=%s\\n\", p.callFunction(\"t\", lender));
+printf(\"lender=%s\\n\", p.callFunction(\"h\", lender));
+");
+        f.close();
+        out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_AOT_TEST_DEFER_CONSTANT_INIT=1 "
+            "Q7870_QMOD=%s %s --enable-debug %s 2>&1", quote(libdir), quote(libdir), quote(libdir), quote(target),
+            quote(qore), quote(script)), \status);
+        assertEq(0, status, "child: " + out);
+        hash<string, string> rv;
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/^([a-z]+)=(.*)$/);
+            if (m) {
+                rv{m[0]} = m[1];
+            }
+        }
+        # the object of the constant that the lent method's read initialized is not lent
+        assertEq("FILESYSTEM", rv.deferred, "the deferred constant's object: " + out);
+        # the lent object itself is lent
+        assertEq("none", rv.lender, "the lent object: " + out);
     }
 
     private static string quote(string value) {

@@ -24,7 +24,7 @@
           "message": "用於驗證的 Aftership API 金鑰；以 `as-api-key` 標頭傳送。\n\n請從 [Aftership 控制台](https://admin.aftership.com/) 取得您的 API 金鑰"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

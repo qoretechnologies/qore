@@ -24,7 +24,7 @@
           "message": "La chiave API di Systeme.io utilizzata per l'autenticazione tramite l'intestazione `X-API-Key`.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Systeme.io\n2. Vai su **Impostazioni del profilo**\n3. Naviga nella sezione **Chiavi API pubbliche**\n4. Clicca su **Crea** per generare una nuova chiave\n5. Copia immediatamente la chiave (non può essere recuperata in seguito)\n\n**Importante:** le chiavi API sono visibili solo immediatamente dopo la creazione. Se perdi una chiave, devi eliminarla e crearne una nuova."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

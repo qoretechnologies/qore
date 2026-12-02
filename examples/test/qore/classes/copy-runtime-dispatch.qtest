@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class CopyRuntimeDispatchTest
+
+#! issue #8060: native code knows a copy() method from a flag of the method set when it is created
+/** The runtime dispatch of native code runs a call of copy() as the copy of the object (QoreClass::execCopy()) and
+    any other method as a method; it decided so from the method's name on every call, and now from a flag that the
+    method gets from its name when it is created.  The cases call copy() and other methods through the paths that
+    decide it: an object of the class resolved, of a subclass in a variable of the base class (dispatched by name), a
+    builtin class's copy() and methods, each in a loop so that tiered execution compiles the function.
+*/
+class B {
+    public {
+        int n = 1;
+        string copied_by;
+    }
+
+    copy() {
+        copied_by = "B";
+    }
+
+    int m(int a) {
+        return a + n;
+    }
+}
+
+class D inherits B {
+    copy() {
+        copied_by = "D";
+    }
+
+    int m(int a) {
+        return a + n + 10;
+    }
+}
+
+class CopyRuntimeDispatchTest inherits QUnit::Test {
+    constructor() : QUnit::Test("copy() runtime dispatch", "1.0") {
+        addTestCase("copy() of the class resolved", \copyResolved());
+        addTestCase("copy() of a subclass object in a base class variable", \copySubclass());
+        addTestCase("a method of a subclass object found by name", \methodByName());
+        addTestCase("copy() and methods of a builtin class", \builtinCopy());
+        set_return_value(main());
+    }
+
+    # the loops run more than once, so that tiered execution compiles the functions
+    static B copyOf(B o) {
+        B rv;
+        for (int i = 0; i < 3; ++i) {
+            rv = o.copy();
+        }
+        return rv;
+    }
+
+    copyResolved() {
+        B o();
+        o.n = 5;
+        B c = CopyRuntimeDispatchTest::copyOf(o);
+        assertEq("B", c.copied_by);
+        assertEq(5, c.n);
+        assertEq("B", c.className());
+        # the copy is another object
+        c.n = 6;
+        assertEq(5, o.n);
+    }
+
+    copySubclass() {
+        B o = new D();
+        o.n = 7;
+        B c = CopyRuntimeDispatchTest::copyOf(o);
+        assertEq("D", c.copied_by);
+        assertEq("D", c.className());
+        assertEq(7, c.n);
+        assertTrue(c instanceof D);
+        assertNothing(o.copied_by);
+    }
+
+    methodByName() {
+        B o = new D();
+        int t = 0;
+        for (int i = 0; i < 3; ++i) {
+            t += o.m(i);
+        }
+        # D::m() each time: (0 + 11) + (1 + 11) + (2 + 11)
+        assertEq(36, t);
+        B b();
+        t = 0;
+        for (int i = 0; i < 3; ++i) {
+            t += b.m(i);
+        }
+        assertEq(6, t);
+    }
+
+    builtinCopy() {
+        Queue q();
+        for (int i = 0; i < 3; ++i) {
+            q.push(i);
+        }
+        assertEq(3, q.size());
+        Queue c;
+        for (int i = 0; i < 3; ++i) {
+            c = q.copy();
+        }
+        assertEq(3, c.size());
+        assertEq(0, c.get());
+        # the copy is another queue
+        assertEq(2, c.size());
+        assertEq(3, q.size());
+    }
+}

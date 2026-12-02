@@ -53,14 +53,14 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
             "cls": Class::forName("McpClient::McpConnection"),
             "options": HttpConnection::ConnectionScheme.options + {
                 "client_name": <ConnectionOptionInfo>{
-                    "display_name": "Client Name",
+                    "display_name": "Client name",
                     "short_desc": "The client name to use for MCP initialization",
                     "type": "string",
                     "desc": "The name of this client to report to the MCP server during initialization",
                     "default_value": McpClientName,
                 },
                 "client_version": <ConnectionOptionInfo>{
-                    "display_name": "Client Version",
+                    "display_name": "Client version",
                     "short_desc": "The client version to use for MCP initialization",
                     "type": "string",
                     "desc": "The version of this client to report to the MCP server during initialization",

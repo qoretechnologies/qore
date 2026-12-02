@@ -16,7 +16,7 @@
           "message": "Optionaler API-Schlüssel für Sidecar-Bereitstellungen mit aktivierter Authentifizierung; wird als `Authorization: Bearer`-Header gesendet. Lokale Bereitstellungen benötigen typischerweise keinen Schlüssel.\n\n**Beachten Sie, dass die Ping-Prüfung dieser Verbindung diesen Parameter nicht überprüfen kann.** Der BGE-M3-Sidecar bietet `/health`, `/metrics` und `/embed` ohne Authentifizierung an, und `/health` — der Ping-Zielendpunkt — ist auch der Kubernetes-Liveness- und Readiness-Probe-Pfad, daher muss er selbst dann unauthentifiziert bleiben, wenn ein Gateway vor dem Sidecar Authentifizierung erzwingt. Es gibt daher keinen Endpunkt, der mit 401 auf einen fehlenden oder falschen Schlüssel antwortet. Ein erfolgreicher Ping bedeutet nur, dass der Sidecar erreichbar ist und das Modell geladen ist; er sagt nichts über die Richtigkeit dieses Schlüssels aus. Wo ein Gateway Authentifizierung erzwingt, wird ein falscher oder fehlender Schlüssel erst bei der ersten `/embed`-Anfrage sichtbar."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Modellname, der über `getModel()` zurückgemeldet wird. Der BGE-M3 FastAPI-Sidecar dient immer dem `bge-m3`-Modell; diese Option existiert, damit nachgelagerte Sammlungs-Metadaten den Modellnamen ohne zusätzlichen Server-Info-Rundtrip erfassen können."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Modellname"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

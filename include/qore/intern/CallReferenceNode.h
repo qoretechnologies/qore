@@ -914,7 +914,8 @@ public:
 
     //! Raises the exception of a call of the method for an object that has been deleted, before the arguments are
     //! evaluated (issue #5784) and when the call is made: naming the class of the method and the method, as the call
-    //! of the method raises it (issue #6083)
+    //! of the method raises it (issue #6083); and the exception of a direct call through the object once the Program
+    //! that owns the object's class has been deleted (qore#8098)
     /** @return -1 if the exception was raised, 0 if not
     */
     DLLLOCAL int checkObject(ExceptionSink* xsink) const;
@@ -1003,7 +1004,8 @@ DLLLOCAL const QoreProgram* qore_call_reference_code_program(const ResolvedCallR
 DLLLOCAL void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProgramLocation* loc, const QoreValue& v);
 
 //! Raises the exception that a call through @a rcr raises before it evaluates the arguments, if any (issue #5784)
-/** A reference to a method of an object that has been deleted.
+/** A reference to a method of an object that has been deleted, or of an object whose class's owning Program has been
+    deleted (qore#8098).
 
     @return -1 if the exception was raised, 0 if not
 */

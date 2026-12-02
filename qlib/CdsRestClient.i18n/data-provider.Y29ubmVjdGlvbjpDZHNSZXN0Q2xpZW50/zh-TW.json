@@ -16,7 +16,7 @@
           "message": "設定 CDS 的 API 版本"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 版本"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "根據所使用的 CDS API 設定 API 配置檔；若尚未設定，此選項將設定 REST 選項 (`oauth2_scopes`, `ping_body`, `ping_headers`, 和 `ping_method`)；有效值：\n- `none`: 未設定任何選項（預設）\n- `dynamics`: 設定 Dynamics 365 API 的選項\n- `dynamics-business-central`: 設定 Dynamics 365 Business Central API 的選項"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API 配置檔"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Business Central 實例類型（例如：'sandbox'、'production' 或環境 GUID）；當 api_profile 為 'dynamics-business-central' 時為必要"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "執行緒類型"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {

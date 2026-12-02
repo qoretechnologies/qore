@@ -215,24 +215,26 @@ class HostLayout inherits LoggerLayout {
     }
 }
 
-#! what the registration in the destructor of a HostRegisteringLayout gave
+#! what the registration in the open event of a HostRegisteringAppender gave
 our *string locked_result;
 
-#! a layout of the host whose destructor registers its appender, which runs while the appender's lock is held
-class HostRegisteringLayout inherits LoggerLayout {
+#! a host appender that registers itself when it processes its open event, which open() gives it while the
+#! appender's lock is held (qore#7848); the layout of an appender is released after the lock since qore#7950, so that
+#! a layout's destructor no longer runs with the lock held
+class HostRegisteringAppender inherits LoggerAppenderWithLayout {
     public {
-        *object app;
+        #! set to register the appender at the next open event
+        bool armed;
     }
 
-    string format(LoggerEvent event) {
-        return "";
+    constructor(LoggerLayout layout) : LoggerAppenderWithLayout("q7848", layout) {
     }
 
-    destructor() {
-        if (app) {
-            object a = remove app;
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_OPEN && armed) {
+            armed = False;
             try {
-                set_app_registry("q7848-locked", a);
+                set_app_registry("q7848-locked", self);
                 locked_result = "registered";
             } catch (hash<ExceptionInfo> ex) {
                 locked_result = ex.err + ": " + ex.desc;
@@ -262,12 +264,9 @@ Logger sub host_logger_appender(LoggerAppender a) {
     return l;
 }
 
-#! the host creates an appender whose layout registers it when it is destroyed (qore#7848)
+#! the host creates an appender that registers itself when it is opened (qore#7848)
 object sub host_locked_appender() {
-    HostRegisteringLayout old();
-    HostAppender a(old);
-    old.app = a;
-    return a;
+    return new HostRegisteringAppender(new HostLayout());
 }
 
 #! the host creates a logger whose appender, with the given filter, was deleted: the logger keeps using its data
@@ -349,14 +348,11 @@ Logger sub host_logger_file() {
     return l;
 }
 
-#! the host creates a layout for its caller (qore#7848)
-LoggerLayout sub host_layout() {
-    return new HostLayout();
-}
-
-#! the host replaces the layout of its appender: the old layout is destroyed while the appender's lock is held
-nothing sub host_set_layout(object a, LoggerLayout layout) {
-    cast<HostAppender>(a).setLayout(layout);
+#! the host opens its appender, which registers itself while the appender's lock is held
+nothing sub host_open_locked(object a) {
+    HostRegisteringAppender app = a;
+    app.armed = True;
+    app.open();
 }
 
 #! the host creates a closure of its own code for its caller
@@ -856,8 +852,7 @@ string sub logger_tenant_appender() {
 string sub logger_locked() {
     return run(sub () {
         object a = SandboxManager::callDetached(sub () { return host_locked_appender(); });
-        LoggerLayout l = SandboxManager::callDetached(sub () { return host_layout(); });
-        host_set_layout(a, l);
+        host_open_locked(a);
         # the same appender, with its lock free
         set_app_registry('q7848-unlocked', a);
         return 'registered';
@@ -1131,7 +1126,7 @@ string sub check_no_value() {
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
                 "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
                 "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
-                "host_logger_appender", "host_locked_appender", "host_layout", "host_set_layout",
+                "host_logger_appender", "host_locked_appender", "host_open_locked",
                 "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
                 "host_file_holder", "host_file_event_arg", "host_file_event_queue", "host_logger_file",
                 "host_lazy_holder", "host_lazy_queue", "host_lazy_capture_set",
@@ -1437,7 +1432,7 @@ string sub check_no_value() {
         assertNothing(get_app_registry("q7848-tenant-layout"));
         check("logger_tenant_appender", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         assertNothing(get_app_registry("q7848-tenant-appender"));
-        # an appender registered while its lock is held (by the current thread, in setLayout()) cannot be read: refused;
+        # an appender registered while its lock is held (by the current thread, in open()) cannot be read: refused;
         # with its lock free, the same appender is registered
         locked_result = NOTHING;
         current_sm = manager("trusted");
@@ -1447,7 +1442,7 @@ string sub check_no_value() {
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*builtin class 'LoggerAppender.*' that cannot be checked",
             locked_result ?? "");
         assertNothing(get_app_registry("q7848-locked"));
-        assertEq("HostAppender", get_app_registry("q7848-unlocked").className());
+        assertEq("HostRegisteringAppender", get_app_registry("q7848-unlocked").className());
         # a logger whose appender object was deleted keeps using the appender's filters and layout, which the walk
         # cannot read: refused, with a tenant's filter and also with only the host's
         check("logger_deleted_tenant_filter", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");

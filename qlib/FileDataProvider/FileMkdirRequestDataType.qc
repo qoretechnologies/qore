@@ -28,6 +28,12 @@ public class FileMkdirRequestDataType inherits HashDataType {
     public {
         #! Field descriptions
         const Fields = {
+            "exclusive": {
+                "type": BoolType,
+                "desc": "Fail if the directory exists. If True, the directory is created exclusively, and the "
+                    "request fails with `PATH-EXISTS-ERROR` if it exists",
+                "default_value": False,
+            },
             "mode": {
                 "type": IntType,
                 "desc": "The mode for the new file (default `0775`)",

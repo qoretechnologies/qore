@@ -32,6 +32,12 @@ public class FileCreateRequestDataType inherits HashDataType {
                 "type": DataType,
                 "desc": "The string or binary data for the file",
             },
+            "exclusive": {
+                "type": BoolType,
+                "desc": "Fail if the file exists. If True, the file is created exclusively, and the request fails "
+                    "with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+                "default_value": False,
+            },
             "mode": {
                 "type": IntType,
                 "desc": "The mode for the new file (default `0664`)",

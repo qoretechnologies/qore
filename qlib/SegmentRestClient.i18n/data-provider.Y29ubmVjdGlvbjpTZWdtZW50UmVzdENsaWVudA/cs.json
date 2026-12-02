@@ -32,7 +32,7 @@
           "message": "Token veřejného rozhraní API Segmentu používaný pro ověření pomocí Bearer tokenu.\n\n**Získání tokenu API:**\n1. Přihlaste se do [Segment](https://app.segment.com)\n2. Přejděte na **Nastavení > Nastavení pracovního prostoru > Správa přístupu > Tokeny**\n3. Vytvořte nový veřejný token API\n\n**Poznámka:** Tokeny API mohou vytvářet pouze vlastníci pracovního prostoru."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerReplacementExceptionsTest
+
+#! a layout whose destructor raises an exception
+class ThrowingLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return "throwing: " + event.getMessage();
+    }
+
+    destructor() {
+        throw "LAYOUT-DESTRUCTOR", "the layout is destroyed";
+    }
+}
+
+#! a queue whose destructor raises an exception
+class ThrowingQueue inherits LoggerAppenderQueue {
+    destructor() {
+        throw "QUEUE-DESTRUCTOR", "the queue is destroyed";
+    }
+}
+
+#! a logger whose destructor raises an exception
+class ThrowingLogger inherits Logger {
+    constructor(string name) : Logger(name, LoggerLevel::getLevelInfo()) {
+    }
+
+    destructor() {
+        throw "LOGGER-DESTRUCTOR", "the logger is destroyed";
+    }
+}
+
+#! records the messages of the events that it processes
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor(string name, LoggerLayout layout = new LoggerLayoutPattern("%m"))
+            : LoggerAppenderWithLayout(name, layout) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+
+#! an exception of the destructor of a value that a change of a logger, an appender or a layout replaces leaves the
+#! object changed and usable; a change that fails for lack of memory leaves it unchanged (qore#7950)
+/** The member that holds the value is written first; the value that it held is kept until the change is made and
+    the object's lock released, so that its destructor, which can raise an exception, runs after the change: the
+    object then holds the new value, and its internal state is the member's.  An allocation that fails while the new
+    value of a member is made (debug builds: dbg_fail_allocation()) leaves the member and the internal state as they
+    were.
+*/
+class LoggerReplacementExceptionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerReplacementExceptions", "1.0", \ARGV) {
+        addTestCase("layout", \layoutTest());
+        addTestCase("queue", \queueTest());
+        addTestCase("parent", \parentTest());
+        addTestCase("appender list allocation", \appenderListAllocationTest());
+        addTestCase("filter list allocation", \filterListAllocationTest());
+        addTestCase("appender list copy allocation", \getAppendersAllocationTest());
+        set_return_value(main());
+    }
+
+    layoutTest() {
+        # only the appender holds the layout
+        RecordingAppender app("layout", new ThrowingLayout());
+        app.open();
+        Logger lg("layout", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        lg.info("before");
+        assertEq(("throwing: before",), app.messages, "the old layout formats");
+        LoggerLayoutPattern layout("%m");
+        assertThrows("LAYOUT-DESTRUCTOR", \app.setLayout(), layout);
+        assertTrue(layout == app.getLayout(), "the appender has the new layout");
+        lg.info("after");
+        assertEq(("throwing: before", "after"), app.messages, "the new layout formats");
+    }
+
+    queueTest() {
+        RecordingAppender app("queue");
+        # only the appender holds the queue
+        app.setQueue(new ThrowingQueue());
+        assertThrows("QUEUE-DESTRUCTOR", \app.setQueue(), NOTHING);
+        assertEq(NOTHING, app.getQueue(), "the appender has no queue");
+        Logger lg("queue", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        app.open();
+        lg.info("message");
+        assertEq(("message",), app.messages, "the event is processed synchronously");
+    }
+
+    parentTest() {
+        RecordingAppender app("parent");
+        app.open();
+        Logger lg("child");
+        lg.addAppender(app);
+        # only the logger holds its parent, which gives it its level
+        lg.setParent(new ThrowingLogger("parent"));
+        lg.info("inherited");
+        assertEq(("inherited",), app.messages, "the parent's level");
+        Logger other("other", LoggerLevel::getLevelInfo());
+        assertThrows("LOGGER-DESTRUCTOR", \lg.setParent(), other);
+        assertTrue(other == lg.getParent(), "the logger has the new parent");
+        lg.info("other");
+        assertEq(("inherited", "other"), app.messages, "the new parent's level");
+    }
+
+    #! the list of the appenders member cannot be made: the appender is not added
+    appenderListAllocationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        Logger lg("many", LoggerLevel::getLevelInfo());
+        RecordingAppender first("first");
+        first.open();
+        lg.addAppender(first);
+        # enough appenders for the storage of the member's list to take more than 16 KiB (8 bytes a value), which
+        # only the list of a change of the appenders allocates in the call
+        for (int i = 0; i < 3000; ++i) {
+            lg.addAppender(new LoggerAppenderNull());
+        }
+        int count = lg.getAppenders().size();
+        call_function("dbg_fail_allocation", 1, 16384);
+        on_exit call_function("dbg_fail_allocation", 0);
+        # the appender is held by the call only: if the logger kept it without its member, it would be freed
+        assertThrows("MEMORY-ALLOCATION-ERROR", \lg.addAppender(), new RecordingAppender("added"));
+        call_function("dbg_fail_allocation", 0);
+        assertEq(count, lg.getAppenders().size(), "the appender is not added");
+        lg.info("message");
+        assertEq(("message",), first.messages, "the logger logs to its appenders");
+        assertEq(0, (select lg.getAppenders(), $1 instanceof RecordingAppender && $1.getName() == "added").size(),
+            "the appender is not in the list");
+    }
+
+    #! the list of the filters member cannot be made: the filter is not added
+    filterListAllocationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        RecordingAppender app("filters");
+        app.open();
+        Logger lg("filters", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        # enough filters for the storage of the member's list to take more than 16 KiB (8 bytes a value), which only
+        # the list of a change of the filters allocates in the call
+        for (int i = 0; i < 3000; ++i) {
+            app.addFilter(new LoggerFilter());
+        }
+        int count = app.getFilters().size();
+        on_exit call_function("dbg_fail_allocation", 0);
+        # the allocation of the change is the copy of the list, which has room for the filter that is added; its
+        # failure leaves the filters as they were (the hook makes one allocation fail, so it is armed again)
+        call_function("dbg_fail_allocation", 1, 16384);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \app.addFilter(), new LoggerFilter(), "append");
+        call_function("dbg_fail_allocation", 1, 16384);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \app.addFilter(), (new LoggerFilter(), True), "insert at the top");
+        call_function("dbg_fail_allocation", 0);
+        assertEq(count, app.getFilters().size(), "the filter is not added");
+        lg.info("message");
+        assertEq(("message",), app.messages, "the appender logs");
+    }
+
+    #! the list of the appenders that getAppenders() returns cannot be made: the call raises the error
+    getAppendersAllocationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        Logger lg("getter", LoggerLevel::getLevelInfo());
+        RecordingAppender first("first");
+        first.open();
+        lg.addAppender(first);
+        for (int i = 0; i < 3000; ++i) {
+            lg.addAppender(new LoggerAppenderNull());
+        }
+        call_function("dbg_fail_allocation", 1, 16384);
+        on_exit call_function("dbg_fail_allocation", 0);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \lg.getAppenders());
+        call_function("dbg_fail_allocation", 0);
+        assertEq(3001, lg.getAppenders().size(), "the appenders are unchanged");
+        lg.info("message");
+        assertEq(("message",), first.messages, "the logger logs to its appenders");
+    }
+}

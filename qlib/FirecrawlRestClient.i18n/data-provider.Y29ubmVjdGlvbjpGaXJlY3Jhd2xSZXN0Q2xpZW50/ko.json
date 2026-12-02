@@ -24,7 +24,7 @@
           "message": "인증에 사용되는 Firecrawl API 키; `Authorization` 헤더에 Bearer 토큰으로 전송됩니다. 키를 얻으려면 [firecrawl.dev](https://www.firecrawl.dev)에 로그인하고 대시보드로 이동하세요"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

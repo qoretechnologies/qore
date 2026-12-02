@@ -47,11 +47,14 @@ class StallHandler inherits AbstractHttpRequestHandler {
     public {
         #! "/stall" requests wait until this counter is zero
         Counter stall(1);
+        Counter sibling(1);
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (cx.raw_path == "/stall") {
             stall.waitForZero(60s);
+        } else if (cx.raw_path == "/sibling") {
+            sibling.waitForZero(60s);
         }
         return makeResponse({"Content-Type": "text/plain"}, 200, binary("done"));
     }
@@ -150,6 +153,7 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
     constructor() : Test("HttpClientIoTimeoutsTest", "1.0") {
         addTestCase("no overall deadline", \testNoDeadline());
         addTestCase("inactivity timeout of a stalled response", \testStall());
+        addTestCase("a timed out HTTP/2 stream retires its connection", \testH2StreamTimeout());
         addTestCase("inactivity timeout of a slow response", \testTrickle());
         addTestCase("RestClientIo", \testRestClientIo());
         set_return_value(main());
@@ -197,6 +201,29 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         }
     }
 
+    testH2StreamTimeout() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
+        on_exit mgr.closeAll();
+        on_exit if (handler.sibling.getCount()) {
+            handler.sibling.dec();
+        }
+        HttpClientStreamHandle sibling = mgr.acquireAndStartStreaming(urls.h2, "GET", "/sibling", NOTHING, False);
+        on_exit sibling.cancel();
+        int id = sibling.getConnection().getConnectionId();
+        assertFalse(exists sibling.readData(20ms), "a short read may be retried");
+
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h2);
+        assertEq(id, sh.getConnection().getConnectionId(), "the poll left the connection usable");
+        assertThrows("HTTPCLIENT-TIMEOUT", sub () { sh.request("GET", "/stall", NOTHING, NOTHING, IoTimeout); });
+        HttpClientStreamHandle next = mgr.acquireStream(urls.h2);
+        assertNeq(id, next.getConnection().getConnectionId(), "the next request gets a fresh connection");
+        assertEq("done", next.request("GET", "/x").body);
+
+        handler.sibling.dec();
+        assertTrue(exists sibling.readData(30s), "the other stream can still receive its response");
+        assertEq(200, sibling.getResponse().status_code);
+    }
+
     testNoDeadline() {
         # a request timeout of 0 means no deadline; it used to fail every request at once
         foreach hash<auto> i in (urls.pairIterator()) {
@@ -234,6 +261,12 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
             assertThrows("HTTPCLIENT-TIMEOUT", "io_timeout", \HttpClientIoTimeoutsTest::replay(), r.async, k);
             assertThrows("HTTPCLIENT-TIMEOUT", "io_timeout", \HttpClientIoTimeoutsTest::replay(), r.poller, k);
             assertThrows("HTTPCLIENT-TIMEOUT", "io_timeout", \HttpClientIoTimeoutsTest::replay(), r.stream, k);
+            if (k == "h2") {
+                assertEq(0, r.after_request, "synchronous request retired the connection");
+                assertEq(0, r.after_async, "async request retired the connection");
+                assertEq(0, r.after_poller, "polled request retired the connection");
+                assertEq(0, r.after_stream, "openStream retired the connection");
+            }
             # each timeout is the inactivity timeout, not another deadline
             assertLt(20s, r.elapsed, k);
             # a request that receives its response is not affected
@@ -255,10 +288,14 @@ public class HttpClientIoTimeoutsTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         int start = clock_get_monotonic_us();
         r.request = record(auto sub () { return mgr.request(url, "GET", "/stall"); });
+        r.after_request = mgr.getStats().total_usable_connections;
         HttpCancellableFuture f = mgr.requestAsync(url, "GET", "/stall");
         r.async = record(auto sub () { return f.get(30s); });
+        r.after_async = mgr.getStats().total_usable_connections;
         r.poller = record(auto sub () { return runPoller(new HttpClientRequestPollOperation(mgr, url + "/stall")); });
+        r.after_poller = mgr.getStats().total_usable_connections;
         r.stream = record(auto sub () { return mgr.openStream(url + "/stall"); });
+        r.after_stream = mgr.getStats().total_usable_connections;
         r.elapsed = microseconds(clock_get_monotonic_us() - start);
         r.done = record(auto sub () { return mgr.request(url, "GET", "/x").body; });
         HttpClientConnectionManager both(<HttpClientConnectionManagerOptions>{

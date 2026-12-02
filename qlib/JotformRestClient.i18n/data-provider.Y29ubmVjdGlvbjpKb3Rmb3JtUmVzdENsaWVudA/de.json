@@ -68,7 +68,7 @@
           "message": "Wählen Sie die JotForm-API-Domain basierend auf Ihrem Kontostandort oder Ihren Compliance-Anforderungen:\n\n- **Standard**: Für globale Nutzer (Standard)\n- **EU**: Für Datenresidenz in der Europäischen Union (GDPR-Konformität)\n- **HIPAA**: Für HIPAA-konforme Gesundheitsdaten"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "API Domain",
+          "source": "API domain",
           "message": "API-Domäne"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -80,7 +80,7 @@
           "message": "Der JotForm-API-Schlüssel zur Authentifizierung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem JotForm-Konto unter https://www.jotform.com an\n2. Gehen Sie zu Einstellungen (Zahnrad-Symbol) > API\n3. Klicken Sie auf 'Neuen Schlüssel erstellen' oder kopieren Sie Ihren vorhandenen Schlüssel\n\n**Hinweis:** Bewahren Sie Ihren API-Schlüssel sicher auf und teilen Sie ihn niemals öffentlich."
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -16,8 +16,8 @@
           "message": "A connection to Google cloud REST API services"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
-          "message": "API Profile"
+          "source": "API profile",
+          "message": "API profile"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
           "source": "Sets the Google service API profile",

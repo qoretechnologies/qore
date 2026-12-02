@@ -16,7 +16,7 @@
           "message": "Nastaví verziu rozhrania API pre CDS"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Nastaví profil rozhrania API podľa používaného rozhrania CDS; táto možnosť nastaví možnosti klienta REST, ak ešte nie sú nastavené (`oauth2_scopes`, `ping_body`, `ping_headers`, a `ping_method`); platné hodnoty:\n- `none`: žiadne možnosti nie sú nakonfigurované (predvolené)\n- `dynamics`: nastaviť možnosti pre rozhranie API Dynamics 365\n- `dynamics-business-central`: nastaviť možnosti pre rozhranie API Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profíl rozhrania API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Typ inštancie Business Central (napr. 'sandbox', 'produkčný' alebo ID prostredia); vyžadované, keď je api_profile 'dynamics-business-central'"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Obsah obsahu"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
