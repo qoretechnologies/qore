@@ -9809,6 +9809,30 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                                 callee_name = call->getFunction()->getName();
                             }
                         }
+                    } else if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect) {
+                        // a static method call (qore#8254): its fast entry is called in the class context of the
+                        // method (QoreIRToLLVM::emitBatchStaticMethodFastEntry())
+                        const StaticMethodCallNode* call = inv->expr.hasNode()
+                            ? qore_get_static_method_call_node(inv->expr.getInternalNode()) : nullptr;
+                        if (call && call->getMethod() && call->getVariant()) {
+                            variant = call->getVariant();
+                            if (!callee_pgms.holdVariant(variant)) {
+                                continue;
+                            }
+                            callee_name = call->getMethod()->getName();
+                        }
+                    }
+                } else if (inst->opcode == QoreIROpcode::CallStaticDirect) {
+                    // a static method call (qore#8254), as the invoke above; a call with a receiver type or explicit
+                    // type arguments is made by the runtime
+                    const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(inst.get());
+                    if (call->method && call->variant && !call->receiver_type_info
+                            && !call->explicit_type_param_inst) {
+                        variant = call->variant;
+                        if (!callee_pgms.holdVariant(variant)) {
+                            continue;
+                        }
+                        callee_name = call->method->getName();
                     }
                 } else if (inst->opcode == QoreIROpcode::CreateClosure
                         && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_NATIVE_CLOSURES")) {

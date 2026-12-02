@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in child processes with explicit --exec-mode or are qcc executables
+# test-platform: macos - JIT code generation of static method calls in a batch, and qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class JitBatchStaticMethodCalleesTest
+
+#! static method callees of a JIT batch are called through their fast entries as functions are (qore#8254)
+/** A JIT batch collects the static methods that its functions call (collectBatchCallees()); a static method of the
+    caller's Program whose body does not observe the context (no object, class or Program context) is called through
+    its fast entry directly, and one whose body needs the class context of the method (a private:internal static
+    member, a private static method) is called through the runtime, which establishes it.  A call into another Program
+    (a script calling a static method of a module) keeps the runtime's Program entry (qore#8246).  The results are the
+    same in every execution mode and in qcc executables.
+*/
+public class JitBatchStaticMethodCalleesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+        const Expected = "res=500500 1503500 500500 6\n";
+    }
+
+    constructor() : QUnit::Test("JitBatchStaticMethodCalleesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = dirname(qore_bin);
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../qlib");
+        addTestCase("the call path of static method callees in the JIT code", \callPathTest());
+        addTestCase("the results in every execution mode and in qcc executables", \resultsTest());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\"'\"'") + "'";
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runChild(string script_path, string mod_dir, string exec_mode,
+            *string extra_env) {
+        string mod_env = mod_dir + ":" + (ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir);
+        string env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s QORE_JIT_SYNC_COMPILE=1",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_env));
+        if (extra_env) {
+            env_prefix += " " + extra_env;
+        }
+        return ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=%s %s", env_prefix, shellQuote(qore_bin),
+            exec_mode, shellQuote(script_path)));
+    }
+
+    #! writes the module and the driver script into the directory and returns the driver's path
+    private static string writeFiles(string dir) {
+        File m();
+        m.open2(dir + "/JitBatchStaticMod8254.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        m.write("%modern
+module JitBatchStaticMod8254 {
+    version = '1.0';
+    desc = 'JIT batch static method callee test module (qore#8254)';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace JitBatchStaticMod8254 {
+public class MS {
+    static int minc(int a) { return a + 1; }
+    # the module's own static calls, made under the script's batch root
+    static int mloop(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += MS::minc(i);
+        }
+        return t;
+    }
+}
+}
+");
+        m.close();
+        string path = dir + "/driver.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%prepend-module-path \"%s\"
+%%requires JitBatchStaticMod8254
+
+class S {
+    private:internal { static int hidden = 5; }
+    static int sinc(int a) { return a + 1; }
+    # needs the class context: a private:internal static member and a private static method
+    static int sctx(int a) { return a + S::hidden + S::spriv(a); }
+    private static int spriv(int a) { return a * 2; }
+    static int sloop(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += S::sinc(i);
+        }
+        return t;
+    }
+    static int sloopctx(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += S::sctx(i);
+        }
+        return t;
+    }
+}
+
+int sub root_driver(int n) {
+    # a call into the module's Program: the runtime's Program entry
+    int x = JitBatchStaticMod8254::MS::minc(5);
+    return x;
+}
+
+printf('res=%%d %%d %%d %%d\n', S::sloop(1000), S::sloopctx(1000), JitBatchStaticMod8254::MS::mloop(1000),
+    root_driver(1));
+", dir));
+        f.close();
+        return path;
+    }
+
+    private static string extractLlvmFunctionBody(string ir, string func_prefix) {
+        string body = "";
+        bool in_fn = False;
+        string pat = sprintf('^define .*@"%s@[^"]+"\(', func_prefix);
+        foreach string line in (ir.split("\n")) {
+            if (!in_fn) {
+                if (regex(line, pat) && !regex(line, '_fast"\(')) {
+                    in_fn = True;
+                    body = line + "\n";
+                }
+            } else {
+                body += line + "\n";
+                if (line == "}") {
+                    break;
+                }
+            }
+        }
+        return body;
+    }
+
+    callPathTest() {
+        TmpDir tmp("qore-8254-static-");
+        string script = writeFiles(tmp.path);
+        hash<ExecModeHarness::ModeRunResult> r = runChild(script, tmp.path, "jit", "QORE_DUMP_LLVM_IR=1");
+        assertEq(0, r.rc, "the driver ran: " + r.stderr);
+        assertEq(Expected, r.stdout);
+
+        # a context-free static method of the caller's Program: its fast entry, not the runtime
+        string sloop = extractLlvmFunctionBody(r.stderr, "sloop");
+        assertTrue(sloop.size() > 0, "sloop is in the IR");
+        # the fast entry is called, or inlined, but never the runtime
+        assertFalse(sloop =~ /@qore_rt_call_static_method_direct/, "sloop does not call the runtime:\n" + sloop);
+
+        # a static method whose body needs the class context: the runtime, which establishes it
+        string sloopctx = extractLlvmFunctionBody(r.stderr, "sloopctx");
+        assertTrue(sloopctx.size() > 0, "sloopctx is in the IR");
+        assertRegex('@qore_rt_call_static_method_direct', sloopctx, "sloopctx calls sctx through the runtime:\n"
+            + sloopctx);
+        assertFalse(regex(sloopctx, '@"sctx@[^"]+_fast"'), "sloopctx does not call sctx's fast entry:\n" + sloopctx);
+
+        # the module's own static calls under the script's batch root: the fast entry
+        string mloop = extractLlvmFunctionBody(r.stderr, "mloop");
+        assertTrue(mloop.size() > 0, "mloop is in the IR");
+        assertFalse(mloop =~ /@qore_rt_call_static_method_direct/, "mloop does not call the runtime:\n" + mloop);
+
+        # a call into the module's Program from the script keeps the runtime's Program entry
+        string root = extractLlvmFunctionBody(r.stderr, "root_driver");
+        assertTrue(root.size() > 0, "root_driver is in the IR");
+        assertFalse(regex(root, '@"minc@[^"]+_fast"'), "root_driver does not call minc's fast entry:\n" + root);
+    }
+
+    resultsTest() {
+        TmpDir tmp("qore-8254-static-");
+        string script = writeFiles(tmp.path);
+        foreach string mode in (ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runChild(script, tmp.path, mode);
+            assertEq(0, r.rc, mode + ": " + r.stderr);
+            assertEq(Expected, r.stdout, mode);
+        }
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + "/driver" + opt;
+            string out = backquote(sprintf("QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s %s -o %s %s 2>&1",
+                shellQuote(libqore_dir), shellQuote(tmp.path + ":" + qlib_dir), shellQuote(qcc), opt, shellQuote(exe),
+                shellQuote(script)));
+            assertTrue(is_file(exe), "qcc " + opt + ": " + out);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b", shellQuote(libqore_dir),
+                shellQuote(tmp.path + ":" + qlib_dir), shellQuote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, "qcc " + opt + ": " + r.out);
+            assertEq(Expected, r.stdout, "qcc " + opt);
+        }
+    }
+}
