@@ -1817,11 +1817,14 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     the reductions that the lowering of the compile made (\a reductions):
     - none: the lowered \a module is the module of the size reference mode, and is checked;
     - only step events of a debugger, which make the code smaller by a number of instructions that they bound, in a
-      function that is not split: the lowered \a module is checked if its size is over the budget (the code of the
-      size reference mode is larger) or if its size plus the most instructions that the step events save is within
-      the budget (the code of the size reference mode is within it as well);
+      function that is not split and whose bodies were not copied or removed after the lowering: the lowered
+      \a module is checked if its size is over the budget (the code of the size reference mode is larger) or if its
+      size plus the most instructions that the step events save is within the budget (the code of the size reference
+      mode is within it as well);
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
-      function, or a size in the bounds of the step events around the budget), the code is lowered again with
+      function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
+      (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events around the budget), the
+      code is lowered again with
       \a lower in the size reference mode, into a module of its own in a context of its own, and that module is
       checked; nothing of it reaches the compile.
 
@@ -1836,7 +1839,10 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         return &module;
     }
     const size_t size = qore_jit_budget_size(module, split_helpers);
-    if (!split_helpers && !reductions.table_exits
+    // the bounds of the step events bound the difference to the code of the size reference mode only for the bodies
+    // that the lowerings made, in a function that is not split
+    const bool bounded = !split_helpers && !reductions.table_exits && !reductions.body_changes;
+    if (bounded
             && (size > budget || (reductions.step_saved_max <= budget && size <= budget - reductions.step_saved_max))) {
         return &module;
     }
@@ -1867,7 +1873,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
 #ifdef DEBUG
     // the step events save a number of instructions in the bounds that they record
-    if (!split_helpers && !reductions.table_exits) {
+    if (bounded) {
         assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
     }
 #endif
@@ -3003,6 +3009,15 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
         // Finalize shared debug info after all functions are lowered
         di_builder.finalize();
+        // the owning fast entries that the materialization defines as copies of fast entries, and the templates
+        // removed below, copy or remove bodies after their reductions were recorded (see qore_jit_budget_module())
+        for (const llvm::Function& fn : lmodule) {
+            // not a cancellation point: bounded by the functions of the module
+            if (fn.isDeclaration() && fn.getName().contains(QORE_OWNED_FAST_ENTRY_INFIX)) {
+                ++reductions.body_changes;
+            }
+        }
+        reductions.body_changes += borrowed_templates.size();
         if (!QoreIRToLLVM::materializeOwnedFastEntries(lmodule, lerror)) {
             return 0;
         }

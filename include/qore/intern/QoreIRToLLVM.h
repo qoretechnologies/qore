@@ -359,6 +359,11 @@ public:
         size_t step_saved_min = 0;
         //! the most instructions that the step events save
         size_t step_saved_max = 0;
+        //! the bodies that the compile copied or removed after the lowerings recorded these reductions, such as the
+        //! owning fast entries that a batch makes as copies of fast entries (materializeOwnedFastEntries()): the
+        //! reductions then do not bound the difference to the code of the size reference mode, as a copy repeats
+        //! them and a removal drops them
+        size_t body_changes = 0;
 
         //! true if a reduction was made
         bool any() const {
@@ -371,6 +376,7 @@ public:
             step_events += r.step_events;
             step_saved_min += r.step_saved_min;
             step_saved_max += r.step_saved_max;
+            body_changes += r.body_changes;
         }
     };
 

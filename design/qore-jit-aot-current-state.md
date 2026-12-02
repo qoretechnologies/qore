@@ -1231,7 +1231,10 @@ from the reductions that the lowerings of the compile recorded
   not split: the lowered module is checked if it is over the budget, or if it is
   within the budget with the most instructions that they save;
 - otherwise (the release of locals or iterators with the cleanup table, whose saving
-  has no bound, a split function, or a size in the bounds around the budget), the
+  has no bound, a split function, a batch whose owning fast entries copy reduced
+  bodies or whose borrowed templates are removed after the lowerings recorded their
+  reductions (`SizeReductions::body_changes`; `materializeOwnedFastEntries()` copies a
+  fast entry with its step events), or a size in the bounds around the budget), the
   code is lowered again with `QoreIRToLLVM::setSizeReferenceMode()` into a module and
   a context of their own, which the budget is checked on and which are then
   destroyed; a failure or an exception of that lowering keeps the function on the IR
