@@ -2182,11 +2182,15 @@ public class NamedArgumentsTest inherits QUnit::Test {
         assertTrue(h.hasKey(key: "a"), "hash hasKey exposes key");
         assertTrue(h.hasKeyValue(key: "a"), "hash hasKeyValue exposes key");
         assertTrue(h.compareKeys(other_hash: {"a": 2}), "hash compareKeys exposes other_hash");
+        assertEq(1, h.at(key: "a"), "hash at exposes key");
+        assertEq(2, h.get(key: "b", default_value: 2), "hash get exposes key and default_value");
         assertFalse(NOTHING.hasKey(key: "a"), "nothing hasKey exposes key");
         assertFalse(NOTHING.hasKeyValue(key: "a"), "nothing hasKeyValue exposes key");
 
         assertEq("a:b:c", ("a", "b", "c").join(separator: ":"), "list join exposes separator");
         assertTrue((1, 2, 3).contains(value: 2), "list contains exposes value");
+        assertEq(3, (1, 2, 3).at(index: -1), "list at exposes index");
+        assertEq(0, (1, 2, 3).get(index: 5, default_value: 0), "list get exposes index and default_value");
         assertTrue((1, 2, 3).rangeIterator(value: "x") != NOTHING, "list rangeIterator exposes value");
 
         assertTrue(self.hasCallableMethod(method: "reviewedPseudoMethodOptIn"),
