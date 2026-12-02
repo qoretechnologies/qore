@@ -44,6 +44,12 @@ public class DigestTest inherits QUnit::Test {
         if (!HAVE_MD2) {
             testSkip("No support for MD2");
         }
+        if (!has_digest(CRYPTO_DIGEST_MD2)) {
+            # MD2 is in OpenSSL's legacy provider, which is not available at runtime
+            assertThrows("MD2-DIGEST-ERROR", \MD2(), (str,));
+            assertThrows("MD2-DIGEST-ERROR", \MD2_bin(), (str,));
+            return;
+        }
         testAssertion("MD2 digest", \MD2(), (str,), new TestResultValue("349ea9f6c9681278cf86955dabd72d31"));
         # issue #8217: MD2_bin() returns the MD2 digest
         assertEq(<349ea9f6c9681278cf86955dabd72d31>, MD2_bin(str));

@@ -157,7 +157,7 @@ _REMOVED = re.compile(r"\b(" + "|".join(REMOVED_MACROS) + r")\b")
 _DEAD_CONDITION = re.compile(_CONDITION.pattern + r".*\b(" + "|".join(DEAD_CONDITION_MACROS) + r")\b")
 # the digests of OpenSSL's legacy provider that a library can declare in its headers but not export (ex: the system
 # OpenSSL of Fedora does not export EVP_mdc2()): they are fetched by name at run time, never referenced at link time
-_LEGACY_DIGEST_CALL = re.compile(r"\bEVP_(md2|mdc2)\s*\(")
+_LEGACY_DIGEST_CALL = re.compile(r"\bEVP_(md2|md4|mdc2|ripemd160)\s*\(")
 
 
 def scan_source(text):
@@ -343,8 +343,10 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
             "md = q_lookup_digest(\"MDC2\");",                    # 25: fetched by name at run time
             "// EVP_mdc2() is not exported by every OpenSSL",     # 26: a comment
             "md = EVP_md5();",                                    # 27: a default digest
+            "md = EVP_ripemd160();",                              # 28: flagged: referenced at link time
+            "md = EVP_md4();",                                    # 29: flagged: referenced at link time
         ))
-        self.assertEqual([2, 3, 5, 7, 12, 14, 15, 20, 23, 24], [number for number, _ in scan_source(source)])
+        self.assertEqual([2, 3, 5, 7, 12, 14, 15, 20, 23, 24, 28, 29], [number for number, _ in scan_source(source)])
 
 
 if __name__ == "__main__":

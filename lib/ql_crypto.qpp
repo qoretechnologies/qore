@@ -260,7 +260,7 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     return md;
 }
 
-// returns a digest of OpenSSL's legacy provider (MD2, MDC2), fetched by name at run time, or raises err and returns
+// returns a digest of OpenSSL's legacy provider (MD2, MD4, MDC2, RIPEMD-160), fetched by name at run time, or raises err and returns
 // nullptr if the OpenSSL library does not provide it: the digest is never referenced at link time, as a library can
 // declare it in its headers but not export it (ex: the system OpenSSL of Fedora does not export the MDC2 digest)
 static const EVP_MD* q_lookup_legacy_digest(const char* err, const char* name, ExceptionSink* xsink) {
@@ -1920,7 +1920,8 @@ string str = MD4("hello"); # returns "866437cb7a794bce2b727acc0362ee27"
  */
 string MD4(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2236,7 +2237,8 @@ string str = RIPEMD160("hello"); # returns "108f07b8382412612c048d07d13f81411844
 */
 string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2299,7 +2301,8 @@ binary bin = MD4_bin("hello");
 */
 binary MD4_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2601,7 +2604,8 @@ binary bin = RIPEMD160_bin("hello");
 */
 binary RIPEMD160_binary(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
