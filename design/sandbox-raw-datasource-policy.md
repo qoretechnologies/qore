@@ -97,6 +97,31 @@ lent (the qlib code below does that for helper connections).
   `get_ds_string()` (~194) when the string returned is a raw DSN rather than a name the host resolved.  These are for
   the error text and for refusing before any work: the open-time check is the boundary.
 
+### Driver modules and other routes to a database
+
+- The DBI drivers (pgsql, mysql, oracle, sqlite3, odbc, freetds, the jni module's JDBC driver) connect only when a
+  `Datasource` opens (`Datasource::open()` → the driver's open function): they are covered by the open-time check, and
+  a binary module that creates a datasource through the C++ API (`Datasource`/`ManagedDatasource` constructors)
+  records its calling code as the creator as Qore code does.
+- Code that reaches a database without a `Datasource` (JDBC called directly from Java code through the jni module,
+  Python database APIs through the python module) is an uncontrolled API: refused by the sandbox's uncontrolled-API
+  policy (`setUncontrolledApiPolicy()`, deny by default), which this policy does not replace.
+- The REST/HTTP clients of database services (cloud SQL APIs) are network I/O, governed by the network policy.
+
+### Composition and interaction with other policies
+
+- When several sandboxes govern the code that chose a target (stacked sandboxes, a composed manager, the sandbox of an
+  object on the call stack), each chooser's recorded policy manager is resolved as for the network check, and the
+  target is refused if any of them denies raw datasources (AND), as for the other policies.
+- The policy is independent of the network policy: a target that the raw-datasource policy allows (a trusted creator,
+  or a sandbox that allows raw datasources) is still checked against the network policy of its choosers by
+  `checkConnectTargets()`.
+- qore#8287 phase 1: with `PO_NO_DATABASE` removed from the Qorus sandbox options (qorus#1519), the import check of
+  #8287 no longer refuses database modules (SqlUtil, DbDataProvider, ...) to sandboxed interfaces; this policy is the
+  runtime boundary that keeps such code from connecting to targets of its own.  Code that still has `PO_NO_DATABASE` is
+  refused raw datasources as before (the DATABASE-domain variants and caller checks stay), and
+  `isRawDatasourceCreationAllowed()` is false for it (open question 5).
+
 ### Feature detection
 
 - `Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`lib/qc_option.qpp`, as `HAVE_SANDBOX_CALL_GOVERNED_COMPOSED`): Qore
