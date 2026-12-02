@@ -9,7 +9,9 @@
 #   code (of the trusted class) calls it in an update scope of the object.  The generic call path makes the call as the
 #   creator's call, in the creator's class context, whose frame acts for restricted code in the scope (qore#7795): the
 #   change is refused, in every execution mode, and the calls take the generic call path (a reference that the code of
-#   a sandboxed Program makes also records its sandbox provenance, which the fast call never takes either); the same
+#   a sandboxed Program makes also records its sandbox provenance, which the fast call never takes either; see
+#   "sandboxed later, cross-Program" below for a creator that becomes restricted code after it made the reference); the
+#   same
 #   calls of a class that sandboxed code did not declare, in a Program restricted from the file system, take the
 #   generic call path too, as the class's lent-domain gate is set
 # - gate opened later: a reference that the code of a class made while its Program restricted no lent domain, called
@@ -78,6 +80,40 @@ SharedCache sub new_cache() {
     SharedCache c();
     Qore::SandboxManager::shareObject(c);
     return c;
+}
+";
+
+#! the code of a class of another Program than the object's: makes references to the object's methods
+const MakerSource = "%modern
+class Maker {
+    static code setRef(object c) {
+        return \\c.set();
+    }
+
+    static code mRef(object o) {
+        return \\o.m();
+    }
+}
+";
+
+#! the code of the object's Program for the cross-Program gate case
+const LaterCallerSource = "%modern
+class C {
+    int m(int x) {
+        return x + 1;
+    }
+}
+
+C sub make_c() {
+    return new C();
+}
+
+int sub run(code r, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += r(i);
+    }
+    return t;
 }
 ";
 
@@ -172,4 +208,55 @@ run_scope("scope, unrestricted", 0, False);
     before = counter();
     t = p.callFunction("run", r, N);
     result("gate opened later", before, t);
+}
+
+# sandboxed later, cross-Program: the class Maker of Program A, which no sandbox governs when it makes the reference
+# (so the reference records no sandbox provenance), makes a reference to a method of a shared object of Program B; both
+# Programs have the same options, restricted from the file system (the classes of both are lent-gated); then the host
+# gives A a sandbox that restricts its code, which makes Maker restricted code (qore_class_private::isRestrictedCode()
+# reads it from A when a frame is judged), and changes no options.  The change is made in every mode, also by the AST
+# interpreter: the rule of shared objects refuses only a change by restricted code (qore_caller_is_restricted()), which
+# finds no restricted Program, sandbox or provenance on the thread's stack and judges the class of the code that makes
+# the change (SharedCache), not the class context that the generic call path substitutes for the call (Maker's), whose
+# frame only the check of an update scope reads after it; the calls take the generic call path, as Maker's lent-domain
+# gate is set
+{
+    Program a(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+    Program b(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+    a.parse(MakerSource, "maker");
+    b.parse(LibSource, "library");
+    object c = b.callFunction("new_cache");
+    code r = a.callStaticMethod("Maker", "setRef", c);
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
+    a.setSandboxManager(sm);
+    if (a.getParseOptions() != b.getParseOptions()) {
+        throw "OPTIONS-ERROR", sprintf("A: %d B: %d", a.getParseOptions(), b.getParseOptions());
+    }
+    int before = counter();
+    string rv = c.update(r, N);
+    result("sandboxed later, cross-Program", before, sprintf("%s, the object: %y", rv, c.v));
+}
+
+# gate opened later, cross-Program: the class Maker of Program A makes a reference to a method of an object of Program
+# B, which B's code calls; both Programs restrict no lent domain; then A restricts the file system, which sets the
+# lent-domain gate of Maker (and opens the process-wide gate of the owner rules), while B's options, which the calling
+# code has, are unchanged, so that the reference's creator's restrictions are still the calling code's: the calls after
+# take the generic call path, which makes them in Maker's class context, as the fast call reads the gate when it is
+# called
+{
+    Program a(PO_NEW_STYLE);
+    Program b(PO_NEW_STYLE);
+    a.parse(MakerSource, "maker");
+    b.parse(LaterCallerSource, "caller");
+    object o = b.callFunction("make_c");
+    code r = a.callStaticMethod("Maker", "mRef", o);
+    int before = counter();
+    int t = b.callFunction("run", r, N);
+    result("gate closed, cross-Program", before, t);
+    a.setParseOptions(PO_NO_FILESYSTEM);
+    before = counter();
+    t = b.callFunction("run", r, N);
+    result("gate opened later, cross-Program", before, t);
 }
