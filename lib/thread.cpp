@@ -11988,11 +11988,15 @@ static bool qore_immediate_caller_pgm_restricted(const QoreProgram* pgm, bool fo
     return qore_program_code_is_untrusted(pgm);
 }
 
+//! returns true if \a pgm is the Program of library module code (a module loaded by name from a trusted directory)
+static bool qore_immediate_caller_pgm_is_library_module(const QoreProgram* pgm) {
+    return qore_immediate_caller_is_module_pgm(pgm)
+        && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
+}
+
 bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
     assert(ctx);
-    // the in-module domain only marks the Programs of modules
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
-        & ~QoreParseOptions(QDOM_IN_MODULE);
+    const QoreParseOptions restricting = qore_restricting_domain_options();
     return ctx->restricted || !!(ctx->origin_restrictions & restricting) || ctx->origin_sandboxed
         || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
 }
@@ -12003,8 +12007,7 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
     if (!td) {
         return;
     }
-    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
-        & ~QoreParseOptions(QDOM_IN_MODULE);
+    const QoreParseOptions restricting = qore_restricting_domain_options();
     // not what the thread had when a module initialization barrier was set: the code that loads library code is not
     // the caller of its initialization (see qore_caller_sandbox_state_intern())
     const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
@@ -12196,10 +12199,11 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     // is the same code whatever thread it runs on, as when it is called synchronously by restricted code: the answer
     // is per frame (a library-to-library handover, such as a grant of HttpClientCreatorProof, works in a thread or a
     // task of a tenant as it does in the tenant's own calls)
+    QoreThreadOriginFacts facts;
+    qore_get_thread_origin_facts(facts);
+    const bool origin_untrusted = facts.untrusted_context || !!facts.caller_restrictions;
     if (!restricted && !(module && pp->library_module)) {
-        QoreThreadOriginFacts facts;
-        qore_get_thread_origin_facts(facts);
-        restricted = facts.untrusted_context || !!facts.caller_restrictions;
+        restricted = origin_untrusted;
     }
     info.pgm = pgm;
     info.pgm_id = pgm->getProgramId();
@@ -12216,10 +12220,13 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     info.restricted = restricted;
     info.frame = static_cast<int64>(n - j);
     if (!restricted) {
-        // the unbroken run of trusted code below it, as far as the caller is known
+        // the unbroken run of trusted code below it, as far as the caller is known; where the thread runs for code
+        // that is not trusted, only library module code is trusted below it, as any other code there is restricted
+        // as an immediate caller (qore#8256)
         size_t k = j;
         while (k + 1 <= visible && frame_pgm(k + 1) && !tainted[k + 1]
-                && !qore_immediate_caller_pgm_restricted(frame_pgm(k + 1), foreign)) {
+                && !qore_immediate_caller_pgm_restricted(frame_pgm(k + 1), foreign)
+                && (!origin_untrusted || qore_immediate_caller_pgm_is_library_module(frame_pgm(k + 1)))) {
             ++k;
         }
         info.trusted_frame = static_cast<int64>(n - k);

@@ -59,6 +59,14 @@ string sub describe(*hash<auto> c, int host_id) {
     return sprintf("%s restricted=%y trusted_frame=%s", who, c.restricted, exists c.trusted_frame ? "yes" : "no");
 }
 
+#! the run of trusted code below an immediate caller: the number of frames below it in the run, or "none"
+string sub run(*hash<auto> c) {
+    if (!c) {
+        return "unknown";
+    }
+    return exists c.trusted_frame ? sprintf("%d", c.frame - c.trusted_frame) : "none";
+}
+
 #! returns a tenant Program; \a trusting gives it a sandbox that trusts its code with uncontrolled APIs
 Program sub tenant(int po, bool sandboxed, string mode, bool trusting = False) {
     Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
@@ -133,6 +141,15 @@ foreach list<auto> t in (("sandboxed", 0, True, False), ("trusting", 0, True, Tr
     if (!(t[1] & PO_NO_NETWORK)) {
         results{tn + "-timer-window"} = sprintf("%y", p.callFunction("t_timer", window));
         results{tn + "-timer-module"} = describe(p.callFunction("t_timer", via_module), host_id);
+    }
+    # the run of trusted code below library code whose immediate caller is library code: in the tenant's call, it
+    # takes in the host's closure, which is not restricted there; on the tenant's threads and tasks, where the host's
+    # closure is restricted, it ends at the library code (qore#8256)
+    results{tn + "-call-library-run"} = run(p.callFunction("t_call", via_library));
+    results{tn + "-thread-library-run"} = run(p.callFunction("t_thread", via_library));
+    results{tn + "-task-library-run"} = run(p.callFunction("t_task", via_library));
+    if (!(t[1] & PO_NO_NETWORK)) {
+        results{tn + "-timer-library-run"} = run(p.callFunction("t_timer", via_library));
     }
 }
 
