@@ -17750,11 +17750,11 @@ namespace {
 template <typename T>
 class SocketPollStepEnd {
 public:
-    DLLLOCAL SocketPollStepEnd(T& op, ExceptionSink* xsink) : op(op), xsink(xsink),
+    SocketPollStepEnd(T& op, ExceptionSink* xsink) : op(op), xsink(xsink),
             had_error(static_cast<bool>(*xsink)) {
     }
 
-    DLLLOCAL ~SocketPollStepEnd() {
+    ~SocketPollStepEnd() {
         op.endStep(!had_error && static_cast<bool>(*xsink));
     }
 
