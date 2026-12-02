@@ -370,8 +370,8 @@ int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     -# the native thread ends: its native thread-local data is destroyed and the library joins the native thread;
        this step runs no %Qore code, and the end of the process normally waits for it
     .
-    Only this function waits for the fourth step; it does not wait for the native end of the thread, which follows;
-    the TID can be given to a new thread from the fourth step on.
+    Only this function waits for the fourth step.  It does not wait for the native end of the thread, which follows
+    it; the TID can be given to a new thread from the fourth step on.
 
     @param tid the TID of the thread to wait for, as returned by the @ref background "background" operator
     @param limit the maximum time to wait; an integer is interpreted as milliseconds, a relative date/time value
