@@ -18646,6 +18646,36 @@ static const char* aotTestFailLowering() {
 }
 
 bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error) {
+    if (!aot_mode || !aot_slots) {
+        return lowerFunctionIntern(func, module, error);
+    }
+    // every slot that the code uses must have been assigned by the slot map walk: a metadata-only compile of the
+    // module (qcc -m --from-objects) builds its slot tables from the walk alone (see AOTSlotMap::beginCodegen())
+    AOTSlotMap& slots = *const_cast<AOTSlotMap*>(aot_slots);
+    slots.beginCodegen();
+    bool ok;
+    try {
+        ok = lowerFunctionIntern(func, module, error);
+    } catch (...) {
+        slots.endCodegen();
+        throw;
+    }
+    std::vector<AOTSlotMap::CodegenAllocation> allocations = slots.endCodegen();
+    if (!allocations.empty() && slots.codegen_error.empty()) {
+        slots.codegen_error = "internal AOT error: native code generation for '" + func.name + "' needs "
+            + std::to_string(allocations.size()) + " slot" + (allocations.size() == 1 ? "" : "s")
+            + " that the AOT slot map walk did not assign, so a module linked from separately compiled objects "
+            "would not have them: " + AOTSlotMap::describeCodegenAllocations(allocations);
+    }
+    // the error stays: code generated again from the map (ex: without outlining) finds the slots assigned then
+    if (!slots.codegen_error.empty()) {
+        error = ok || error.empty() ? slots.codegen_error : error + "; " + slots.codegen_error;
+        return false;
+    }
+    return ok;
+}
+
+bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error) {
     if (const char* fail_name = aotTestFailLowering()) {
         if (strstr(func.name.c_str(), fail_name)) {
             error = "lowering of IR function '" + func.name + "' failed by request of QORE_AOT_TEST_FAIL_LOWERING";

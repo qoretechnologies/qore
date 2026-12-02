@@ -62,6 +62,25 @@ Batch registration uses the multi-deserializer:
 The cross-session barriers are required because one `.qo` can reference classes,
 constants, or members declared in another `.qo`.
 
+### Every Slot Of The Code Is Assigned By The Slot Map Walk
+
+`qcc -m --from-objects` is a metadata-only compile: it writes the slot tables of the module (the local, global,
+expression, lvalue path and regex case slots of each function) from the slot map walk alone
+(`buildAOTSlotMap()`, `lib/QoreAOT.cpp`), without lowering the code of its objects again.  The code of a `.qo`
+uses the slot indices of the map that its own compile built, so the walk must assign every slot that the code
+generation uses, in the same order: a slot assigned only while the code is generated is missing from the linked
+module's tables, and the code reads past them (the expression slots of `find`, qore#8332).
+
+`AOTSlotMap` enforces it.  `QoreIRToLLVM::lowerFunction()` brackets the code generation of an AOT function with
+`AOTSlotMap::beginCodegen()`/`endCodegen()`; each get-or-assign accessor records a slot that it assigns in
+between (with the file and line of its call), and the compile fails with an internal AOT error that describes the
+slots.  The error stays in the map (`AOTSlotMap::codegen_error`): a function whose outlined lowering fails is
+lowered again without outlining from the same map, which then has the slots that the failed lowering assigned, so
+the second lowering would not assign them and would hide the violation.
+IR whose code only a compile that generates code walks (the separately lowered IR of a generic fast entry) is
+walked with `buildAOTCodegenOnlySlotMap()`, which fails the same way if the IR needs a slot that the walks of
+every compile mode did not assign, or gives one of the function's locals a slot other than the one that it has.
+
 ### Class-Static LValue Roots Resolve By Name, With A Load-Time Fallback
 
 An AOT image cannot carry the parse-time `StaticClassVarRefNode` that a `ClassName::var` lvalue root normally

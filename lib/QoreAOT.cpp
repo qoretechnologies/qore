@@ -23505,7 +23505,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         specialized_fast_ir.reset(specialized_ir);
                         specialized_fast_ir->name = ir_func->name;
                         refine_interprocedural(*specialized_fast_ir);
-                        buildAOTSlotMap(*specialized_fast_ir, slots);
+                        std::string slot_error;
+                        if (!buildAOTCodegenOnlySlotMap(*specialized_fast_ir, slots, slot_error)) {
+                            fn_outliner.undo();
+                            ++failed_count;
+                            setAOTCompileFatal(fatal_error, "function", variant_key, "slot map construction",
+                                slot_error);
+                            delete ir_func;
+                            return;
+                        }
                         fast_ir_func = specialized_fast_ir.get();
                     } else {
                         delete specialized_ir;
@@ -24056,7 +24064,15 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             specialized_fast_ir.reset(specialized_ir);
                             specialized_fast_ir->name = ir_func->name;
                             refine_interprocedural(*specialized_fast_ir);
-                            buildAOTSlotMap(*specialized_fast_ir, slots);
+                            std::string slot_error;
+                            if (!buildAOTCodegenOnlySlotMap(*specialized_fast_ir, slots, slot_error)) {
+                                fn_outliner.undo();
+                                ++failed_count;
+                                setAOTCompileFatal(fatal_error, "method", variant_key, "slot map construction",
+                                    slot_error);
+                                delete ir_func;
+                                return;
+                            }
                             fast_ir_func = specialized_fast_ir.get();
                         } else {
                             delete specialized_ir;
@@ -36257,6 +36273,84 @@ static void registerLValueBaseVars(const QoreValue& lvalue, AOTSlotMap& slots) {
     }
 }
 
+std::string AOTSlotMap::describeCodegenAllocations(const std::vector<CodegenAllocation>& allocations) {
+    std::string desc;
+    for (size_t i = 0; i < allocations.size(); ++i) {
+        const CodegenAllocation& alloc = allocations[i];
+        if (i) {
+            desc += ", ";
+        }
+        switch (alloc.kind) {
+            case SlotKind::Local: desc += "local variable"; break;
+            case SlotKind::Global: desc += "global variable"; break;
+            case SlotKind::Expression: {
+                desc += "expression";
+                QoreValue expr;
+                static_assert(sizeof(expr) == sizeof(alloc.key), "QoreValue is NaN-boxed in 64 bits");
+                memcpy(&expr, &alloc.key, sizeof(expr));
+                desc += " (";
+                desc += expr.getTypeName();
+                desc += ")";
+                break;
+            }
+            case SlotKind::LValuePath: desc += "lvalue path"; break;
+            case SlotKind::RegexCase: desc += "regex case"; break;
+        }
+        if (!alloc.source.empty()) {
+            desc += " for " + alloc.source;
+        }
+        const char* file = strrchr(alloc.file, '/');
+        desc += std::string(" (assigned at ") + (file ? file + 1 : alloc.file) + ":" + std::to_string(alloc.line)
+            + ")";
+    }
+    return desc;
+}
+
+bool buildAOTCodegenOnlySlotMap(const QoreIRFunction& func, AOTSlotMap& slots, std::string& error) {
+    // the walk seeds the IR slot ids of the function's locals directly, so a seeded local whose slot differs from
+    // the one that the map gave it, or that the map does not have, is found by comparing the maps
+    std::unordered_map<const void*, int32_t> local_slots = slots.local_slots;
+    slots.beginCodegen();
+    try {
+        buildAOTSlotMap(func, slots);
+    } catch (...) {
+        slots.endCodegen();
+        throw;
+    }
+    std::vector<AOTSlotMap::CodegenAllocation> allocations = slots.endCodegen();
+    // the locals that the walk seeded directly: a local that getLocalSlot() assigned is one of the allocations
+    size_t local_changes = 0;
+    for (const auto& [lv, slot] : slots.local_slots) {
+        auto it = local_slots.find(lv);
+        if (it != local_slots.end()) {
+            if (it->second != slot) {
+                ++local_changes;
+            }
+            continue;
+        }
+        uint64_t key = reinterpret_cast<uintptr_t>(lv);
+        if (std::none_of(allocations.begin(), allocations.end(), [key](const AOTSlotMap::CodegenAllocation& alloc) {
+                return alloc.kind == AOTSlotMap::SlotKind::Local && alloc.key == key;
+            })) {
+            ++local_changes;
+        }
+    }
+    if (allocations.empty() && !local_changes) {
+        return true;
+    }
+    error = "internal AOT error: the IR of the generic fast entry of '" + func.name + "' needs slots that the AOT "
+        "slot map walk of a metadata-only compile does not assign, so a module linked from separately compiled "
+        "objects would not have them";
+    if (!allocations.empty()) {
+        error += ": " + AOTSlotMap::describeCodegenAllocations(allocations);
+    }
+    if (local_changes) {
+        error += (allocations.empty() ? ": " : "; ") + std::to_string(local_changes)
+            + " local variable slot" + (local_changes == 1 ? "" : "s") + " assigned or renumbered";
+    }
+    return false;
+}
+
 void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir_local_slots) {
     auto makeOpcodeSource = [](QoreIROpcode opcode) {
         std::string source = "IR opcode ";
@@ -36728,11 +36822,18 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     break;
                 }
                 case QoreIROpcode::Find: {
-                    // the slots themselves are assigned when the instruction is lowered to LLVM
+                    // the expressions take slots in the order that the code uses them; a metadata-only compile does
+                    // not lower the code, so the walk assigns them (qore#8332)
                     auto* fi = static_cast<QoreIRFindInstruction*>(inst.get());
-                    markASTExpr(fi->exp);
-                    markASTExpr(fi->find_exp);
-                    markASTExpr(fi->where);
+                    for (const QoreValue* expr : {&fi->exp, &fi->find_exp, &fi->where}) {
+                        uint64_t bits;
+                        memcpy(&bits, expr, sizeof(bits));
+                        // the code passes an expression whose bits are 0 directly, without a slot
+                        if (bits) {
+                            recordExprSlot(bits, QoreIROpcode::Find);
+                        }
+                        markASTExpr(*expr);
+                    }
                     break;
                 }
                 case QoreIROpcode::OnBlockExit: {

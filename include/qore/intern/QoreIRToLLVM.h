@@ -144,6 +144,8 @@ public:
     //! The generated function has signature: uint64_t fname(ExceptionSink* xsink)
     //! or in AOT mode: uint64_t fname(QoreAOTContext* ctx, ExceptionSink* xsink)
     //! Returns the NaN-boxed QoreValue as uint64_t.
+    //! In AOT mode, fails if the code needs a slot that the AOT slot map walk did not assign (see
+    //! AOTSlotMap::beginCodegen())
     bool lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
     //! Returns the type of the constant locations that AOT code holds in its image: QoreProgramLocation
@@ -349,6 +351,9 @@ public:
 
 private:
     llvm::LLVMContext& ctx;
+
+    //! Lowers the function for lowerFunction()
+    bool lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
     //! The arguments that a call hands over to the fast entry that takes its arguments over (defined below)
     struct FastEntryTakeOver;

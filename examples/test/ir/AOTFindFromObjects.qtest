@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc per-file object compilation, module linking and dylib loading of the linked module
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTFindFromObjectsTest
+
+#! the code of find expressions in a module linked from per-file objects (qore#8332)
+/** A metadata-only compile (\c qcc \c -m \c --from-objects) writes the slot tables of a module from the slot map walk
+    alone, without lowering the code of its objects again.  The expression slots of a find expression were assigned
+    only when its code was generated, so the linked module's tables did not have them, and the module's code read
+    expression slots that its context did not have.
+*/
+class AOTFindFromObjectsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string env;
+
+        #! the module's code: find expressions, one nested in the where clause of another, in a function and a method,
+        #! and a context statement in the same function
+        const Code = "public namespace FindObjMod {
+public string sub run(int limit) {
+    hash<auto> q = {\"id\": (1, 2, 3, 4), \"name\": (\"a\", \"b\", \"c\", \"d\")};
+    list<auto> l = find %name in q where (%id > limit);
+    string rv = l.join(\",\");
+    list<auto> ids = find %id in q where (%id != limit);
+    rv += \"/\" + ids.join(\",\");
+    # the inner find has one result, so it gives the value, as does the outer one
+    auto nested = find %name in q where (%id == (find %id in q where (%name == \"c\")));
+    rv += \"/\" + nested;
+    int n = 0;
+    context (q) where (%id <= limit) {
+        rv += \"|\" + %name;
+        ++n;
+    }
+    return rv + \"|\" + n;
+}
+
+public class Finder {
+    private { hash<auto> q = {\"id\": (5, 6, 7), \"v\": (50, 60, 70)}; }
+    list<auto> values(int min) {
+        return find %v in q where (%id >= min);
+    }
+}
+}
+";
+
+        #! the output of the worker
+        const Expected = "c,d/1,3,4/c|a|b|2\n60,70\n";
+
+        #! the worker, which loads the module
+        const Worker = "%new-style
+%requires FindObjMod
+printf(\"%s\\n\", FindObjMod::run(2));
+FindObjMod::Finder f();
+printf(\"%s\\n\", f.values(6).join(\",\"));
+";
+    }
+
+    constructor() : QUnit::Test("AOTFindFromObjectsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+
+        addTestCase("the module from source", \sourceTest());
+        addTestCase("the module compiled whole", \wholeModuleTest());
+        addTestCase("the module linked from per-file objects", \fromObjectsTest());
+        set_return_value(main());
+    }
+
+    #! the control: the module loaded from its source
+    sourceTest() {
+        TmpDir tmp("qore-aot-find-objects-src-");
+        string ctx_dir = writeModule(tmp.path);
+        assertEq(Expected, runWorker(tmp.path, dirname(ctx_dir)));
+    }
+
+    #! the control: the module compiled whole, whose slot tables are written from the code generation's slot map
+    wholeModuleTest() {
+        TmpDir tmp("qore-aot-find-objects-whole-");
+        string ctx_dir = writeModule(tmp.path);
+        string mod_dir = tmp.path + DirSep + "modules";
+        mkdir(mod_dir);
+        string qmod = mod_dir + DirSep + "FindObjMod.qmod";
+        string out = qcc(sprintf("-m -o %s %s", qmod, ctx_dir));
+        assertTrue(is_file(qmod), "compiled the module: " + out);
+        assertEq(Expected, runWorker(tmp.path, mod_dir));
+    }
+
+    #! the module compiled to per-file objects and linked by a metadata-only compile
+    fromObjectsTest() {
+        TmpDir tmp("qore-aot-find-objects-");
+        string ctx_dir = writeModule(tmp.path);
+        string obj_dir = tmp.path + DirSep + "objects";
+        string mod_dir = tmp.path + DirSep + "modules";
+        mkdir(obj_dir);
+        mkdir(mod_dir);
+        list<string> objs = ();
+        foreach string file in (("FindObjMod.qm", "Code.qc")) {
+            string obj = obj_dir + DirSep + file + ".qo";
+            string out = qcc(sprintf("-c --context=%s -o %s %s", ctx_dir, obj, ctx_dir + DirSep + file));
+            assertTrue(is_file(obj), "compiled " + file + ": " + out);
+            objs += obj;
+        }
+        string qmod = mod_dir + DirSep + "FindObjMod.qmod";
+        string out = qcc(sprintf("-m --from-objects --context=%s -o %s %s", ctx_dir, qmod, objs.join(" ")));
+        assertTrue(is_file(qmod), "linked the module: " + out);
+        assertEq(Expected, runWorker(tmp.path, mod_dir));
+    }
+
+    #! writes the separated module under the given directory and returns its directory
+    private string writeModule(string dir) {
+        string ctx_dir = dir + DirSep + "FindObjMod";
+        mkdir(ctx_dir);
+        writeFile(ctx_dir + DirSep + "FindObjMod.qm", "%modern\n%new-style\n"
+            "module FindObjMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"find expressions in a module linked from per-file objects\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        writeFile(ctx_dir + DirSep + "Code.qc", Code);
+        return ctx_dir;
+    }
+
+    #! runs the worker with the given module directory and returns its standard output
+    private string runWorker(string dir, string module_dir) {
+        string worker = dir + DirSep + "worker.q";
+        writeFile(worker, Worker);
+        string err_path = dir + DirSep + "worker.err";
+        int rc;
+        # standard error is read apart from the output, which is compared: a failed assertion aborts the worker
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -b %s 2>%s", env, module_dir, qore_bin, worker,
+            err_path), \rc);
+        string err = ReadOnlyFile::readTextFile(err_path);
+        assertEq(0, rc, sprintf("worker exit code; output: %y; standard error: %y", out, err));
+        return out;
+    }
+
+    #! runs qcc with the given arguments and returns its output
+    private string qcc(string args) {
+        return backquote(sprintf("%s %s -O0 %s 2>&1", env, qcc_bin, args));
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+}
