@@ -3190,14 +3190,18 @@ QoreSandboxManagerHelper::QoreSandboxManagerHelper(Purpose purpose) {
     // filesystem/network policy
     ptr = qore_find_thread_sandbox_policy_manager_ref();
     // and fails closed for the code of a Program that a policy governs (issue #6942); the common case of unrestricted
-    // code with no sandboxed code in the process costs one relaxed load
-    if (!ptr && qore_sandboxed_code_active()) {
+    // code with no sandboxed code in the process costs one relaxed load.  The gate is the sandbox's
+    // (qore_sandbox_owner_rules_active()): a Program that a policy governs is sandboxed, which sets it before the
+    // Program's flag; not the owner-rule gate (qore_sandboxed_code_active()), which also opens for the code of a class
+    // restricted from a lent domain where no code is sandboxed (qore#8007), whose lookup would find no governed
+    // Program
+    if (!ptr && qore_sandbox_owner_rules_active()) {
         ptr = qore_find_thread_unresolved_policy_manager_ref();
     }
 }
 
 QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm) {
-    if (sm || !qore_sandboxed_code_active()) {
+    if (sm || !qore_sandbox_owner_rules_active()) {
         return sm;
     }
     return qore_find_thread_unresolved_policy_manager_ref();
@@ -3221,7 +3225,7 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
 #endif
     // fails closed as the policy lookup does (issue #6942): the code of a Program that a policy governs whose policy
     // cannot be resolved is refused uncontrolled APIs
-    if (allows && !found && qore_sandboxed_code_active() && qore_policy_governed_program()) {
+    if (allows && !found && qore_sandbox_owner_rules_active() && qore_policy_governed_program()) {
         printd(1, "qore_sandbox_allows_uncontrolled_apis() policy unresolved; refused\n");
         return false;
     }
