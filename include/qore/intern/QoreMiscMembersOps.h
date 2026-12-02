@@ -669,6 +669,17 @@ public:
         gets the result can then use the socket at once, although the operation object is released only later.
     */
     DLLLOCAL static void releaseSocketClaimImpl(SocketPollSocketOperationBase* b);
+    //! releases the claim if the operation has ended (an error, or its goal reached), deciding under the socket's lock;
+    //! marks an operation that ended with an error (qore#8298)
+    DLLLOCAL static void releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL void releaseClaimIfEnded(bool error) {
+        releaseClaimIfEndedImpl(b, error);
+    }
+    //! returns true if the operation ended with an error (qore#8298)
+    DLLLOCAL static bool endedWithErrorImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL bool endedWithError() {
+        return endedWithErrorImpl(b);
+    }
     DLLLOCAL void releaseSocketClaim() {
         releaseSocketClaimImpl(b);
     }

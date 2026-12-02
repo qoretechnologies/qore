@@ -19,6 +19,12 @@
     controller, and whatever still references it.  Each case keeps the failed operation and starts another one on the
     same socket: a connect refused by a port without a listener, a receive on a connection that the peer closed, a TLS
     handshake with a peer that does not speak TLS, and a receive submitted to the asynchronous I/O controller.
+
+    An operation that ended never touches the claim of the operation that follows it on the socket: the retained
+    operation is continued again, aborted or released while its successor runs, and the successor keeps its claim
+    (another operation cannot start) and completes.  An operation that ended with an error cannot be continued again
+    (SOCKET-POLL-OPERATION-ENDED), as its state would drive a socket that another operation can own.  An accept whose
+    listener was closed releases its claim on the listener.
 */
 class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("socket poll operation non-blocking claim after an error", "1.0") {
@@ -27,17 +33,22 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         addTestCase("a TLS handshake that fails", \tlsTest());
         addTestCase("a receive submitted to the asynchronous I/O controller that fails", \controllerTest());
         addTestCase("an operation that reaches its goal", \goalTest());
+        addTestCase("a connect that completed and is continued again", \connectSuccessorTest());
+        addTestCase("a connect that failed and is continued, aborted and released", \failedConnectSuccessorTest());
+        addTestCase("a TLS handshake that failed and is continued again", \tlsSuccessorTest());
+        addTestCase("an accept whose listener was closed", \acceptClosedTest());
+        addTestCase("an accept that completed and is released", \acceptSuccessorTest());
         set_return_value(main());
     }
 
     connectTest() {
         Socket listener = listen();
         int port = listener.getSocketInfo().port;
-        # a port without a listener: a socket that was bound to it and closed
+        # a port without a listener: a socket bound to it that does not listen, kept bound so that no other socket
+        # takes the port during the check
         Socket gone();
         gone.bind("127.0.0.1:0");
         int refused = gone.getSocketInfo().port;
-        gone.close();
 
         Socket s();
         AbstractPollOperation failed = s.startPollConnect("127.0.0.1:" + refused);
@@ -113,6 +124,115 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         remove done;
     }
 
+    connectSuccessorTest() {
+        Socket listener = listen();
+        Socket client();
+        AbstractPollOperation done = client.startPollConnect("127.0.0.1:" + listener.getSocketInfo().port);
+        assertEq(NOTHING, drive(done), "the connect completes");
+        Socket server = listener.accept();
+
+        AbstractPollOperation next = client.startPollRecvString(4);
+        # the completed connect is continued again: it does not release the receive's claim
+        assertEq(NOTHING, done.continuePoll(), "the completed connect has nothing more to do");
+        assertSuccessorClaim(client, next, server);
+        remove done;
+    }
+
+    failedConnectSuccessorTest() {
+        Socket gone();
+        gone.bind("127.0.0.1:0");
+        int refused = gone.getSocketInfo().port;
+        Socket listener = listen();
+
+        Socket client();
+        AbstractPollOperation failed = client.startPollConnect("127.0.0.1:" + refused);
+        assertTrue(exists drive(failed), "the connect fails");
+        AbstractPollOperation next = client.startPollConnect("127.0.0.1:" + listener.getSocketInfo().port);
+        # the failed connect is continued again, aborted and released while the new connect runs
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(failed), "the failed connect is not continued");
+        failed.abort();
+        remove failed;
+        # a socket that is connecting is not open yet: another connect checks the claim
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.startPollConnect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "the new connect keeps its claim");
+        assertEq(NOTHING, drive(next), "the new connect completes");
+        assertTrue(client.isOpen());
+    }
+
+    tlsSuccessorTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        server.send("not a TLS server\r\n\r\n");
+
+        AbstractPollOperation failed = client.startPollUpgradeClientToSSL();
+        assertTrue(exists drive(failed), "the TLS handshake fails");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        # the failed handshake is not driven again on the socket that the receive owns now
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(failed), "the failed handshake is not continued");
+        failed.abort();
+        remove failed;
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { client.startPollRecvString(1); }),
+            "the receive keeps its claim");
+        # the socket's TLS session failed, so the receive is not completed: it is aborted, which releases its claim
+        next.abort();
+        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }), "the aborted receive released its claim");
+    }
+
+    acceptClosedTest() {
+        Socket listener = listen();
+        AbstractPollOperation failed = listener.startPollAccept();
+        listener.close();
+        assertTrue(exists continueResult(failed), "the accept on the closed listener fails");
+        # the accept released its claim on the listener: the socket can connect while the accept is still referenced
+        Socket target = listen();
+        AbstractPollOperation op = listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
+        assertEq(NOTHING, drive(op), "a connect on the socket of the closed listener succeeds");
+        remove failed;
+    }
+
+    acceptSuccessorTest() {
+        Socket listener = listen();
+        Socket c1();
+        c1.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        AbstractPollOperation done = listener.startPollAccept();
+        assertEq(NOTHING, drive(done), "the accept completes");
+        assertEq(NOTHING, done.continuePoll(), "the completed accept has nothing more to do");
+
+        AbstractPollOperation next = listener.startPollAccept();
+        # the completed accept is aborted and released while the next accept runs
+        done.abort();
+        remove done;
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { listener.startPollRecvString(1); }),
+            "the next accept keeps its claim");
+        Socket c2();
+        c2.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        assertEq(NOTHING, drive(next), "the next accept completes");
+        remove next;
+        # no accept is left: the listener has no claim
+        assertEq("ok", startResult(sub () { listener.startPollRecvString(1); }), "the accepts released their claims");
+    }
+
+    #! the receive @p next that follows an operation that ended keeps its claim and completes
+    private assertSuccessorClaim(Socket client, AbstractPollOperation next, Socket server) {
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { client.startPollRecvString(1); }),
+            "the receive keeps its claim");
+        server.send("abcd");
+        assertEq(NOTHING, drive(next), "the receive completes");
+        assertEq("abcd", next.getOutput());
+    }
+
+    #! continues the operation once: the error that it raised, if any
+    private *string continueResult(AbstractPollOperation op) {
+        try {
+            op.continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
     #! a listening socket on a port of its own
     private Socket listen() {
         Socket listener();
@@ -121,13 +241,22 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         return listener;
     }
 
-    #! continues the operation to its end; returns the error that it raised, if any
-    private *string drive(AbstractPollOperation op) {
+    #! continues the operation to its end, waiting for each event that it waits for, within an overall deadline;
+    #! returns the error that it raised, if any
+    private *string drive(AbstractPollOperation op, timeout limit = 30s) {
+        int deadline = clock_get_monotonic_us() + limit * 1000;
         try {
             while (*hash<SocketPollInfo> pi = op.continuePoll()) {
-                Socket::poll((pi,), 10s);
+                int left = (deadline - clock_get_monotonic_us()) / 1000;
+                if (left <= 0) {
+                    throw "TEST-TIMEOUT", sprintf("the operation did not end within %d ms", limit);
+                }
+                Socket::poll((pi,), left);
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-TIMEOUT") {
+                rethrow;
+            }
             return ex.err;
         }
     }

@@ -60,6 +60,11 @@ DLLLOCAL void qore_socket_poll_op_object_deleted(SocketPollOperationBase* op);
 */
 DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error);
 
+//! Returns true if a socket poll operation ended with an error whose step released its claim on its socket (qore#8298)
+/** Such an operation is not continued again: its socket can belong to another operation by then
+*/
+DLLLOCAL bool qore_socket_poll_op_ended_with_error(SocketPollOperationBase* op);
+
 //! Sets the \c "sock" or \c "goal" of the object of a poll operation (qore#6839)
 /** An operation of qore/SocketPollOperation.h keeps them with the operation (SocketPollOperationMembers); the other
     operations in the private:internal members of SocketPollOperationBase
