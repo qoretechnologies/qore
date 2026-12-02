@@ -42,6 +42,20 @@ H sub m(H h, string mode) {
     return new H(h.n + "x");
 }
 
+H sub m_throw(H h, string boom) {
+    if (h.n == boom) {
+        throw "MAP-ERR", h.n;
+    }
+    return new H(h.n + "x");
+}
+
+bool sub pred_throw(H h, string boom) {
+    if (h.n == boom) {
+        throw "PRED-ERR", h.n;
+    }
+    return h.n != "";
+}
+
 string sub consume_obj(H h) {
     return h.n;
 }
@@ -112,9 +126,35 @@ sub np_try_catch() {
     }
 }
 
+sub np_try_catch_pred_throw() {
+    print("== np_try_catch_pred_throw ==\n");
+    try {
+        list r = map m($1, "none"), (select new LIt("pth", 3), pred_throw(($2 ?? ($2 ?? $1)), "pth2"));
+        printf("done %d\n", r.size());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s\n", ex.err, ex.desc);
+    }
+}
+
+sub np_try_catch_map_throw() {
+    print("== np_try_catch_map_throw ==\n");
+    try {
+        list r = map m_throw($1, "mth2"), (select new LIt("mth", 3), ($2 ?? ($2 ?? $1)).n != "");
+        printf("done %d\n", r.size());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s\n", ex.err, ex.desc);
+    }
+}
+
 sub np_mixed_temp_and_elem(bool use_tmp, string p) {
     printf("== np_mixed_%s ==\n", p);
     list r = map m($1, "none"), (select new LIt(p, 3), ($2 ?? (use_tmp ? new H("tmp") : $1)).n != "");
+    printf("done %d\n", r.size());
+}
+
+sub np_call_outer_temp_vs_borrowing(bool use_tmp, string p) {
+    printf("== np_call_outer_%s ==\n", p);
+    list r = map m($1, "none"), (select new LIt(p, 3), consume_obj(use_tmp ? new H("otmp") : ($2 ?? $1)) != "");
     printf("done %d\n", r.size());
 }
 
@@ -148,8 +188,12 @@ np_map_select();
 np_hash_map_select();
 np_local_vars();
 np_try_catch();
+np_try_catch_pred_throw();
+np_try_catch_map_throw();
 np_mixed_temp_and_elem(False, "mxf");
 np_mixed_temp_and_elem(True, "mxt");
+np_call_outer_temp_vs_borrowing(False, "cotf");
+np_call_outer_temp_vs_borrowing(True, "cott");
 np_foreach();
 np_foldl_nested();
 np_consumable_chain();
