@@ -91,6 +91,9 @@ class IRNativeIntListPushTest inherits QUnit::Test {
                     # an image reaches the runtime identity check on a runtime without the helper
                     assertRegex("declare extern_weak i64 @qore_rt_list_push_int_in_place_unchecked_v1", ir,
                         prefix + level + ": the helper is referenced weakly");
+                    # and pushes with the generic in-place helper on such a runtime
+                    assertRegex("list_push_int_generic[0-9]*:", ir,
+                        prefix + level + ": a null helper takes the generic push");
                 }
                 assertEq(expected, run((executable,)), prefix + level);
             }

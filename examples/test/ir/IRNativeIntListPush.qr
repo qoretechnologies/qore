@@ -126,7 +126,8 @@ nothing sub referencePush(reference<list<int>> values, int value) {
     push values, value;
 }
 
-# a list<int> cannot get holes (elements that would be NOTHING): the assignment is rejected before the push
+# a list<int> cannot get holes (elements that would be NOTHING): the assignment is rejected before the push, which
+# this case therefore no longer reaches (it checks that no mode accepts the hole)
 string sub sparsePush(int value) {
     list<int> values = ();
     try {
