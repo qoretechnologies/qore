@@ -27,7 +27,11 @@
     that declares the domain: its calls, on the restricted code's own objects, are refused when the private member is
     entered, before the member has done anything (checked after each refused call, with the working directory), with
     the same text for a file or directory that does not exist as for one that does; its other uses (no session file,
-    a script given as text) are allowed to callers restricted from the domain.
+    a script given as text) are allowed to callers restricted from the domain.  The debugger gives the source of a
+    program that it created from its text, to the commands of its clients and for the stops of its threads, and reads
+    the file of another program only for code that may use the file system: a debugger that restricted code creates
+    for a program of its own, run to its first statement, gives no source of the program's file, with the same
+    refusal for a missing file as for an existing one, and an unrestricted one does.
 
     Most calls are made on objects that the host creates and gives to the restricted code.  Each call is refused, when
     the restricted code is parsed if the call is bound then, otherwise when it is made, with an error that names the
@@ -115,12 +119,17 @@ class LibraryMemberRefusalBase inherits QUnit::Test {
 
         hash<string, string> observed;
         hash<string, string> texts = {};
+        hash<string, string> paused = {};
         list<string> loaded = ();
         foreach string line in (ReadOnlyFile::readTextFile(result).split("\n")) {
             if (!line.val()) {
                 continue;
             }
             list<string> l = line.split("|");
+            if (l[0] == "paused") {
+                paused{l[1] + "|" + l[2]} = l[3..].join("|");
+                continue;
+            }
             if (l[0] == "text") {
                 texts{l[1] + "|" + l[2] + "|" + l[3]} = l[4..].join("|");
                 continue;
@@ -169,6 +178,21 @@ class LibraryMemberRefusalBase inherits QUnit::Test {
                 }
             }
         }
+        # a restricted debugger that debugs a program of its own
+        if (part == 3) {
+            foreach string pcase in (keys LibraryMemberRefusalCases::PausedCases) {
+                foreach string restriction in (keys LibraryMemberRefusalCases::PausedRestrictions) {
+                    assertEq(LibraryMemberRefusalCases::expected_paused(pcase, restriction),
+                        remove paused{pcase + "|" + restriction}, sprintf("%s: paused %s %s", mode, pcase,
+                        restriction));
+                    if (restriction =~ /^no-/ && LibraryMemberRefusalCases::PausedTwins{pcase}) {
+                        assertEq("same", remove texts{"paused " + pcase + "|" + restriction + "|thread/source"},
+                            sprintf("%s: the refusal text of paused %s %s", mode, pcase, restriction));
+                    }
+                }
+            }
+        }
+        assertEq({}, paused, mode + ": no other paused cases ran");
         assertEq({}, texts, mode + ": no other refusal texts were compared");
         assertGt(0, count);
     }

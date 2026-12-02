@@ -77,8 +77,11 @@ public hashdecl MemberTarget {
     #! an expression of the restricted code, with \c $O for the object, that is false after a refused call: what
     #! the member must not have done before it was refused
     string side = "";
-    #! True if the member returns the errors of its commands in a hash with \c error
+    #! True if the member returns the errors of its commands in a hash: in \c error, or in \c result as the debugger
+    #! does
     bool eval_result = False;
+    #! statements of the restricted code that run after its object \c o is created, before the call
+    string init = "";
     #! the case whose refusals must give the same text (the same member with an existing file instead of a missing
     #! one, which must not be told apart)
     string twin = "";
@@ -278,6 +281,32 @@ public const Targets = (
         "body": CountingDpcBody, "domains": ("TERMINAL_IO",), "debugger": True, "refused": "readScriptInput",
         "own": True,
         "routes": OwnRoutes, "side": "$O.added"},
+    # the source of a program's file is read from the file by a private member that declares the domain, for the
+    # client's command; the source of a program that createProgram() created is given from its text
+    <MemberTarget>{"id": "DebugProgramControl file source command", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "processCommand",
+        "args": ("{\"id\": 0}",
+            "{\"cmd\": sprintf(\"program/%d/file/source\", sp.getProgramId()), \"file\": h.qfile}"),
+        "ctor_args": "\"refusal-test\"", "body": DpcBody, "domains": ("FILESYSTEM",), "debugger": True,
+        "refused": "readSourceFile", "own": True, "routes": OwnRoutes, "eval_result": True,
+        "init": "Program sp(PO_NEW_STYLE); sp.parse(\"sub f() {}\", h.qfile); o.addProgram(sp.getProgram());"},
+    <MemberTarget>{"id": "DebugProgramControl file source command for a missing file", "part": 3,
+        "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
+        "member": "processCommand",
+        "args": ("{\"id\": 0}",
+            "{\"cmd\": sprintf(\"program/%d/file/source\", sp.getProgramId()), \"file\": h.missing}"),
+        "ctor_args": "\"refusal-test\"", "body": DpcBody, "domains": ("FILESYSTEM",), "debugger": True,
+        "refused": "readSourceFile", "own": True, "routes": OwnRoutes, "eval_result": True, "positives": False,
+        "twin": "DebugProgramControl file source command",
+        "init": "Program sp(PO_NEW_STYLE); sp.parse(\"sub f() {}\", h.missing); o.addProgram(sp.getProgram());"},
+    <MemberTarget>{"id": "DebugProgramControl file source command for a program created from text", "part": 3,
+        "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
+        "member": "processCommand",
+        "args": ("{\"id\": 0}",
+            "{\"cmd\": sprintf(\"program/%d/file/source\", sp.getProgramId()), \"file\": h.missing}"),
+        "ctor_args": "\"refusal-test\"", "body": DpcBody, "domains": (), "allowed": ("FILESYSTEM",),
+        "debugger": True, "own": True, "routes": OwnRoutes, "eval_result": True,
+        "init": "Program sp = o.createProgram(h.missing, NOTHING, (), h.script + \"sub f() {}\\n\");"},
     <MemberTarget>{"id": "DebugProgramControl::terminateProgram", "part": 3, "module": "DebugProgramControl",
         "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "terminateProgram",
         "args": ("h.pgm",), "params": "ProgramControl pgm", "pargs": "pgm", "ctor_args": "\"refusal-test\"",
@@ -355,6 +384,56 @@ public const Targets = (
         "cls": "UrlDownloader::UrlDownloader", "member": "cancel", "make": "new UrlDownloader::UrlDownloader()",
         "domains": ("THREAD_CONTROL",)},
 );
+
+#! the cases of a program that a restricted debugger debugs itself, run to its first statement (part 3): the source
+#! that its stop and the thread/source command give
+/** \c own: a program of the debugger's code with the name of a file, \c own-missing: the same with the name of a
+    missing file, \c text and \c text-missing: a program that createProgram() created from text with those names
+*/
+public const PausedCases = {
+    "own": ("own_program", "qfile"),
+    "own-missing": ("own_program", "missing"),
+    "text": ("text_program", "qfile"),
+    "text-missing": ("text_program", "missing"),
+};
+
+#! the restrictions of the debugger of the paused cases
+public const PausedRestrictions = {
+    "no-FILESYSTEM": PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_FILESYSTEM,
+    "none": PO_NEW_STYLE | PO_ALLOW_DEBUGGER,
+};
+
+#! the case of the paused cases whose refusals must give the same text, for a missing file
+public const PausedTwins = {"own-missing": "own"};
+
+#! returns the expected outcome of a paused case: <source of the stop>|<source of the thread/source command>
+/** The first line of the file of the \c own case is \c %modern; the first statement of the program is its line 1, or
+    line 2 of the text that createProgram() parses
+*/
+public string sub expected_paused(string pcase, string restriction) {
+    if (pcase =~ /^text/) {
+        return "int n = 1;|int n = 1;";
+    }
+    if (restriction == "no-FILESYSTEM") {
+        # the file is not looked for: no source for the stop, and the command is refused
+        return "none|run:INVALID-FUNCTION-ACCESS:FILESYSTEM";
+    }
+    return pcase == "own" ? "%modern|%modern" : "none|run:FILE-OPEN2-ERROR";
+}
+
+#! returns the outcome of the source that a paused case gives, see expected_paused()
+public string sub normalize_paused(*string source) {
+    if (!exists source) {
+        return "none";
+    }
+    if (source =~ /^INVALID-FUNCTION-ACCESS: /) {
+        return sprintf("run:INVALID-FUNCTION-ACCESS:%s%s", domains(source),
+            source.find("DebugProgramControl::readSourceFile(") >= 0 ? "" : ":other");
+    }
+    # another error of the command: its code
+    *string err = (source =~ x/^([A-Z][A-Z0-9_-]*): /)[0];
+    return err ? "run:" + err : source;
+}
 
 #! returns the targets of a part
 public list<hash<MemberTarget>> sub targets(int part) {
@@ -634,8 +713,8 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                 "if (((rv.typeCode() == NT_STRING && rv.val()) || (rv.typeCode() == NT_HASH && rv.error)) && (%s)) { "
                 "throw \"REFUSAL-TEST-SIDE-EFFECT\", \"refused command\"; } return rv;", body, side, side);
         }
-        return sprintf("%sauto sub t(auto host_o, hash<auto> h) { auto o = new X(h); %s%s }\n", decls, outer_clean,
-            body);
+        return sprintf("%sauto sub t(auto host_o, hash<auto> h) { auto o = new X(h); %s %s%s }\n", decls, t.init,
+            outer_clean, body);
     }
     return sprintf("%sauto sub t(auto o, hash<auto> h) { %s }\n", decls, body);
 }

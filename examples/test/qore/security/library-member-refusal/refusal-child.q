@@ -152,8 +152,10 @@ string sub check_intern(int i, hash<MemberTarget> t, string restriction, int po,
             text = rv;
             return normalize_text(t, route, rv);
         }
-        if (t.eval_result && rv.typeCode() == NT_HASH && rv.error) {
-            text = sprintf("%s (%s)", rv.error.desc, rv.error.err);
+        if (t.eval_result && rv.typeCode() == NT_HASH && (rv.error || rv.result.err)) {
+            # the REPL's error, or the debugger's
+            hash<auto> err = rv.error ?? rv.result;
+            text = sprintf("%s (%s)", err.desc, err.err);
             return normalize_text(t, route, text);
         }
         return "ok";
@@ -176,6 +178,36 @@ foreach hash<MemberTarget> t in (targets) {
             if (t.twin && r.key =~ /^no-/ && exists refusals{t.twin}{r.key}{route}) {
                 out.printf("text|%s|%s|%s|%s\n", t.id, r.key, route,
                     text == refusals{t.twin}{r.key}{route} ? "same" : sprintf("differs: %y", text));
+            }
+        }
+    }
+}
+# a restricted debugger that debugs a program of its own, run to its first statement: the source that the stop and the
+# thread/source command give
+if (part == 3) {
+    string code = ReadOnlyFile::readTextFile(get_script_dir() + "/paused-source.q");
+    hash<string, string> paths = {"qfile": qfile, "missing": dir + "/missing-paused.q"};
+    hash<string, hash<string, string>> threads;
+    foreach hash<auto> r in (PausedRestrictions.pairIterator()) {
+        Program p(r.value);
+        p.setExecMode(Modes{mode});
+        p.loadModule("DebugUtil");
+        p.loadModule("DebugProgramControl");
+        p.parse(code, "paused-source");
+        foreach hash<auto> c in (PausedCases.pairIterator()) {
+            string outcome;
+            try {
+                hash<auto> rv = p.callFunction(c.value[0], paths{c.value[1]});
+                outcome = normalize_paused(rv.event) + "|" + normalize_paused(rv.thread);
+                threads{c.key}{r.key} = rv.thread ?? "";
+            } catch (hash<ExceptionInfo> ex) {
+                outcome = sprintf("EXCEPTION %s: %s", ex.err, ex.desc);
+            }
+            out.printf("paused|%s|%s|%s\n", c.key, r.key, outcome);
+            # a refusal for a missing file gives the same text as for an existing one
+            if (r.key =~ /^no-/ && PausedTwins{c.key} && exists threads{PausedTwins{c.key}}{r.key}) {
+                out.printf("text|paused %s|%s|thread/source|%s\n", c.key, r.key,
+                    threads{c.key}{r.key} == threads{PausedTwins{c.key}}{r.key} ? "same" : "differs");
             }
         }
     }
