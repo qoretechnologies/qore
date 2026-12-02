@@ -230,6 +230,41 @@ D sub release_order(auto o) {
     return new D("returned");
 }
 
+# a parameter reassigned after a body local: the order of their destructors at an exception, at a return with a
+# returned object, and with an on_exit block that throws
+sub reassign_throw(auto o) {
+    auto l = new D("rl");
+    o = new D("ro2");
+    throw "X";
+}
+
+D sub reassign_return(auto o) {
+    auto l = new D("gl");
+    o = new D("go2");
+    return new D("gret");
+}
+
+D sub reassign_on_exit(auto o) {
+    on_exit {
+        log += "reassign_on_exit on_exit";
+        throw "ON-EXIT";
+    }
+    auto l = new D("hl");
+    o = new D("ho2");
+    return new D("hret");
+}
+
+# auto parameters given a list and a hash that the callee changes (the caller's are unchanged)
+auto sub auto_list(auto l) {
+    l += 99;
+    return l;
+}
+
+auto sub auto_hash(auto h) {
+    h.added = 2;
+    return h;
+}
+
 # the call stack inside a call with direct parameters
 string sub stack_top(int a) {
     list<hash<CallStackInfo>> cs = get_thread_call_stack();
@@ -322,6 +357,24 @@ sub run() {
         log += "caught " + ex.err + " " + ex.desc;
     }
     log += "after release_order";
+    try {
+        reassign_throw(new D("rarg"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "caught " + ex.err;
+    }
+    {
+        D ret = reassign_return(new D("garg"));
+        log += "got " + ret.n;
+    }
+    try {
+        reassign_on_exit(new D("harg"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "caught " + ex.err;
+    }
+    log += "after reassign";
+    list<auto> al = (1, 2);
+    hash<auto> ah = {"a": 1};
+    printf("auto containers: %y %y %y %y\n", auto_list(al), al, auto_hash(ah), ah);
 
     printf("stack_top: %s\n", stack_top(9));
     printf("variadic: %d %s\n", variadic(1), variadic_argv(1));

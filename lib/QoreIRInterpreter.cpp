@@ -8769,7 +8769,6 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         const UserSignature* sig = nullptr;
         const QoreIRIncrementLocalIntInstruction* simple_increment = nullptr;
         unsigned num_params = 0;
-        bool direct_params_eligible = false;
     };
     static thread_local ClosureInlineCache closure_inline_cache;
 
@@ -8836,7 +8835,6 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
             sig,
             simple_increment,
             num_params,
-            callee_ir->direct_params_eligible,
         };
     }
     if (nargs != static_cast<int>(num_params)) {
