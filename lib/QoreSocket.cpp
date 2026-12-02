@@ -17747,18 +17747,36 @@ namespace {
 template <typename T>
 class SocketPollStepEnd {
 public:
-    DLLLOCAL SocketPollStepEnd(T& op, ExceptionSink* xsink) : op(op), xsink(xsink),
+    SocketPollStepEnd(T& op, ExceptionSink* xsink) : op(op), xsink(xsink),
             had_error(static_cast<bool>(*xsink)) {
     }
 
-    DLLLOCAL ~SocketPollStepEnd() {
-        op.endStep(!had_error && static_cast<bool>(*xsink));
+    ~SocketPollStepEnd() {
+        if (!finished) {
+            op.endStep(!had_error && static_cast<bool>(*xsink));
+        }
+    }
+
+    QoreHashNode* finish(QoreHashNode* rv) {
+        finished = true;
+        bool step_error = !had_error && static_cast<bool>(*xsink);
+        if (op.endStep(step_error) && !had_error) {
+            // endWithError() marked the operation ended while this step was active: do not return a live poll_info or
+            // silent completion for an ended operation (qore#8311)
+            if (rv) {
+                rv->deref(xsink);
+                rv = nullptr;
+            }
+            SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        }
+        return rv;
     }
 
 private:
     T& op;
     ExceptionSink* xsink;
     bool had_error;
+    bool finished = false;
 };
 
 //! makes an admitted step of @p op, whose begin and end @p ops makes
@@ -17774,7 +17792,10 @@ QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, Exce
 #ifdef DEBUG
     qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::Admitted, op);
 #endif
-    return op->continuePoll(xsink);
+    if (ops.checkEnded(xsink)) {
+        return nullptr;
+    }
+    return end.finish(op->continuePoll(xsink));
 }
 }
 
@@ -17883,18 +17904,38 @@ int qore_socket_poll_socket_operation_base_ops::beginStepImpl(SocketPollSocketOp
     return 0;
 }
 
-void qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error) {
+int qore_socket_poll_socket_operation_base_ops::checkEndedImpl(SocketPollSocketOperationBase* b,
+        ExceptionSink* xsink) {
     if (!b->sock) {
-        return;
+        return 0;
+    }
+    AutoLocker al(b->sock->priv->m);
+    if (b->ended_with_error) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        return -1;
+    }
+    return 0;
+}
+
+bool qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error) {
+    if (!b->sock) {
+        return false;
     }
     AutoLocker al(b->sock->priv->m);
     b->step_active = false;
     if (error) {
         b->ended_with_error = true;
         b->releaseNonBlockClaimLocked();
-    } else if (b->goalReached()) {
+        return false;
+    }
+    if (b->ended_with_error) {
+        b->releaseNonBlockClaimLocked();
+        return true;
+    }
+    if (b->goalReached()) {
         b->releaseNonBlockClaimLocked();
     }
+    return false;
 }
 
 void qore_socket_poll_socket_operation_base_ops::endWithErrorImpl(SocketPollSocketOperationBase* b) {
@@ -17902,8 +17943,10 @@ void qore_socket_poll_socket_operation_base_ops::endWithErrorImpl(SocketPollSock
         return;
     }
     AutoLocker al(b->sock->priv->m);
-    b->releaseNonBlockClaimLocked();
     b->ended_with_error = true;
+    if (!b->step_active) {
+        b->releaseNonBlockClaimLocked();
+    }
 }
 
 void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b,

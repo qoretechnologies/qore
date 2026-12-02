@@ -47,6 +47,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         addTestCase("a failed TLS handshake handed to the asynchronous I/O controller", \controllerFailedTlsTest());
         addTestCase("an operation that the controller ended as its descriptor was replaced",
             \descriptorReplacedTest());
+        addTestCase("a receive whose descriptor is replaced while a step is admitted",
+            \descriptorReplacedDuringAdmittedRecvStepTest());
+        addTestCase("an accept whose descriptor is replaced while a step is admitted",
+            \descriptorReplacedDuringAdmittedAcceptStepTest());
         addTestCase("a receive submitted to the controller while another thread runs its step",
             \controllerRejectedRecvTest());
         addTestCase("an accept submitted to the controller while another thread runs its step",
@@ -301,6 +305,113 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         AbstractPollOperation next = client.startPollRecvString(4);
         assertEq(NOTHING, drive(next), "a new receive completes");
         assertEq("abcd", next.getOutput());
+        remove op;
+    }
+
+    #! a receive ended by the controller for a replaced descriptor while another thread's step was already
+    #! admitted defers its claim release until that step ends, and the admitted step refuses to run (qore#8311)
+    descriptorReplacedDuringAdmittedRecvStepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and controller hooks");
+        }
+        on_exit call_function("dbg_poll_step_release", 0);
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the receive waits on the controller");
+
+        # Admit a step on another thread and hold it before op->continuePoll() runs
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+
+        # Close the descriptor directly while the admitted step is held: the controller ends op
+        call_function("dbg_close_socket_directly", client);
+        hash<SocketPollResultInfo> r = q.get();
+        assertTrue(exists r.ex, "the controller ended the receive");
+
+        # While the admitted step is still active, the claim must remain held (no new connect can take over)
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "claim release is deferred while the admitted step is active");
+
+        # Release the admitted step: it sees ended_with_error, refuses to run, and endStep() releases the claim
+        call_function("dbg_poll_step_release", 0);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted step refuses to run after endWithError");
+
+        # Now the claim is released: reconnecting and starting a new receive works cleanly
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq(NOTHING, op.getOutput(), "ended receive did not read the new connection");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent continuePoll is refused");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(next), "a new receive completes");
+        assertEq("abcd", next.getOutput());
+        remove op;
+    }
+
+    #! the same concurrent descriptor-replacement race for SocketAcceptPollOperation (qore#8311)
+    descriptorReplacedDuringAdmittedAcceptStepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds and controller hooks");
+        }
+        on_exit call_function("dbg_poll_step_release", 0);
+        Socket listener = listen();
+        Socket target = listen();
+
+        AbstractPollOperation op = listener.startPollAccept();
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": listener,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", listener, 30s), "the accept waits on the controller");
+
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's accept step is admitted");
+
+        call_function("dbg_close_socket_directly", listener);
+        hash<SocketPollResultInfo> r = q.get();
+        assertTrue(exists r.ex, "the controller ended the accept");
+
+        # Claim must stay held while the admitted step is active
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
+        }), "accept claim release is deferred while the admitted step is active");
+
+        call_function("dbg_poll_step_release", 0);
+        assertEq("SOCKET-POLL-OPERATION-ENDED", direct.get(), "the admitted accept step refuses to run");
+
+        # Now the claim is released: the socket can be reused
+        AbstractPollOperation next = listener.startPollConnect("127.0.0.1:" + target.getSocketInfo().port);
+        assertEq(NOTHING, drive(next), "a new connect on the socket completes after accept step ended");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "subsequent accept continuePoll is refused");
         remove op;
     }
 

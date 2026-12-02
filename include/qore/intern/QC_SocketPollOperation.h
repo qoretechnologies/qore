@@ -547,29 +547,54 @@ public:
         return 0;
     }
 
-    //! ends a step under the socket's lock: an accept releases its claim when its step ends it (qore#8298)
-    DLLLOCAL void endStep(bool error) {
+    //! checks under the socket's lock whether the accept operation was marked ended after step admission (qore#8311)
+    DLLLOCAL int checkEnded(ExceptionSink* xsink) {
         if (!sock) {
-            return;
+            return 0;
+        }
+        AutoLocker al(sock->priv->m);
+        if (ended_with_error) {
+            raiseEnded(xsink);
+            return -1;
+        }
+        return 0;
+    }
+
+    //! ends a step under the socket's lock: an accept releases its claim when its step ends it or when
+    //! endWithError() marked it ended while the step was active; returns true if endWithError() marked it ended
+    //! while the step succeeded (qore#8298, qore#8311)
+    DLLLOCAL bool endStep(bool error) {
+        if (!sock) {
+            return false;
         }
         AutoLocker al(sock->priv->m);
         step_active = false;
         if (error) {
             ended_with_error = true;
             releaseAcceptClaimLocked();
-        } else if (goalReached()) {
+            return false;
+        }
+        if (ended_with_error) {
+            releaseAcceptClaimLocked();
+            return true;
+        }
+        if (goalReached()) {
             releaseAcceptClaimLocked();
         }
+        return false;
     }
 
-    //! ends the operation with an error without using the socket's descriptor (qore#8298)
+    //! ends the operation with an error without using the socket's descriptor; defers claim release to endStep()
+    //! if a step is currently active (qore#8298, qore#8311)
     DLLLOCAL void endWithError() {
         if (!sock) {
             return;
         }
         AutoLocker al(sock->priv->m);
-        releaseAcceptClaimLocked();
         ended_with_error = true;
+        if (!step_active) {
+            releaseAcceptClaimLocked();
+        }
     }
 
     //! releaseAcceptClaimLocked() with the socket's lock taken here
