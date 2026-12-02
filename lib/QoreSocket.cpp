@@ -23796,7 +23796,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
             if (*xsink) {
                 endRateWaitOnRelease();
             } else {
-                endClientWait(*session);
+                endClientWait(*session, xsink);
             }
         }
     }
@@ -23833,7 +23833,11 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreH
     // the rate of the connection is that of its bounds; the bodies that a verdict ends are ended by the connection's
     // operation, which their bounds wake in time
     bool verdict;
-    if (session.checkStreamSendRate(stream_id, true, 0, 0, verdict)) {
+    bool ended = session.checkStreamSendRate(stream_id, true, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session, xsink);
+    }
+    if (ended || *xsink) {
         rv->deref(xsink);
         endForRate(session, xsink);
         return nullptr;
@@ -23846,13 +23850,29 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreH
     return rv;
 }
 
-bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session) {
+bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session, ExceptionSink* xsink) {
     if (!rate_waiting) {
         return false;
     }
     rate_waiting = false;
     bool verdict;
-    return session.checkStreamSendRate(stream_id, false, 0, 0, verdict);
+    bool rv = session.checkStreamSendRate(stream_id, false, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session, xsink);
+    }
+    return rv;
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endRateEndedBodies(Http2Session& session, ExceptionSink* xsink) {
+    // a verdict of this operation also ends the connection's other waiting bodies, which only a check on the I/O
+    // thread ends: this operation runs on it, and the connection's own operation may not run before the client sends
+    // something; their RST_STREAM frames are sent at once.  A body whose end is already in the connection's send
+    // buffer ends the connection (HTTP2-SEND-BOUND-ERROR), which is this operation's error as well
+    session.checkSendBounds(xsink);
+    ExceptionSink send_xsink;
+    session.sendPendingData(0, &send_xsink);
+    // an error writing the frames is the connection's; it is found by its next operation
+    send_xsink.clear();
 }
 
 void SocketHttp2SendStreamingResponsePollOperation::endForRate(Http2Session& session, ExceptionSink* xsink) {
@@ -23882,9 +23902,12 @@ void SocketHttp2SendStreamingResponsePollOperation::checkProgress(Http2Session& 
     if (!session.hasInputStreamSendBound()) {
         return;
     }
-    // the body bytes that the client has taken from the connection, and those read from the source: data that the
-    // client does not take is not read, as the stream's flow control holds it
-    uint64_t progress = session.getClientTakenBytes() + static_cast<uint64_t>(bytes_sent);
+    // the bytes of the stream that nghttp2 has taken within the client's credit for it, and those read from the
+    // source: the progress of this response alone, not that of the connection's other streams, so that a stream that
+    // the client gives no credit is not kept by another one that moves (data that the client does not take is not
+    // read, as the stream's flow control holds it); a stream that is gone has made no more progress
+    int64_t taken = session.streamTakenBytes(stream_id);
+    uint64_t progress = (taken > 0 ? static_cast<uint64_t>(taken) : 0) + static_cast<uint64_t>(bytes_sent);
     if (progress > last_progress) {
         last_progress = progress;
         timeout_renewal = true;
@@ -24033,7 +24056,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                     if (poll_rv == 0) {
                         // the response waits for its source, not for its client, which a verdict reached while it
                         // waited for the client ends all the same (qore#7280)
-                        if (endClientWait(*session)) {
+                        if (endClientWait(*session, xsink)) {
                             endForRate(*session, xsink);
                             return nullptr;
                         }

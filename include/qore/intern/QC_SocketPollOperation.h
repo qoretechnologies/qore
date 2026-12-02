@@ -1014,8 +1014,8 @@ private:
     bool rate_waiting = false;
     //! set when the response made progress, for renewsTimeout()
     bool timeout_renewal = false;
-    //! the progress of the response at the last check: the body bytes that the client has taken from the connection
-    //! and the bytes read from the InputStream
+    //! the progress of the response at the last check: the bytes of the stream that nghttp2 has taken within the
+    //! client's credit, and the bytes read from the InputStream
     uint64_t last_progress = 0;
 
     //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response
@@ -1023,7 +1023,9 @@ private:
     DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, Http2Session& session, ExceptionSink* xsink);
     //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
     //! while the operation waited
-    DLLLOCAL bool endClientWait(Http2Session& session);
+    DLLLOCAL bool endClientWait(Http2Session& session, ExceptionSink* xsink);
+    //! Ends the connection's other bodies that a verdict of this operation ended, and sends their RST_STREAM frames
+    DLLLOCAL void endRateEndedBodies(Http2Session& session, ExceptionSink* xsink);
     //! Resets the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate
     DLLLOCAL void endForRate(Http2Session& session, ExceptionSink* xsink);
     //! Ends the operation's wait for the client without a verdict when it is aborted or released

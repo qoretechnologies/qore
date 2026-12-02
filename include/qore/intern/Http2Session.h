@@ -1790,13 +1790,15 @@ public:
         return pump_send_rate.enabled() ? static_cast<int>(pump_send_rate.getCheckIntervalMs()) : -1;
     }
 
-    //! Returns the body bytes that the client has taken from the connection, which never decreases (qore#7280)
-    /** The bytes that nghttp2 has taken from the streams less those still unwritten in the send buffer
+    //! Checks the bounds of the connection's response bodies on the I/O thread, as its operation does (qore#7280)
+    /** Ends the bodies that a verdict of a send's check ended (and those of the client below the bounds); for a
+        streaming poll operation, whose verdict would otherwise wait for the connection's next operation
+
+        @throw HTTP2-SEND-BOUND-ERROR a body whose end is in the connection's send buffer was ended: the connection
+        must end
     */
-    DLLLOCAL uint64_t getClientTakenBytes() {
-        std::lock_guard<std::recursive_mutex> lg(m);
-        refreshClientTakenUnlocked();
-        return conn_client_taken;
+    DLLLOCAL void checkSendBounds(ExceptionSink* xsink) {
+        checkInputStreamSendBound(xsink);
     }
 
     //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
