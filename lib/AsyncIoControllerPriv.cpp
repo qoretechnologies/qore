@@ -10100,6 +10100,14 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         if (sock_op) {
                             qore_socket_poll_socket_operation_base_ops(sock_op).releaseSocketClaim();
                         }
+                    } else if (!result.timed_out && pinfo.spop_base
+                            && (result.ex_hash || pinfo.spop_base->goalReached())) {
+                        // an operation that ended with an error or reached its goal releases its claim on the socket
+                        // now, before its result is delivered: the code that still references it (until its object is
+                        // released, which can be much later) can start a new operation on the socket at once
+                        // (qore#8298); an operation that timed out was aborted above, which released it and decided
+                        // whether the socket is closed
+                        qore_socket_poll_op_release_claim_if_ended(pinfo.spop_base, result.ex_hash != nullptr);
                     }
 
                     bool handled = pinfo.spop_base

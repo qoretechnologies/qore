@@ -358,8 +358,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(ids[1], 200, NOTHING,
                 new BinaryInputStream(binary(strmul("x", 1024 * 1024))));
             hash<auto> h = execSend(s, op, 30s);
-            # the operation holds the socket's non-blocking mode until it is deleted
-            delete op;
+            # the failed operation is still referenced: it released the socket's non-blocking claim when it ended
+            # (qore#8298)
             # the connection's own operation
             h.conn = execSend(s, s.startPollReadHttp2Request(), 4000);
             return h;
@@ -405,8 +405,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(ids[1], 200, NOTHING,
                 new BinaryInputStream(binary(strmul("x", 1024 * 1024))));
             hash<auto> h = execSend(s, op, 30s);
-            # the operation holds the socket's non-blocking mode until it is deleted
-            delete op;
+            # the failed operation is still referenced: it released the socket's non-blocking claim when it ended
+            # (qore#8298)
             # the connection's own operation
             h.conn = execSend(s, s.startPollReadHttp2Request(), 4000);
             return h;

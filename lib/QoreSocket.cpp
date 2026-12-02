@@ -86,6 +86,7 @@
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QC_SocketPollOperationBase.h"
 
 #include <ares.h>
 #ifndef _Q_WINDOWS
@@ -17712,6 +17713,16 @@ void SocketPollSocketOperationBase::abortLocked(ExceptionSink* xsink) {
 
 bool SocketPollSocketOperationBase::abortNeedsClose() const {
     return true;
+}
+
+void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error) {
+    SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op);
+    if (!sock_op || (!error && !op->goalReached())) {
+        return;
+    }
+    // once, under the socket's lock: the claim is released and set_non_block is cleared, so that neither abort() nor
+    // deref() releases it again (a release then would clear the claim of a new operation on the socket)
+    qore_socket_poll_socket_operation_base_ops(sock_op).releaseSocketClaim();
 }
 
 void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {

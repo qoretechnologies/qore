@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - non-blocking socket I/O, TCP connect errors and TLS handshake errors of socket poll operations
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SocketPollNonBlockAfterErrorTest
+
+#! A socket poll operation that ends releases the socket's non-blocking claim at once (qore#8298)
+/** A socket poll operation sets the socket's non-blocking flag when it starts; one that ended with an error kept it
+    until its object was released, so that a new operation on the socket, which the code that still referenced the
+    failed one started, failed with SOCKET-NON-BLOCK-ERROR.  The claim is now released when the operation ends with an
+    error or reaches its goal, whether it is continued by the code that started it or by the asynchronous I/O
+    controller, and whatever still references it.  Each case keeps the failed operation and starts another one on the
+    same socket: a connect refused by a port without a listener, a receive on a connection that the peer closed, a TLS
+    handshake with a peer that does not speak TLS, and a receive submitted to the asynchronous I/O controller.
+*/
+class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
+    constructor() : QUnit::Test("socket poll operation non-blocking claim after an error", "1.0") {
+        addTestCase("a connect that fails", \connectTest());
+        addTestCase("a receive that fails", \recvTest());
+        addTestCase("a TLS handshake that fails", \tlsTest());
+        addTestCase("a receive submitted to the asynchronous I/O controller that fails", \controllerTest());
+        addTestCase("an operation that reaches its goal", \goalTest());
+        set_return_value(main());
+    }
+
+    connectTest() {
+        Socket listener = listen();
+        int port = listener.getSocketInfo().port;
+        # a port without a listener: a socket that was bound to it and closed
+        Socket gone();
+        gone.bind("127.0.0.1:0");
+        int refused = gone.getSocketInfo().port;
+        gone.close();
+
+        Socket s();
+        AbstractPollOperation failed = s.startPollConnect("127.0.0.1:" + refused);
+        assertTrue(exists drive(failed), "the connect fails");
+        # the failed operation is still referenced: a new connect on the socket starts and succeeds
+        AbstractPollOperation op = s.startPollConnect("127.0.0.1:" + port);
+        assertEq(NOTHING, drive(op), "a new connect on the socket succeeds");
+        assertTrue(s.isOpen());
+        remove failed;
+    }
+
+    recvTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        server.close();
+
+        AbstractPollOperation failed = client.startPollRecvString(10);
+        assertTrue(exists drive(failed), "the receive fails");
+        # the failed operation is still referenced: a new operation on the socket starts
+        assertEq("ok", startResult(sub () { client.startPollRecvString(10); }));
+        remove failed;
+    }
+
+    tlsTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        # not a TLS record: the handshake fails
+        server.send("not a TLS server\r\n\r\n");
+        server.close();
+
+        AbstractPollOperation failed = client.startPollUpgradeClientToSSL();
+        assertTrue(exists drive(failed), "the TLS handshake fails");
+        assertEq("ok", startResult(sub () { client.startPollRecvString(10); }));
+        remove failed;
+    }
+
+    controllerTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        server.close();
+
+        AbstractPollOperation failed = client.startPollRecvString(10);
+        *Queue result_queue = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": failed,
+            "owner": "non-block-after-error",
+        });
+        hash<auto> result = result_queue.get();
+        assertTrue(exists result.ex, "the submitted receive fails");
+        # the failed operation is still referenced
+        assertEq("ok", startResult(sub () { client.startPollRecvString(10); }));
+        remove failed;
+    }
+
+    goalTest() {
+        # a receive that reached its goal: the next one on the socket starts while it is still referenced
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        server.send("abcd");
+
+        AbstractPollOperation done = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(done), "the receive reaches its goal");
+        assertEq("abcd", done.getOutput());
+        assertEq("ok", startResult(sub () { client.startPollRecvString(4); }));
+        remove done;
+    }
+
+    #! a listening socket on a port of its own
+    private Socket listen() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        return listener;
+    }
+
+    #! continues the operation to its end; returns the error that it raised, if any
+    private *string drive(AbstractPollOperation op) {
+        try {
+            while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+                Socket::poll((pi,), 10s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! starts an operation: "ok", or the error that the start raised
+    private string startResult(code start) {
+        try {
+            start();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
