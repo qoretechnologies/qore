@@ -340,8 +340,10 @@ A declaration must not turn the module's public API into a bypass, so for each m
   that the entry check refuses a restricted caller before anything is done and the other uses stay available: the
   debugger's session load reads its file this way (it loads nothing without a file), the creation of a debugged
   program reads its script from a file or standard input this way, before the program is created (a script given as
-  text needs neither), and the REPL's `/cd` command changes the process's working directory this way (the REPL's own
-  restrictions still refuse it first for a caller restricted from the file system).
+  text needs neither; a local debug session creates the program before it captures the process's output), and the
+  REPL's `/cd` command changes the process's working directory this way and reports the refusal as the error of the
+  command (a REPL that restricted code creates has its restrictions, which refuse the command first for a caller
+  restricted from the file system).
   `examples/test/qore/security/LibraryMemberRefusal-*.qtest` calls each such member by every route.
 
 The audit loads every qlib module, with its own header removed, in a Program restricted with each of the two

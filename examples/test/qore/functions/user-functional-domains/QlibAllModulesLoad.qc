@@ -20,7 +20,8 @@
 
     Part 2 (#6438): with \c PO_NO_TERMINAL_IO every qlib module loads, except the modules that are terminal modules
     by design (QUnit, TerminalFormat, and the debugger and language server modules whose own code uses the members
-    that declare terminal I/O: the capture of the process's output and the language server's transport, qore#8205):
+    that declare terminal I/O, the capture of the process's output and the language server's transport, or that
+    require such a module, qore#8205):
     a library module must not call a terminal I/O
     function, which such a Program refuses at parse time, anywhere in its code, but write to the \c stdout or
     \c stderr constants, which need terminal I/O only when they are written.  So a new qlib module that calls
@@ -49,8 +50,9 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load
-        /** The debugger's program control and the modules built on it capture the process's output, and the language
-            server's transport is the process's standard input and output (members that declare TERMINAL_IO, qore#8205)
+        /** The debugger's program control (and DebugHandler and DebugMcpServer, which require it) and the debug
+            adapter capture the process's output, and the language server's transport is the process's standard input
+            and output (members that declare TERMINAL_IO, qore#8205)
         */
         const TerminalModules = ("QUnit", "TerminalFormat", "DebugProgramControl", "DebugHandler", "DebugMcpServer",
             "VscDebugAdapter", "QLS");

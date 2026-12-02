@@ -1179,8 +1179,14 @@ if (!exists result) {
                 if (!args.size()) {
                     return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": "/cd requires a directory"}};
                 }
-                # Join args to support paths with spaces
-                return changeDirectory(args.join(" "));
+                # Join args to support paths with spaces; a caller restricted from the domains of the working
+                # directory is refused when changeDirectory() is entered, before the directory is changed, and gets
+                # the error as the other commands do
+                try {
+                    return changeDirectory(args.join(" "));
+                } catch (hash<ExceptionInfo> ex) {
+                    return {"error": ex};
+                }
 
             default:
                 return {"error": <ExceptionInfo>{"err": "REPL-ERROR", "desc": sprintf("Unknown command: %s (try /help)", command)}};
