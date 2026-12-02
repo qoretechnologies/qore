@@ -2861,9 +2861,9 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "thread_counters", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper", "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
-        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "node_watches",
-        "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue", "aot_pending_constants",
-        "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
+        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "hazard_wait",
+        "node_watches", "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue",
+        "aot_pending_constants", "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
         "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
         "native_call_names", "class_member_add",
@@ -36392,6 +36392,150 @@ static QoreValue f_dbg_wait_scan_done_waiters(const QoreListNode* params, Runtim
         static_cast<int>(timeout_ms));
 }
 
+//! waits until the scan of a thread waits for an rsection to be released by something other than a scan
+/** @param tid the thread
+    @param timeout_ms the time limit
+
+    @return True if it waits, as its scan slot shows; False if the time limit expired first or the thread ID has no
+    scan slot
+*/
+static QoreValue f_dbg_wait_scan_release_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (tid < 0 || tid > INT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_scan_release_waiting(): invalid thread or timeout");
+        return QoreValue();
+    }
+    return q_dbg_wait_scan_release_waiting(static_cast<int>(tid), static_cast<int>(timeout_ms));
+}
+
+//! waits until scans wait on the condition of the hazard waits for a lock-free release of an object to finish
+/** A scan is counted once it waits on the condition, so a child created with fork() after this returns inherits it as
+    a waiter of the condition; tests use this to make that deterministic.
+
+    @param obj the object whose release the scans wait for
+    @param n the number of scans to wait for
+    @param timeout_ms the time limit
+
+    @return True if the scans wait, False if the time limit expired first
+*/
+static QoreValue f_dbg_wait_hazard_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+    if (n < 0 || n > UINT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_hazard_waiters(): invalid count or timeout");
+        return QoreValue();
+    }
+    return q_dbg_wait_hazard_waiters(qore_object_private::get(*obj), static_cast<unsigned>(n),
+        static_cast<int>(timeout_ms));
+}
+
+//! returns the collector's state of a thread: its scan slot, its hazard slot and its scan wait record
+/** @param tid the thread
+
+    @return a hash with keys \c scan, \c waiters, \c wait_tid, \c wait_scan, \c release_waiting, \c hazard_published,
+    \c hazard_waiter and \c scan_wait_registered, or nothing if the thread ID has no slots
+*/
+static QoreValue f_dbg_collector_thread_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    QoreDbgCollectorThreadState s;
+    if (tid < 0 || tid > INT_MAX || !q_dbg_collector_thread_state(static_cast<int>(tid), s)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("scan", static_cast<int64>(s.scan), xsink);
+    rv->setKeyValue("waiters", static_cast<int64>(s.waiters), xsink);
+    rv->setKeyValue("wait_tid", static_cast<int64>(s.wait_tid), xsink);
+    rv->setKeyValue("wait_scan", static_cast<int64>(s.wait_scan), xsink);
+    rv->setKeyValue("release_waiting", s.release_waiting, xsink);
+    rv->setKeyValue("hazard_published", s.hazard_published, xsink);
+    rv->setKeyValue("hazard_waiter", s.hazard_waiter, xsink);
+    rv->setKeyValue("scan_wait_registered", s.scan_wait_registered, xsink);
+    return rv.release();
+}
+
+namespace {
+//! the armed hold of dbg_hold_fast_release(); one at a time
+struct FastReleaseHold {
+    std::mutex m;
+    std::string cls;
+    Counter* held = nullptr;
+    Counter* release = nullptr;
+};
+
+FastReleaseHold fast_release_hold;
+
+//! runs in a lock-free release between its publication in the thread's hazard slot and its clear; holds the first
+//! release of an object of the armed class, and disarms itself
+void dbg_hold_fast_release_hook(RObject* o) {
+    FastReleaseHold& h = fast_release_hold;
+    const char* name = o->getName();
+    ExceptionSink xsink;
+    ReferenceHolder<Counter> held(&xsink);
+    ReferenceHolder<Counter> release(&xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held || !name || h.cls != name) {
+            return;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        // only this hold's hooks are removed
+        RObject::dbg_before_fast_release_t bf = dbg_hold_fast_release_hook;
+        RObject::dbg_before_fast_release.compare_exchange_strong(bf, nullptr);
+        RObject::dbg_after_fast_real_release_t af = dbg_hold_fast_release_hook;
+        RObject::dbg_after_fast_real_release.compare_exchange_strong(af, nullptr);
+    }
+    held->dec(&xsink);
+    if (!xsink) {
+        release->waitForZero(&xsink);
+    }
+    // the thread is releasing a reference; a Counter deleted meanwhile is the test's error, not the release's
+    if (xsink) {
+        printd(0, "dbg_hold_fast_release(): %s\n", xsink.getExceptionErr().getTypeName());
+        xsink.clear();
+    }
+}
+}
+
+//! holds the next lock-free release of a reference to an object of the given class
+/** The release is held between its publication in the thread's hazard slot and its clear (RObject::tryFastDeref()),
+    where a scan that commits a set with the object waits for it (RSetHelper::waitHazards()).  The hold is taken once.
+
+    @param cls the class name of the object
+    @param held decremented once the release is held
+    @param release the release goes on when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+static QoreValue f_dbg_hold_fast_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper cls(get_param_value(params, 0));
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    FastReleaseHold& h = fast_release_hold;
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a lock-free release hold is already armed");
+        return QoreValue();
+    }
+    h.cls = cls->c_str();
+    h.held = held.release();
+    h.release = release.release();
+    RObject::dbg_before_fast_release.store(dbg_hold_fast_release_hook);
+    RObject::dbg_after_fast_real_release.store(dbg_hold_fast_release_hook);
+    return QoreValue();
+}
+
 //! Tests the weak-source fast path with or without a reader already holding the member lock (#7301).
 static QoreValue f_dbg_try_unique_weak_member(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     auto* obj = qore_object_private::get(*get_param_value(params, 0).get<QoreObject>());
@@ -43059,6 +43203,17 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_wait_scan_done_waiters", f_dbg_wait_scan_done_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_scan_release_waiting", f_dbg_wait_scan_release_waiting, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", timeoutTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_hazard_waiters", f_dbg_wait_hazard_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_collector_thread_state", f_dbg_collector_thread_state, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_hold_fast_release", f_dbg_hold_fast_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "cls", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
     qns.addBuiltinVariant("dbg_try_unique_weak_member", f_dbg_try_unique_weak_member, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "member",
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold_read_lock");

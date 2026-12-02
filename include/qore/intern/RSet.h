@@ -1717,6 +1717,46 @@ DLLLOCAL bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots
     @return true if the threads wait, false if the time limit expired first or \a tid has no scan slot
 */
 DLLLOCAL bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms);
+
+//! debug builds: waits until the scan of thread \a tid waits for an rsection to be released by something other than a
+//! scan, as its scan slot shows
+/** @return true if it does, false if the time limit expired first or \a tid has no scan slot
+*/
+DLLLOCAL bool q_dbg_wait_scan_release_waiting(int tid, int timeout_ms);
+
+//! debug builds: waits until at least \a n scans wait on the condition of the hazard waits for a lock-free release
+//! of \a obj to finish
+/** A scan is counted once it waits on the condition: it has released the lock there, so a child created with fork()
+    after this returns inherits it as a waiter of the condition.
+
+    @return true if the scans wait, false if the time limit expired first
+*/
+DLLLOCAL bool q_dbg_wait_hazard_waiters(const RObject* obj, unsigned n, int timeout_ms);
+
+//! the collector's state of one thread, as q_dbg_collector_thread_state() reads it
+struct QoreDbgCollectorThreadState {
+    //! the scan the thread runs, or 0
+    uint64_t scan = 0;
+    //! the number of threads waiting for its scan to complete or to start waiting for a release
+    unsigned waiters = 0;
+    //! the thread whose scan its scan waits for, or -1
+    int wait_tid = -1;
+    //! that scan, or 0
+    uint64_t wait_scan = 0;
+    //! whether its scan waits for an rsection to be released by something other than a scan
+    bool release_waiting = false;
+    //! whether its hazard slot publishes a lock-free release in progress
+    bool hazard_published = false;
+    //! whether a scan waits for that release to finish
+    bool hazard_waiter = false;
+    //! whether the registry of scan waits lists the thread
+    bool scan_wait_registered = false;
+};
+
+//! debug builds: reads the collector's state of a thread: its scan slot, its hazard slot and its scan wait record
+/** @return false if \a tid has no slots
+*/
+DLLLOCAL bool q_dbg_collector_thread_state(int tid, QoreDbgCollectorThreadState& state);
 #endif
 
 #endif

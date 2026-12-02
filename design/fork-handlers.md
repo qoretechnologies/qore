@@ -316,6 +316,30 @@ Besides the locks:
   other collector locks, this does not make a copied object whose r-section is held by a vanished parent thread
   usable in the child.  `examples/test/qore/misc/fork-scan-done-wait.qtest` forks while a scan waits on the condition
   (`dbg_wait_scan_done_waiters()`, debug builds) and while another thread holds the mutex.
+- **Hazard waits**: the mutex and condition variable that a scan waits on until a lock-free release that another
+  thread published in its hazard slot has finished (`hazard_wait()` in `lib/RSet.cpp`, rank 1000, `"hazard_wait"`)
+  are registered and recreated in the same way, for the same reasons: a child created while a scan waited on the
+  condition inherited the waiter, and its later broadcasts could wait forever; one created while another thread held
+  the mutex waited forever for it.
+- **The collector's per-thread state**: the child handlers of these locks (`CollectorForkStdMutex` in
+  `lib/RSet.cpp`) also drop what the collector recorded for the threads that do not exist in the child, read up to
+  the highest TID that registered a hazard slot.  `"hazard_wait"` clears their hazard slots: a release that one of
+  them had published never ends, so a scan of the child that commits a set with the object waited forever for it, and
+  a thread of the child that got the TID failed an assertion when it registered its slot (the reference that the
+  release did not drop stays counted in the copy of the object, so a set with it is not collected in the child).
+  `"scan_done_wait"` resets their scan slots (the scan, the wait for a release, the scan waited for) and the waiter
+  counts of all slots: a thread of the child that got the TID of a thread whose scan waited for a release failed an
+  assertion when its own scan completed (in a release build, the scans colliding with its scans started over at
+  once instead of waiting for them), and one that got the TID of a thread in a scan restored that scan as running
+  when its own completed.  The forking thread keeps its own slots: it does not wait in a scan or sit between a
+  publication and its clear while it calls `fork()`.  `"scan_waits"` drops their records from the registry of scan
+  waits (`qore_scan_wait_snapshot()`).  `examples/test/qore/misc/fork-collector-thread-state.qtest` forks while a scan
+  waits for a held lock-free release (`dbg_hold_fast_release()`, `dbg_wait_hazard_waiters()`), while a scan waits for
+  another one, and while a scan waits for a release (`dbg_wait_scan_release_waiting()`), checks the state in the child
+  (`dbg_collector_thread_state()`), and gives the TIDs of those threads to foreign threads of the child
+  (`dbg_run_in_foreign_thread()` reuses the last TID given out).  A copied object whose r-section a vanished thread
+  holds is still not usable in the child: a scan that collides with it found the vanished thread's scan running and
+  waited forever; with the slot reset, it finds that scan complete and starts over at once, again at each collision.
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
   and wakeup descriptors.
