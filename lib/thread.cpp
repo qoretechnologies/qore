@@ -9965,7 +9965,7 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
     // uncontrolled APIs only if every member does: the first manager that refuses them ends the walk
     auto allows = [found](QoreSandboxManager* sm) -> bool {
         // a manager exists: the fast path above was not taken (qore#7374)
-        QORE_ASSERT_SANDBOX_SEEN();
+        QORE_ASSERT_SANDBOX_SEEN("uncontrolled API lookup found a manager");
         if (found) {
             *found = true;
         }
@@ -10034,7 +10034,7 @@ static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_i
 #ifdef DEBUG
     // a manager exists: the fast path above was not taken
     if (base || provenance) {
-        QORE_ASSERT_SANDBOX_SEEN();
+        QORE_ASSERT_SANDBOX_SEEN("manager lookup found a manager");
     }
 #endif
     if (!provenance) {
@@ -10944,6 +10944,9 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
         if (!qore_program_is_sandboxed(pgm)) {
             return 0;
         }
+        // a sandboxed Program: the fast path above, which answers that the code is trusted while the flag is not
+        // set, was not taken (qore#7374)
+        QORE_ASSERT_SANDBOX_SEEN("caller classification found a sandboxed Program");
         return restricted_only ? qore_program_restricted_state(pgm) : 1;
     };
     // the result for a Program found: its ID, or -1 (and no ID) if it cannot be told

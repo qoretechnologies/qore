@@ -1733,6 +1733,7 @@ public:
         // before the Program's flag: a reader that finds the Program sandboxed (acquire) finds both process-wide
         // flags set (qore#6842, qore#7374)
         qore_note_sandbox_seen();
+        QORE_ASSERT_SANDBOX_SEEN("Program marked sandboxed");
 #ifdef DEBUG
         qore_dbg_sandbox_mark_counted();
 #endif

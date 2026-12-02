@@ -271,23 +271,29 @@ DLLLOCAL void qore_note_sandbox_seen();
 //! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
 DLLLOCAL void qore_dbg_sandbox_mark_counted();
 
-//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process (debug builds,
-//! tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on purpose
+//! Returns true once qore_dbg_sandbox_seen_clear() has cleared qore_sandbox_seen_flag in the process with the
+//! exemption (debug builds, tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on
+//! purpose
 DLLLOCAL bool qore_dbg_sandbox_seen_was_cleared();
 #endif
 
 //! Asserts the invariant of qore_sandbox_seen_flag in debug builds: the flag is set while a sandbox manager exists
+//! and once a Program is marked sandboxed
 /** The trusted-only fast paths (qore#7374) and the fail-closed policy lookups (issue #6942) rest on it: the policy
     lookups refuse only the code of a Program that has a sandbox manager, and every manager sets the flag in its
     constructor before it can be published, so a fast path that answers while the flag is not set never answers for
-    code that a lookup would refuse.  Used where a manager is found or created; nothing in release builds.  A process
-    whose flag a test cleared (qore_dbg_sandbox_seen_clear()) breaks the invariant on purpose and is exempt.  See
-    design/sandbox-trusted-fast-path.md
+    code that a lookup would refuse; the classification of the calling code answers that the code is trusted while
+    the flag is not set, as qore_program_private::setSandboxedFlag() sets it before it marks a Program sandboxed.
+    Used where a manager is created or found and where a Program is marked or found sandboxed; nothing in release
+    builds.  A process whose flag a test cleared (qore_dbg_sandbox_seen_clear() with the exemption) breaks the
+    invariant on purpose and is exempt.  See design/sandbox-trusted-fast-path.md
+
+    @param site a string literal that names the check, which the message of a failed assertion shows
 */
 #ifdef DEBUG
-#define QORE_ASSERT_SANDBOX_SEEN() assert(qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared())
+#define QORE_ASSERT_SANDBOX_SEEN(site) assert((qore_sandbox_seen() || qore_dbg_sandbox_seen_was_cleared()) && site)
 #else
-#define QORE_ASSERT_SANDBOX_SEEN()
+#define QORE_ASSERT_SANDBOX_SEEN(site)
 #endif
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed

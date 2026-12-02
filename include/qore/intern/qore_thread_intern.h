@@ -3843,7 +3843,10 @@ DLLLOCAL void qore_dbg_sandbox_fast_path_resume();
 //! Clears qore_sandbox_seen_flag, which nothing else ever clears, so that a test can check that a way of sandboxing a
 //! Program sets it again (tests only); also forces the full checks (qore_dbg_sandbox_force_full_checks()), so that
 //! the sandboxes that exist still govern their code (fails closed)
-DLLLOCAL void qore_dbg_sandbox_seen_clear();
+/** @param exempt if true, the process is exempt from QORE_ASSERT_SANDBOX_SEEN() from now on (for the rest of the
+    process); if false, it is not made exempt, so that a test can check that the assertions catch the broken invariant
+*/
+DLLLOCAL void qore_dbg_sandbox_seen_clear(bool exempt = true);
 //! Counts a creation of a QoreSandboxManager
 DLLLOCAL void qore_dbg_sandbox_manager_counted();
 //! Gives the number of QoreSandboxManager objects created and of calls of qore_program_private::setSandboxedFlag()
