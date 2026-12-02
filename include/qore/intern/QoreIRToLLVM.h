@@ -441,6 +441,10 @@ private:
     // Callee AOT contexts loaded once in the logical function entry, keyed by
     // expression slot. The context mapping is immutable during an invocation.
     std::unordered_map<int32_t, llvm::Value*> aot_call_target_contexts;
+    //! the storage of the class of each admitted override of a call (#5578 step 5a-3), by base and override slot
+    //! (base << 32 | override): null at the function's entry, set by the first call that reaches the site to the class
+    //! or to a sentinel if the override is not admitted, so that the call targets are read once per invocation
+    std::unordered_map<uint64_t, llvm::AllocaInst*> aot_override_target_classes;
     // The callee AOT contexts and fast entries of the calls of other modules' functions (qore#6035), loaded once in
     // the logical function entry like aot_call_target_contexts
     std::unordered_map<int32_t, std::pair<llvm::Value*, llvm::Value*>> aot_cross_module_targets;

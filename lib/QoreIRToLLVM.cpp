@@ -15764,23 +15764,82 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             }
         }
         if (!overrides.empty()) {
-            // weak: a runtime without the guard takes the ordinary call
-            auto guard = module.getOrInsertFunction("qore_rt_object_has_exact_aot_override_v1",
-                llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i32_type, i64_type}, false));
-            auto* guard_fn = llvm::cast<llvm::Function>(guard.getCallee());
-            guard_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+            // the class of each override is read from its call target once per invocation and the receiver's class
+            // once per call, for all of the call's overrides (#5578 step 5a-3); QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST
+            // checks each override with the combined guard
+            const bool hoist = !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
+            // weak: a runtime without the helpers takes the ordinary call
+            auto weak_helper = [&](const char* name, llvm::FunctionType* ft) {
+                llvm::FunctionCallee fc = module.getOrInsertFunction(name, ft);
+                llvm::cast<llvm::Function>(fc.getCallee())->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+                return fc;
+            };
+            llvm::FunctionCallee guard, target_helper, receiver_helper;
+            llvm::Value* available;
+            if (hoist) {
+                target_helper = weak_helper("qore_rt_get_aot_override_class_v1",
+                    llvm::FunctionType::get(ptr_type, {ptr_type, i32_type, i32_type}, false));
+                receiver_helper = weak_helper("qore_rt_get_live_aot_override_receiver_class_v1",
+                    llvm::FunctionType::get(ptr_type, {ptr_type, i64_type}, false));
+                available = builder->CreateAnd(builder->CreateIsNotNull(target_helper.getCallee()),
+                    builder->CreateIsNotNull(receiver_helper.getCallee()));
+            } else {
+                guard = weak_helper("qore_rt_object_has_exact_aot_override_v1",
+                    llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i32_type, i64_type}, false));
+                available = builder->CreateIsNotNull(guard.getCallee());
+            }
             llvm::BasicBlock* overrides_bb = llvm::BasicBlock::Create(ctx, "scalar_override_guard", llvm_func);
             llvm::BasicBlock* overrides_done_bb = llvm::BasicBlock::Create(ctx, "scalar_override_done", llvm_func);
-            builder->CreateCondBr(builder->CreateIsNotNull(guard_fn), overrides_bb, overrides_done_bb);
+            builder->CreateCondBr(available, overrides_bb, overrides_done_bb);
             builder->SetInsertPoint(overrides_bb);
+            // the receiver's class, checked at every call (its validity, provenance and Program)
+            llvm::Value* receiver_class = hoist
+                ? builder->CreateCall(receiver_helper, {aot_ctx_arg, object_base}, "override_receiver_class")
+                : nullptr;
+            // a value that no class has: the override is not admitted
+            llvm::Value* not_admitted = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, 1), ptr_type);
             for (const ScalarOverride& o : overrides) {
                 const auto* method_variant = static_cast<const MethodVariantBase*>(o.variant);
                 int32_t override_slot = const_cast<AOTSlotMap*>(aot_slots)->getAdditionalMethodSlot(
                     {o.variant->getClass(), method_variant->method(), o.variant, nullptr, false});
-                llvm::Value* matches = builder->CreateCall(guard,
-                    {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
-                     llvm::ConstantInt::get(i32_type, override_slot), object_base});
-                matches = builder->CreateICmpNE(matches, llvm::ConstantInt::get(i32_type, 0));
+                llvm::Value* matches;
+                if (hoist) {
+                    uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(slot)) << 32)
+                        | static_cast<uint32_t>(override_slot);
+                    llvm::AllocaInst*& storage = aot_override_target_classes[key];
+                    if (!storage) {
+                        llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+                        llvm::IRBuilder<> ab(&entry, entry.getFirstInsertionPt());
+                        storage = ab.CreateAlloca(ptr_type, nullptr, "override_target_class_slot");
+                        ab.CreateStore(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type)),
+                            storage);
+                    }
+                    llvm::Value* cached = builder->CreateLoad(ptr_type, storage, "override_target_class_cached");
+                    llvm::BasicBlock* cached_bb = builder->GetInsertBlock();
+                    llvm::BasicBlock* fetch_bb = llvm::BasicBlock::Create(ctx, "override_target_class_fetch",
+                        llvm_func);
+                    llvm::BasicBlock* have_bb = llvm::BasicBlock::Create(ctx, "override_target_class", llvm_func);
+                    builder->CreateCondBr(builder->CreateIsNull(cached), fetch_bb, have_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(1, 999));
+                    builder->SetInsertPoint(fetch_bb);
+                    llvm::Value* fetched = builder->CreateCall(target_helper,
+                        {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
+                         llvm::ConstantInt::get(i32_type, override_slot)});
+                    fetched = builder->CreateSelect(builder->CreateIsNull(fetched), not_admitted, fetched);
+                    builder->CreateStore(fetched, storage);
+                    builder->CreateBr(have_bb);
+                    builder->SetInsertPoint(have_bb);
+                    llvm::PHINode* target_class = builder->CreatePHI(ptr_type, 2, "override_target_class");
+                    target_class->addIncoming(cached, cached_bb);
+                    target_class->addIncoming(fetched, fetch_bb);
+                    // a receiver that fails its checks has no class (nullptr), which never equals the sentinel
+                    matches = builder->CreateICmpEQ(receiver_class, target_class);
+                } else {
+                    matches = builder->CreateCall(guard,
+                        {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
+                         llvm::ConstantInt::get(i32_type, override_slot), object_base});
+                    matches = builder->CreateICmpNE(matches, llvm::ConstantInt::get(i32_type, 0));
+                }
                 // a debugger attached to code compiled with qcc -g sees the override's call: its check is made at
                 // every call, as for the ordinary call (qore#7676)
                 if (aot_debugger_checks == AOTDebuggerChecks::All) {
@@ -19039,6 +19098,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     local_allocas.clear();
     locals_entry = nullptr;
     aot_call_target_contexts.clear();
+    aot_override_target_classes.clear();
     aot_cross_module_targets.clear();
     cross_module_call_state_storage = nullptr;
     native_method_context_storage = nullptr;

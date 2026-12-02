@@ -801,6 +801,10 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_object_has_exact_aot_target_class_only) },
     { "qore_rt_object_has_exact_aot_override_v1",
         reinterpret_cast<void*>(&qore_rt_object_has_exact_aot_override_v1) },
+    { "qore_rt_get_aot_override_class_v1",
+        reinterpret_cast<void*>(&qore_rt_get_aot_override_class_v1) },
+    { "qore_rt_get_live_aot_override_receiver_class_v1",
+        reinterpret_cast<void*>(&qore_rt_get_live_aot_override_receiver_class_v1) },
     { "qore_rt_load_object_getter_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
@@ -24529,42 +24533,73 @@ extern "C" DLLEXPORT int qore_rt_object_has_exact_aot_target_class_only(
         && !qore_object_private::get(*receiver.get<QoreObject>())->sandbox_provenance;
 }
 
-// documented in JITRuntime.h
-extern "C" DLLEXPORT int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot,
-        int32_t target_slot, uint64_t value) {
+//! Returns true if the method of an override's call target runs in the context's Program (its variant and its class's
+//! source Program), which does not change while the context is live
+static bool qore_rt_aot_override_target_in_context(QoreAOTContext* ctx, const QoreAOTCallTarget& target) {
+    QoreProgram* pgm = ctx->pgm;
+    const UserVariantBase* uvb = target.variant->getUserVariantBase();
+    if (!pgm || !uvb || uvb->pgm != pgm) {
+        return false;
+    }
+    QoreSourceProgramHolder holder(nullptr);
+    QoreProgram* owner = qore_get_method_pgm_context(*target.method->getClass(), holder);
+    return (!owner || owner == pgm) && !holder.sourceDeleted();
+}
+
+//! Returns the call target of an override that AOT code calls inline if it is admitted, otherwise nullptr
+static const QoreAOTCallTarget* qore_rt_get_aot_override_target(QoreAOTContext* ctx, int32_t base_slot,
+        int32_t target_slot) {
     if (!ctx || !ctx->call_targets || base_slot < 0 || base_slot >= ctx->num_exprs || target_slot < 0
             || target_slot >= ctx->num_exprs) {
-        return 0;
+        return nullptr;
     }
     const QoreAOTCallTarget& base = ctx->call_targets[base_slot];
     const QoreAOTCallTarget& target = ctx->call_targets[target_slot];
     // the call of a receiver of a copy of the base class with its ID keeps the variant resolved at parse time, so the
     // receiver must not select an override of the same ID
     if (!base.qc || !base.variant || !target.qc || !target.method || !target.variant || target.is_pseudo
-            || base.qc->getID() == target.qc->getID()) {
-        return 0;
+            || base.qc->getID() == target.qc->getID() || !qore_rt_aot_override_target_in_context(ctx, target)) {
+        return nullptr;
     }
+    return &target;
+}
+
+//! Returns the class of the receiver if a call can enter it, it has no sandbox provenance and is of the context's
+//! Program, otherwise nullptr
+static const QoreClass* qore_rt_aot_override_receiver_class(QoreAOTContext* ctx, uint64_t value) {
     QoreValue receiver = fromBits(value);
-    if (receiver.getType() != NT_OBJECT) {
-        return 0;
+    if (!ctx || !ctx->pgm || receiver.getType() != NT_OBJECT) {
+        return nullptr;
     }
     const QoreObject* object = receiver.get<QoreObject>();
     // an object that another thread destroys is called on the ordinary path, which refuses the call while the
-    // destructor runs, as is one that has been deleted, which raises the error (qore#7509, qore#8027)
-    if (qore_object_private::checkFastCallEntry(object) || object->getClass() != target.qc
-            || qore_object_private::get(*object)->sandbox_provenance) {
-        return 0;
+    // destructor runs, as is one that has been deleted, which raises the error (qore#7509, qore#8027); the class
+    // alone does not give the Program: C++ code can create an object of a class of another Program
+    if (qore_object_private::checkFastCallEntry(object) || qore_object_private::get(*object)->sandbox_provenance
+            || object->getProgram() != ctx->pgm) {
+        return nullptr;
     }
-    // the class alone does not give the Program: C++ code can create an object of a class of another Program, and an
-    // imported method's body runs in the source Program of its class
-    QoreProgram* pgm = ctx->pgm;
-    const UserVariantBase* uvb = target.variant->getUserVariantBase();
-    if (!pgm || object->getProgram() != pgm || !uvb || uvb->pgm != pgm) {
-        return 0;
-    }
-    QoreSourceProgramHolder holder(nullptr);
-    QoreProgram* owner = qore_get_method_pgm_context(*target.method->getClass(), holder);
-    return (!owner || owner == pgm) && !holder.sourceDeleted();
+    return object->getClass();
+}
+
+// documented in JITRuntime.h
+extern "C" DLLEXPORT int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot,
+        int32_t target_slot, uint64_t value) {
+    const QoreAOTCallTarget* target = qore_rt_get_aot_override_target(ctx, base_slot, target_slot);
+    return target && qore_rt_aot_override_receiver_class(ctx, value) == target->qc;
+}
+
+// documented in JITRuntime.h
+extern "C" DLLEXPORT const QoreClass* qore_rt_get_aot_override_class_v1(QoreAOTContext* ctx, int32_t base_slot,
+        int32_t target_slot) {
+    const QoreAOTCallTarget* target = qore_rt_get_aot_override_target(ctx, base_slot, target_slot);
+    return target ? target->qc : nullptr;
+}
+
+// documented in JITRuntime.h
+extern "C" DLLEXPORT const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext* ctx,
+        uint64_t value) {
+    return qore_rt_aot_override_receiver_class(ctx, value);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_call_direct_aot(QoreAOTContext* ctx,

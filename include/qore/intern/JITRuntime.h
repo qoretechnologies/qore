@@ -2594,6 +2594,26 @@ int qore_rt_object_has_exact_aot_target_class_only(QoreAOTContext* ctx, int32_t 
 int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot, int32_t target_slot,
         uint64_t value);
 
+//! Returns the class of an override that AOT code calls inline, if its call target admits it (#5578 step 5a-3)
+/** The part of qore_rt_object_has_exact_aot_override_v1() that depends on the call targets only, which do not change
+    while the context is live, so that AOT code fetches it once per invocation of the function: the override's class,
+    with a class ID other than the base class's, whose method runs in the context's Program.  Weak in generated code.
+
+    @return the override's class, or nullptr if the override is not admitted
+*/
+const QoreClass* qore_rt_get_aot_override_class_v1(QoreAOTContext* ctx, int32_t base_slot, int32_t target_slot);
+
+//! Returns the class of the receiver of a call whose overrides AOT code calls inline, if a call can enter it
+/** The part of qore_rt_object_has_exact_aot_override_v1() that depends on the receiver, checked at every call and
+    shared by the override branches of the call (#5578 step 5a-3): an object that a call can enter
+    (qore_object_private::checkFastCallEntry()), without sandbox provenance, of the context's Program.  Weak in
+    generated code.
+
+    @return the receiver's class, or nullptr; it is compared only with a class that
+    qore_rt_get_aot_override_class_v1() returned
+*/
+const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext* ctx, uint64_t value);
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
