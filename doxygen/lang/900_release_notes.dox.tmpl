@@ -93,6 +93,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Backslash at the End of a Line Continues a String
+    A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
+    string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
+    <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
+
     @par Rebuilding AOT Artifacts from Earlier 3.0 Development Builds
     Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
     with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
@@ -1270,6 +1275,12 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
+    @par "%y" Escapes Control Characters in Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
+    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
+    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
+    @ref yaml_format_escapes.
+
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
     return a new object for each call, so such objects must be compared by their IDs, not by identity; see
@@ -1592,6 +1603,49 @@
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
     clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
 
+
+    @par Option Descriptions and Usage Text in GetOpt
+    A @ref Qore::GetOpt "GetOpt" option can be given with its description (@ref Qore::GetOptOptionInfo
+    "GetOptOptionInfo"), and @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the usage text of the options
+    (<a href="https://github.com/qoretechnologies/qore/issues/1664">issue 1664</a>).
+
+    @par Class Constants in qpp
+    The qpp code generator declares the constants of builtin classes (<tt>const Class::NAME = value;</tt> in the
+    class's qpp file), registering and documenting them with the class
+    (<a href="https://github.com/qoretechnologies/qore/issues/1789">issue 1789</a>).
+
+    @par Running Work in the Context of the Submitting Call
+    @ref Qore::get_call_context() "get_call_context()" captures the context of a call and
+    @ref Qore::with_call_context() "with_call_context()" runs work in it on a worker thread, so that the work runs for
+    the caller's application under its restrictions (see @ref sandbox_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
+
+    @par Thread Variables
+    @ref Qore::get_thread_vars() "get_thread_vars()" and @ref Qore::set_thread_var_value() "set_thread_var_value()"
+    read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
+
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
+    @par Truncating and Rounding Dates to a Unit
+    @ref <date>::truncate() "<date>::truncate()" and @ref <date>::round() "<date>::round()" truncate or round a date
+    to a @ref Qore::DateUnit "DateUnit" from microseconds to years in the local time of its time zone (see
+    @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
+
+    @par Sandboxing Errors Name the Restriction
+    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
+    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
+    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+
+    @par Deprecated Classes
+    A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
+    @ref deprecated-warning "deprecated warning" (see @ref deprecated_classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/95">issue 95</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -2546,6 +2600,8 @@
       - see @ref fixedlengthutil_v1_7 for all changes
 
     - @ref fsutilintro "FsUtil" module
+      - @ref FsUtil::walk() visits a directory tree in top-down or bottom-up order with optional symbolic link traversal
+        (see @ref fsutil_v1_5, issue #3000)
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
       - the new @ref FsUtil::create_file_no_replace() writes a file that appears at its path only complete and never
@@ -3268,6 +3324,22 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
+      @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
+      @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
+      (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
+
+    - @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the first
+      instant of the local day in a time zone whose clock is changed at midnight, instead of a time on the previous
+      day or the second midnight (<a href="https://github.com/qoretechnologies/qore/issues/8165">issue 8165</a>)
+    - a @ref date_local_time_conversion "local time converted to a date" in a time zone whose UTC offset was far from
+      its current standard offset (ex: \c Pacific/Apia in 2011) gives the instant with that local time instead of one
+      an hour or more away (<a href="https://github.com/qoretechnologies/qore/issues/8178">issue 8178</a>)
+    - adding or subtracting @ref date_calendar_arithmetic_local_time "years, months or days" keeps the local time of
+      day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
+      local time in a gap or an overlap as date construction does
+      (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+
     - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
       \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
 
@@ -3327,6 +3399,13 @@
       consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
       @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - the AST interpreter raises one \c STACK-LIMIT-EXCEEDED exception where the stack limit is reached at the start
+      of a statement; it raised it again for every statement left in the blocks that the exception left, chained to
+      the first (<a href="https://github.com/qoretechnologies/qore/issues/8171">issue 8171</a>)
+    - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
+      Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
+      the top of the stack (see get_stack_size();
+
     - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
       program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
       limit was not derived from the bounds of the stack (see get_stack_size();

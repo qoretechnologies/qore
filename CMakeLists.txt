@@ -371,6 +371,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_FileOutputStream.qpp
     lib/QC_EncodingConversionOutputStream.qpp
     lib/QC_StreamPipe.qpp
+    lib/QC_CallContext.qpp
     lib/QC_Digest.qpp
     lib/QC_WebSocketCloseRecord.qpp
     lib/QC_PipeInputStream.qpp
@@ -507,6 +508,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/160_overloading.dox.tmpl
     doxygen/lang/165_time_zones.dox.tmpl
     doxygen/lang/170_character_encoding.dox.tmpl
+    doxygen/lang/172_streams.dox.tmpl
     doxygen/lang/175_expressions.dox.tmpl
     doxygen/lang/180_operators.dox.tmpl
     doxygen/lang/185_qore_regex.dox.tmpl
@@ -2060,6 +2062,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreBigFloatNode.cpp
     lib/StreamPipe.cpp
     lib/CompressionTransforms.cpp
+    lib/Base64Transforms.cpp
     lib/EncryptionTransforms.cpp
     lib/Transform.cpp
     lib/QorePseudoMethods.cpp
@@ -2410,6 +2413,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/FunctionalOperator.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/StreamPipe.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/CompressionTransforms.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/Base64Transforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/EncryptionTransforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/Transform.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSerializable.cpp\"
@@ -2539,6 +2543,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StringOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FileOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StreamPipe.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CallContext.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Digest.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WebSocketCloseRecord.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_PipeInputStream.cpp\"

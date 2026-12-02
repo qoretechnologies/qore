@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class LICMManyLoopsTest
+
+#! Checks loop-invariant code motion in a function of many loops (qore#8141)
+/** The pass finds the block and the instruction that define each value in a table of the whole function.  It built
+    that table again for each natural loop, so that a function of L loops and I instructions cost L x I (most of the
+    compilation of the scripts of \c qore/operators/ArithParseResultTypes*, which have functions of thousands of
+    loops); the table is now built once and updated with the instructions that each loop hoists.
+
+    The tests check that each loop of such a function is optimized as a loop alone in a function is (the counts of
+    \c QORE_IR_OPT_STATS), that the results are those of the AST interpreter, and, in a debug build of libqore, that the
+    checks of the pass grow linearly with the loops: \c QORE_DEBUG_IR_ANALYSIS_CANCEL stops the pass at its n-th check,
+    and the pass of a function of many loops ends before a bound that is linear in its instructions, which the old
+    table, at L x I checks, passed many times over.
+*/
+public class LICMManyLoopsTest inherits QUnit::Test {
+    public {
+        #! the loops of the function of many loops
+        const Loops = 400;
+
+        #! the checks of the pass that the probe may take: it takes about 50 per loop of the function of many loops
+        #! (19,458 with 400 loops in all: its table, built once, and the loops' own instructions), and the bound leaves
+        #! room for the lowering to make more instructions of a loop.  The old table took a check per instruction of
+        #! the function for each loop: 3,055,144
+        const MaxChecks = Loops * 200;
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("LICMManyLoopsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each loop of many is optimized as a loop alone", \testEachLoopOptimized());
+        addTestCase("the results are those of the AST interpreter", \testResults());
+        addTestCase("the checks of the pass are linear in the loops", \testLinearChecks());
+
+        set_return_value(main());
+    }
+
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+        f.close();
+    }
+
+    private string runScript(string script_path, string mode, *hash<auto> env) {
+        string prefix = "";
+        foreach hash<auto> i in (env.pairIterator()) {
+            prefix += sprintf("%s=%s ", i.key, i.value);
+        }
+        return backquote(sprintf("%sLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s 2>&1",
+            prefix, libqore_dir, qore_bin, mode, script_path));
+    }
+
+    #! returns one statistic of QORE_IR_OPT_STATS for each function
+    private hash<string, int> parseStat(string output, string stat) {
+        hash<string, int> rv = {};
+        foreach string line in (output.split("\n")) {
+            *list<*string> parts = regex_extract(line, sprintf("^IR-OPT: ([^ ]+): (?:.* )?%s=([0-9]+)", stat));
+            if (parts.size() == 2 && exists parts[0] && exists parts[1]) {
+                rv{parts[0]} = parts[1].toInt();
+            }
+        }
+        return rv;
+    }
+
+    #! the loop of each function: its value is invariant (g * <k>), a value that changes in each iteration is added
+    #! to it
+    private static string loop(int k) {
+        return sprintf("    for (int i = 0; i < n; ++i) { s += g * %d + i; }\n", k);
+    }
+
+    #! a function of one loop, one of Loops loops, and one of nested loops whose invariant leaves each of them
+    private static string probeCode() {
+        string code = "%modern\n\nint sub one(int n, int g) {\n    int s = 0;\n" + loop(7) + "    return s;\n}\n\n"
+            "int sub many(int n, int g) {\n    int s = 0;\n";
+        for (int k = 1; k <= Loops; ++k) {
+            code += loop(k);
+        }
+        code += "    return s;\n}\n\n"
+            "int sub nested(int n, int g) {\n    int s = 0;\n"
+            "    for (int i = 0; i < n; ++i) {\n"
+            "        for (int j = 0; j < n; ++j) {\n"
+            "            for (int l = 0; l < n; ++l) { s += g * 7 + l; }\n"
+            "        }\n"
+            "    }\n"
+            "    return s;\n}\n\n"
+            "printf(\"one=%d\\n\", one(3, 5));\n"
+            "printf(\"many=%d\\n\", many(3, 5));\n"
+            "printf(\"nested=%d\\n\", nested(3, 5));\n";
+        return code;
+    }
+
+    #! every loop of the function of many loops is analyzed and hoists what the loop alone does
+    private testEachLoopOptimized() {
+        TmpDir tmp("licm-many-loops-");
+        string script = tmp.path + "/probe.q";
+        writeFile(script, probeCode());
+
+        string out = runScript(script, "ir", {"QORE_IR_OPT_STATS": "1"});
+        hash<string, int> loops = parseStat(out, "loops");
+        hash<string, int> hoisted = parseStat(out, "hoisted");
+        assertEq(1, loops.one, "the function of one loop has one loop: " + out);
+        assertEq(Loops, loops.many, "each loop of the function of many loops is analyzed");
+        assertEq(3, loops.nested, "the nested function has three loops");
+        assertGt(0, hoisted.one, "the loop alone hoists its invariant");
+        assertEq(Loops * hoisted.one, hoisted.many, "each loop of many hoists what the loop alone does");
+        # the invariant of the innermost loop leaves it, then the loop around it, then the outer one, each time
+        # from a preheader that the loop before made (and whose block the table must name)
+        assertEq(3 * hoisted.one, hoisted.nested, "the invariant leaves each of the nested loops");
+    }
+
+    #! the optimized code computes what the AST interpreter does
+    private testResults() {
+        TmpDir tmp("licm-many-loops-results-");
+        string script = tmp.path + "/probe.q";
+        writeFile(script, probeCode());
+
+        string ast = runScript(script, "ast");
+        # one: 3 iterations of 5 * 7 + i; many: the sum over k of 3 iterations of 5 * k + i; nested: 27 iterations
+        int many = 5 * 3 * Loops * (Loops + 1) / 2 + Loops * 3;
+        assertEq(sprintf("one=108\nmany=%d\nnested=972\n", many), ast);
+        assertEq(ast, runScript(script, "ir"), "ir");
+        assertEq(ast, runScript(script, "jit", {"QORE_JIT_SYNC_COMPILE": "1"}), "jit");
+    }
+
+    #! in a debug build: the pass ends before a bound linear in the loops
+    private testLinearChecks() {
+        TmpDir tmp("licm-many-loops-checks-");
+        string script = tmp.path + "/probe.q";
+        writeFile(script, probeCode());
+
+        string op = "IR loop-invariant code motion";
+        if (runScript(script, "ir", {"QORE_DEBUG_IR_ANALYSIS_CANCEL": sprintf("'%s:1'", op)})
+                !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
+            testSkip("libqore is not a debug build: QORE_DEBUG_IR_ANALYSIS_CANCEL is not available");
+        }
+        string out = runScript(script, "ir", {"QORE_DEBUG_IR_ANALYSIS_CANCEL": sprintf("'%s:%d'", op, MaxChecks)});
+        assertFalse(out =~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /, "the pass ended before check " + MaxChecks + ": "
+            + out);
+        int many = 5 * 3 * Loops * (Loops + 1) / 2 + Loops * 3;
+        assertEq(sprintf("one=108\nmany=%d\nnested=972\n", many), out, "the results of the uncancelled pass");
+    }
+}

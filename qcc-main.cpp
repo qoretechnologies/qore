@@ -8263,14 +8263,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
     write_json_file_bool_field(f, "strict_call_relocations", strict_call_relocations, 4);
     write_json_file_bool_field(f, "script_aggregate_native_registers",
         script_aggregate_native_registers, 4);
+    // the depfile options change only the depfile: a manifest without one records their defaults, so that the
+    // manifest that a batch writes for its fused script aggregate is the one that the standalone aggregate compile of
+    // the build expects, whose command has no depfile (qore#8175)
+    const bool has_depfile = !manifest.depfile.empty();
     write_json_file_bool_field(f, "depfile_qo_input_content_stamps",
-        depfile_qo_input_content_stamps, 4);
+        has_depfile && depfile_qo_input_content_stamps, 4);
     write_json_file_bool_field(f, "depfile_compile_contract_stamps",
-        depfile_compile_contract_stamps, 4);
+        has_depfile && depfile_compile_contract_stamps, 4);
     write_json_file_bool_field(f, "depfile_declaration_contract_stamps",
-        depfile_declaration_contract_stamps, 4);
+        has_depfile && depfile_declaration_contract_stamps, 4);
     write_json_file_string_field(f, "depfile_module_deps",
-        depfile_module_deps_mode_name(), 4);
+        has_depfile ? depfile_module_deps_mode_name() : "source", 4);
     write_json_file_string_field(f, "aggregate_symbol", manifest.aggregate_symbol, 4, "");
     fputs("  },\n", f);
 
@@ -11447,7 +11451,10 @@ int main(int argc, char** argv) {
             manifest.output = batch_script_aggregate_output;
             manifest.index_json = write_index_json_path
                 ? write_index_json_path : "";
-            manifest.depfile = depfile_path ? depfile_path : "";
+            // the manifest describes the standalone script aggregate compile of the build, which adopts the fused
+            // output when the manifest is current: that compile has no depfile, so the manifest names none (the
+            // batch's depfile describes the whole group, and its inputs and options are not the aggregate's) and
+            // records the inputs that the standalone compile records (qore#8175)
             manifest.aggregate_symbol = batch_script_aggregate_symbol;
             manifest.inputs = batch_sources;
             manifest.extra_inputs = batch_script_aggregate_manifest_inputs;

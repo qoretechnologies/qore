@@ -39,6 +39,10 @@ module TestFileTime {
     given the later one is set an hour early; a local time skipped when daylight saving time starts names none.  So
     the time is handed over as a UTC time and touch(1) reads it in UTC, which has neither.
 
+    BSD (macOS) and GNU touch(1) also accept <tt>-d YYYY-MM-DDThh:mm:SS.ffffff</tt>, a wall-clock time with a fraction
+    of a second, which keeps the fraction (@ref TestFileTime::set_exact_file_times()); busybox touch(1) does not
+    (@ref TestFileTime::exact_file_times() tells).
+
     @par Example:
     @code{.py}
 %requires ../TestFileTime.qm
@@ -88,21 +92,147 @@ public namespace TestFileTime {
 
     #! Sets the access and modification times of the given files to the instant
     /** @param when the instant; a fraction of a second is dropped, not rounded
-        @param paths the files; a file that does not exist is created empty
+        @param paths the files; a file that does not exist is created empty, unless \a create is False
+        @param create if a file that does not exist is created (with \c False, touch -c leaves it missing)
 
         @throw TEST-FILE-TIME-ERROR no file is given, \a when is a relative date, or touch(1) fails; the message
         includes what touch(1) reported
     */
-    public sub set_file_times(date when, softlist<string> paths) {
+    public sub set_file_times(date when, softlist<string> paths, bool create = True) {
         if (!paths) {
             throw "TEST-FILE-TIME-ERROR", "no file is given";
         }
         # "--": a file name that starts with "-" is not an option
-        string cmd = touch_command(when) + " -- " + (map shell_quote($1), paths).join(" ");
+        string cmd = touch_command(when) + (create ? "" : " -c") + " -- " + (map shell_quote($1), paths).join(" ");
         int rc;
         string output = backquote("{ " + cmd + "; } 2>&1", \rc);
         if (rc) {
             throw "TEST-FILE-TIME-ERROR", sprintf("%s: exit code %d: %s", cmd, rc, trim(output));
+        }
+    }
+
+    #! Returns the time argument of <tt>touch -d</tt> that names the given instant: its UTC time, to the microsecond
+    /** @param when the instant
+
+        @return the time in the form <tt>YYYY-MM-DDThh:mm:SS.ffffff</tt>, in UTC
+
+        @throw TEST-FILE-TIME-ERROR \a when is a relative date, which is not an instant
+    */
+    public string sub touch_date(date when) {
+        if (when.relative()) {
+            throw "TEST-FILE-TIME-ERROR", sprintf("a relative date is not an instant: %y", when);
+        }
+        return format_date("YYYY-MM-DDTHH:mm:SS.xx", gmtime(when));
+    }
+
+    #! Returns a shell command that sets the access and modification times of the files named after it to the instant,
+    #! to the microsecond
+    /** With a touch(1) that does not accept a fraction of a second (busybox), the command fails; see
+        exact_file_times()
+
+        @param when the instant
+
+        @return a shell command, without the file names, that runs touch(1) in UTC with the UTC time of \a when
+
+        @throw TEST-FILE-TIME-ERROR \a when is a relative date, which is not an instant
+    */
+    public string sub touch_exact_command(date when) {
+        return sprintf("TZ=%s touch -d %s", TouchZone, touch_date(when));
+    }
+
+    #! The most files that set_exact_file_times() gives one touch(1)
+    public const MaxTouchFiles = 64;
+
+    #! The most bytes of commands that set_exact_file_times() gives one shell, below Linux's limit of one argument
+    #! (128 KiB, MAX_ARG_STRLEN)
+    public const MaxScriptSize = 32768;
+
+    #! Instants and the files whose times are set to them
+    public hashdecl FileTimes {
+        #! the instant
+        date when;
+        #! the files
+        list<string> paths;
+    }
+
+    #! Returns True if the touch(1) in the PATH sets the times of a file to the microsecond
+    /** Sets the times of a file that it creates in \a dir and removes, so that the answer is that of the file system
+        of \a dir too: BSD (macOS) and GNU touch(1) do on a file system with sub-second times, busybox touch(1) does not
+
+        @param dir an existing directory that the process can write
+
+        @throw TEST-FILE-TIME-ERROR \a dir is not a directory, or the file cannot be created
+    */
+    public bool sub exact_file_times(string dir) {
+        if (!is_dir(dir)) {
+            throw "TEST-FILE-TIME-ERROR", sprintf("%y is not a directory", dir);
+        }
+        string path = sprintf("%s/.qore-test-file-time-%d", dir, getpid());
+        on_exit unlink(path);
+        set_file_times(1970-01-01Z, path);
+        date when = 2026-01-02T03:04:05.123456Z;
+        int rc;
+        backquote(sprintf("{ %s -- %s; } 2>&1", touch_exact_command(when), shell_quote(path)), \rc);
+        return !rc && hstat(path).mtime.getEpochMicroseconds() == when.getEpochMicroseconds();
+    }
+
+    #! Returns True if the touch(1) in the PATH moves the times of files relative to their own, to the nanosecond
+    /** BSD (macOS) touch -A does: <tt>touch -A -01 file</tt> moves the times of \c file one second back and keeps the
+        fraction; GNU and busybox touch(1) have no such option.  Moves the times of a file that it creates in \a dir and
+        removes.
+
+        @param dir an existing directory that the process can write
+
+        @throw TEST-FILE-TIME-ERROR \a dir is not a directory, or the file cannot be created
+    */
+    public bool sub relative_file_times(string dir) {
+        if (!is_dir(dir)) {
+            throw "TEST-FILE-TIME-ERROR", sprintf("%y is not a directory", dir);
+        }
+        string path = sprintf("%s/.qore-test-file-time-relative-%d", dir, getpid());
+        on_exit unlink(path);
+        set_file_times(2026-01-02T03:04:05Z, path);
+        int rc;
+        backquote(sprintf("{ touch -A -01 -- %s; } 2>&1", shell_quote(path)), \rc);
+        return !rc && hstat(path).mtime.getEpochMicroseconds() == (2026-01-02T03:04:04Z).getEpochMicroseconds();
+    }
+
+    #! Sets the access and modification times of files to instants, to the microsecond, with few touch(1) processes
+    /** @param times the instants and their files; a file that does not exist is not created (touch -c)
+
+        @throw TEST-FILE-TIME-ERROR an element has no file, an instant is a relative date, or touch(1) fails (one that
+        does not accept a fraction of a second, see exact_file_times()); the message includes what touch(1) reported
+    */
+    public sub set_exact_file_times(list<hash<FileTimes>> times) {
+        # the commands, each with at most MaxTouchFiles files
+        list<string> cmds = ();
+        foreach hash<FileTimes> t in (times) {
+            if (!t.paths) {
+                throw "TEST-FILE-TIME-ERROR", sprintf("no file is given for %y", t.when);
+            }
+            string touch = touch_exact_command(t.when);
+            for (int start = 0; start < t.paths.size(); start += MaxTouchFiles) {
+                list<string> paths = t.paths[start..(min(start + MaxTouchFiles, t.paths.size()) - 1)];
+                # "--": a file name that starts with "-" is not an option
+                cmds += touch + " -c -- " + (map shell_quote($1), paths).join(" ");
+            }
+        }
+        # a shell for commands of at most MaxScriptSize bytes together (one argument of sh -c), or for one command
+        int start = 0;
+        while (start < cmds.size()) {
+            int end = start + 1;
+            int size = cmds[start].size();
+            while (end < cmds.size() && size + cmds[end].size() + 4 <= MaxScriptSize) {
+                size += cmds[end].size() + 4;
+                ++end;
+            }
+            string script = cmds[start..(end - 1)].join(" && ");
+            int rc;
+            string output = backquote("{ " + script + "; } 2>&1", \rc);
+            if (rc) {
+                throw "TEST-FILE-TIME-ERROR", sprintf("touch(1) exit code %d: %s", rc, trim(output));
+            }
+            start = end;
         }
     }
 }

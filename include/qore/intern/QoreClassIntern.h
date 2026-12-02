@@ -4109,7 +4109,10 @@ public:
             been built, on the pseudo-classes and on the tombstone classes when they are created, and kept by copies;
             every other builtin class, whenever it is created, is a binary module's (isTypeOwnerModule(), qore#7533)
         */
-        not_module_decl : 1 = false
+        not_module_decl : 1 = false,
+        //! the class was declared with the \c deprecated modifier: a reference to it raises a \c deprecated parse
+        //! warning (qore#95)
+        deprecated : 1 = false
         ;
     //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
     //! (qore#7540)
@@ -7907,6 +7910,25 @@ public:
     DLLLOCAL static void setPublic(QoreClass& qc) {
         qc.priv->setPublic();
     }
+
+    DLLLOCAL static bool isDeprecated(const QoreClass& qc) {
+        return qc.priv->deprecated;
+    }
+
+    DLLLOCAL static void setDeprecated(QoreClass& qc) {
+        qc.priv->deprecated = true;
+    }
+
+    //! raises a \c deprecated parse warning for a reference to the class at \a loc if it is deprecated (qore#95)
+    /** No warning is raised for a reference in the class itself, or in another deprecated class
+
+        @param loc the location of the reference
+        @param ctx the class whose code has the reference, if any
+    */
+    DLLLOCAL void parseCheckDeprecated(const QoreProgramLocation* loc, const qore_class_private* ctx) const;
+
+    //! raises a \c deprecated parse warning for a reference to the class at \a loc in the code being parsed
+    DLLLOCAL void parseCheckDeprecated(const QoreProgramLocation* loc) const;
 
     DLLLOCAL static void setFinal(QoreClass& qc) {
         assert(!qc.priv->final);

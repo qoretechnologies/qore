@@ -43,7 +43,7 @@ enum call: enum<ES> "yy"
 number enum call: enum<EN> 2.5
 number enum local: enum<EN> 2.5
 +: string "yyz"
-[0]: char y
+[0]: char c'y'
 regex: bool True
 ==: bool True
 sprintf(): string "<yy>"
