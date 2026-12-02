@@ -19968,6 +19968,33 @@ bool q_cancel_in_cancellable_wait(int tid, const char* reason, int64 timeout_ms)
     return thread_list.dbgCancelInWait(tid, reason, timeout_ms);
 }
 
+bool QoreThreadList::dbgWaitForIdleThreads(int64 max_threads, int64 timeout_ms, ExceptionSink* xsink) {
+    if (max_threads < 0 || max_threads > MAX_QORE_THREADS || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        return false;
+    }
+    const int64 deadline = q_get_monotonic_us() + timeout_ms * 1000;
+    for (;;) {
+        {
+            AutoLocker al(join_lck);
+            while (getNumThreads() > max_threads) {
+                int64 remaining = deadline - q_get_monotonic_us();
+                if (remaining <= 0 || join_cond.waitWithInterrupt(&join_lck, (remaining + 999) / 1000, xsink)
+                        == QORE_COND_RESULT_INTERRUPTED) {
+                    return false;
+                }
+            }
+        }
+        // An external worker can release its TID before its native join completes.
+        if (!tp_thread_counter.getCount()) {
+            return true;
+        }
+        int64 remaining = deadline - q_get_monotonic_us();
+        if (remaining <= 0 || tp_thread_counter.waitForZero(xsink, (remaining + 999) / 1000)) {
+            return false;
+        }
+    }
+}
+
 bool q_wait_for_cancellable_wait(int tid, int64 timeout_ms) {
     if (tid < 0 || tid >= MAX_QORE_THREADS) {
         return false;

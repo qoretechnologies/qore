@@ -719,6 +719,10 @@ public:
         assert(tid >= 0 && tid < MAX_QORE_THREADS);
         return entry[tid].dbg_cancel_wakes.load();
     }
+
+    //! Waits for the application thread count and native thread joins in debug teardown tests
+    DLLLOCAL bool dbgWaitForIdleThreads(int64 max_threads, int64 timeout_ms, ExceptionSink* xsink);
+
 #endif
 
     //! Clears the current thread's registered wakeup descriptor under lck
