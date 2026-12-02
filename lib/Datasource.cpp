@@ -473,26 +473,51 @@ void qore_ds_private::statementExecuted(int rc) {
         active_transaction = true;
 }
 
+bool qore_ds_private::discardInheritedTypedResultHashDeclCache() {
+    if (!typed_result_hashdecl_cache_inherited) {
+        return false;
+    }
+    // the parent's map is neither read, changed nor released in the child: only the pointer to it is kept
+    if (typed_result_hashdecl_cache) {
+        qore_dbi_keep_abandoned(typed_result_hashdecl_cache.get());
+        (void)typed_result_hashdecl_cache.release();
+    }
+    typed_result_hashdecl_cache_inherited = false;
+    return true;
+}
+
 void qore_ds_private::clearTypedResultHashDeclCache() {
     QoreDsLock al(m);
+    // a cache inherited from the parent of a child process created with fork() is given up, not released
+    if (discardInheritedTypedResultHashDeclCache()) {
+        return;
+    }
+    if (!typed_result_hashdecl_cache) {
+        return;
+    }
     size_t count = 0;
-    for (auto& i : typed_result_hashdecl_cache) {
+    for (auto& i : *typed_result_hashdecl_cache) {
         if (count && !(count % 100)) {
             qore_check_cancel(nullptr, "typed DBI result hashdecl cache cleanup");
         }
         typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(i.second))->deref();
         ++count;
     }
-    typed_result_hashdecl_cache.clear();
+    typed_result_hashdecl_cache.reset();
 }
 
 const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_name, const std::string& signature,
         const qore_dbi_typed_result_members_t& members, ExceptionSink* xsink) {
     QoreDsLock al(m);
+    // a cache inherited from the parent of a child process created with fork() is not read: the child mints its own
+    // hashdecls
+    discardInheritedTypedResultHashDeclCache();
 
-    auto i = typed_result_hashdecl_cache.find(signature);
-    if (i != typed_result_hashdecl_cache.end()) {
-        return i->second;
+    if (typed_result_hashdecl_cache) {
+        auto i = typed_result_hashdecl_cache->find(signature);
+        if (i != typed_result_hashdecl_cache->end()) {
+            return i->second;
+        }
     }
 
     std::string safe_driver;
@@ -521,7 +546,10 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
         hd->addMember(member.first.c_str(), member.second, QoreValue());
     }
 
-    typed_result_hashdecl_cache[signature] = hd_holder.release();
+    if (!typed_result_hashdecl_cache) {
+        typed_result_hashdecl_cache.reset(new typed_result_hashdecl_cache_t);
+    }
+    (*typed_result_hashdecl_cache)[signature] = hd_holder.release();
     return hd;
 }
 

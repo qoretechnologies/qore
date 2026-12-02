@@ -63,6 +63,10 @@ class DatasourceForkTest inherits QUnit::Test {
         addTestCase("a child uses a DatasourcePool in a transaction after an action that needs no connection",
             \testUsePoolInTransactionAfterNoConnection());
         addTestCase("a child ends its script with the connections of its parent", \testScriptEnd());
+        addTestCase("a child uses the typed results of a Datasource of its parent, reconnects and forks",
+            \testTypedResults());
+        addTestCase("a child destroys a Datasource with typed results of its parent", \testTypedResultsDestroy());
+        addTestCase("a child uses the typed results of a DatasourcePool of its parent", \testTypedResultsPool());
         addTestCase("fork() while another thread holds the lock of the DBI object registry", \testRegistryLock());
         set_return_value(main());
     }
@@ -524,6 +528,110 @@ class DatasourceForkTest inherits QUnit::Test {
         assertRegex("opens=0 closes=0 commits=0 rollbacks=0 stmt_closes=0 inherited_calls=0", output);
         assertRegex("parent: done", output);
         assertNRegex("EXCEPTION", output);
+    }
+
+    #! returns a typed columnar result of the \c "select 1" query of the dbitest driver with its types, as a string
+    /** The \c id column is a \c buffer<int64> object, which is compared by its values
+    */
+    private static string typedResult(hash<auto> h) {
+        return sprintf("%s id=%s:%y val=%s:%y", h.fullType(), h.id.fullType(), h.id.toList(), h.val.fullType(), h.val);
+    }
+
+    #! returns typed result rows with the types of the rows, as a string
+    private static string typedRows(list<auto> rows) {
+        return sprintf("%s %y", (map $1.fullType(), rows), rows);
+    }
+
+    #! the typed results of a datasource in a child, whose cache of typed result hashdecls is inherited
+    /** The child gives up the inherited cache without reading or releasing it (see ut_fork_dbi_typed_result_cache() in
+        lib/ql_debug.cpp for a parent thread changing the cache when the process is copied); it mints and releases
+        hashdecls of its own, also after it reconnects, and so does a grandchild.  The parent's cache and session are
+        unchanged.
+    */
+    testTypedResults() {
+        Datasource ds = getDatasource();
+        hash<auto> h = ds.selectTyped("select 1");
+        list<auto> rows = ds.selectRowsTyped("select 1");
+        string htype = h.fullType();
+        string rtype = rows[0].fullType();
+        assertRegex("^hash<__minted_dbitest_", htype);
+        assertRegex("^hash<__minted_dbitest_", rtype);
+        assertEq({"id": (1, 2), "val": ("a", "b")}, h + {"id": h.id.toList()});
+        assertEq(({"id": 1, "val": "a"}, {"id": 2, "val": "b"}), rows);
+        string hstr = typedResult(h);
+        string rstr = typedRows(rows);
+        auto session = ds.getOption("session");
+        string result = runChild(string sub () {
+            hash<auto> base = Qore::DbiTest::get_call_stats();
+            # the inherited connection is given up, and the child gets a new one
+            hash<auto> ch = ds.selectTyped("select 1");
+            list<auto> crows = ds.selectRowsTyped("select 1");
+            # the same shape again, from the child's own cache
+            hash<auto> ch2 = ds.selectTyped("select 1");
+            bool own = typedResult(ch) == hstr && typedRows(crows) == rstr && typedResult(ch2) == hstr;
+            # the child closes its own connection, which releases its own cache, and reconnects
+            ds.close();
+            hash<auto> ch3 = ds.selectTyped("select 1");
+            bool reconnected = typedResult(ch3) == hstr;
+            # a grandchild inherits the child's cache
+            string grandchild = runChild(string sub () {
+                hash<auto> gbase = Qore::DbiTest::get_call_stats();
+                hash<auto> gh = ds.selectTyped("select 1");
+                ds.close();
+                list<auto> grows = ds.selectRowsTyped("select 1");
+                return sprintf("grandchild=%y %s", typedResult(gh) == hstr && typedRows(grows) == rstr,
+                    childCalls(gbase));
+            });
+            return sprintf("own=%y reconnected=%y %s; %s", own, reconnected, childCalls(base), grandchild);
+        });
+        assertEq("own=True reconnected=True opens=2 closes=1 commits=0 rollbacks=0 stmt_closes=0 inherited_calls=0; "
+            "grandchild=True opens=2 closes=1 commits=0 rollbacks=0 stmt_closes=0 inherited_calls=0", result);
+        # the parent's session and cache are unchanged
+        assertEq(session, ds.getOption("session"));
+        assertEq(hstr, typedResult(ds.selectTyped("select 1")));
+        assertEq(rstr, typedRows(ds.selectRowsTyped("select 1")));
+        # the parent releases its cache with its connection, and mints the hashdecls again on a new one
+        ds.close();
+        assertEq(hstr, typedResult(ds.selectTyped("select 1")));
+        assertNeq(session, ds.getOption("session"));
+        # the values minted before the close keep their type
+        assertEq(htype, h.fullType());
+    }
+
+    #! a child that destroys a datasource with typed results of its parent changes neither the parent's session nor
+    #! its cache
+    testTypedResultsDestroy() {
+        Datasource ds = getDatasource();
+        hash<auto> h = ds.selectTyped("select 1");
+        auto session = ds.getOption("session");
+        string result = runChild(string sub () {
+            hash<auto> base = Qore::DbiTest::get_call_stats();
+            delete ds;
+            return childCalls(base);
+        });
+        assertEq("opens=0 closes=0 commits=0 rollbacks=0 stmt_closes=0 inherited_calls=0", result);
+        assertEq(session, ds.getOption("session"));
+        assertEq(typedResult(h), typedResult(ds.selectTyped("select 1")));
+    }
+
+    #! the typed results of a pool in a child, whose connections have inherited caches
+    testTypedResultsPool() {
+        hash<auto> config = parse_datasource(ConnStr) + {"options": {"min": 1, "max": 1, "session": True}};
+        DatasourcePool pool(config);
+        hash<auto> h = pool.selectTyped("select 1");
+        string htype = h.fullType();
+        assertRegex("^hash<__minted_dbitest_", htype);
+        string hstr = typedResult(h);
+        auto session = pool.getOption("session");
+        string result = runChild(string sub () {
+            hash<auto> base = Qore::DbiTest::get_call_stats();
+            hash<auto> ch = pool.selectTyped("select 1");
+            hash<auto> ch2 = pool.selectTyped("select 1");
+            return sprintf("own=%y %s", typedResult(ch) == hstr && typedResult(ch2) == hstr, childCalls(base));
+        });
+        assertEq("own=True opens=1 closes=0 commits=0 rollbacks=0 stmt_closes=0 inherited_calls=0", result);
+        assertEq(session, pool.getOption("session"));
+        assertEq(hstr, typedResult(pool.selectTyped("select 1")));
     }
 
     #! the registry of the DBI objects whose locks are initialized again in a child is a leaf lock: fork() waits for

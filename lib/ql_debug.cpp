@@ -3156,6 +3156,87 @@ static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 1, value.get(), "the parent keeps the value of the first computation");
 }
 
+//! A child process created with fork() gives up the typed DBI result cache that it inherited without traversing it
+/** Another thread of the parent holds the datasource's lock in the middle of an insertion into the cache (the node
+    is inserted, its hashdecl is not assigned yet) when the process is forked.  The child handler initializes the lock
+    again, so the child can read the copy: before the cache was given up in the child, closing the inherited
+    connection and destroying a closed datasource released the null hashdecl (SIGSEGV), and a lookup of the same
+    shape returned it.  No driver is called: an open inherited connection is given up without the driver, and the
+    cache needs no connection.
+*/
+static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
+    enum class CacheUse { Close, Lookup, Destroy };
+    static const char* signature = "interrupted-insertion";
+    for (CacheUse use : {CacheUse::Close, CacheUse::Lookup, CacheUse::Destroy}) {
+        bool open = use == CacheUse::Close;
+        std::unique_ptr<Datasource> ds(new Datasource(nullptr, nullptr));
+        qore_ds_private* priv = qore_ds_private::get(*ds);
+        priv->isopen = open;
+        priv->open_generation = qore_fork_get_generation();
+        std::mutex m;
+        std::condition_variable cv;
+        bool ready = false;
+        bool release = false;
+        std::thread writer([&]() {
+            AutoLocker al(priv->m);
+            // the state of the insertion in getTypedResultHashDecl() between operator[] and the assignment
+            priv->typed_result_hashdecl_cache.reset(new qore_ds_private::typed_result_hashdecl_cache_t);
+            (*priv->typed_result_hashdecl_cache)[signature];
+            std::unique_lock<std::mutex> ul(m);
+            ready = true;
+            cv.notify_all();
+            cv.wait(ul, [&]() { return release; });
+            // the parent's insertion does not complete with a hashdecl here: the entry is removed
+            priv->typed_result_hashdecl_cache->clear();
+        });
+        {
+            std::unique_lock<std::mutex> ul(m);
+            cv.wait(ul, [&]() { return ready; });
+        }
+        pid_t pid = fork();
+        if (!pid) {
+            // a guard only: a child that waits forever is killed
+            alarm(10);
+            if (use == CacheUse::Destroy) {
+                // the datasource is closed; its destruction must not release the inherited cache
+                ds.reset();
+                _exit(0);
+            }
+            ExceptionSink xsink;
+            if (open && (ds->close(&xsink) || xsink)) {
+                _exit(1);
+            }
+            // the same shape: the child mints a hashdecl of its own instead of reading the inherited entry
+            const TypedHashDecl* hd = priv->getTypedResultHashDecl("test", signature, {}, &xsink);
+            bool ok = hd && !xsink && priv->typed_result_hashdecl_cache
+                && priv->typed_result_hashdecl_cache->size() == 1 && !priv->typed_result_hashdecl_cache_inherited;
+            xsink.clear();
+            // the child's own cache is released normally
+            ds.reset();
+            _exit(ok ? 0 : 2);
+        }
+        {
+            std::lock_guard<std::mutex> lg(m);
+            release = true;
+            cv.notify_all();
+        }
+        writer.join();
+        priv->isopen = false;
+        UT_ASSERT(c, pid > 0, "fork() succeeds during a typed DBI result cache insertion");
+        if (pid > 0) {
+            const char* what = use == CacheUse::Close
+                ? "the child closes the inherited connection without releasing the inherited typed result cache"
+                : (use == CacheUse::Lookup
+                    ? "the child mints its own typed result hashdecl instead of reading the inherited cache"
+                    : "the child destroys a closed datasource without releasing the inherited typed result cache");
+            UT_ASSERT_EQ(c, 0, ut_wait_child(pid), what);
+        }
+        UT_ASSERT(c, !priv->typed_result_hashdecl_cache_inherited, "the parent's cache is its own");
+        UT_ASSERT(c, priv->typed_result_hashdecl_cache && priv->typed_result_hashdecl_cache->empty(),
+            "the parent completes its own cache update");
+    }
+}
+
 namespace {
 //! state shared by the initialization, the contended hook and the threads of ut_once_init_concurrent()
 struct OnceInitTest {
@@ -33944,6 +34025,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_aot_module_state(c);
     ut_fork_aot_lazy_constant_lock(c);
     ut_fork_lazy_value_in_first_use(c);
+    ut_fork_dbi_typed_result_cache(c);
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);
     Http3ClientResponseRegistrationTest::run(c);
