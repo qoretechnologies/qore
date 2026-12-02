@@ -975,9 +975,20 @@ public:
 
     //! returns the Program that a call of the reference gives a user method (the Program of the object when the
     //! reference was created), or nullptr if the reference runs its method in the Program of the code that created it
-    //! (see \c pgm_ref)
+    //! (see \c pgm_ref); without the flags of \c pgm_ref (PGM_LENT_CTX can be set with either)
     DLLLOCAL QoreProgram* getMethodProgram() const {
-        return pgm_ref & PGM_CREATOR ? nullptr : reinterpret_cast<QoreProgram*>(pgm_ref);
+        return pgm_ref & PGM_CREATOR ? nullptr : reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
+    }
+
+    //! returns true if the creator had a class context with a lent-domain gate (PGM_LENT_CTX, qore#8007), which is
+    //! then returned by getClassContext()
+    DLLLOCAL bool hasLentGatedCreatorContext() const {
+        return pgm_ref & PGM_LENT_CTX;
+    }
+
+    //! returns the class context of the code that created the reference (qore_no_class_ctx() if it had none)
+    DLLLOCAL const qore_class_private* getClassContext() const {
+        return qc;
     }
 
 private:

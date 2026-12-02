@@ -36,6 +36,13 @@
     callee when it returns, as it made every such call before qore#5725, so that a debugger that attaches while the
     call runs finds an IR frame; the next call takes the fast path (FirstCall).
 
+    CallReferenceFastAdmission/CallRefAdmissionLent.q calls references bound to an object that the code of a class made,
+    in a Program without restrictions, in one restricted from the file system, a domain that a host grant lends, and in
+    one restricted from process control only: once the lent-domain gate of the class of the code that made a reference
+    is set, the generic call path makes its calls as the creator's calls, in the creator's class context when the
+    calling code has another one (qore#8007), so they take the generic call path; the calls of the references of the
+    other two Programs take the fast path.
+
     CallReferenceFastAdmission/CallRefAdmissionDebugger.q attaches a debugger while loops call a static method and a
     method of an object through references: every call made after it attached must give the debugger the method's
     entry, and none takes the fast path.
@@ -46,6 +53,7 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         string dir = realpath(get_script_dir() + "/CallReferenceFastAdmission");
         string fixture = dir + "/CallRefAdmission.q";
         string debugger_fixture = dir + "/CallRefAdmissionDebugger.q";
+        string lent_fixture = dir + "/CallRefAdmissionLent.q";
         #! True if the library has the debug functions of the report
         bool can_report;
 
@@ -88,6 +96,28 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "bound method, untyped, second call",
         ) + FirstCall;
 
+        #! the output of CallRefAdmissionLent.q
+        const LentExpected = "unrestricted, run_static_made: 20100\n"
+            "unrestricted, run_self: 20100\n"
+            "unrestricted, run_other_class: 20100\n"
+            "lent-gated, run_static_made: 20100\n"
+            "lent-gated, run_self: 20100\n"
+            "lent-gated, run_other_class: 20100\n"
+            "restricted, not lent-gated, run_static_made: 20100\n"
+            "restricted, not lent-gated, run_self: 20100\n"
+            "restricted, not lent-gated, run_other_class: 20100\n";
+
+        #! the report of CallRefAdmissionLent.q in a mode that takes the fast path
+        const LentReport = "unrestricted, run_static_made: fast\n"
+            "unrestricted, run_self: fast\n"
+            "unrestricted, run_other_class: fast\n"
+            "lent-gated, run_static_made: generic\n"
+            "lent-gated, run_self: generic\n"
+            "lent-gated, run_other_class: generic\n"
+            "restricted, not lent-gated, run_static_made: fast\n"
+            "restricted, not lent-gated, run_self: fast\n"
+            "restricted, not lent-gated, run_other_class: fast\n";
+
         #! the output of CallRefAdmissionDebugger.q
         const DebuggerExpected = "static warm 125250 result 5050 entries after attach 62\n"
             "bound warm 125250 result 5050 entries after attach 62\n";
@@ -109,6 +139,12 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         addTestCase("results, qcc -O0", sub () { checkQcc(0); });
         addTestCase("results, qcc -O3", sub () { checkQcc(3); });
         addTestCase("fast path taken", \checkReport());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("lent-gated creator, " + mode, sub () {
+                checkLent(execution_mode);
+            });
+        }
         foreach string mode in (ExecModeHarness::ExecModes) {
             string execution_mode = mode;
             addTestCase("debugger attached after warm-up, " + mode, sub () {
@@ -207,6 +243,22 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             assertEq(expectedReport(ast, True), ExecModeHarness::run(command(mode, fixture, "report")), mode);
         }
         assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture, "report")), "IR tier");
+    }
+
+    #! the references that the code of a class of a Program with a set lent-domain gate made take the generic call
+    #! path (qore#8007)
+    private checkLent(string mode) {
+        assertEq(LentExpected, ExecModeHarness::run(command(mode, lent_fixture)), "results");
+        if (can_report) {
+            string expected = mode == "ast"
+                ? (map regex_subst($1, ": .*$", ": generic"), LentReport.split("\n"), $1 != "").join("\n") + "\n"
+                : LentReport;
+            assertEq(expected, ExecModeHarness::run(command(mode, lent_fixture, "report")), "report");
+            if (mode == "tiered") {
+                assertEq(LentReport, ExecModeHarness::run_ir_tier(command(mode, lent_fixture, "report")),
+                    "report, IR tier");
+            }
+        }
     }
 
     private checkDebugger(string mode) {
