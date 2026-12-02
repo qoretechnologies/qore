@@ -31,7 +31,7 @@
 %modern
 
 module FsUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing file system related functionality";
     author = "Tomas Heger";
     url = "http://qore.org";
@@ -70,6 +70,7 @@ module FsUtil {
     @ref FsUtil::remove_tree()
     @ref FsUtil::same_file()
     @ref FsUtil::same_file_stat()
+    @ref FsUtil::walk()
 
     And the following multiplatform classes:
     @ref FsUtil::TmpDir
@@ -80,6 +81,9 @@ module FsUtil {
     @ref FsUtil::WinPathHandler
 
     @section fsutil_relnotes Release Notes
+
+    @subsection fsutil_v1_5 Version 1.5
+    - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
 
     @subsection fsutil_v1_4 Version 1.4
     - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()",
@@ -722,6 +726,135 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         }
     }
 
+    #! Visits each directory in a tree and gives its immediate entries to a callback
+    /** @param root the directory to start from; a link given as the root is followed
+        @param visit called as <tt>visit(path, directories, files)</tt>, once even for an empty directory.
+        The two lists contain entry names in filesystem order. A link to a directory is listed with the
+        directories, a dangling link with the files. The lists are snapshots. Paths and names use the root's
+        encoding. If a name is invalid in that encoding, the directory and its subtree use ISO-8859-1
+        so that joining the returned paths and names preserves the filesystem bytes.
+        @param topdown visits the directory before its descendants if @ref True, and after them otherwise
+        @param follow_links descends into links to directories if @ref True. A link to an ancestor is listed
+        but never revisited. Two independent paths to the same directory can both be visited.
+        @param onerror optional callback <tt>onerror(path, exception)</tt> for failed filesystem operations.
+        Returning from it skips the failed entry or directory and continues the walk. Without a handler the
+        error propagates. Exceptions from the callbacks propagate to the caller.
+
+        @par Example
+        @code{.py}
+%requires FsUtil
+FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
+    printf("%s contains %d directories and %d files\n", path, dirs.size(), files.size());
+});
+        @endcode
+
+        @since %FsUtil 1.5
+    */
+    public sub walk(string root, code visit, bool topdown = True, bool follow_links = False, *code onerror)
+            [dom=FILESYSTEM] {
+        check_caller_file_access("the root directory given to FsUtil::walk()");
+        list<hash<WalkDirectory>> pending = (new hash<WalkDirectory>({"path": root}),);
+        hash<string, bool> ancestors;
+        while (pending) {
+            hash<WalkDirectory> dir = pop pending;
+            if (exists dir.key) {
+                if (!topdown) {
+                    visit(dir.path, dir.dirs, dir.files);
+                }
+                remove ancestors{dir.key};
+                continue;
+            }
+
+            list<string> names;
+            try {
+                hash<StatInfo> info = ReadOnlyFile::hlstat(dir.path);
+                if (info.type == "SYMBOLIC-LINK") {
+                    if (!follow_links && dir.path != root) {
+                        continue;
+                    }
+                    info = ReadOnlyFile::hstat(dir.path);
+                }
+                # Filesystems without inode numbers still need distinct identities for descendants.
+                if (info.inode) {
+                    dir.key = sprintf("%d:%d", info.dev, info.inode);
+                } else {
+                    dir.key = follow_links ? realpath(dir.path) : dir.path;
+                }
+                if (ancestors{dir.key}) {
+                    continue;
+                }
+                Dir reader(dir.path.encoding());
+                reader.chdir(dir.path);
+                names = reader.listNames();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!onerror || (ex.err !~ /^(FILE-HL?STAT-ERROR|REALPATH-ERROR|DIR-(CHDIR-ERROR|READ-ERROR|READ-FAILURE))$/)) {
+                    rethrow;
+                }
+                onerror(dir.path, ex);
+                continue;
+            }
+
+            # A directory can contain names that use different encodings. Give the callback compatible
+            # byte-preserving strings for the path and every entry when one of those names is invalid.
+            foreach string name in (names) {
+                if (!name.isEncodingValid()) {
+                    dir.path = binary_to_string(binary(dir.path), "ISO-8859-1");
+                    names = map binary_to_string(binary($1), "ISO-8859-1"), names;
+                    break;
+                }
+            }
+
+            list<string> children = ();
+            foreach string name in (names) {
+                string path = join_paths(dir.path, name);
+                try {
+                    hash<StatInfo> info = ReadOnlyFile::hlstat(path);
+                    bool link = info.type == "SYMBOLIC-LINK";
+                    if (link) {
+                        try {
+                            info = ReadOnlyFile::hstat(path);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # A dangling or self-referential link is a file entry.
+                            if (ex.err != "FILE-HSTAT-ERROR"
+                                    || (ex.arg != ENOENT && ex.arg != ENOTDIR && ex.arg != ELOOP)) {
+                                rethrow;
+                            }
+                        }
+                    }
+                    if (info.type == "DIRECTORY") {
+                        push dir.dirs, name;
+                        if (!link || follow_links) {
+                            push children, path;
+                        }
+                    } else {
+                        push dir.files, name;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!onerror || ex.err !~ /^FILE-HL?STAT-ERROR$/) {
+                        rethrow;
+                    }
+                    onerror(path, ex);
+                }
+            }
+            if (topdown) {
+                visit(dir.path, dir.dirs, dir.files);
+            }
+            ancestors{dir.key} = True;
+            push pending, dir;
+            foreach string path in (reverse(children)) {
+                push pending, new hash<WalkDirectory>({"path": path});
+            }
+        }
+    }
+
+    #! A directory to enter, or one whose descendants are being visited if key is set
+    hashdecl WalkDirectory {
+        string path;
+        *string key;
+        list<string> dirs = ();
+        list<string> files = ();
+    }
+
     #! Checks whether two stat hashes point to the same file or not
     /** @param stat1 first stat hash
         @param stat2 second stat hash
@@ -1134,7 +1267,10 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         @note
         - an exception raised by \a write is raised again after the temporary file was removed
         - the temporary file is created in the directory of \a path, so it needs the same access to the directory as
-          the file, and the access to remove the temporary file and to rename it
+          the file, and the access to remove the temporary file and to rename it: under a
+          @ref Qore::SandboxManager "sandbox" filesystem policy, it needs create and delete access in the directory
+          of \a path (for the temporary file), but no delete access to \a path itself, which is never deleted or
+          replaced
         - the function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
           cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS)
 

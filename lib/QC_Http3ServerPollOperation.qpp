@@ -1205,6 +1205,13 @@ qclass Http3ServerPollOperation [
     vparent=SocketPollOperationBase<*hash<auto>>
 ];
 
+//! The default time that a graceful shutdown waits for the in-flight requests of the sessions to complete
+/** It is the default of the \c drain_timeout argument of @ref constructor()
+
+    @since %Qore 3.0
+*/
+const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
+
 //! Creates the HTTP/3 server poll operation
 /** @param socket the UDP socket bound and ready for QUIC connections
     @param drain_timeout duration to wait for in-flight requests to complete

@@ -34,6 +34,7 @@
 #define _QORE_QORELIBINTERN_H
 
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <type_traits>
@@ -1569,6 +1570,37 @@ static inline bool q_concat_yaml_nonfinite(QoreString& str, double val) {
     return q_concat_yaml_nonfinite(str, std::isnan(val), std::isinf(val), std::signbit(val));
 }
 
+//! concatenates a string to the given string quoted with the escapes of the YAML formats (\c "%y" and \c "%Y")
+/** the quote character and \c "\\" are escaped with a backslash, the control characters with a name in both %Qore
+    and YAML double-quoted strings are written as \c "\\a", \c "\\b", \c "\\t", \c "\\n", \c "\\v", \c "\\f",
+    \c "\\r" and \c "\\e", and the other C0 control characters (including NUL) and DEL as \c "\\xNN" with two
+    upper-case hexadecimal digits; in UTF-8 output, the C1 control characters (U+0080 - U+009F) and the line and
+    paragraph separators (U+2028, U+2029) are written as \c "\\uNNNN"; all other characters are copied unchanged
+    (qore#301)
+
+    the string is converted to the encoding of \a str first; if \a str has an encoding that is not ASCII-compatible,
+    the output is made in UTF-8 and converted to it
+
+    @param str the string to concatenate to
+    @param val the string to quote and escape
+    @param quote the quote character to surround the string with (\c '"' or \c '\'')
+    @param xsink Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if a Qore-language exception was raised (an encoding conversion error)
+*/
+DLLLOCAL int q_concat_yaml_quoted(QoreString& str, const QoreString& val, char quote, ExceptionSink* xsink);
+
+//! concatenates a hash key or object member name to the given string in the YAML formats (\c "%y" and \c "%Y")
+/** a key with a character that q_concat_yaml_quoted() writes as an escape, other than the quote character and
+    \c "\\", or that starts with a double quote, is quoted with \c '"' and escaped as with q_concat_yaml_quoted(), so
+    that it cannot break the line structure of the output nor be read as another quoted key; all other keys are
+    concatenated unchanged, as their bytes (qore#301)
+
+    @param str the string to concatenate to
+    @param key the key
+*/
+DLLLOCAL void q_concat_yaml_key(QoreString& str, const char* key);
+
 #ifdef _Q_WINDOWS
 // simulated block size for statvfs() on Windows
 #define Q_SVF_BSIZE 4096
@@ -1759,6 +1791,14 @@ DLLLOCAL extern QoreThreadLock lck_gmtime;
 DLLLOCAL extern char table64[64];
 
 DLLLOCAL int get_nibble(char c, ExceptionSink* xsink);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() for a base64 string that ends at the given offset
+//! inside a group of four characters
+DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
+//! (\a url true) for an invalid character
+DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors
@@ -2613,16 +2653,60 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
+//! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
+DLLLOCAL bool qore_dbg_stack_block_fails();
+
+//! the frame boundaries whose push failed for a stack block that the debug hook failed (dbg_stack_block_failures())
+enum qore_dbg_stack_block_failure_site {
+    //! the frame boundary of the local variable stack
+    QDSBF_LOCAL_FRAME_BOUNDARY = 0,
+    //! the frame boundary of the closure variable stack, after the one of the local variable stack was pushed
+    QDSBF_CLOSURE_FRAME_BOUNDARY = 1,
+};
+
+//! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
+DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+#endif
+
+//! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
+/** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
+    the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
+    whose frame fills more than one block then allocates nothing once the thread has made one of its size, as the
+    arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
+    the others when the call returned and allocated them again in the next call.
+
+    The bound is small, as the blocks kept are never trimmed while the thread runs (the stack of a thread's outermost
+    frame never empties) and a thread has a stack of each kind for each Program that it runs code of: a thread pool
+    that runs the code of many Programs keeps them for each thread and Program.  16 spare blocks (about 58 KB of
+    local variable stack, 25 KB of closure variable stack) cover the locals of calls of up to about 1000 parameters
+    and locals beyond the caller's block; a deeper recursion allocates and frees the blocks beyond them as before.
+    IRCallScratch (qore#5728) keeps up to 1 MB, but only one per thread, and trims it to that when its stack empties.
+    The bound holds at all times, so trimming the stack again when it empties would free nothing more; all blocks are
+    freed when the stack is destroyed, at the end of the thread or of the Program.
+
+    The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
+    the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
+    is as small as it was.
+*/
 template <typename T, int S1 = QORE_THREAD_STACK_BLOCK>
 class ThreadLocalData {
 public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
+    //! the number of spare blocks after the current one that the stack keeps at most (qore#8106)
+    /** 16 blocks of 64 entries cover the locals of a call of up to about 1000 parameters and locals beyond the block
+        of its caller, for about 58 KB (local variable stack) or 25 KB (closure variable stack) kept for each thread
+        and Program; see the class description
+    */
+    static constexpr int MaxSpareBlocks = 16;
+
+    //! the block of the top of the stack
     Block* curr;
 
-    DLLLOCAL ThreadLocalData() {
-        curr = new Block;
+    DLLLOCAL ThreadLocalData() : curr(new Block), tail(curr) {
         //printf("this=%p: first curr=%p\n", this, curr);
     }
 
@@ -2633,10 +2717,15 @@ public:
 #endif
         assert(!curr->prev);
         assert(!curr->pos);
-        if (curr->next)
-            delete curr->next;
-        delete curr;
+        // frees the first block and the spare blocks after it
+        Block* b = curr;
+        while (b) {
+            Block* n = b->next;
+            delete b;
+            b = n;
+        }
     }
+
 #ifdef DEBUG
     DLLLOCAL bool empty() const {
         return (!curr->pos && !curr->prev);
@@ -2650,7 +2739,58 @@ public:
 protected:
     int frame_count = -1;
 
+    //! makes the next block the current one when the current block is full: a spare block, or a new one
+    /** @return the new current block
+
+        @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlock() {
+        assert(curr->pos == S1);
+        if (curr->next) {
+            assert(spare_blocks > 0);
+            assert(!curr->next->pos);
+            --spare_blocks;
+        } else {
+            assert(!spare_blocks);
+            assert(curr == tail);
+#ifdef DEBUG
+            if (qore_dbg_stack_block_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            curr->next = new Block(curr);
+            tail = curr->next;
+        }
+        curr = curr->next;
+        return curr;
+    }
+
+    //! makes the previous block the current one when the current block is empty
+    /** The block left is kept as a spare block; the farthest spare block is freed if there are more than
+        MaxSpareBlocks then
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void prevBlock() {
+        assert(!curr->pos);
+        assert(curr->prev);
+        curr = curr->prev;
+        if (++spare_blocks > MaxSpareBlocks) {
+            Block* b = tail;
+            assert(b != curr);
+            assert(!b->pos);
+            tail = b->prev;
+            tail->next = nullptr;
+            delete b;
+            --spare_blocks;
+        }
+    }
+
 private:
+    //! the last block: the current one or the farthest spare block
+    Block* tail;
+    //! the number of spare blocks after the current one; at most MaxSpareBlocks
+    int spare_blocks = 0;
+
     DLLLOCAL ThreadLocalData(const ThreadLocalData&);
 };
 
@@ -2838,6 +2978,10 @@ DLLLOCAL std::string qore_get_source_domain_names(int64 dom);
 //! Returns a description of the given QDOM_* bits for error messages: each domain name with the parse option that
 //! restricts it ("PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)")
 DLLLOCAL std::string qore_describe_source_domains(int64 dom);
+
+//! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
+//! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
+DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
 
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |

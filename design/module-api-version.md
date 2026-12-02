@@ -74,6 +74,10 @@ the layout of both classes are unchanged.
 
 `qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.4 (#8073 review).
 
+`qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
+`_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
+existing declaration or layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

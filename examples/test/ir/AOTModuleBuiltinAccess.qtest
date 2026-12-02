@@ -81,14 +81,14 @@ static_init: RWLock
 
         #! expected output of the user code that must still be refused: the code of the Program, and for a sandboxed
         #! Program the module code that it calls as well
-        const ExpectedRefusedOutput = "p_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class
-p_closure_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class
-p_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
-p_call_function_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
+        const ExpectedRefusedOutput = "p_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+p_closure_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+p_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+p_call_function_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 p_call_function_builtin: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function 'gethostname()'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
 p_call_ref_builtin: PARSE-EXCEPTION: parse options do not allow access to function 'gethostname'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
 p_closure_through_module: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function 'gethostname()'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
-p_closure_create_object_through_module: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
+p_closure_create_object_through_module: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 p_method_on_module_object: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin method '::Qore::Thread::RWLock::readLock()'; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 p_module_call_ref: \"RWLock|WaitGroup\"
 p_module_call_function: \"RWLock|WaitGroup\"
@@ -97,14 +97,14 @@ p_call_ref_to_module_object_method: INVALID-FUNCTION-ACCESS: parse options do no
 p_closure_method_through_module: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin method '::Qore::Thread::RWLock::readLock(timeout timeout_ms)'; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 p_call_function_overloaded_builtin: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function 'save_thread_data(string key, auto value)'; functional domain: THREAD_CONTROL (restricted by PO_NO_THREAD_CONTROL)
 p_call_ref_overloaded_builtin: PARSE-EXCEPTION: parse options do not allow access to function 'save_thread_data'; functional domain: THREAD_CONTROL (restricted by PO_NO_THREAD_CONTROL)
-sandboxed p_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class
-sandboxed p_closure_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class
-sandboxed p_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
-sandboxed p_call_function_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
+sandboxed p_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+sandboxed p_closure_direct: ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+sandboxed p_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+sandboxed p_call_function_create_object: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 sandboxed p_call_function_builtin: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function 'gethostname()'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
 sandboxed p_call_ref_builtin: PARSE-EXCEPTION: parse options do not allow access to function 'gethostname'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
 sandboxed p_closure_through_module: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function 'gethostname()'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)
-sandboxed p_closure_create_object_through_module: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class
+sandboxed p_closure_create_object_through_module: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'RWLock' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 sandboxed p_method_on_module_object: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin method '::Qore::Thread::RWLock::readLock()'; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
 sandboxed p_module_call_ref: \"RWLock|WaitGroup\"
 sandboxed p_module_call_function: \"RWLock|WaitGroup\"

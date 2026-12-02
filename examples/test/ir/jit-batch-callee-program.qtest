@@ -1,0 +1,485 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in child processes with explicit --exec-mode and QORE_JIT_SYNC_COMPILE=1
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class JitBatchCalleeProgramTest
+
+public class JitBatchCalleeProgramTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("JitBatchCalleeProgramTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = dirname(qore_bin);
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../qlib");
+
+        addTestCase("emitted JIT batch call path uses Approach B inside module and Program entry across Programs",
+            \testBatchCallPath());
+        addTestCase("cross-Program direct call to upgraded (B) callee preserves runtime Program context",
+            \testCrossProgramRuntimeContext());
+        addTestCase("sandboxed target Program restrictions and module capabilities are preserved across batch calls",
+            \testSandboxedProgramRestrictions());
+        addTestCase("deleted target Program raises PROGRAM-ERROR on upgraded (B) callee after batch JIT compilation",
+            \testDeletedTargetProgram());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\"'\"'") + "'";
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runChild(string script_path, string mod_dir, string exec_mode,
+            *string extra_env, *string extra_flags) {
+        string mod_env = mod_dir + ":" + (ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir);
+        string env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s QORE_JIT_SYNC_COMPILE=1",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_env));
+        if (extra_env) {
+            env_prefix += " " + extra_env;
+        }
+        string flags = sprintf("-b --exec-mode=%s", exec_mode);
+        if (extra_flags) {
+            flags += " " + extra_flags;
+        }
+        string cmd = sprintf("%s %s %s %s", env_prefix, shellQuote(qore_bin), flags, shellQuote(script_path));
+        return ExecModeHarness::run_command(cmd);
+    }
+
+    private string writeTestModule(string dir, string mod_name) {
+        string path = dir + "/" + mod_name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+module %s {
+    version = '1.0';
+    desc = 'JIT batch callee Program test module (qore#8246)';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace %s {
+    string sub helper() {
+        return 'module';
+    }
+
+    public string sub mod_ctx() {
+        return call_function('helper');
+    }
+
+    public string sub mod_ctx_entry(int n) {
+        string last = '';
+        for (int i = 0; i < n; ++i) {
+            last = mod_ctx();
+        }
+        return last;
+    }
+
+    public int sub mod_po() {
+        return get_parse_options() & PO_NO_FILESYSTEM;
+    }
+
+    public int sub mod_po_entry(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += mod_po();
+        }
+        return s;
+    }
+
+    public int sub mod_helper(int x) {
+        return x + 1;
+    }
+
+    public int sub mod_shared(int x) {
+        return x + 100;
+    }
+
+    public int sub mod_entry(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += mod_helper(i);
+        }
+        return s + mod_shared(0);
+    }
+
+    public int sub mod_rec(int n) {
+        if (n <= 0) {
+            return 0;
+        }
+        return 1 + mod_rec(n - 1);
+    }
+}
+", mod_name, mod_name));
+        return path;
+    }
+
+    private static string extractLlvmFunctionBody(string ir, string func_prefix) {
+        list<string> lines = ir.split("\n");
+        string body = "";
+        bool in_fn = False;
+        string pat = sprintf('^define .*@"%s@[^"]+"\(', func_prefix);
+        foreach string line in (lines) {
+            if (!in_fn) {
+                if (regex(line, pat) && !regex(line, '_fast"\(')) {
+                    in_fn = True;
+                    body = line + "\n";
+                }
+            } else {
+                body += line + "\n";
+                if (line == "}") {
+                    break;
+                }
+            }
+        }
+        return body;
+    }
+
+    testBatchCallPath() {
+        TmpDir tmp("qore-8246-batch-");
+        string mod_name = "JitBatchPgmMod8246";
+        writeTestModule(tmp.path, mod_name);
+
+        string script_path = tmp.path + "/driver.q";
+        File f();
+        f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%prepend-module-path \"%s\"
+%%requires %s
+
+int sub root_driver(int n) {
+    # Call mod_shared directly from script root FIRST (cross-Program), then mod_entry (which calls
+    # mod_helper and mod_shared same-Program), then mod_rec (self-recursive in module).
+    int a = %s::mod_shared(1);
+    int b = %s::mod_entry(n);
+    int c = %s::mod_rec(4);
+    return a + b + c;
+}
+
+printf('res=%%d\n', root_driver(5));
+", tmp.path, mod_name, mod_name, mod_name, mod_name));
+
+        # 1. Verify the ACTUAL emitted LLVM IR call path in BOTH Release and Debug builds (never skipped):
+        hash<ExecModeHarness::ModeRunResult> ir_res = runChild(script_path, tmp.path, "jit", "QORE_DUMP_LLVM_IR=1");
+        assertEq(0, ir_res.rc, sprintf("driver with QORE_DUMP_LLVM_IR failed: %s", ir_res.stderr));
+        assertEq("res=220\n", ir_res.stdout);
+
+        # Fast-entry functions must be emitted for module-internal callees (including cross-Program-first
+        # mod_shared and self-recursive mod_rec), and NOT for cross-Program-only mod_entry:
+        assertRegex('define i64 @"mod_helper@[^"]+_fast"\(', ir_res.stderr,
+            "module-internal callee mod_helper must have an Approach B _fast entry in LLVM IR");
+        assertRegex('define i64 @"mod_shared@[^"]+_fast"\(', ir_res.stderr,
+            "upgraded module callee mod_shared must have an Approach B _fast entry in LLVM IR");
+        assertRegex('define i64 @"mod_rec@[^"]+_fast"\(', ir_res.stderr,
+            "self-recursive module callee mod_rec must have an Approach B _fast entry in LLVM IR");
+        assertFalse(regex(ir_res.stderr, 'define i64 @"mod_entry@[^"]+_fast"\('),
+            "cross-Program-only mod_entry must NOT have an Approach B _fast entry in LLVM IR");
+
+        # Inside mod_entry's body, same-Program calls to mod_helper and mod_shared must use Approach B
+        # (fast entry / inlined) rather than the runtime Program-entry helpers:
+        string mod_entry_body = extractLlvmFunctionBody(ir_res.stderr, "mod_entry");
+        assertTrue(mod_entry_body.size() > 0, "expected mod_entry definition in LLVM IR dump");
+        assertFalse(mod_entry_body =~ /@qore_rt_call_fast_with_target/,
+            sprintf("mod_entry must not use runtime Program-entry call helper for same-Program callees:\n%s",
+                mod_entry_body));
+        assertFalse(mod_entry_body =~ /@qore_rt_call_function_direct/,
+            sprintf("mod_entry must not use qore_rt_call_function_direct for same-Program callees:\n%s",
+                mod_entry_body));
+
+        # Inside root_driver's body, cross-Program calls to mod_shared (even though upgraded to _fast!)
+        # and mod_entry MUST still go through the full Program-entry wrapper, never calling _fast directly:
+        string root_body = extractLlvmFunctionBody(ir_res.stderr, "root_driver");
+        assertTrue(root_body.size() > 0, "expected root_driver definition in LLVM IR dump");
+        assertRegex('@qore_rt_call_fast_with_target\(ptr nonnull @"mod_shared@[^"]+"[^_]', root_body,
+            sprintf("root_driver must call mod_shared via Program-entry wrapper, not _fast:\n%s", root_body));
+        assertRegex('@qore_rt_call_fast_with_target\(ptr nonnull @"mod_entry@[^"]+"', root_body,
+            sprintf("root_driver must call mod_entry via Program-entry wrapper:\n%s", root_body));
+        assertFalse(regex(root_body, '@"mod_shared@[^"]+_fast"'),
+            sprintf("root_driver must NOT call mod_shared _fast entry directly across Programs:\n%s", root_body));
+
+        # 2. In debug builds, also verify the QORE_BATCH_DEBUG (B) eligibility markers:
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<ExecModeHarness::ModeRunResult> dbg_res = runChild(script_path, tmp.path, "jit",
+                "QORE_BATCH_DEBUG=1", "-d5");
+            assertEq(0, dbg_res.rc, sprintf("driver with QORE_BATCH_DEBUG failed: %s", dbg_res.stderr));
+            assertEq("res=220\n", dbg_res.stdout);
+
+            *list<string> m = (dbg_res.stderr =~ x/(BATCH: 'root_driver[^\n]*)/);
+            assertTrue(exists m && m.size() == 1,
+                sprintf("expected BATCH line for root_driver in stderr: %s", dbg_res.stderr));
+            string batch_line = m[0];
+            assertRegex("mod_helper@[^ ]+\\(B\\)", batch_line);
+            assertRegex("mod_shared@[^ ]+\\(B\\)", batch_line);
+            assertRegex("mod_rec@[^ ]+\\(B\\)", batch_line);
+            assertTrue(batch_line =~ /mod_entry@[^ (]+( |$)/,
+                sprintf("cross-Program-only mod_entry must not be Approach B: %s", batch_line));
+        }
+    }
+
+    testCrossProgramRuntimeContext() {
+        # Probe that depends on the CURRENT runtime Program: mod_ctx() calls call_function("helper").
+        # The script root defines its own helper() returning "script" and calls mod_ctx() directly
+        # BEFORE and AFTER mod_ctx_entry(5) loops over mod_ctx(), upgrading mod_ctx to (B) in the
+        # script root's batch.  If the root's direct call skipped Program entry, call_function("helper")
+        # would resolve in the script's Program and return "script" instead of "module".
+        TmpDir tmp("qore-8246-ctx-");
+        string mod_name = "JitBatchCtxMod8246";
+        writeTestModule(tmp.path, mod_name);
+
+        string script_path = tmp.path + "/ctx_driver.q";
+        File f();
+        f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%prepend-module-path \"%s\"
+%%requires %s
+
+string sub helper() {
+    return 'script';
+}
+
+string sub driver(int n) {
+    string a = %s::mod_ctx();
+    string b = %s::mod_ctx_entry(n);
+    string c = %s::mod_ctx();
+    return a + ':' + b + ':' + c;
+}
+
+for (int i = 0; i < 20; ++i) {
+    string res = driver(5);
+    if (res != 'module:module:module') {
+        stderr.printf('FAIL iter %%d: got %%s\n', i, res);
+        exit(1);
+    }
+}
+printf('OK\n');
+", tmp.path, mod_name, mod_name, mod_name, mod_name));
+
+        foreach string mode in (ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runChild(script_path, tmp.path, mode);
+            assertEq(0, r.rc, sprintf("ctx probe failed in %s mode: %s", mode, r.stderr));
+            assertEq("OK\n", r.stdout, sprintf("ctx probe output in %s mode", mode));
+        }
+    }
+
+    testSandboxedProgramRestrictions() {
+        # Both directions with runtime-observable Program parse options and function visibility:
+        # 1) Trusted caller -> sandboxed (PO_NO_FILESYSTEM) target Program:
+        #    target_po() and target_try_fs() are called both directly from the trusted caller AND
+        #    from loops inside target, upgrading them to (B) in the trusted caller's batch.
+        #    If the trusted caller's direct call skipped Program entry:
+        #      - target_po() would see the trusted caller's options (0 instead of PO_NO_FILESYSTEM)
+        #      - target_try_fs() (call_function("is_dir", "/")) would succeed in the trusted caller
+        #        instead of raising NO-FUNCTION inside the PO_NO_FILESYSTEM target Program.
+        # 2) Sandboxed (PO_NO_FILESYSTEM) caller -> trusted module:
+        #    mod_po() and mod_ctx() upgraded to (B) must still see the module's trusted Program
+        #    (0 for PO_NO_FILESYSTEM, "module" for call_function("helper")).
+        TmpDir tmp("qore-8246-sandbox-");
+        string mod_name = "JitBatchSandboxMod8246";
+        writeTestModule(tmp.path, mod_name);
+
+        string script_path = tmp.path + "/sandbox_driver.q";
+        File f();
+        f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%no-child-restrictions
+%%prepend-module-path \"%s\"
+%%requires %s
+
+# Direction 1: trusted caller -> sandboxed target Program
+Program target(PO_MODERN | PO_NO_FILESYSTEM);
+target.parse('
+    public int sub target_po() {
+        return get_parse_options() & PO_NO_FILESYSTEM;
+    }
+    public int sub target_po_entry(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += target_po();
+        }
+        return s;
+    }
+    public bool sub target_try_fs() {
+        return call_function(\"is_dir\", \"/\");
+    }
+    public bool sub target_fs_entry(int n) {
+        bool r = False;
+        for (int i = 0; i < n; ++i) {
+            r = target_try_fs();
+        }
+        return r;
+    }
+    public nothing sub export_to(Program caller) {
+        caller.importFunction(\"target_po\");
+        caller.importFunction(\"target_po_entry\");
+        caller.importFunction(\"target_try_fs\");
+        caller.importFunction(\"target_fs_entry\");
+    }
+', 'sandbox-target');
+
+Program trusted_caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+target.callFunction('export_to', trusted_caller);
+trusted_caller.parse('
+    public hash<auto> sub call_target_po(int n) {
+        int a = target_po();
+        int b = target_po_entry(n);
+        int c = target_po();
+        return {\"a\": a, \"b\": b, \"c\": c, \"self\": get_parse_options() & PO_NO_FILESYSTEM};
+    }
+    public bool sub call_target_fs_direct(bool also_entry) {
+        if (also_entry) {
+            target_fs_entry(2);
+        }
+        return target_try_fs();
+    }
+', 'trusted-caller');
+
+for (int i = 0; i < 10; ++i) {
+    hash<auto> h = trusted_caller.callFunction('call_target_po', 5);
+    if (h.self != 0 || h.a != PO_NO_FILESYSTEM || h.b != 5 * PO_NO_FILESYSTEM || h.c != PO_NO_FILESYSTEM) {
+        stderr.printf('FAIL dir1 po iter %%d: %%y\n', i, h);
+        exit(1);
+    }
+    bool threw = False;
+    try {
+        trusted_caller.callFunction('call_target_fs_direct', False);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'INVALID-FUNCTION-ACCESS') {
+            threw = True;
+        } else {
+            stderr.printf('FAIL dir1 fs unexpected err %%s: %%s\n', ex.err, ex.desc);
+            exit(1);
+        }
+    }
+    if (!threw) {
+        stderr.printf('FAIL dir1 fs iter %%d: sandboxed target_try_fs escaped PO_NO_FILESYSTEM\n', i);
+        exit(1);
+    }
+}
+
+# Direction 2: sandboxed caller -> trusted module
+Program sandboxed_caller(PO_MODERN | PO_NO_FILESYSTEM);
+sandboxed_caller.loadModule('%s');
+sandboxed_caller.parse('
+    string sub helper() {
+        return \"sandboxed\";
+    }
+    public hash<auto> sub call_mod(int n) {
+        int a = %s::mod_po();
+        int b = %s::mod_po_entry(n);
+        int c = %s::mod_po();
+        string s1 = %s::mod_ctx();
+        string s2 = %s::mod_ctx_entry(n);
+        string s3 = %s::mod_ctx();
+        return {
+            \"self_po\": get_parse_options() & PO_NO_FILESYSTEM,
+            \"a\": a, \"b\": b, \"c\": c,
+            \"ctx\": s1 + \":\" + s2 + \":\" + s3,
+        };
+    }
+', 'sandboxed-caller');
+
+for (int i = 0; i < 10; ++i) {
+    hash<auto> h = sandboxed_caller.callFunction('call_mod', 5);
+    if (h.self_po != PO_NO_FILESYSTEM || h.a != 0 || h.b != 0 || h.c != 0 || h.ctx != 'module:module:module') {
+        stderr.printf('FAIL dir2 iter %%d: %%y\n', i, h);
+        exit(1);
+    }
+}
+printf('OK\n');
+", tmp.path, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name));
+
+        foreach string mode in (ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runChild(script_path, tmp.path, mode);
+            assertEq(0, r.rc, sprintf("sandbox probe failed in %s mode: %s", mode, r.stderr));
+            assertEq("OK\n", r.stdout, sprintf("sandbox probe output in %s mode", mode));
+        }
+    }
+
+    testDeletedTargetProgram() {
+        TmpDir tmp("qore-8246-del-");
+        string script_path = tmp.path + "/del_driver.q";
+        File f();
+        f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+%no-child-restrictions
+
+Program target(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+target.parse('
+    public int sub target_helper(int x) {
+        return x + 10;
+    }
+    public int sub target_entry(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += target_helper(i);
+        }
+        return s;
+    }
+    public Program sub make_caller() {
+        Program caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        caller.importFunction(\"target_helper\");
+        caller.importFunction(\"target_entry\");
+        caller.parse(\"
+            public int sub call_both(int n) {
+                int a = target_helper(1);
+                int b = target_entry(n);
+                return a + b;
+            }
+            public int sub call_helper_only(int x) {
+                return target_helper(x);
+            }
+        \", \"caller\");
+        return caller;
+    }
+', 'target');
+
+Program caller = target.callFunction('make_caller');
+for (int i = 0; i < 10; ++i) {
+    if (caller.callFunction('call_both', 5) != 71) {
+        stderr.printf('FAIL warmup\n');
+        exit(1);
+    }
+}
+
+delete target;
+bool threw_both = False;
+try {
+    caller.callFunction('call_both', 5);
+} catch (hash<ExceptionInfo> ex) {
+    threw_both = (ex.err == 'PROGRAM-ERROR');
+}
+bool threw_helper = False;
+try {
+    caller.callFunction('call_helper_only', 1);
+} catch (hash<ExceptionInfo> ex) {
+    threw_helper = (ex.err == 'PROGRAM-ERROR');
+}
+if (!threw_both || !threw_helper) {
+    stderr.printf('FAIL deleted target: threw_both=%y threw_helper=%y\n', threw_both, threw_helper);
+    exit(1);
+}
+printf('OK\n');
+");
+
+        foreach string mode in (ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runChild(script_path, tmp.path, mode);
+            assertEq(0, r.rc, sprintf("deleted-target probe failed in %s mode: %s", mode, r.stderr));
+            assertEq("OK\n", r.stdout, sprintf("deleted-target probe output in %s mode", mode));
+        }
+    }
+}

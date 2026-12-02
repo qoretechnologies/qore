@@ -2279,6 +2279,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     hierarchy_initialized = old.hierarchy_initialized;
     // a copy of a class that belongs to no binary module is not a binary module's class (qore#7533)
     not_module_decl = old.not_module_decl;
+    // a copy of a deprecated class is deprecated (qore#95)
+    deprecated = old.deprecated;
     if (!old.initialized)
         const_cast<qore_class_private&>(old).initialize();
 
@@ -4916,6 +4918,10 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
         }
         //printd(5, "BCNode::tryResolveClass() cls: %p '%s' inherits %p '%s' final: %d\n", cls, cls->getName(),
         //  sclass, sclass ? sclass->getName() : "n/a", sclass ? sclass->priv->final : 0);
+        // inheriting a deprecated class (qore#95); the class is resolved here once
+        if (sclass) {
+            sclass->priv->parseCheckDeprecated(loc, cls->priv);
+        }
     }
     return sclass ? 0 : -1;
 }
@@ -6965,6 +6971,23 @@ bool QoreClass::isFinal() const {
     return priv->final;
 }
 
+bool QoreClass::isDeprecated() const {
+    return priv->deprecated;
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc, const qore_class_private* ctx) const {
+    if (!deprecated || (ctx && (ctx == this || ctx->deprecated))) {
+        return;
+    }
+    qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_DEPRECATED, "DEPRECATED", "reference to "
+        "deprecated class '%s'; to disable this warning, use '%%disable-warning deprecated' in your code",
+        name.c_str());
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc) const {
+    parseCheckDeprecated(loc, parse_get_class_priv());
+}
+
 bool QoreClass::isInjected() const {
     return priv->inject;
 }
@@ -7599,8 +7622,10 @@ int QoreClass::runtimeCheckDomain(const QoreProgram& pgm, ExceptionSink* xsink) 
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the
     // Program, and a domain the Program has to allow explicitly (e.g. DEBUGGER) must be set
     if (!qore_parse_options_allow_domain(pgm.getParseOptions(), priv->domain)) {
+        // the domains that the parse options deny, and the options that deny them (qore#152)
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", getName());
+            "access to the '%s' class; functional domain: %s", getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(pgm.getParseOptions(), priv->domain)).c_str());
         return -1;
     }
     return 0;
@@ -7614,10 +7639,11 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
             // the code runs in the Program: its network and filesystem options are those of the code itself, which
             // the effective runtime parse options hold and are checked below - those of module code running for a
             // sandboxed caller are the module's own (see get_module_own_access_parse_options())
-            if (!qore_parse_options_allow_domain(pgm->getParseOptions() & ~get_module_own_access_parse_options(),
-                    qc.priv->domain)) {
+            QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
+            if (!qore_parse_options_allow_domain(po, qc.priv->domain)) {
                 xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-                    "access to the '%s' class", qc.getName());
+                    "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                        qore_parse_options_denied_domains(po, qc.priv->domain)).c_str());
                 return -1;
             }
         } else if (qc.runtimeCheckDomain(*pgm, xsink)) {
@@ -7630,7 +7656,8 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     if (pgm && pgm == ::getProgram()
             && !qore_parse_options_allow_domain(runtime_get_parse_options(), qc.priv->domain)) {
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", qc.getName());
+            "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(runtime_get_parse_options(), qc.priv->domain)).c_str());
         return -1;
     }
     return qc.priv->runtimeCheckInstantiateClass(xsink);
@@ -12167,6 +12194,10 @@ void QoreClass::setCopy(const void* ptr, q_external_copy_t m) {
 // sets the final flag
 void QoreClass::setFinal() {
     qore_class_private::setFinal(*this);
+}
+
+void QoreClass::setDeprecated() {
+    qore_class_private::setDeprecated(*this);
 }
 
 void QoreClass::setSerializer(q_serializer_t m) {

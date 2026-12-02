@@ -358,9 +358,11 @@ public:
         return 0;
     }
 
-    // omit_unreadable: leave out the entries that the sandbox policy, if any, does not allow to be read
-    DLLLOCAL QoreListNode* list(ExceptionSink* xsink, int stat_filter, const QoreString* regex, int regex_options,
-            bool full, bool omit_unreadable) const;
+    //! returns the entries of the directory; the holder is empty if an exception was raised (qore#3037)
+    /** omit_unreadable: leave out the entries that the sandbox policy, if any, does not allow to be read
+    */
+    DLLLOCAL ReferenceHolder<QoreListNode> list(ExceptionSink* xsink, int stat_filter, const QoreString* regex,
+            int regex_options, bool full, bool omit_unreadable) const;
 
     DLLLOCAL int create(int mode, ExceptionSink* xsink = nullptr) const {
         AutoLocker al(m);
@@ -441,43 +443,47 @@ public:
     }
 #endif
 
-    DLLLOCAL QoreListNode* stat(ExceptionSink* xsink) const {
+    //! returns the status of the directory as a list; the holder is empty if an exception was raised (qore#3037)
+    DLLLOCAL ReferenceHolder<QoreListNode> stat(ExceptionSink* xsink) const {
         AutoLocker al(m);
 
         if (dirname.empty()) {
             xsink->raiseException("DIR-STAT-ERROR", "cannot stat; no directory is set");
-            return 0;
+            return ReferenceHolder<QoreListNode>(xsink);
         }
 
         struct stat sbuf;
         if (::stat(dirname.c_str(), &sbuf)) {
             xsink->raiseErrnoException("DIR-STAT-FAILURE", errno, "stat() call failed on '%s'",
                 qore_msg_path(dirname.c_str()).c_str());
-            return 0;
+            return ReferenceHolder<QoreListNode>(xsink);
         }
 
-        return stat_to_list(sbuf);
+        return ReferenceHolder<QoreListNode>(stat_to_list(sbuf), xsink);
     }
 
-    DLLLOCAL QoreHashNode* hstat(ExceptionSink* xsink) const;
+    //! returns the status of the directory as a hash; the holder is empty if an exception was raised (qore#3037)
+    DLLLOCAL ReferenceHolder<QoreHashNode> hstat(ExceptionSink* xsink) const;
 
 #ifdef Q_HAVE_STATVFS
-    DLLLOCAL QoreHashNode* statvfs(ExceptionSink* xsink) const {
+    //! returns the status of the filesystem of the directory; the holder is empty if an exception was raised
+    //! (qore#3037)
+    DLLLOCAL ReferenceHolder<QoreHashNode> statvfs(ExceptionSink* xsink) const {
         AutoLocker al(m);
 
         if (dirname.empty()) {
             xsink->raiseException("DIR-STATVFS-ERROR", "cannot execute File::statvfs(); no directory is set");
-            return nullptr;
+            return ReferenceHolder<QoreHashNode>(xsink);
         }
 
         struct statvfs vfs;
         if (::statvfs(dirname.c_str(), &vfs)) {
             xsink->raiseErrnoException("DIR-STATVFS-FAILURE", errno, "statvfs() call failed on '%s'",
                 qore_msg_path(dirname.c_str()).c_str());
-            return nullptr;
+            return ReferenceHolder<QoreHashNode>(xsink);
         }
 
-        return statvfs_to_hash(vfs);
+        return ReferenceHolder<QoreHashNode>(statvfs_to_hash(vfs), xsink);
     }
 #endif
 

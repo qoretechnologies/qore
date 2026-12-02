@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class ModuleCodeIrTierTest
+
+#! The code of a user module is lowered to IR on its first call (qore#5719)
+/** In the execution modes that lower a script's own code when its Program is committed (ir, jit and tiered), the
+    functions and methods of a user module are lowered on their first call, so that they run on the IR tier from their
+    first call, as the script's do; before, the module's code ran on the AST tier until it was called often enough (the
+    IR threshold, 100 calls by default).  Each is lowered once, also when two threads make its first calls at the same
+    time.  A function of a module that cannot be lowered runs on the AST tier, and the failure is reported only as an
+    IR fallback, once: the module loads and runs in every mode, with no output.
+
+    The scripts run in child processes with the default IR threshold, with \c QORE_IR_TRACE_AST_TIER, which reports
+    every call run on the AST tier, \c QORE_IR_TRACE_FALLBACK, which reports every fall back to the AST tier, and
+    \c QORE_IR_TRACE_LAZY_LOWERING, which reports every first-call lowering of module code.  The modules are loaded
+    from their sources (no AOT module is built for them).
+*/
+class ModuleCodeIrTierTest inherits QUnit::Test {
+    public {
+        #! the modes that lower a Program's code when it is committed
+        const Modes = ("ir", "jit", "tiered");
+
+        #! the IR threshold of the runs: the default, which the module's functions do not reach in the runs
+        const Threshold = "QORE_IR_THRESHOLD=100";
+
+        #! the trace of the runs
+        const TraceEnv = Threshold + " QORE_IR_TRACE_AST_TIER=1 QORE_IR_TRACE_FALLBACK=1 QORE_IR_TRACE_LAZY_LOWERING=1";
+
+        #! the functions and methods of TierMod that tier.q calls, which are lowered on their first call
+        const TierLowered = ("g", "loop_f", "loop_m", "loop_o", "m", "om", "pm");
+
+        #! the functions and methods of TierMod that tier.q's own code calls: in --exec-mode=jit, the others (the
+        #! callees of these) can also be lowered by the native compilation of their caller, which lowers its callees
+        const TierEntries = ("loop_f", "loop_m", "loop_o", "pm");
+
+        #! the trace of the fall back of the function of FallbackMod that cannot be lowered
+        const FallbackLine = "^\\[ir-fallback\\] .*%old-style at .*FallbackMod\\.qm line [0-9]+ requires the AST tier$";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string src_dir;
+    }
+
+    constructor() : QUnit::Test("ModuleCodeIrTierTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        src_dir = get_script_dir() + "/module-code-ir-tier";
+
+        addTestCase("module code runs on the IR tier from its first call", \testIrTier());
+        addTestCase("module code that cannot be lowered runs on the AST tier, reported only by the trace",
+            \testFallback());
+        addTestCase("two threads' first calls of module code lower it once", \testConcurrentFirstCalls());
+
+        set_return_value(main());
+    }
+
+    #! runs a script of the test in an execution mode, with the given environment (the trace or nothing)
+    private hash<ExecModeHarness::ModeRunResult> runScript(string script, string mode, string env) {
+        return ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", libqore_dir, libqore_dir, libqore_dir, src_dir, qore_bin,
+            mode, src_dir + "/" + script), False, env);
+    }
+
+    testIrTier() {
+        foreach string mode in (Modes) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript("tier.q", mode, TraceEnv);
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq("3 3 6 4 2\n", r.stdout, mode);
+            # no call of the module's functions and methods (nor of the script's) ran on the AST tier, and nothing fell
+            # back to it
+            assertEq((), (select r.trace, ExecModeHarness::is_ast_trace_line($1)), mode);
+            # each function and method of the module that ran was lowered once, on its first call; the script's own
+            # function was lowered when its Program was committed; in jit mode, the native compilation of a function,
+            # which its first call queues, lowers the callees that are not lowered yet as well (in the background,
+            # so either it or the first call of the callee lowers it, once)
+            list<string> lowered = map $1.substr(16, -8), lazyLines(r);
+            assertEq(lowered.size(), (map {$1: True}, lowered).size(), sprintf("%s: %y", mode, lowered));
+            if (mode == "jit") {
+                assertEq((), (select lowered, !inlist($1, TierLowered)), mode);
+                assertEq(sort(TierEntries), sort(select lowered, inlist($1, TierEntries)), mode);
+            } else {
+                assertEq(sort(TierLowered), sort(lowered), mode);
+            }
+            assertEq((), (select lazyLines(r), $1 !~ / lowered$/), mode);
+            assertEq("", otherStderr(r), mode);
+        }
+    }
+
+    testFallback() {
+        foreach string mode in (Modes) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript("fallback.q", mode, TraceEnv);
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq("3 4 2\n", r.stdout, mode);
+            # nothing else on stderr than the trace: the failure is no error nor warning
+            assertEq(("[ir-lazy-lower] mixed failed", "[ir-lazy-lower] plain lowered"), sort(lazyLines(r)), mode);
+            assertEq("", otherStderr(r), mode);
+            list<string> ast_lines = select r.trace, ExecModeHarness::is_ast_trace_line($1);
+            # the first call reported the function that it could not lower, once: the second call did not try again
+            assertEq(1, (select ast_lines, $1.regex(FallbackLine)).size(), sprintf("%s: %y", mode, ast_lines));
+            # both calls of the function ran on the AST tier, the other function on the IR tier
+            assertEq(("[ir-ast-tier] mixed", "[ir-ast-tier] mixed"), (select ast_lines, $1 =~ /^\[ir-ast-tier\] /),
+                mode);
+            assertEq(3, ast_lines.size(), sprintf("%s: %y", mode, ast_lines));
+
+            # without the trace, the run has no other output
+            r = runScript("fallback.q", mode, Threshold);
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq("3 4 2\n", r.out, mode);
+            assertEq((), r.trace, mode);
+        }
+    }
+
+    testConcurrentFirstCalls() {
+        foreach string mode in (Modes) {
+            # the lowering of pair_f on its first call waits until the first call of the other thread has entered it
+            # too, so that the two calls lower it at the same time
+            hash<ExecModeHarness::ModeRunResult> r = runScript("pair.q", mode,
+                TraceEnv + " QORE_IR_TEST_LAZY_LOWER_PAIR=pair_f");
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq("[3, 6]\n", r.stdout, mode);
+            # one of the calls lowered the function, once, and both ran on the IR tier: the other one waited for the
+            # lowering and ran the IR that it published
+            assertEq(("[ir-lazy-lower] pair_f lowered",), lazyLines(r), mode);
+            assertEq((), (select r.trace, ExecModeHarness::is_ast_trace_line($1)), mode);
+            # the hook did not time out waiting for the second call
+            assertEq("", otherStderr(r), mode);
+        }
+    }
+
+    #! returns the lines of the first-call lowering trace of a run
+    private list<string> lazyLines(hash<ExecModeHarness::ModeRunResult> r) {
+        return select r.stderr.split("\n"), $1 =~ /^\[ir-lazy-lower\] /;
+    }
+
+    #! returns the output of a run on stderr that is neither a trace nor the first-call lowering trace
+    private string otherStderr(hash<ExecModeHarness::ModeRunResult> r) {
+        return (select r.stderr.split("\n"), $1 && $1 !~ /^\[ir-lazy-lower\] /).join("\n");
+    }
+}

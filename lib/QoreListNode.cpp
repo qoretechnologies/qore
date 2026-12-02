@@ -1144,6 +1144,9 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
+        // the list owns the value whatever the outcome: if the list cannot grow for it (std::bad_alloc), push() has
+        // released it (pushNative(); qore#7950), so the reference to it (the argument of a call, for example) is not
+        // lost (qore#8117)
         nl->push(v, xsink);
         assert(!*xsink);
     }
@@ -1738,7 +1741,8 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                         // Simple single-key hash: output inline "- key: value"; an empty container is inline too
                         // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
-                        str.sprintf("%s: ", hi.getKey());
+                        q_concat_yaml_key(str, hi.getKey());
+                        str.concat(": ");
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
                             return -1;
                     } else {
@@ -1759,7 +1763,8 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                             str.addch(' ', indent + 2);
                         }
                         first = false;
-                        str.sprintf("%s:", hhi.getKey());
+                        q_concat_yaml_key(str, hhi.getKey());
+                        str.concat(':');
                         // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
                         // container with entries on lines of its own (qore#7997)
                         if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {

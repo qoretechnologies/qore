@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+#! module for module-code-ir-tier.qtest: module code that cannot be lowered to IR (qore#5719)
+/** A function whose body has a part parsed without %modern runs only on the AST tier: its first call fails to lower
+    it, leaves it there and reports it only as an IR fallback, and no later call tries again, so that the module loads
+    and runs in every execution mode, as it does in the AST interpreter
+*/
+
+%modern
+
+module FallbackMod {
+    version = "1.0";
+    desc = "module code IR fallback test module";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FallbackMod {
+    #! a function with a statement parsed with %old-style: it runs on the AST tier
+    public int sub mixed(int x) {
+        int y = x + 1;
+%old-style
+        $y += 1;
+%modern
+        return y;
+    }
+
+    #! a function that is lowered to IR
+    public int sub plain(int x) {
+        return x + 1;
+    }
+}

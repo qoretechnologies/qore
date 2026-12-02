@@ -24,7 +24,7 @@ CGROW_VERBOSE=1 CGROW_DECIMALS=2 tools/perf/cgrows/cgmin.sh build tools/perf/cgr
 
 # the standard rows of a build in ast, ir and jit
 tools/perf/cgrows/rows.sh ~/tmp/qa/build
-# every row of the list below, of a build and a base build, with the deltas, 8 cells at a time in count slots
+# the standard and batch rows (ROWS=all), of a build and a base build, with the deltas, 8 cells at a time in count slots
 ROWS=all P=8 CGROW_WRAP="qbuild --count --" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
 # chosen rows and modes
 ROWS="bench-member.q:mr bench-member.q:pi" MODES="ir jit" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
@@ -142,7 +142,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi` and `bench-cf.q`'s `cf cfa`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
@@ -178,8 +178,18 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |
 | `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
+| `bench-implicit.q` | `mi` `ms` `si` | `map` of an int list and of a string list, `select` of an int list, over 4 elements, whose expressions read `$2` (`NOTHING` for `map` and `select`), so that each element pushes and pops a list of implicit arguments in the compiled modes, which do so only when an expression needs the list (the AST interpreter always does; qore#7917) |
 | `bench-dispatch.q` | `qp` `qs` `vm` `cp` | method calls that native code dispatches at run time (qore#8060): `Queue::push()` and `Queue::size()` of a builtin class, a method of a class called on an object of a subclass that overrides it (found by name), `copy()` of an object |
 | `bench-file.q` | `fo` `st` `di` `fos` `sts` `dis` | file policy checks of code that no sandbox governs: a `File` open and close (2 policy lookups), `hstat()` of a file (1), `Dir::chdir()` and `listFiles()` (4); the same after a sandbox is attached to another Program, so that sandboxed code exists in the process (qore#6942) |
+| `bench-xpgm.q` | `xfr` `xcl` | a call through a reference to a function of one int parameter of another Program (from `Program::getCallReference()`), and of a closure of one int parameter that another Program created, given to the loop's function as a typed parameter; compare with `bench-funcref.q`'s `fr` and `cl` (qore#8208) |
+| `bench-module.q` | `mf` `ms` `xf` | loops of a user module loaded from its source (`bench/modules/CgRowMod.qm`): a loop of the module calling a function of the module and a static method of the module, the module code counterparts of `bench-func.q`'s `fc` and `sc`; a loop of the script calling a function of the module (qore#5719) |
+
+A script that requires a module of `bench/modules` (`%requires <name>` for a `bench/modules/<name>.qm`, as
+`bench-module.q` requires `CgRowMod`) runs with `QORE_MODULE_DIR` set to that directory alone: the module loads from its
+source in the `ast`, `ir`, `jit` and `tiered` modes, and in the `aot` modes the build's `qcc` compiles it with the mode's
+`-O<n>` into the run's temporary directory, once for all layouts, which change only the script (the module's own
+allocations do not move with the layouts).  The other scripts run with the caller's `QORE_MODULE_DIR`, so that their
+environment is unchanged.
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with

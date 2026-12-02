@@ -35,6 +35,10 @@
 /** @since %Qore 0.8.13
 
     The following functions return Transform objects:
+    - get_base64_decoder()
+    - get_base64_encoder()
+    - get_base64_url_decoder()
+    - get_base64_url_encoder()
     - get_compressor()
     - get_decompressor()
     - get_decryptor()
