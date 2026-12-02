@@ -2758,6 +2758,9 @@ public:
     //! clears the override of the caller on \a td, the current thread; may be called once
     DLLLOCAL void setCleared(ThreadData* td);
 
+    //! clears the override of the caller on \a td only if the thread's override state is not already cleared
+    DLLLOCAL void setClearedIfNeeded(ThreadData* td);
+
     //! returns true if the override has been set
     DLLLOCAL bool isSet() const {
         return state;
@@ -5249,6 +5252,10 @@ public:
    */
    DLLLOCAL ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c, QoreSetCallProgramContext,
          ExceptionSink* xsink);
+
+   //! As above, reusing an already-fetched ThreadData pointer on the current thread
+   DLLLOCAL ObjectSubstitutionHelper(ThreadData* td, QoreObject* obj, const qore_class_private* c,
+         QoreSetCallProgramContext, ExceptionSink* xsink);
 
    DLLLOCAL ~ObjectSubstitutionHelper();
 };

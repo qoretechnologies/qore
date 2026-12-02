@@ -220,6 +220,8 @@ public:
             curr->pos = rec.pos;
             assert(curr->var[rec.pos].frame_boundary);
             assert(curr->var[rec.pos].frame_marker_id == frame_count);
+            assert(!curr->var[rec.pos].val.assigned);
+            assert(!curr->var[rec.pos].val.static_assignment);
             curr->var[rec.pos].frame_boundary = false;
             --frame_count;
             return;

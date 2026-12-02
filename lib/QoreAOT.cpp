@@ -8396,7 +8396,7 @@ static bool qore_aot_is_scalar_or_auto_list_type(const QoreTypeInfo* type_info) 
 }
 
 //! Returns true if \a value is proven to be a scalar-only value in \a ir_func.
-static bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
+bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
         const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs) {
     if (const auto* facts = ir_func.getValueFacts(value)) {
         if (facts->type_info && QoreTypeInfo::returnsOnlyScalars(facts->type_info)) {

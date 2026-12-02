@@ -15142,40 +15142,7 @@ extern "C" DLLEXPORT void qore_rt_pop_native_function_context_v1(void* storage) 
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
-namespace {
-//! sets the receiver type of a call for its frame (execJITWithDeopt(), QoreNativeMethodContext)
-/** The constructor and the destructor are always inlined: when this type replaced the function-local struct of
-    execJITWithDeopt() to be shared with QoreNativeMethodContext, without it, GCC 15 made every fast-call frame that
-    inlines execJITWithDeopt() (try_dispatch_method_fast_borrow(), qore_rt_call_fast() and the other fast call
-    paths) 16 bytes larger, which each level of a recursion of interpreted code pays (issue #7514)
-*/
-struct QoreRtReceiverTypeInfoGuard {
-    const QoreTypeInfo* old = nullptr;
-    bool restore = false;
-    bool unsafe = false;
-
-    QORE_INTERN_ALWAYS_INLINE explicit QoreRtReceiverTypeInfoGuard(const QoreTypeInfo* ti) {
-        if (ti) {
-            old = runtime_set_receiver_type_info(ti);
-            restore = true;
-            // a parameterized receiver: the frame holds types read through it (issue #6419)
-            if (QoreParameterizedClassTypeInfo::isUnsafeReceiver(ti)) {
-                unsafe = true;
-                qore_type_unsafe_frame_add(1);
-            }
-        }
-    }
-
-    QORE_INTERN_ALWAYS_INLINE ~QoreRtReceiverTypeInfoGuard() {
-        if (restore) {
-            runtime_set_receiver_type_info(old);
-            if (unsafe) {
-                qore_type_unsafe_frame_add(-1);
-            }
-        }
-    }
-};
-}
+// QoreRtReceiverTypeInfoGuard is defined in qore/intern/qore_program_private.h and shared with QoreNativeMethodContext.
 
 /** Handle body local instantiation before JIT execution and deopt/cleanup after.
 
@@ -15621,21 +15588,7 @@ static QORE_ALWAYS_INLINE void qore_rt_assert_own_program_code(const QoreProgram
     assert(!exec_pgm || !uvb->pgm || exec_pgm == uvb->pgm || qore_program_is_module_inline(uvb->pgm));
 }
 
-class QoreRtUserCallOverrideHelper {
-public:
-    //! \a caller_pgm is the Program the call was made from, before it switched to \a exec_pgm
-    DLLLOCAL QORE_ALWAYS_INLINE QoreRtUserCallOverrideHelper(QoreProgram* exec_pgm, const UserVariantBase* uvb,
-            QoreProgram* caller_pgm) {
-        qore_set_user_call_runtime_po_override(helper, exec_pgm, uvb, nullptr, caller_pgm);
-    }
-
-    //! restores the override of the caller (the helper's restore() is inline): inline in every fast call
-    DLLLOCAL QORE_ALWAYS_INLINE ~QoreRtUserCallOverrideHelper() {
-    }
-
-private:
-    RuntimeParseOptionsOverrideHelper helper;
-};
+// QoreRtUserCallOverrideHelper is defined in qore/intern/qore_program_private.h and shared with QoreNativeMethodContext.
 
 // the cross-module fast-call runtime is not used by the JITRuntimeGivenArgs unit (it makes no cross-module fast
 // calls), so like the rest of the file it is compiled only in the single compilation unit (qore#6035, #5882)

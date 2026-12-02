@@ -6857,7 +6857,13 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
 }
 
 ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_class_private* c,
-        QoreSetCallProgramContext, ExceptionSink* xsink) : td(thread_data.get()), call_pgm_xsink(xsink) {
+        QoreSetCallProgramContext tag, ExceptionSink* xsink)
+        : ObjectSubstitutionHelper(thread_data.get(), obj, c, tag, xsink) {
+}
+
+ObjectSubstitutionHelper::ObjectSubstitutionHelper(ThreadData* td, QoreObject* obj, const qore_class_private* c,
+        QoreSetCallProgramContext, ExceptionSink* xsink) : td(td), call_pgm_xsink(xsink) {
+    assert(td == thread_data.get());
     // as the constructor without the call Program context, in one call
     old_obj = td->current_obj;
     old_class = td->current_class;
@@ -6888,140 +6894,97 @@ ObjectSubstitutionHelper::~ObjectSubstitutionHelper() {
 }
 
 namespace {
+//! RAII guard for ThreadLocalVariableData::pushFrameBoundary() / popFrameBoundary() on a known ThreadData.
+struct QoreLvFrameGuard {
+    ThreadData* td;
+
+    explicit QoreLvFrameGuard(ThreadData* td) : td(td) {
+        td->tlpd->lvstack.pushFrameBoundary();
+    }
+
+    ~QoreLvFrameGuard() {
+        assert(td == thread_data.get());
+        td->tlpd->lvstack.popFrameBoundary();
+    }
+};
+
+//! RAII guard for ThreadClosureVariableStack::pushFrameBoundary() / popFrameBoundary() on a known ThreadData.
+struct QoreCvFrameGuard {
+    ThreadData* td;
+
+    explicit QoreCvFrameGuard(ThreadData* td) : td(td) {
+        td->tlpd->cvstack.pushFrameBoundary();
+    }
+
+    ~QoreCvFrameGuard() {
+        assert(td == thread_data.get());
+        td->tlpd->cvstack.popFrameBoundary();
+    }
+};
+
+//! RAII guard that clears and restores ThreadData::closure_rt_env on a known ThreadData.
+struct QoreClosureEnvGuard {
+    ThreadData* td;
+    const QoreClosureBase* old_env;
+
+    explicit QoreClosureEnvGuard(ThreadData* td) : td(td), old_env(td->closure_rt_env) {
+        td->closure_rt_env = nullptr;
+    }
+
+    ~QoreClosureEnvGuard() {
+        assert(td == thread_data.get());
+        td->closure_rt_env = old_env;
+    }
+};
+
+//! RAII guard for optional implicit arguments (only constructed when the callee reads argv, qore#7043).
+struct QoreOptionalImplicitArgsGuard {
+    std::optional<ArgvContextHelper> args;
+
+    QoreOptionalImplicitArgsGuard(const UserVariantBase* uvb, ExceptionSink* xsink) {
+        if (__builtin_expect(uvb->usesArgv(), 0)) {
+            args.emplace(nullptr, xsink);
+        }
+    }
+};
+
+//! RAII guard for compiled body parse options via QoreProgramLocationHelper.
+struct QoreOptionalBodyOptionsGuard {
+    std::optional<QoreProgramLocationHelper> loc_helper;
+
+    QoreOptionalBodyOptionsGuard(const UserVariantBase* uvb, QoreProgram* pgm) {
+        if (__builtin_expect(uvb->getUserSignature()->getParseLocation() != nullptr, 1)) {
+            loc_helper.emplace(nullptr, uvb->getParseOptions(qore_program_private::getParseOptions(*pgm)));
+        }
+    }
+};
+
 //! Consolidated context for owning native AOT method calls (qore#7043, #6860).
-/** Establishes the exact same method execution context as the separate RAII guards (local-variable frame boundary,
-    cleared closure environment, receiver/class/call-Program substitution, optional implicit arguments, runtime parse
-    options override, receiver type info, and body parse options), while consolidating thread-local lookups, skipping
-    no-op override saves when the override state is already cleared, and taking the inline same-Program fast path when
-    the method's declaring class belongs to the thread's current Program.
+/** Composes independent RAII guards in construction order (and reverse destruction order) so any exception thrown
+    mid-construction (e.g. std::bad_alloc from frame-boundary stack growth or ArgvContextHelper) cleanly unwinds every
+    already-constructed guard without leaking thread state or Program references, while reusing ObjectSubstitutionHelper,
+    QoreRtUserCallOverrideHelper, QoreRtReceiverTypeInfoGuard, and QoreProgramLocationHelper directly.
 */
 struct QoreNativeMethodContext {
-    ThreadData* td;
-    const QoreClosureBase* old_closure_env;
-    QoreObject* old_obj;
-    const qore_class_private* old_class;
-    QoreObject* old_rc_obj;
-    const qore_class_private* old_rc_class;
-    QoreProgram* old_call_pgm = nullptr;
-    QoreProgram* referenced_class_pgm = nullptr;
-    ExceptionSink* call_pgm_xsink;
-    std::optional<ArgvContextHelper> implicit_args;
-    RuntimeParseOptionsOverrideHelper options;
-    const QoreTypeInfo* old_receiver_ti = nullptr;
-    const AbstractStatement* old_stmt = nullptr;
-    const QoreProgramLocation* old_loc = nullptr;
-    QoreParseOptions old_po;
-    bool call_pgm_switched = false;
-    bool restore_receiver_ti = false;
-    bool unsafe_receiver_ti = false;
-    bool restore_body_options = false;
+    QoreLvFrameGuard lv_frame;
+    QoreCvFrameGuard cv_frame;
+    QoreClosureEnvGuard closure_env;
+    ObjectSubstitutionHelper osh;
+    QoreOptionalImplicitArgsGuard implicit_args;
+    QoreRtUserCallOverrideHelper po_override;
+    QoreRtReceiverTypeInfoGuard receiver_ti_guard;
+    QoreOptionalBodyOptionsGuard body_options;
 
     QoreNativeMethodContext(ThreadData* td, QoreObject* obj, const qore_class_private* cls_priv,
             const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti, ExceptionSink* xsink)
-        : td(td), call_pgm_xsink(xsink) {
-        // 1. Local-variable frame boundary (reflective code sees a distinct frame).
-        td->tlpd->lvstack.pushFrameBoundary();
-        td->tlpd->cvstack.pushFrameBoundary();
-
-        // 2. Clear closure runtime environment.
-        old_closure_env = td->closure_rt_env;
-        td->closure_rt_env = nullptr;
-
-        // 3. Receiver, class, update-scope class frame, and call Program context (issue #7079).
-        old_obj = td->current_obj;
-        old_class = td->current_class;
-        td->current_obj = obj;
-        td->current_class = cls_priv;
-        qore_scope_class_enter(td, this, cls_priv);
-        RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
-        old_rc_obj = rc.obj;
-        old_rc_class = rc.cls;
-        rc.obj = obj;
-        rc.cls = cls_priv;
-        call_pgm_switched = qore_set_method_call_program_context(td, cls_priv, obj, old_call_pgm,
-            referenced_class_pgm);
-
-        // 4. Implicit arguments (only for a body that reads argv, qore#7043).
-        if (__builtin_expect(uvb->usesArgv(), 0)) {
-            implicit_args.emplace(nullptr, xsink);
-        }
-
-        // 5. Runtime parse options override: since exec_pgm == pgm == uvb->pgm, non-module code clears any
-        // caller override; when the thread's override state is already cleared, nothing needs to be saved or restored.
-        if (__builtin_expect(!qore_program_is_module_inline(uvb->pgm), 1)) {
-            if (__builtin_expect(!td->runtime_po_state.isCleared(), 0)) {
-                options.setCleared(td);
-            }
-        } else {
-            qore_set_user_call_runtime_po_override_slow(options, pgm, uvb, nullptr, pgm);
-        }
-
-        // 6. Receiver type info guard.
-        if (__builtin_expect(receiver_ti != nullptr, 0)) {
-            old_receiver_ti = td->current_receiver_type_info;
-            td->current_receiver_type_info = receiver_ti;
-            restore_receiver_ti = true;
-            if (__builtin_expect(QoreParameterizedClassTypeInfo::isUnsafeReceiver(receiver_ti), 0)) {
-                unsafe_receiver_ti = true;
-                qore_type_unsafe_frame_add(1);
-            }
-        }
-
-        // 7. Body parse options (matching QoreProgramLocationHelper(nullptr, po)).
-        if (__builtin_expect(uvb->getUserSignature()->getParseLocation() != nullptr, 1)) {
-            old_stmt = td->runtime_statement;
-            old_loc = td->runtime_loc;
-            old_po = td->runtime_po_state.po;
-            QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*pgm));
-            td->runtime_po_state.po = apply_runtime_po_override(td, po);
-            restore_body_options = true;
-        }
-    }
-
-    ~QoreNativeMethodContext() {
-        assert(td == thread_data.get());
-        // 7. Restore body parse options, statement, and location.
-        if (__builtin_expect(restore_body_options, 1)) {
-            td->runtime_statement = old_stmt;
-            td->runtime_loc = old_loc;
-            td->runtime_po_state.po = apply_runtime_po_override(td, old_po);
-        }
-
-        // 6. Restore receiver type info.
-        if (__builtin_expect(restore_receiver_ti, 0)) {
-            td->current_receiver_type_info = old_receiver_ti;
-            if (__builtin_expect(unsafe_receiver_ti, 0)) {
-                qore_type_unsafe_frame_add(-1);
-            }
-        }
-
-        // 5. Restore runtime parse options override (explicitly before implicit_args and receiver).
-        options.reset();
-
-        // 4. Restore implicit arguments.
-        if (__builtin_expect(implicit_args.has_value(), 0)) {
-            implicit_args.reset();
-        }
-
-        // 3. Restore call Program context, update-scope class frame, receiver, and class.
-        if (__builtin_expect(call_pgm_switched || referenced_class_pgm != nullptr, 0)) {
-            qore_restore_method_call_program_context(td, call_pgm_switched, old_call_pgm, referenced_class_pgm,
-                call_pgm_xsink);
-        }
-        qore_scope_class_leave(td, this);
-        td->current_obj = old_obj;
-        td->current_class = old_class;
-        // Fetch the active RuntimeConfig separately on exit in case the method assigned a saved RuntimeConfig (#6860).
-        RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
-        rc.obj = old_rc_obj;
-        rc.cls = old_rc_class;
-
-        // 2. Restore closure runtime environment.
-        td->closure_rt_env = old_closure_env;
-
-        // 1. Pop local-variable frame boundary.
-        td->tlpd->lvstack.popFrameBoundary();
-        td->tlpd->cvstack.popFrameBoundary();
+        : lv_frame(td),
+          cv_frame(td),
+          closure_env(td),
+          osh(td, obj, cls_priv, QoreSetCallProgramContext{}, xsink),
+          implicit_args(uvb, xsink),
+          po_override(td, pgm, uvb, pgm),
+          receiver_ti_guard(receiver_ti),
+          body_options(uvb, pgm) {
     }
 };
 static_assert(sizeof(QoreNativeMethodContext) <= QORE_RT_NATIVE_METHOD_STATE_SIZE);
@@ -16532,6 +16495,12 @@ void RuntimeParseOptionsOverrideHelper::setCleared(ThreadData* td) {
     // grant (see GrantSnapshot) that counts them, or does not, finds none, and a later setting of restrictions inside
     // it differs from the empty ones and takes a new generation (see set()); this is the path of every call of user
     // code that is not module code, which costs no more than it did before qore#6844
+}
+
+void RuntimeParseOptionsOverrideHelper::setClearedIfNeeded(ThreadData* td) {
+    if (__builtin_expect(!td->runtime_po_state.isCleared(), 0)) {
+        setCleared(td);
+    }
 }
 
 bool runtime_suspend_module_own_access_override() {

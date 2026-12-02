@@ -19,6 +19,35 @@ class Tracer {
     }
 }
 
+class SilentTracer {
+    private {
+        int id;
+    }
+    constructor(int id = 0) {
+        self.id = id;
+    }
+    destructor() {
+        id = -1;
+    }
+}
+
+auto sub get_auto_val() {
+    return 1;
+}
+
+class Box<T> {
+    private {
+        T val;
+    }
+    constructor(T v) {
+        val = v;
+    }
+    int consume(list<auto> l) {
+        l = ();
+        return int(val) + 1;
+    }
+}
+
 final class FinalStatic {
     # Context-unobservable body: only assigns empty list to list<auto> param and returns scalar.
     static int sf(list<auto> l, int i) {
@@ -106,6 +135,45 @@ class Invoker {
         int r = FinalStatic::sf_po((x, 2));
         return sprintf("%s:po=%d", name, r);
     }
+
+    string testAutoElemCall() {
+        int r = FinalStatic::sf((0, get_auto_val()), 6);
+        return sprintf("%s:%d", name, r);
+    }
+}
+
+string sub testParameterizedReceiver() {
+    Box<int> b(40);
+    int r1 = b.consume((0, new Tracer("param-recv")));
+    Box<auto> bu(40);
+    int r2 = bu.consume((0, new Tracer("param-recv-unsafe")));
+    return sprintf("%d:%d", r1, r2);
+}
+
+string sub testThreads() {
+    int nthreads = 4;
+    int iters = 100;
+    Counter c(nthreads);
+    Mutex m();
+    list<int> results = ();
+    for (int t = 0; t < nthreads; ++t) {
+        int tid = t;
+        background sub () {
+            on_exit c.dec();
+            Box<int> b(tid);
+            int sum = 0;
+            for (int i = 0; i < iters; ++i) {
+                sum += FinalStatic::sf((i, 1), i);
+                sum += FinalStatic::sf((0, new SilentTracer(i)), 1);
+                sum += b.consume((0, new SilentTracer(i)));
+            }
+            AutoLock al(m);
+            results += sum;
+        }();
+    }
+    c.waitForZero();
+    results = sort(results);
+    return sprintf("%s", (map string($1), results).join(","));
 }
 
 # Cross-Program restriction & deleted-Program refusal probes
@@ -173,4 +241,7 @@ printf("div-ok=%s\n", inv.testDivThrow(5));
 printf("div-zero=%s\n", inv.testDivThrow(0));
 printf("extra=%s\n", inv.testExtraArg());
 printf("po=%s\n", inv.testParseOptions(1));
+printf("auto-elem=%s\n", inv.testAutoElemCall());
+printf("param-recv=%s\n", testParameterizedReceiver());
+printf("threads=%s\n", testThreads());
 testPrograms();

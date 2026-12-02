@@ -15587,55 +15587,33 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         // nor the release of any overwritten parameter can invoke user code or observe the method context (#7043).
         // Requiring raw_arg_ids.size() == callee_info.num_params also ensures no extra arguments are released
         // by endAotInlineCallFrame() without the method context.
-        std::unordered_map<uint32_t, const QoreIRInstruction*> defs;
-        bool defs_built = false;
-        bool cancelled = false;
         auto ensure_defs = [&]() -> bool {
-            if (defs_built) {
-                return !cancelled;
+            if (ir_value_defs_built) {
+                return !ir_value_defs_cancelled;
             }
-            defs_built = true;
+            ir_value_defs_built = true;
+            ir_value_defs_cancelled = false;
             size_t n = 0;
             for (const auto& blk : current_ir_func->blocks) {
                 for (const auto& ip : blk->instructions) {
                     if (++n > 100 && !(n % 100)
                             && qore_check_cancel(nullptr, "AOT owning-static argument analysis")) {
-                        cancelled = true;
+                        ir_value_defs.clear();
+                        ir_value_defs_cancelled = true;
                         return false;
                     }
                     if (ip->result.isValid()) {
-                        defs[ip->result.id] = ip.get();
+                        ir_value_defs[ip->result.id] = ip.get();
                     }
                 }
             }
             return true;
         };
         auto value_is_scalar_only = [&](uint32_t vid) -> bool {
-            if (const auto* facts = current_ir_func->getValueFacts(QoreIRValue{vid})) {
-                if (facts->type_info && QoreTypeInfo::returnsOnlyScalars(facts->type_info)) {
-                    return true;
-                }
-            }
             if (!ensure_defs()) {
                 return false;
             }
-            auto it = defs.find(vid);
-            if (it == defs.end()) {
-                return false;
-            }
-            switch (it->second->opcode) {
-                case QoreIROpcode::ConstInt:
-                case QoreIROpcode::ConstFloat:
-                case QoreIROpcode::ConstBool:
-                case QoreIROpcode::ConstBoolBoxed:
-                case QoreIROpcode::ConstNothing:
-                case QoreIROpcode::ConstNull:
-                case QoreIROpcode::ConstChar:
-                case QoreIROpcode::ConstString:
-                    return true;
-                default:
-                    return false;
-            }
+            return qore_aot_value_is_scalar_only(*current_ir_func, QoreIRValue{vid}, ir_value_defs);
         };
         auto arg_is_destructor_free = [&](uint32_t vid) -> bool {
             if (value_is_scalar_only(vid)) {
@@ -15644,8 +15622,8 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             if (!ensure_defs()) {
                 return false;
             }
-            auto it = defs.find(vid);
-            if (it == defs.end() || it->second->opcode != QoreIROpcode::MakeList) {
+            auto it = ir_value_defs.find(vid);
+            if (it == ir_value_defs.end() || it->second->opcode != QoreIROpcode::MakeList) {
                 return false;
             }
             const auto* ml = static_cast<const QoreIRMakeListInstruction*>(it->second);
@@ -19025,6 +19003,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     aot_cross_module_targets.clear();
     cross_module_call_state_storage = nullptr;
     native_method_context_storage = nullptr;
+    ir_value_defs.clear();
+    ir_value_defs_built = false;
+    ir_value_defs_cancelled = false;
     aot_exact_class_guards.clear();
     stable_exact_receiver_loads.clear();
     aot_helper_written_locals.clear();
