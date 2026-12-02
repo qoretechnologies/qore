@@ -4922,30 +4922,37 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
     }
 }
 
-//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET, or -1 if it is not set or is no valid number
-static long long qore_jit_cleanup_phi_budget_setting() {
-    static constinit QoreLazyValue<long long> setting([]() -> long long {
+//! The value of QORE_JIT_CLEANUP_PHI_BUDGET (see qore_jit_cleanup_phi_budget_setting())
+struct QoreCleanupPhiBudgetSetting {
+    //! true if the variable is set to a valid number
+    bool set = false;
+    //! the number, any value of size_t
+    size_t value = 0;
+};
+
+//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET; not set if the variable is not set or is no valid number
+static QoreCleanupPhiBudgetSetting qore_jit_cleanup_phi_budget_setting() {
+    static constinit QoreLazyValue<QoreCleanupPhiBudgetSetting> setting([]() -> QoreCleanupPhiBudgetSetting {
         QoreEnvironmentValue env_holder("QORE_JIT_CLEANUP_PHI_BUDGET");
         const char* env = env_holder.c_str();
         if (!env || !*env) {
-            return -1;
+            return {};
         }
         char* end = nullptr;
         unsigned long long value = strtoull(env, &end, 10);
         if (!end || end == env || *end
-                || value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())
                 || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return -1;
+            return {};
         }
-        return static_cast<long long>(value);
+        return {true, static_cast<size_t>(value)};
     });
     return setting.get();
 }
 
 size_t QoreIRToLLVM::getCleanupPhiBudget() {
     constexpr size_t default_budget = 4096;
-    const long long setting = qore_jit_cleanup_phi_budget_setting();
-    return setting < 0 ? default_budget : static_cast<size_t>(setting);
+    const QoreCleanupPhiBudgetSetting setting = qore_jit_cleanup_phi_budget_setting();
+    return setting.set ? setting.value : default_budget;
 }
 
 // documented in QoreIRToLLVM.h
@@ -4956,7 +4963,16 @@ size_t QoreIRToLLVM::getExitPhiBudget() const {
     // between 48 and 96 statements, 14M in the table form); the hot functions of the perf rows have at most 168
     // operands (run_tc() of the tc row: 8 locals, 21 edges), and keep their locals in SSA form below this budget
     constexpr size_t jit_default_budget = 192;
-    return aot_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget() : jit_default_budget;
+    // the size reference mode lowers the form that the JIT's size budget is measured on (setSizeReferenceMode())
+    return aot_mode || size_reference_mode || qore_jit_cleanup_phi_budget_setting().set ? getCleanupPhiBudget()
+        : jit_default_budget;
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::referenceKeepsInlineExit(size_t count, size_t edges) const {
+    // the budget of the size reference mode (see getExitPhiBudget()); 0 makes no table
+    const size_t budget = getCleanupPhiBudget();
+    return !budget || !count || edges <= budget / count;
 }
 
 bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
@@ -5001,6 +5017,9 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         iterator_cleanup_unpositioned_table.active = true;
     }
     iterator_cleanup_table.active = true;
+    if (referenceKeepsInlineExit(count, exits)) {
+        ++size_reductions.table_exits;
+    }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT-LLVM: array-iterator-cleanup iterators=%zu exits=%zu\n",
             count, exits);
@@ -5348,6 +5367,9 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         }
     }
     boxed_exit_cleanup_table.active = true;
+    if (referenceKeepsInlineExit(count, exit_edges)) {
+        ++size_reductions.table_exits;
+    }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
             count, exit_edges, llvm_func->getName().str().c_str());
@@ -17946,6 +17968,7 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
         nested_lowering.setSharedDebugInfo(active_di_builder, di_cu);
     }
     nested_lowering.setEmitDebugInfo(emit_debug_info);
+    nested_lowering.setSizeReferenceMode(size_reference_mode);
     nested_lowering.setDeferredExceptionChecking(deferred_exception_checking);
     if (batch_callees) {
         nested_lowering.setBatchCallees(batch_callees);
@@ -17955,6 +17978,8 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
         error = "'" + name + "' lowering failed: " + nested_error;
         return nullptr;
     }
+    // the size reductions of the nested function are those of the module (see setSizeReferenceMode())
+    size_reductions.add(nested_lowering.getSizeReductions());
     llvm::Function* fn = module.getFunction(name);
     if (!fn) {
         error = "'" + name + "' was not emitted";
@@ -18772,10 +18797,19 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
     // check (not where the checks are deferred, nor right after an invoke whose normal edge has a clear sink), one
     // runtime call makes the stores, the event and the test of the sink, so that the cold block is a call and a branch
     // (qore#8186); the location is restored after the branch, on the path without an exception, as before.  A step
-    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies
+    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies.
+    // The size reference mode emits the inline form, which the JIT's size budget is measured on
+    // (setSizeReferenceMode())
     const bool checked = !(deferred_exception_checking && !inst->exception_target) && !skip_next_exception_check
-        && !inst->result.isValid();
+        && !inst->result.isValid() && !size_reference_mode;
     if (checked) {
+        // the size reduction: the size reference mode stores the event location (if any; a store that the location
+        // has already can be removed afterwards, see removeRedundantRuntimeLocationStores()) and the frame's
+        // statement (if any), makes the event and tests the sink with four instructions (emitPendingExceptionTest());
+        // this makes one call instead, and the rest of the block is the same in both
+        ++size_reductions.step_events;
+        size_reductions.step_saved_min += (frame_statement ? 1 : 0) + 4;
+        size_reductions.step_saved_max += (event_loc ? 1 : 0) + (frame_statement ? 1 : 0) + 4;
         llvm::Value* pending;
         if (synthetic) {
             auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step_event",

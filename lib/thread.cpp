@@ -6969,7 +6969,8 @@ CalleeContextHelper::CalleeContextHelper(QoreListNode* argv, ExceptionSink* xsin
     switchContext(cls);
 }
 
-void CalleeContextHelper::switchContext(const qore_class_private* cls) {
+// inlined explicitly into the constructors, which the calls of user code construct (tools/hot-inlining.txt)
+QORE_INTERN_ALWAYS_INLINE void CalleeContextHelper::switchContext(const qore_class_private* cls) {
     // the data of the thread's RuntimeConfig, which stays in place for the life of the thread, is looked up once
     if (!td->rc) {
         td->rc = rc_get_tls_impl();
