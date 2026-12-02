@@ -1306,8 +1306,11 @@ seen by that walk or sets the bit again afterwards; if the walk sees one, it is 
 
 **Delivery order.**  At a check, broadest first: a full deferral delivers nothing; a sandbox limit; a trusted
 destructor's deferral delivers nothing below it; an external request that applies; a Program interrupt; the
-outermost requested scope.  `THREAD-CANCELLED` has a `hash<ThreadCancelInfo>` as its `arg` (`source` `"thread"` or
-`"scope"`, `reason`, `scope_id`, `expired`, `tid`); a scope's description is `<op>: thread N cancelled by
+outermost requested scope.  `THREAD-CANCELLED` has an untyped hash (`hash<auto>`) with the keys of
+`hash<ThreadCancelInfo>` as its `arg` (`source` `"thread"` or `"scope"`, `reason`, `scope_id`, `expired`, `tid`):
+handlers of any exception read keys of other errors' arguments (`ex.arg.status_code ?? -1`), which a hashdecl
+refuses with `INVALID-MEMBER` (qore#8313); `thread_cancel_info()` returns the keys as a `hash<ThreadCancelInfo>`.
+`CancellationScope::isOwn()` compares the argument's identity, not its type.  A scope's description is `<op>: thread N cancelled by
 cancellation scope ID[: deadline of M ms exceeded][: <reason>]`.  `qore_is_thread_cancel_requested()`
 (`thread_cancelled()`) and `thread_cancel_info()` report an external request or a requested scope, not limits or
 interrupts.  Every request is sticky: it is raised at every check (outside a deferral) until its requester withdraws
