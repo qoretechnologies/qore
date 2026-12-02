@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
-# test-platform: macos - JIT and AOT code generation of the handlers of a function with the handler table protocol
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

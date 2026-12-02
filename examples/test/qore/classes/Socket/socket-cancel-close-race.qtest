@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - socket closes and receives on the async I/O controller's thread, and thread cancellation
 
 %modern
 

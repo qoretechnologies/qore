@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 connections, thread creation failures, and the cancellation and destruction of a thread pool
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

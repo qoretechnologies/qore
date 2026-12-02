@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

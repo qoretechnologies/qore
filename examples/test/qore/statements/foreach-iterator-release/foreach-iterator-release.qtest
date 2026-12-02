@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the IR interpreter and native code keep the addresses of heap objects in value slots, which depends on the platform's address layout
 
 %modern
 %no-child-restrictions

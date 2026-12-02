@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket frames received over TCP, HTTP/2 and HTTP/3 (QUIC) connections
 
 /*  WebSocketFrameHeaderLimit.qtest Copyright 2026 Qore Technologies, s.r.o.
 

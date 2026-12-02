@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file-system restrictions of callers of library ONNX tools and catalog discovery
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

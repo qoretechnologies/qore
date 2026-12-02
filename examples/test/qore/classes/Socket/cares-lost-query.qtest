@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - c-ares socket polling, query timeouts and asynchronous resolver restarts
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

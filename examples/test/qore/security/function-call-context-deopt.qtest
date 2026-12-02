@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes
-# test-platform: macos - the AST retry of native and IR fast calls into other Programs
 
 %modern
 %no-child-restrictions

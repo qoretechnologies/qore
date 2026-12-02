@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - SSE over HTTP/2 and HTTP/3 client connections closed by the client and by the server
 
 /*  SseStreamNotifyNoError.qtest Copyright 2026 Qore Technologies, s.r.o.
 

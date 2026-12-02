@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - threads, signals and process exit hooks entering a Program whose entry handler fails
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
