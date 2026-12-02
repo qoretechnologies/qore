@@ -42,6 +42,10 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing");
+        #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
+        #! step 5a-3); the others check each override with the combined guard
+        const Looped = {"oiLoop": True};
+
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
         const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal");
@@ -93,26 +97,50 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
     executables() {
         TmpDir dir("qore-aot-override-inlining-");
-        foreach string prefix in (("", "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
+        # the guard of an override: in a function with a loop the receiver's class, checked at every call for all of
+        # the call's overrides, compared with each override's class, which is read once per invocation (#5578 step
+        # 5a-3); elsewhere, and with QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST, the combined guard (step 5a-1)
+        foreach string prefix in (("", "QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST=1 ",
+                "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
+            bool combined = prefix.equalPartial("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
             foreach string flags in (("-O0 --strip-source", "-O3 --strip-source", "-g -O0 --strip-source")) {
                 # code compiled with qcc -g makes its method calls through the runtime, which a debugger sees
-                bool inlined = !prefix && !flags.equalPartial("-g ");
+                bool inlined = !prefix.equalPartial("QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT")
+                    && !flags.equalPartial("-g ");
                 string exe = dir.path + "/fixture";
                 string ir = compile(flags, exe, fixture, prefix);
                 string label = prefix + flags;
                 foreach string name in (Guarded) {
                     string fn = body(ir, name);
-                    assertEq(inlined, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
-                        name + ": override guard: " + label);
-                    # the guard is weak: a runtime without it takes the ordinary call
+                    # only a function with a loop reads the overrides' classes once per invocation
+                    bool hoisted = inlined && !combined && Looped{name};
+                    assertEq(inlined && !hoisted, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
+                        name + ": combined override guard: " + label);
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_live_aot_override_receiver_class_v1"),
+                        name + ": receiver class: " + label);
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_aot_override_class_v1"),
+                        name + ": override class: " + label);
+                    # the helpers are weak: a runtime without them takes the ordinary call
                     if (inlined) {
-                        assertRegex("icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null", fn,
-                            name + ": weak guard: " + label);
+                        if (!hoisted) {
+                            assertRegex("icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null", fn,
+                                name + ": weak guard: " + label);
+                        } else {
+                            assertRegex("icmp ne ptr @qore_rt_get_live_aot_override_receiver_class_v1, null", fn,
+                                name + ": weak receiver class helper: " + label);
+                            assertRegex("icmp ne ptr @qore_rt_get_aot_override_class_v1, null", fn,
+                                name + ": weak override class helper: " + label);
+                            # the storage of each override's class is cleared at the function's entry, where no helper
+                            # is called
+                            assertRegex("store ptr null, ptr %override_target_class_slot", fn,
+                                name + ": the override class is read once per invocation: " + label);
+                        }
                     }
                 }
                 foreach string name in (Unguarded) {
-                    assertFalse(regex(body(ir, name), "call i32 @qore_rt_object_has_exact_aot_override_v1"),
-                        name + ": no override guard: " + label);
+                    assertFalse(regex(body(ir, name),
+                        "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                        "|@qore_rt_get_aot_override_class_v1"), name + ": no override guard: " + label);
                 }
                 hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env(), quote(exe)), NOTHING,
                     "QORE_JIT_TIMING=1");
@@ -120,8 +148,11 @@ class AOTOverrideInliningTest inherits QUnit::Test {
                 assertEq(0, r.rc, label + ": exit status");
             }
         }
-        assertRegex("extern_weak[^\n]*@qore_rt_object_has_exact_aot_override_v1",
-            compile("-O0 --strip-source", dir.path + "/fixture", fixture), "the guard is declared weak");
+        string ir = compile("-O0 --strip-source", dir.path + "/fixture", fixture);
+        assertRegex("extern_weak[^\n]*@qore_rt_get_live_aot_override_receiver_class_v1", ir,
+            "the receiver class helper is declared weak");
+        assertRegex("extern_weak[^\n]*@qore_rt_get_aot_override_class_v1", ir,
+            "the override class helper is declared weak");
     }
 
     #! a separated module compiled from per-file objects: the objects' code has no guard of the overrides, and the
@@ -138,15 +169,17 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         writeFile(dir + "/Calls.qc", "public namespace Om { public int sub call(OmBase receiver, int v) { "
             "return receiver.next(v); } }\n");
         # the module compiled at once imports the override, so that the check of the objects means something
-        assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1", compile("-m", tmp.path + "/whole.qmod", dir),
-            "the module compiled at once has the override guard");
+        assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1",
+            compile("-m", tmp.path + "/whole.qmod", dir), "the module compiled at once has the override guard");
         string obj_dir = tmp.path + "/obj";
         mkdir(obj_dir);
         list<string> objs = ();
         foreach string file in ((name + ".qm", "Classes.qc", "Calls.qc")) {
             string obj = obj_dir + "/" + file + ".qo";
             string ir = compile("-c --context=" + quote(dir), obj, dir + "/" + file);
-            assertFalse(regex(ir, "call i32 @qore_rt_object_has_exact_aot_override_v1"), file + ": no override guard");
+            assertFalse(regex(ir,
+                "@qore_rt_object_has_exact_aot_override_v1|@qore_rt_get_live_aot_override_receiver_class_v1"
+                "|@qore_rt_get_aot_override_class_v1"), file + ": no override guard");
             objs += obj;
         }
         string mod_dir = tmp.path + "/mod";
