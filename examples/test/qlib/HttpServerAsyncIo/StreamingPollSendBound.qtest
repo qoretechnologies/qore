@@ -71,8 +71,9 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         @param min_rate the minimum rate of the connection's bounds, or -1 to set no bounds
         @param window the window of the minimum rate
 
-        @return a hash with \c port and \c result, a Queue that gets the result of the response's operation: a hash
-        with \c err (if it failed) and \c ms, its duration
+        @return a hash with \c port, \c result, a Queue that gets the result of the response's operation: a hash
+        with \c err (if it failed) and \c ms, its duration, and \c client_done, a Counter that the test decrements
+        when its client is done with the connection, which the server keeps until then
     */
     private hash<auto> startH2Server(int size, timeout op_timeout, int min_rate, timeout window = RateWindow) {
         Socket ls();
@@ -81,6 +82,9 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         ls.bind("127.0.0.1:0");
         ls.listen();
         Queue result();
+        # the server keeps the connection until the client is done with it, so that the client's last frames do not
+        # meet a closed socket
+        Counter client_done(1);
         background sub () {
             try {
                 Socket s = ls.accept(30s);
@@ -115,16 +119,18 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                     h.desc = r.ex.desc;
                 }
                 result.push(h);
+                client_done.waitForZero(60s);
             } catch (hash<ExceptionInfo> ex) {
                 result.push({"err": "TEST-SERVER-ERROR", "desc": sprintf("%s: %s", ex.err, ex.desc)});
             }
         }();
-        return {"port": ls.getPort(), "result": result};
+        return {"port": ls.getPort(), "result": result, "client_done": client_done};
     }
 
     #! the client takes the response at half the minimum rate: the response ends after about the window
     testH2Slow() {
         hash<auto> setup = startH2Server(8 * 1024 * 1024, 20s, MinRate);
+        on_exit setup.client_done.dec();
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
         int id = c.get("/");
@@ -141,6 +147,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
     testH2AtRate() {
         int size = 4 * MinRate * 4;
         hash<auto> setup = startH2Server(size, 2s, MinRate);
+        on_exit setup.client_done.dec();
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
         int id = c.get("/");
@@ -156,6 +163,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
     #! a client below any rate is not ended for one with a minimum rate of 0; it keeps the response going
     testH2RateDisabled() {
         hash<auto> setup = startH2Server(8 * 1024 * 1024, 30s, 0);
+        on_exit setup.client_done.dec();
         RawHttp2Client c(setup.port, True, 0);
         int id = c.get("/");
         # at a sixteenth of the rate for 3 s: 3 windows below it
@@ -171,6 +179,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
     #! without bounds, a response that takes longer than its operation's timeout ends with the timeout, as before
     testH2NoBounds() {
         hash<auto> setup = startH2Server(4 * MinRate * 4, 2s, -1);
+        on_exit setup.client_done.dec();
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
         int id = c.get("/");
@@ -481,6 +490,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
     #! timeout ends the response, not the rate
     testH2Stalled() {
         hash<auto> setup = startH2Server(8 * 1024 * 1024, OpTimeout, MinRate, LongRateWindow);
+        on_exit setup.client_done.dec();
         # a stream window of 0, and no credit: the client takes nothing of the body
         RawHttp2Client c(setup.port, True, 0);
         on_exit c.close();
