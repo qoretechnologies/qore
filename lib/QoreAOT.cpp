@@ -25413,6 +25413,20 @@ static llvm::OptimizationLevel getOptimizationLevel(int opt_level) {
     }
 }
 
+//! Map integer optimization level to the LLVM code generation level of the target machine
+/** Without a level, a target machine generates code at the default level, -O2's, whatever the level of the module's
+    optimization: -O0 then still selected instructions with SelectionDAG and allocated registers with the greedy
+    allocator, the bulk of the compile time of a large module.  -O0 generates code without optimization (fast
+    instruction selection and register allocation).
+
+    The other levels keep the default code generation level that every level had: LLVM's own mapping (-O1 to
+    \c Less, -O3 to \c Aggressive) changes the code of -O1 and -O3 objects (66 of the 125 bench/ fixtures at -O3), and
+    the code of optimized objects is unchanged by design (their performance is measured against it).
+*/
+static llvm::CodeGenOptLevel getCodeGenOptLevel(int opt_level) {
+    return opt_level ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None;
+}
+
 //! Emit an LLVM module to a native object file
 //! AOT compile-time optimization Phase 1: Chrome-trace profiler integration.
 //! When QORE_AOT_TIME_TRACE is set (either to a path or to "1"), LLVM's
@@ -26173,8 +26187,8 @@ DLLLOCAL int qore_aot_dbg_batch_schedule(const std::vector<uint64_t>& estimates,
 // controls symbol visibility, so the locals SplitModule externalizes do not leak into the
 // artifact's exported (dynamic) symbol table.
 static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string& triple,
-        const std::string& out_o, std::string& error, bool debug_opt) {
-    auto makeTM = [&triple]() -> llvm::TargetMachine* {
+        const std::string& out_o, std::string& error, bool debug_opt, llvm::CodeGenOptLevel cg_level) {
+    auto makeTM = [&triple, cg_level]() -> llvm::TargetMachine* {
         std::string terr;
 #if LLVM_VERSION_MAJOR >= 21
         const llvm::Target* t = llvm::TargetRegistry::lookupTarget(llvm::Triple(triple), terr);
@@ -26184,12 +26198,13 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         if (!t) {
             return nullptr;
         }
+        // the code generation level of the whole module's emission (see getCodeGenOptLevel())
 #if LLVM_VERSION_MAJOR >= 21
         return t->createTargetMachine(llvm::Triple(triple), "generic", "",
-            llvm::TargetOptions{}, llvm::Reloc::PIC_);
+            llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #else
         return t->createTargetMachine(triple, "generic", "",
-            llvm::TargetOptions{}, llvm::Reloc::PIC_);
+            llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #endif
     };
 
@@ -26226,11 +26241,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
     // Partition into QORE_AOT_SPLIT_PARTS parts + serialize each to bitcode on the main thread
     // (in module's context).  The part count must not depend on the threads available, or the
     // object would depend on the build's load and the machine.
-    std::vector<llvm::SmallString<0>> bc;
+    // Each part's bitcode is freed by the thread that compiles it as soon as it has read it back.
+    std::vector<std::unique_ptr<llvm::SmallString<0>>> bc;
     llvm::SplitModule(module, QORE_AOT_SPLIT_PARTS,
         [&bc](std::unique_ptr<llvm::Module> mp) {
-            llvm::SmallString<0> buf;
-            llvm::raw_svector_ostream os(buf);
+            auto buf = std::make_unique<llvm::SmallString<0>>();
+            llvm::raw_svector_ostream os(*buf);
             llvm::WriteBitcodeToFile(*mp, os);
             bc.push_back(std::move(buf));
         },
@@ -26250,6 +26266,13 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         return ok;
     }
 
+    // The parts hold all of the module's code now, and its callers only destroy it after this: free its function
+    // bodies before the parts are compiled, so that they are not kept in memory alongside the parts' modules and
+    // machine code.
+    for (llvm::Function& f : module) {
+        f.deleteBody();
+    }
+
     // Codegen each partition on its own thread: re-parse the bitcode into a fresh context,
     // build a per-thread TargetMachine (not shareable across concurrent codegen), emit one .o.
     std::vector<std::string> objs(nparts);
@@ -26257,8 +26280,10 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
     std::vector<std::string> werr(nparts);
     auto worker = [&](size_t i) {
         auto ctx = std::make_unique<llvm::LLVMContext>();
-        llvm::MemoryBufferRef ref(llvm::StringRef(bc[i].data(), bc[i].size()), "aot-part");
+        llvm::MemoryBufferRef ref(llvm::StringRef(bc[i]->data(), bc[i]->size()), "aot-part");
         auto m_or = llvm::parseBitcodeFile(ref, *ctx);
+        // parseBitcodeFile() materializes the whole module and releases its reader: the bitcode is not used again
+        bc[i].reset();
         if (!m_or) {
             llvm::consumeError(m_or.takeError());
             werr[i] = "bitcode re-parse failed";
@@ -26561,8 +26586,9 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         }
     }
     if (debug_opt && all) {
-        fprintf(stderr, "AOT: parallel codegen %zu parts, threads=%u (jobs=%d, jobserver=%s)"
-            " -> %s\n", nparts, nthreads, jobs, js.available() ? "yes" : "no", out_o.c_str());
+        fprintf(stderr, "AOT: parallel codegen %zu parts, threads=%u (jobs=%d, jobserver=%s, code generation level %d)"
+            " -> %s\n", nparts, nthreads, jobs, js.available() ? "yes" : "no", static_cast<int>(cg_level),
+            out_o.c_str());
     }
     return all;
 }
@@ -26603,14 +26629,16 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
         return false;
     }
 
+    // code is generated at the level of the optimization (see getCodeGenOptLevel())
+    const llvm::CodeGenOptLevel cg_level = getCodeGenOptLevel(opt_level);
 #if LLVM_VERSION_MAJOR >= 21
     // LLVM 21+: createTargetMachine expects Triple object
     auto* tm = target->createTargetMachine(t, "generic", "",
-        llvm::TargetOptions{}, llvm::Reloc::PIC_);
+        llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #else
     // LLVM 18-20: createTargetMachine expects StringRef
     auto* tm = target->createTargetMachine(triple, "generic", "",
-        llvm::TargetOptions{}, llvm::Reloc::PIC_);
+        llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #endif
     if (!tm) {
         error = "failed to create target machine for '" + triple + "'";
@@ -26794,7 +26822,8 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     // Emit object file
     bool debug_opt = QORE_ENV_IS_SET("QORE_DEBUG_OPT");
     if (debug_opt) {
-        fprintf(stderr, "AOT: Starting object file emission (code generation)\n");
+        fprintf(stderr, "AOT: Starting object file emission (code generation level %d)\n",
+            static_cast<int>(cg_level));
         fflush(stderr);
     }
 
@@ -26851,7 +26880,7 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
         }
     }
     bool cg_ok = do_split
-        ? codegenModuleSplit(module, aot_jobs, triple, tmp_path, error, debug_opt)
+        ? codegenModuleSplit(module, aot_jobs, triple, tmp_path, error, debug_opt, cg_level)
         : codegenModuleToObject(module, tm, tmp_path, error, debug_opt);
     if (!cg_ok) {
         remove(tmp_path.c_str());
@@ -27018,16 +27047,26 @@ static bool quoteAOTLinkArgument(const std::string& value, std::string& quoted, 
     return false;
 }
 
-//! Appends the options that make an executable linked for the host depend only on its object on macOS
-/** The object an executable is linked from is deleted when it has been linked, so the debug map, in which the Mach-O
-    linker records the path and modification time of the object for a debugger, only made the executable depend on
-    where and when it was compiled; it is left out, as for a module (see appendAOTModuleLinkOptions()).
+//! Appends the platform options of an executable linked for the host
+/** On macOS, the object an executable is linked from is deleted when it has been linked, so the debug map, in which
+    the Mach-O linker records the path and modification time of the object for a debugger, only made the executable
+    depend on where and when it was compiled; it is left out, as for a module (see appendAOTModuleLinkOptions()).
+
+    On Linux, the linkers (bfd, gold and lld) check by default that the undefined symbols of the shared libraries an
+    executable needs are defined, which makes GNU ld load every library that libqore depends on (LLVM, OpenSSL and
+    the others): most of the time of the link (0.23 s of 0.27 s for a small script against a debug libqore on
+    x86_64).  libqore was linked
+    against those libraries, and the dynamic loader resolves its symbols when the executable starts, so the check is
+    skipped; an undefined symbol of the executable's own objects is still an error.  The Mach-O linker makes no such
+    check (and has no such option).
 
     @param cmd the link command to append the options to
 */
 static void appendAOTExecutableLinkOptions(std::string& cmd) {
 #ifdef __APPLE__
     cmd += " -Xlinker -S";
+#elif defined(__linux__)
+    cmd += " -Wl,--allow-shlib-undefined";
 #endif
 }
 
