@@ -840,6 +840,16 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func = nullptr);
 
+//! Decides the compile cost budget for functions of the given sizes, in LLVM instructions (qore#8296)
+/** The decision of the JIT for a module whose defined functions have these sizes (see
+    QoreJIT::getMaxJITLLVMInstructions()): returns true if they may be compiled natively with \a budget (0: no limit)
+    at \a opt_level; \a effective is set to their effective size (the smallest size of one function whose cost is at
+    least theirs) and \a in_range to true, or \a in_range to false if no budget admits them.  For the tests
+    (dbg_jit_budget_check())
+*/
+DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
+    uint64_t& effective, bool& in_range);
+
 class QoreJIT {
 public:
     enum class DeoptPolicy {
@@ -1037,12 +1047,25 @@ public:
         locals within the IR budget took 40 s and 0.9 GB to compile.  The size of the lowered module is checked
         before it is optimized: a function over it stays on the IR tier, as one over the IR budget does.
 
-        The default is 150000 LLVM instructions (a function of typed locals at the IR budget lowers to about 140000);
-        override it with the QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, where 0 means "no limit".  An
-        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit),
-        there is no limit either.
+        The budget bounds the compile cost (qore#8296): the time of the optimization and code generation of a function
+        grows with the square of its size, and the cost of a module is the sum of its functions' (the parts of a split
+        function, the members of a batch).  The budget is the size of one function that may be compiled; a module may
+        be compiled if its cost is at most that function's (see jit_check_llvm_budget() in QoreJIT.cpp).
+
+        The default depends on the optimization level (getDefaultMaxJITLLVMInstructions()); the
+        QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable sets it for every level, where 0 means "no limit".  An
+        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit), there
+        is no limit either.
+
+        @param opt_level the JIT optimization level of the compile (getEffectiveJITOptLevel())
     */
-    static uint64_t getMaxJITLLVMInstructions();
+    static uint64_t getMaxJITLLVMInstructions(int opt_level);
+
+    //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
+        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    */
+    static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
 
     //! Returns the IR instruction count from which a function is split into bounded LLVM functions before its native
     //! compilation, 0 if no function is split (qore#6379)

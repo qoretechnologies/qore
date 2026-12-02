@@ -35771,6 +35771,43 @@ static QoreValue f_dbg_method_reference_fast_calls(const QoreListNode* params, R
     return qore_dbg_method_reference_fast_calls.load(std::memory_order_relaxed);
 }
 
+//! decides the JIT's compile cost budget for functions of the given sizes (qore#8296; qore_jit_budget_check_sizes())
+/** Returns a hash: \c admitted (whether they may be compiled natively), \c effective (their effective size, or
+    \c NOTHING if no budget admits them)
+*/
+static QoreValue f_dbg_jit_budget_check(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreListNode* l = get_param_value(params, 0).get<const QoreListNode>();
+    std::vector<uint64_t> sizes;
+    ConstListIterator i(l);
+    while (i.next()) {
+        QoreValue sv = i.getValue();
+        if (sv.getType() != NT_INT) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is not an integer");
+            return QoreValue();
+        }
+        int64 v = sv.getAsBigInt();
+        if (v < 0) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is negative");
+            return QoreValue();
+        }
+        sizes.push_back(static_cast<uint64_t>(v));
+    }
+    int64 level = get_param_value(params, 1).getAsBigInt();
+    int64 budget = get_param_value(params, 2).getAsBigInt();
+    if (level < 0 || level > 3 || budget < 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid optimization level or budget");
+        return QoreValue();
+    }
+    uint64_t effective = 0;
+    bool in_range = false;
+    bool admitted = qore_jit_budget_check_sizes(sizes, static_cast<int>(level), static_cast<uint64_t>(budget),
+        effective, in_range);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("admitted", admitted, xsink);
+    h->setKeyValue("effective", in_range ? QoreValue(static_cast<int64>(effective)) : QoreValue(), xsink);
+    return h.release();
+}
+
 //! returns the number of calls through references to AOT functions that AOT code made through the functions'
 //! call-reference entries (qore#5578; see qore_rt_call_ref_t())
 static QoreValue f_dbg_function_reference_native_calls(const QoreListNode* params, RuntimeConfig& rc,
@@ -44281,6 +44318,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_method_reference_fast_calls", f_dbg_method_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_jit_budget_check", f_dbg_jit_budget_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
+        3, listTypeInfo, QORE_PARAM_NO_ARG, "sizes", bigIntTypeInfo, QORE_PARAM_NO_ARG, "level", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "budget");
     qns.addBuiltinVariant("dbg_program_registered_with_id", f_dbg_program_registered_with_id, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "id_offset");
