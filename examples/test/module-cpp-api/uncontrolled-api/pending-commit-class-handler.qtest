@@ -13,6 +13,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires uncontrolledprobe
 %requires QUnit
+%requires FsUtil
 
 %exec-class PendingCommitClassHandlerTest
 
@@ -20,7 +21,9 @@
     create a Java class, running its static initializers) sees the sandbox of the code that added the pending code to
     the Program, also when other code commits it: the sandbox is attached to the Program only when the code is
     committed, and is seen from the moment the commit starts, through the sandbox of the code that added code to the
-    Program (qore_program_get_creator_sandbox()) and the governing sandbox (qore#8243)
+    Program (qore_program_get_creator_sandbox()) and the governing sandbox (qore#8243).  It is seen in the thread that
+    holds the Program's parse lock, for every operation that takes the lock while the code is pending, and nowhere
+    else until the code is committed
 */
 class PendingCommitClassHandlerTest inherits QUnit::Test {
     private:internal {
@@ -28,6 +31,11 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
         const HS_CREATOR = 1;
         const HS_GOVERNING = 2;
         const HS_PROGRAM = 4;
+        const HS_CREATOR_POLICY = 8;
+        #! what a lookup sees in a Program to which an untrusting sandbox added code
+        const HS_PENDING = HS_CREATOR | HS_CREATOR_POLICY | HS_GOVERNING;
+
+        TmpDir tmp("pending-commit-class-handler");
     }
 
     constructor() : Test("pending commit class handler", "1.0") {
@@ -35,7 +43,13 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
         addTestCase("negative: trusted code's pending code committed with sandboxed code's", \hostPendingTest());
         addTestCase("negative: a trusted parse that commits sandboxed code's pending code", \hostParseTest());
         addTestCase("negative: the pending code of sandboxed code with a policy manager", \policyCreatorTest());
-        addTestCase("negative: a Program with a sandbox of its own", \ownSandboxTest());
+        addTestCase("negative: pending code queued in one thread and committed in another", \crossThreadTest());
+        addTestCase("negative: a file parsed in a Program with pending code of sandboxed code", \parseFileTest());
+        addTestCase("negative: a Program that the commit's code parses code into", \nestedParseTest());
+        addTestCase("control: a Program that the commit's code creates", \createdProgramTest());
+        addTestCase("control: a Program with a sandbox of its own", \ownSandboxTest());
+        addTestCase("control: a thread that does not hold the parse lock does not see the pending sandbox",
+            \otherThreadTest());
         addTestCase("positive: trusted code", \trustedTest());
         addTestCase("positive: a commit after the sandboxed code's pending code was rolled back", \rollbackTest());
         addTestCase("positive: pending code of a sandbox that trusts its code with uncontrolled APIs",
@@ -50,7 +64,7 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
         assertNothing(tenant().callFunction("add", p, code("HandledPending")));
         *hash<ExceptionInfo> ex = commit(p);
         assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
-        assertEq(HS_CREATOR | HS_GOVERNING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
         assertEq("PARSE-EXCEPTION", ex.err);
     }
 
@@ -66,7 +80,7 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
             ex = ex0;
         }
         assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
-        assertEq(HS_CREATOR | HS_GOVERNING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
         assertEq("PARSE-EXCEPTION", ex.err);
     }
 
@@ -81,7 +95,7 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
             ex = ex0;
         }
         assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
-        assertEq(HS_CREATOR | HS_GOVERNING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
         assertEq("PARSE-EXCEPTION", ex.err);
     }
 
@@ -94,8 +108,90 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
         assertNothing(tenant(sm).callFunction("add", p, code("HandledPolicy")));
         *hash<ExceptionInfo> ex = commit(p);
         assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
-        assertEq(HS_CREATOR | HS_GOVERNING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
         assertEq("PARSE-EXCEPTION", ex.err);
+    }
+
+    crossThreadTest() {
+        # queued in a background thread, committed in this one
+        Program p = program();
+        int created = UncontrolledProbe::SideEffect::handlerCreations();
+        Program t = tenant();
+        Queue q();
+        background q.push(t.callFunction("add", p, code("HandledThreadA")));
+        assertNothing(q.get());
+        *hash<ExceptionInfo> ex = commit(p);
+        assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq("PARSE-EXCEPTION", ex.err);
+
+        # queued in this thread, committed in a background thread
+        p = program();
+        assertNothing(t.callFunction("add", p, code("HandledThreadB")));
+        background q.push(commit(p));
+        ex = q.get();
+        assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq("PARSE-EXCEPTION", ex.err);
+    }
+
+    parseFileTest() {
+        # a file parsed in the Program (QoreProgram::parseFile()) commits the pending code with it
+        Program p = program();
+        string path = join_paths(tmp.path, "parse-file.q");
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(code("HandledFile"));
+        f.close();
+        int created = UncontrolledProbe::SideEffect::handlerCreations();
+        assertNothing(tenant().callFunction("add", p, "sub other() {}"));
+        *hash<ExceptionInfo> ex;
+        try {
+            UncontrolledProbe::parseFile(p, path);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq("PARSE-EXCEPTION", ex.err);
+    }
+
+    nestedParseTest() {
+        # a constant of the pending code is evaluated when the code is committed; it parses code into another Program
+        # of the host, which has the class handler
+        Program p = program();
+        UncontrolledProbe::setShared(program());
+        on_exit UncontrolledProbe::setShared();
+        int created = UncontrolledProbe::SideEffect::handlerCreations();
+        assertNothing(tenant().callFunction("add", p, sprintf("const N = UncontrolledProbe::getShared().parse(%y, "
+            "\"nested\");", code("HandledNested"))));
+        *hash<ExceptionInfo> ex = commit(p);
+        assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen() & HS_PENDING);
+        assertTrue(exists ex, "the nested parse was refused");
+    }
+
+    createdProgramTest() {
+        # a Program that a constant of the pending code creates keeps the sandbox of the code that added it
+        Program p = program();
+        assertNothing(tenant().callFunction("add", p, "const Q = new Program(PO_NEW_STYLE); "
+            "Program sub get_q() { return Q; }"));
+        assertNothing(commit(p));
+        Program q = p.callFunction("get_q");
+        assertEq(HS_CREATOR | HS_CREATOR_POLICY, UncontrolledProbe::judge(q) & (HS_CREATOR | HS_CREATOR_POLICY));
+    }
+
+    otherThreadTest() {
+        # the pending sandbox is seen only in a thread that holds the parse lock: not in this thread between the
+        # calls, nor in another thread; it is attached when the code is committed
+        Program p = program();
+        assertNothing(tenant().callFunction("add", p, "sub other() {}"));
+        assertEq(0, UncontrolledProbe::judge(p), "this thread");
+        Queue q();
+        background q.push(UncontrolledProbe::judge(p));
+        assertEq(0, q.get(), "another thread");
+        assertNothing(commit(p));
+        assertEq(HS_CREATOR | HS_CREATOR_POLICY, UncontrolledProbe::judge(p), "after the commit");
     }
 
     ownSandboxTest() {

@@ -31,6 +31,10 @@
       (qore_program_get_creator_sandbox()) and the governing sandbox (qore_sandbox_allows_uncontrolled_apis());
       <tt>SideEffect::handlerCreations()</tt> returns the number of classes it created and
       <tt>SideEffect::handlerSeen()</tt> what the last lookup saw (\c HandlerSeen; qore#8243)
+    - the function <tt>judge(Program p)</tt>, which returns what a lookup of the class handler in \c p would see in the
+      calling thread (\c HandlerSeen), and <tt>parseFile(Program p, string path)</tt>, which parses a file in \c p
+      with QoreProgram::parseFile(); <tt>setShared(*Program p)</tt> keeps a Program (or releases it with no
+      argument) that <tt>getShared()</tt> returns to code of any Program (qore#8243)
 
     Qore Programming Language
 
@@ -78,11 +82,15 @@ std::atomic<int64> handler_seen{0};
 //! what a lookup of the class handler saw
 enum HandlerSeen : int64 {
     //! the sandbox of the code that created the Program or added code to it does not trust its code
+    //! (qore_program_get_creator_sandbox())
     HS_CREATOR = 1,
     //! the governing sandbox does not allow uncontrolled APIs
     HS_GOVERNING = 2,
     //! the Program has PO_NO_UNCONTROLLED_APIS or a sandbox of its own that does not trust its code
     HS_PROGRAM = 4,
+    //! the policy manager of the sandbox of the code that created the Program or added code to it does not trust its
+    //! code (the policy manager that qore_program_get_creator_sandbox() returns)
+    HS_CREATOR_POLICY = 8,
 };
 
 qore_classid_t CID_SIDEEFFECT;
@@ -234,8 +242,11 @@ int64 handler_judge(QoreProgram* pgm) {
     QoreSandboxManager* policy = nullptr;
     SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
     SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
-    if (manager_refuses(*creator) || manager_refuses(*creator_policy)) {
+    if (manager_refuses(*creator)) {
         seen |= HS_CREATOR;
+    }
+    if (manager_refuses(*creator_policy)) {
+        seen |= HS_CREATOR_POLICY;
     }
     if (!qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All)) {
         seen |= HS_GOVERNING;
@@ -257,10 +268,61 @@ QoreClass* probe_class_handler(QoreNamespace* ns, const char* cname) {
     }
     ++handler_creations;
     std::string path = ns->getPath();
-    QoreClass* qc = new QoreClass(cname, path.c_str(), QDOM_UNCONTROLLED_API);
-    qc->addStaticMethod(nullptr, "f", Handled_f, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo);
-    ns->addSystemClass(qc);
-    return qc;
+    // deleted if the method cannot be added; the namespace takes it over unconditionally
+    QoreClassHolder qc(new QoreClass(cname, path.c_str(), QDOM_UNCONTROLLED_API));
+    static_cast<QoreClass*>(qc)->addStaticMethod(nullptr, "f", Handled_f, Public, QCF_NO_FLAGS,
+        QDOM_UNCONTROLLED_API, bigIntTypeInfo);
+    QoreClass* rv = qc.release();
+    ns->addSystemClass(rv);
+    return rv;
+}
+
+//! the Program object that setShared() keeps (referenced), or nullptr; set and read by the test's own thread
+QoreObject* shared_program = nullptr;
+
+QoreValue f_setShared(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = args->retrieveEntry(0).get<QoreObject>();
+    if (obj) {
+        obj->ref();
+    }
+    QoreObject* old = shared_program;
+    shared_program = obj;
+    if (old) {
+        old->deref(xsink);
+    }
+    return QoreValue();
+}
+
+QoreValue f_getShared(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (!shared_program) {
+        return QoreValue();
+    }
+    shared_program->ref();
+    return shared_program;
+}
+
+//! returns the Program of a Program object argument (referenced), or nullptr with an exception
+QoreProgram* program_arg(const QoreListNode* args, ExceptionSink* xsink) {
+    QoreObject* obj = args->retrieveEntry(0).get<QoreObject>();
+    return reinterpret_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+}
+
+QoreValue f_judge(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(program_arg(args, xsink), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    return handler_judge(*pgm);
+}
+
+QoreValue f_parseFile(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(program_arg(args, xsink), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const QoreStringNode* path = args->retrieveEntry(1).get<const QoreStringNode>();
+    pgm->parseFile(path->c_str(), xsink);
+    return QoreValue();
 }
 
 QoreValue SideEffect_probeDestructors(const QoreMethod& method, const void* ptr, const QoreListNode* args,
@@ -355,6 +417,14 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     QoreSimpleValue call_default(QoreValue(side_effect->getNewObjectExpression()));
     ns->addBuiltinVariant(nullptr, "call", f_call, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
         side_effect->getTypeInfo(), call_default, "s");
+
+    ns->addBuiltinVariant(nullptr, "judge", f_judge, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "p");
+    ns->addBuiltinVariant(nullptr, "setShared", f_setShared, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "p");
+    ns->addBuiltinVariant(nullptr, "getShared", f_getShared, QCF_NO_FLAGS, QDOM_DEFAULT, objectOrNothingTypeInfo);
+    ns->addBuiltinVariant(nullptr, "parseFile", f_parseFile, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 2,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "p", stringTypeInfo, QORE_PARAM_NO_ARG, "path");
 
 }
 
