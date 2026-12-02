@@ -418,7 +418,8 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
     No name has to be removed for that, so a @ref Qore::SandboxManager "sandbox" filesystem policy that allows creating
     files in the directory, but not deleting them, is enough (see @ref sandbox_unnamed_files).
 
-    If the %File was open, it is closed first.  The file has no name until it is linked:
+    If the %File was open, it is closed before the unnamed file is created, once the arguments and the policy allow
+    the creation (a refusal of either leaves it open).  The file has no name until it is linked:
     ReadOnlyFile::getFileName() returns @ref nothing for it.
 
     @par Example:
@@ -519,9 +520,10 @@ try {
     @throw UNNAMED-FILE-UNSUPPORTED the system requires a privilege to link the file by its descriptor, and
     \c /proc/self/fd is not available to link it; nothing was created
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
-    and writing a file at \a path; or a policy governs the calling code, and the file was created by code that no
-    policy governed, or in a directory where the policy of the calling code does not allow creating and writing files
-    (the file must have been created where the calling code could have created it)
+    and writing a file at \a path (and reading it, for a file opened for reading and writing); or a policy governs the
+    calling code, and the file was created by code that no policy governed, or in a directory where the policy of the
+    calling code does not allow creating and writing files (the file must have been created where the calling code could
+    have created it)
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
 

@@ -34,6 +34,8 @@ class CreateOnlyDirTest inherits QUnit::Test {
         string read_only;
         #! the directory where the policy allows creating and writing, but neither reading nor deleting
         string write_only;
+        #! the directory where the policy allows creating, writing and deleting, but not reading
+        string no_read;
         #! the sources of the copies
         string sources;
         #! a path in the create-only directory that the policy denies
@@ -105,6 +107,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         addTestCase("a target that appears while the file is written", \concurrentTargetTest());
         addTestCase("a failure of the writer leaves nothing", \writerFailureTest());
         addTestCase("a directory where the policy allows creating and writing but not reading", \writeOnlyTest());
+        addTestCase("a directory where the policy allows deleting but not reading", \noReadTest());
         addTestCase("unnamed files not supported", \unsupportedTest());
         addTestCase("the temporary file is used where deleting is allowed", \deleteAllowedTest());
         addTestCase("code restricted from the file system cannot call the functions", \restrictedTest());
@@ -117,9 +120,10 @@ string sub fdp_create_locked(string root, string name, string data) {
         create_only = dir + DirSep + "create-only";
         read_only = dir + DirSep + "read-only";
         write_only = dir + DirSep + "write-only";
+        no_read = dir + DirSep + "no-read";
         sources = dir + DirSep + "sources";
         denied = create_only + DirSep + "denied";
-        map mkdir($1), (allowed, create_only, read_only, write_only, sources);
+        map mkdir($1), (allowed, create_only, read_only, write_only, no_read, sources);
 
         try {
             File f();
@@ -138,6 +142,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
         manager.addFilesystemAllowedPath(read_only, QSEC_READ);
         manager.addFilesystemAllowedPath(write_only, QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(no_read, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
         manager.addFilesystemAllowedPath(sources, QSEC_READ);
         manager.addFilesystemDeniedPath(denied);
         sandbox = new Program(PO_NEW_STYLE);
@@ -153,7 +158,7 @@ string sub fdp_create_locked(string root, string name, string data) {
 
     setUp() {
         # every test starts with empty target directories
-        foreach string d in ((allowed, create_only, read_only, write_only)) {
+        foreach string d in ((allowed, create_only, read_only, write_only, no_read)) {
             foreach string name in (listNames(d)) {
                 remove_path(d + DirSep + name);
             }
@@ -292,6 +297,26 @@ string sub fdp_create_locked(string root, string name, string data) {
             expected = ("dangling", "exact", "fdp", "upload");
         }
         assertEq(expected, listNames(write_only), "nothing is left");
+    }
+
+    #! the temporary file cannot be checked before it is removed without read access: the unnamed file is used, so
+    #! that nothing is left behind on any error
+    noReadTest() {
+        string path = no_read + DirSep + "out";
+        string r = sandbox.callFunction("create", path, "data");
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq((), listNames(no_read), "nothing is created");
+            return;
+        }
+        assertEq("ok", r);
+        assertEq("data", readFile(path));
+        assertEq(("out",), listNames(no_read), "no temporary file is left");
+        # an existing target, which cannot be checked before the file is written, and a failure of the writer
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq("WRITER-ERROR", sandbox.callFunction("create_failing", no_read + DirSep + "failed"));
+        assertEq("data", readFile(path), "the existing file is kept");
+        assertEq(("out",), listNames(no_read), "nothing is left");
     }
 
     existingTargetTest() {

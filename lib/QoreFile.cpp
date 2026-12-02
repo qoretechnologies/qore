@@ -993,10 +993,19 @@ int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
                 return -1;
             }
         }
-        if (!smh->checkFilesystemAccess(path, QSEC_CREATE | QSEC_WRITE, xsink)) {
+        // the file stays open through the object at its new path: a file that can be read through the object
+        // needs read access at the path, as for an open of the path for reading and writing
+        int fl = fcntl(fd, F_GETFL);
+        if (fl == -1) {
+            xsink->raiseErrnoException("FILE-LINK-ERROR", errno, "cannot link the unnamed file to '%s'",
+                qore_msg_path(path).c_str());
             return -1;
         }
-        int rc = q_sandbox_pin_path(*smh.get(), path, QSEC_CREATE | QSEC_WRITE, true, pin, xsink);
+        int link_access = QSEC_CREATE | QSEC_WRITE | ((fl & O_ACCMODE) == O_WRONLY ? 0 : QSEC_READ);
+        if (!smh->checkFilesystemAccess(path, link_access, xsink)) {
+            return -1;
+        }
+        int rc = q_sandbox_pin_path(*smh.get(), path, link_access, true, pin, xsink);
         if (rc == -1) {
             return -1;
         }

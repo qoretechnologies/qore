@@ -90,6 +90,7 @@ bool sub allowed(string path, int modes) {
         addTestCase("code restricted from the file system cannot use the methods", \restrictedTest());
         addTestCase("a sandbox cannot link an unnamed file that it did not create", \lentTest());
         addTestCase("File::chmod() under a policy refuses a file without a name", \chmodNoNameTest());
+        addTestCase("a file open for reading is linked only where the policy allows reading", \readWriteLinkTest());
         set_return_value(main());
     }
 
@@ -629,6 +630,35 @@ bool sub allowed(string path, int modes) {
         assertRegex("^FILESYSTEM-ACCESS-DENIED: .*no name that the security policy can be applied to",
             readFile(result));
         assertEq(0600, hstat(out).mode & 07777, "the mode of the file of stdout is unchanged");
+    }
+
+    #! an unnamed file opened for reading and writing stays readable through the object at its new path, so the link
+    #! needs read access at the path too, as an open of the path for reading and writing would
+    readWriteLinkTest() {
+        checkSupported();
+        string base = mkbase("rw-link");
+        string rw = base + DirSep + "rw";
+        string wo = base + DirSep + "wo";
+        map mkdir($1), (rw, wo);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(rw, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(wo, QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse("string sub link(string dir, int flags, string path) { try { File f(); "
+            "f.openUnnamed(dir, 0600, flags); f.write(\"data\"); f.linkUnnamed(path); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "rw-link");
+        # opened for reading and writing: refused where the policy does not allow reading, and nothing is created
+        assertRegex("^FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("link", rw, O_RDWR, wo + DirSep + "rw"));
+        assertEq((), listNames(wo), "nothing is created");
+        # opened for writing only: linked
+        assertEq("ok", sandbox.callFunction("link", rw, O_WRONLY, wo + DirSep + "wo"));
+        assertEq("data", readFile(wo + DirSep + "wo"));
+        # opened for reading and writing, where the policy allows reading: linked
+        assertEq("ok", sandbox.callFunction("link", rw, O_RDWR, rw + DirSep + "rw"));
+        assertEq("data", readFile(rw + DirSep + "rw"));
+        assertEq(("rw",), listNames(rw), "nothing else is left");
     }
 
     #! skips the test if unnamed files are not supported here

@@ -1251,16 +1251,17 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         another process created a file at \a path in the meantime
         (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
 
-        Renaming the temporary file, and removing it if it cannot be published, needs delete access in the directory.
-        Where the @ref Qore::SandboxManager "sandbox" filesystem policy in force for the caller allows creating (and
-        writing) files in the directory but not deleting them (see @ref sandbox_unnamed_files), the file is instead
-        created unnamed in the directory with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and
+        Renaming the temporary file, and removing it if it cannot be published, needs delete access in the directory
+        (and read access, to check that the temporary path still names the temporary file).  Where the
+        @ref Qore::SandboxManager "sandbox" filesystem policy in force for the caller allows creating (and writing)
+        files in the directory but not deleting or not reading them (see @ref sandbox_unnamed_files), the file is
+        instead created unnamed in the directory with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and
         linked to \a path with @ref Qore::File::linkUnnamed() "File::linkUnnamed()", which never replaces a file
         there; no name is ever removed, and if the file cannot be written or linked, the unnamed file disappears, so
         nothing is left behind (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
         Unnamed files are supported only on Linux, on file systems that support them; elsewhere the function raises
         \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.  Without a policy, or where the
-        policy also allows deleting in the directory, the temporary file is used.
+        policy also allows deleting and reading in the directory, the temporary file is used.
 
         @param path the path of the file to create, which must not exist
         @param write the code that writes the data of the file to the open file that it is given; it must not close
@@ -1315,10 +1316,11 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
         string dir = dirname(path);
         # the temporary file is removed by its rename, and by the cleanup if it cannot be published, which needs delete
-        # access in the directory: where the file-system policy in force for the caller allows creating but not
-        # deleting files there, the file is created unnamed and linked to its path instead (qore#8259)
+        # access in the directory, and read access to check that the temporary path still names the temporary file:
+        # where the file-system policy in force for the caller allows creating but not deleting or reading files
+        # there, the file is created unnamed and linked to its path instead (qore#8259)
         if (!SandboxManager::isFilesystemAccessAllowed(join_paths(dir, "." + get_random_string(16) + ".tmp"),
-                QSEC_DELETE)) {
+                QSEC_DELETE | QSEC_READ)) {
             create_file_no_replace_unnamed(path, dir, write, mode, exact_mode);
             return;
         }
