@@ -25697,11 +25697,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
     // Partition into QORE_AOT_SPLIT_PARTS parts + serialize each to bitcode on the main thread
     // (in module's context).  The part count must not depend on the threads available, or the
     // object would depend on the build's load and the machine.
-    std::vector<llvm::SmallString<0>> bc;
+    // Each part's bitcode is freed by the thread that compiles it as soon as it has read it back.
+    std::vector<std::unique_ptr<llvm::SmallString<0>>> bc;
     llvm::SplitModule(module, QORE_AOT_SPLIT_PARTS,
         [&bc](std::unique_ptr<llvm::Module> mp) {
-            llvm::SmallString<0> buf;
-            llvm::raw_svector_ostream os(buf);
+            auto buf = std::make_unique<llvm::SmallString<0>>();
+            llvm::raw_svector_ostream os(*buf);
             llvm::WriteBitcodeToFile(*mp, os);
             bc.push_back(std::move(buf));
         },
@@ -25721,6 +25722,13 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         return ok;
     }
 
+    // The parts hold all of the module's code now, and its callers only destroy it after this: free its function
+    // bodies before the parts are compiled, so that they are not kept in memory alongside the parts' modules and
+    // machine code.
+    for (llvm::Function& f : module) {
+        f.deleteBody();
+    }
+
     // Codegen each partition on its own thread: re-parse the bitcode into a fresh context,
     // build a per-thread TargetMachine (not shareable across concurrent codegen), emit one .o.
     std::vector<std::string> objs(nparts);
@@ -25728,8 +25736,10 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
     std::vector<std::string> werr(nparts);
     auto worker = [&](size_t i) {
         auto ctx = std::make_unique<llvm::LLVMContext>();
-        llvm::MemoryBufferRef ref(llvm::StringRef(bc[i].data(), bc[i].size()), "aot-part");
+        llvm::MemoryBufferRef ref(llvm::StringRef(bc[i]->data(), bc[i]->size()), "aot-part");
         auto m_or = llvm::parseBitcodeFile(ref, *ctx);
+        // parseBitcodeFile() materializes the whole module and releases its reader: the bitcode is not used again
+        bc[i].reset();
         if (!m_or) {
             llvm::consumeError(m_or.takeError());
             werr[i] = "bitcode re-parse failed";
