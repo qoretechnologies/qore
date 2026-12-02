@@ -253,6 +253,16 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         return h;
     }
 
+    #! starts an operation: the error that the start raised, or "ok"
+    private static string startError(code start) {
+        try {
+            start();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
     #! a stream that the client gives no credit, beside a stream of the same connection that the client takes at
     #! twice the minimum rate: the progress of the other stream does not renew the operation's timeout of the first,
     #! which ends with it (qoretechnologies/qore#7280)
@@ -359,9 +369,13 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                 new BinaryInputStream(binary(strmul("x", 1024 * 1024))));
             hash<auto> h = execSend(s, op, 30s);
             # the failed operation is still referenced: it released the socket's non-blocking claim when it ended
-            # (qore#8298)
-            # the connection's own operation
-            h.conn = execSend(s, s.startPollReadHttp2Request(), 4000);
+            # (qore#8298); the connection's own operation starts, and the failed operation, aborted and released
+            # while it runs, leaves its claim
+            AbstractPollOperation conn = s.startPollReadHttp2Request();
+            op.abort();
+            delete op;
+            h.claim = startError(sub () { s.startPollReadHttp2Request(); });
+            h.conn = execSend(s, conn, 4000);
             return h;
         });
         RawHttp2Client c(ls.getPort(), True, 0);
@@ -373,6 +387,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         hash<auto> h = result.get(30s);
         client_done.dec();
         assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the streamed response ended for the rate: %y", h));
+        assertEq("SOCKET-NON-BLOCK-ERROR", h.claim, "the connection's operation keeps its claim");
         assertEq("HTTP2-SEND-BOUND-ERROR", h.conn.err, sprintf("the connection's operation ended it: %y", h.conn));
         assertLt(2000, h.conn.ms, "at once, not with the operation's timeout");
     }
@@ -406,9 +421,13 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                 new BinaryInputStream(binary(strmul("x", 1024 * 1024))));
             hash<auto> h = execSend(s, op, 30s);
             # the failed operation is still referenced: it released the socket's non-blocking claim when it ended
-            # (qore#8298)
-            # the connection's own operation
-            h.conn = execSend(s, s.startPollReadHttp2Request(), 4000);
+            # (qore#8298); the connection's own operation starts, and the failed operation, aborted and released
+            # while it runs, leaves its claim
+            AbstractPollOperation conn = s.startPollReadHttp2Request();
+            op.abort();
+            delete op;
+            h.claim = startError(sub () { s.startPollReadHttp2Request(); });
+            h.conn = execSend(s, conn, 4000);
             return h;
         });
         RawHttp2Client c(ls.getPort(), True, 0);
@@ -418,6 +437,7 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         hash<auto> h = result.get(30s);
         client_done.dec();
         assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the streamed response ended for the rate: %y", h));
+        assertEq("SOCKET-NON-BLOCK-ERROR", h.claim, "the connection's operation keeps its claim");
         assertEq("HTTP2-SEND-BOUND-ERROR", h.conn.err, sprintf("the connection's operation ended it: %y", h.conn));
         assertLt(2000, h.conn.ms, "at once, not with the operation's timeout");
     }

@@ -18438,8 +18438,7 @@ void SocketAcceptPollOperation::initLocked(ExceptionSink* xsink) {
             state = SPS_ACCEPTING;
         }
         if (*xsink) {
-            sock->priv->clearNonBlockAccept();
-            set_non_block_accept = false;
+            releaseAcceptClaimLocked();
         }
     }
     if (!*xsink && poll_state) {
@@ -18526,8 +18525,8 @@ QoreHashNode* SocketAcceptPollOperation::continuePoll(ExceptionSink* xsink) {
         } else {
             accepted();
         }
-        sock->priv->clearNonBlockAccept();
-        set_non_block_accept = false;
+        // once: an accept that has ended (and is continued again) has released its claim already (qore#8298)
+        releaseAcceptClaimLocked();
     } else {
         assert(!*xsink);
     }

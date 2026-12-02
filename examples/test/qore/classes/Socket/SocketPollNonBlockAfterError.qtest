@@ -152,8 +152,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(failed), "the failed connect is not continued");
         failed.abort();
         remove failed;
-        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { client.startPollRecvString(1); }),
-            "the new connect keeps its claim");
+        # a socket that is connecting is not open yet: another connect checks the claim
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () {
+            client.startPollConnect("127.0.0.1:" + listener.getSocketInfo().port);
+        }), "the new connect keeps its claim");
         assertEq(NOTHING, drive(next), "the new connect completes");
         assertTrue(client.isOpen());
     }
@@ -172,7 +174,11 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(failed), "the failed handshake is not continued");
         failed.abort();
         remove failed;
-        assertSuccessorClaim(client, next, server);
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { client.startPollRecvString(1); }),
+            "the receive keeps its claim");
+        # the socket's TLS session failed, so the receive is not completed: it is aborted, which releases its claim
+        next.abort();
+        assertEq("ok", startResult(sub () { client.startPollRecvString(1); }), "the aborted receive released its claim");
     }
 
     acceptClosedTest() {
