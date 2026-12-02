@@ -4905,7 +4905,9 @@ size_t QoreIRToLLVM::getExitPhiBudget() const {
     // between 48 and 96 statements, 14M in the table form); the hot functions of the perf rows have at most 168
     // operands (run_tc() of the tc row: 8 locals, 21 edges), and keep their locals in SSA form below this budget
     constexpr size_t jit_default_budget = 192;
-    return aot_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget() : jit_default_budget;
+    // the size reference mode lowers the form that the JIT's size budget is measured on (setSizeReferenceMode())
+    return aot_mode || size_reference_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget()
+        : jit_default_budget;
 }
 
 bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
@@ -17363,6 +17365,7 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
         nested_lowering.setSharedDebugInfo(active_di_builder, di_cu);
     }
     nested_lowering.setEmitDebugInfo(emit_debug_info);
+    nested_lowering.setSizeReferenceMode(size_reference_mode);
     nested_lowering.setDeferredExceptionChecking(deferred_exception_checking);
     if (batch_callees) {
         nested_lowering.setBatchCallees(batch_callees);
@@ -18187,9 +18190,11 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
     // check (not where the checks are deferred, nor right after an invoke whose normal edge has a clear sink), one
     // runtime call makes the stores, the event and the test of the sink, so that the cold block is a call and a branch
     // (qore#8186); the location is restored after the branch, on the path without an exception, as before.  A step
-    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies
+    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies.
+    // The size reference mode emits the inline form, which the JIT's size budget is measured on
+    // (setSizeReferenceMode())
     const bool checked = !(deferred_exception_checking && !inst->exception_target) && !skip_next_exception_check
-        && !inst->result.isValid();
+        && !inst->result.isValid() && !size_reference_mode;
     if (checked) {
         llvm::Value* pending;
         if (synthetic) {

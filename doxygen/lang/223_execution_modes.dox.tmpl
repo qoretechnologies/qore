@@ -219,7 +219,12 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     about 66000).  The limit is set with the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable; \c 0 means "no
     limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is \c 0, there is no limit either.  With
     \c QORE_JIT_TIMING, a compilation skipped for it is reported with the lowered size (since %Qore 3.0;
-    <a href="https://github.com/qoretechnologies/qore/issues/7174">issue 7174</a>).
+    <a href="https://github.com/qoretechnologies/qore/issues/7174">issue 7174</a>).  The size is that of the code
+    before the reductions of its size that the JIT makes (such as the release of the locals of a function with many
+    exception checks with a table): a function whose reduced code is over a quarter of the limit is lowered again
+    without them to measure it, so that the reductions make the functions that compile natively cheaper without
+    making more functions compile natively; \c QORE_JIT_TIMING reports that measurement as a size reference lowering
+    (<a href="https://github.com/qoretechnologies/qore/issues/8186">issue 8186</a>).
 
     The native code that runs the pending \c on_exit, \c on_success and \c on_error handlers of a function publishes
     the locals of the function to the runtime before they run and reloads them afterwards.  Written at each place

@@ -37,6 +37,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
+#include <functional>
+#include <memory>
 #include <unistd.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -1774,6 +1777,86 @@ static bool jit_check_llvm_function_budget(const std::string& func_name, const l
     return false;
 }
 
+//! A module lowered in the size reference mode, which a compile checks its LLVM budget on (qore#8186)
+/** The context is destroyed after the module, which is declared after it
+*/
+struct QoreJITReferenceModule {
+    std::unique_ptr<llvm::LLVMContext> ctx;
+    std::unique_ptr<llvm::Module> module;
+};
+
+//! Lowers the code of a compile into a module in the given mode; returns false with \a error set if it fails
+using qore_jit_lower_t = std::function<bool(llvm::LLVMContext& ctx, llvm::Module& module, bool reference,
+    std::string& error)>;
+
+//! Returns the module that the LLVM budget of a compile is checked on (qore#8186)
+/** The budget (QoreJIT::getMaxJITLLVMInstructions()) bounds the size of the code that the lowering makes before any
+    reduction of its size: a lowering that reduces the size of the code that the JIT generates emits the form that it
+    replaces in the size reference mode (QoreIRToLLVM::setSizeReferenceMode()), so that the reduction makes the
+    functions that compile natively cheaper without making more functions compile natively.  This is the one place
+    where that size is taken:
+    - a lowered \a module larger than the budget is checked as it is: a reduction only makes code smaller;
+    - one of at most a quarter of the budget is checked as it is as well: the reductions together remove less than
+      three quarters of the code of any function;
+    - between the two, the code is lowered again with \a lower in the size reference mode, into a module of its own
+      in a context of its own, and that module is checked; nothing of it reaches the compile.
+
+    The size is that of the module, or of its largest function for a split function (see jit_check_llvm_budget(),
+    jit_check_llvm_function_budget()).
+
+    @return the module to check: \a module or the module of \a ref, or nullptr if the reference lowering failed or
+    threw an exception, with \a error set: the function then stays on the IR tier
+*/
+static const llvm::Module* qore_jit_budget_module(const std::string& func_name, const llvm::Module& module,
+        size_t split_helpers, const llvm::DataLayout& data_layout, const qore_jit_lower_t& lower,
+        QoreJITReferenceModule& ref, std::string& error) {
+    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
+    if (!budget) {
+        return &module;
+    }
+    size_t size = 0;
+    if (split_helpers) {
+        for (const llvm::Function& f : module) {
+            // not a cancellation point: bounded by the size of the module, as in jit_check_llvm_function_budget()
+            if (!f.isDeclaration()) {
+                size = std::max(size, static_cast<size_t>(f.getInstructionCount()));
+            }
+        }
+    } else {
+        size = static_cast<size_t>(module.getInstructionCount());
+    }
+    if (size <= budget / 4 || size > budget) {
+        return &module;
+    }
+    std::string ref_error;
+    bool ok = false;
+    try {
+        ref.ctx = std::make_unique<llvm::LLVMContext>();
+        ref.module = std::make_unique<llvm::Module>("qore_jit_reference_" + func_name, *ref.ctx);
+        ref.module->setDataLayout(data_layout);
+        ok = lower(*ref.ctx, *ref.module, true, ref_error);
+    } catch (const std::exception& e) {
+        ref_error = e.what();
+    }
+    if (!ok) {
+        ref.module.reset();
+        ref.ctx.reset();
+        error = "function '" + func_name + "' was not compiled natively: the lowering that its size budget is "
+            "measured on failed (" + ref_error + "); it remains on the IR tier";
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+            fprintf(stderr, "[JIT] skipped native compilation of '%s' (the size reference lowering failed: %s)\n",
+                func_name.c_str(), ref_error.c_str());
+        }
+        return nullptr;
+    }
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions, %zu as lowered\n",
+            func_name.c_str(), static_cast<size_t>(ref.module->getInstructionCount()),
+            static_cast<size_t>(module.getInstructionCount()));
+    }
+    return ref.module.get();
+}
+
 static bool jit_check_size_budget(const std::string& func_name, size_t instruction_count,
         std::string& error) {
     const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
@@ -2163,37 +2246,46 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     auto module = std::make_unique<llvm::Module>("qore_jit_" + func_name, *ctx);
     module->setDataLayout(jit->getDataLayout());
 
-    // the helpers of a split function are lowered first, so that the calls of the coordinator bind to their
-    // definitions, and are never inlined: inlined, they would make the function that the split bounds again
-    for (const auto& helper : split_helpers) {
-        // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
-        QoreIRToLLVM lowering(*ctx);
-        if (!lowering.lowerFunction(*helper, *module, error)) {
-            return false;
+    // the lowering of the function into a module, also in the size reference mode (see qore_jit_budget_module())
+    auto lower = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference, std::string& lerror) -> bool {
+        // the helpers of a split function are lowered first, so that the calls of the coordinator bind to their
+        // definitions, and are never inlined: inlined, they would make the function that the split bounds again
+        for (const auto& helper : split_helpers) {
+            // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
+            QoreIRToLLVM lowering(lctx);
+            lowering.setSizeReferenceMode(reference);
+            if (!lowering.lowerFunction(*helper, lmodule, lerror)) {
+                return false;
+            }
+            if (llvm::Function* f = lmodule.getFunction(helper->name)) {
+                f->addFnAttr(llvm::Attribute::NoInline);
+            }
         }
-        if (llvm::Function* f = module->getFunction(helper->name)) {
-            f->addFnAttr(llvm::Attribute::NoInline);
-        }
-    }
 
-    // Lower IR to LLVM IR
-    // NOTE: the lowering object must be destroyed before we transfer the module/context
-    // to the JIT (addIRModule + lookup below), because QoreIRToLLVM holds an IRBuilder
-    // with DebugLoc metadata references into the LLVMContext.  After addIRModule() +
-    // lookup() trigger materialization, the JIT may free the context; destroying the
-    // IRBuilder afterwards would crash in MetadataTracking::untrack().
-    {
-        QoreIRToLLVM lowering(*ctx);
+        // Lower IR to LLVM IR
+        // NOTE: the lowering object must be destroyed before we transfer the module/context
+        // to the JIT (addIRModule + lookup below), because QoreIRToLLVM holds an IRBuilder
+        // with DebugLoc metadata references into the LLVMContext.  After addIRModule() +
+        // lookup() trigger materialization, the JIT may free the context; destroying the
+        // IRBuilder afterwards would crash in MetadataTracking::untrack().
+        QoreIRToLLVM lowering(lctx);
+        lowering.setSizeReferenceMode(reference);
         if (deopt_counter) {
             lowering.setDeoptCounter(deopt_counter);
         }
         if (symbol_name) {
             lowering.setSymbolName(*symbol_name);
         }
-        if (!lowering.lowerFunction(func, *module, error)) {
-            return false;
-        }
+        return lowering.lowerFunction(func, lmodule, lerror);
+    };
+    if (!lower(*ctx, *module, false, error)) {
+        return false;
     }
+
+    // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186)
+    QoreJITReferenceModule reference;
+    const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count,
+        jit->getDataLayout(), lower, reference, error);
 
     // the optimization level is read from the Program while the lowering phase lasts
     const int opt_level = getEffectiveJITOptLevel(func.pgm);
@@ -2204,14 +2296,20 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     bgEndLowering();
 
     // a function whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier;
-    // the code generation of a split function is bounded by the size of the largest of its functions
-    if (!split_helper_count ? !jit_check_llvm_budget(func_name, *module, error)
-            : !jit_check_llvm_function_budget(func_name, *module, split_helper_count, error)) {
+    // the code generation of a split function is bounded by the size of the largest of its functions; the size is
+    // that of the code before the reductions of its size (qore_jit_budget_module(), qore#8186)
+    if (!budget_module) {
+        return false;
+    }
+    if (!split_helper_count ? !jit_check_llvm_budget(func_name, *budget_module, error)
+            : !jit_check_llvm_function_budget(func_name, *budget_module, split_helper_count, error)) {
         if (over_llvm_budget && !split_helper_count) {
             *over_llvm_budget = true;
         }
         return false;
     }
+    reference.module.reset();
+    reference.ctx.reset();
 
     // Run LLVM optimization passes
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
@@ -2602,268 +2700,304 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         callee_names.push_back(callee.ir_func->name);
     }
 
-    // Forward-declare all callee functions in the module so they can be referenced
-    // before their bodies are lowered.  All JIT functions share the same signature:
-    // uint64_t fname(ExceptionSink* xsink)
-    auto* i64_ty = llvm::Type::getInt64Ty(*ctx);
-    auto* ptr_ty = llvm::PointerType::get(*ctx, 0);
-    auto* fn_type = llvm::FunctionType::get(i64_ty, {ptr_ty}, false);
-    for (const auto& callee : callees) {
-        llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
-                callee.ir_func->name, *module);
-    }
-
-    // Forward-declare fast entry functions for Approach B eligible callees:
-    // uint64_t callee_fast(arg0, arg1, ..., ptr xsink)
-    for (const auto& callee : callees) {
-        auto info_it = batch_callee_map.find(callee.variant);
-        if (info_it == batch_callee_map.end()
-                || (!info_it->second.approach_b_eligible && !info_it->second.ref_fast_entry)) {
-            continue;
+    // the lowering of the batch into a module, also in the size reference mode (see qore_jit_budget_module()):
+    // returns 1 when the batch was lowered, 0 when it failed, and -1 when a member failed to lower, and the root is
+    // compiled alone instead; \a syms and \a abis receive the symbols and the fast entry ABIs that the module defines
+    auto lower_batch = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference,
+            std::vector<std::string>& syms, std::vector<std::pair<std::string, std::string>>& abis,
+            std::string& lerror) -> int {
+        // Forward-declare all callee functions in the module so they can be referenced
+        // before their bodies are lowered.  All JIT functions share the same signature:
+        // uint64_t fname(ExceptionSink* xsink)
+        auto* i64_ty = llvm::Type::getInt64Ty(lctx);
+        auto* ptr_ty = llvm::PointerType::get(lctx, 0);
+        auto* fn_type = llvm::FunctionType::get(i64_ty, {ptr_ty}, false);
+        for (const auto& callee : callees) {
+            llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
+                    callee.ir_func->name, lmodule);
         }
-        const std::vector<BatchCalleeParamKind>* param_kinds =
-            info_it != batch_callee_map.end() ? &info_it->second.param_kinds : nullptr;
-        auto* double_ty = llvm::Type::getDoubleTy(*ctx);
-        std::vector<llvm::Type*> fast_params;
-        fast_params.reserve(callee.num_params + callee.capture_locals.size() + 1);
-        for (unsigned i = 0; i < callee.num_params; ++i) {
-            if (i && !(i % 100)
-                    && qore_check_cancel(nullptr, "JIT batch fast-entry declaration parameter setup")) {
-                error = "cancelled during JIT batch fast-entry declaration parameter setup";
-                return false;
-            }
-            BatchCalleeParamKind kind = param_kinds && i < param_kinds->size()
-                ? (*param_kinds)[i] : BatchCalleeParamKind::Boxed;
-            fast_params.push_back(qore_jit_fast_entry_param_type(kind, i64_ty, double_ty));
-        }
-        for (size_t i = 0; i < info_it->second.capture_kinds.size(); ++i) {
-            if (i && !(i % 100)
-                    && qore_check_cancel(nullptr,
-                        "JIT batch closure capture declaration")) {
-                error = "cancelled during JIT batch closure capture declaration";
-                return false;
-            }
-            fast_params.push_back(qore_jit_fast_entry_param_type(
-                info_it->second.capture_kinds[i], i64_ty, double_ty));
-        }
-        fast_params.push_back(ptr_ty);  // xsink
-        llvm::Type* fast_return_ty = i64_ty;
-        if (info_it->second.return_kind == BatchCalleeReturnKind::NativeFloat) {
-            fast_return_ty = double_ty;
-        } else if (info_it->second.return_kind == BatchCalleeReturnKind::NativeBool) {
-            fast_return_ty = llvm::Type::getInt1Ty(*ctx);
-        }
-        auto* fast_fn_type = llvm::FunctionType::get(fast_return_ty, fast_params, false);
-        std::string fast_name = callee.ir_func->name + "_fast";
-        llvm::Function* fast_fn = llvm::Function::Create(fast_fn_type,
-                llvm::Function::ExternalLinkage, fast_name, *module);
-        // Mark as InlineHint for LLVM's inliner
-        fast_fn->addFnAttr(llvm::Attribute::InlineHint);
-    }
 
-    // Also forward-declare the root function
-    llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
-            root_func.name, *module);
-
-    // Create shared debug info for all functions in this batch module
-    llvm::DIBuilder di_builder(*module);
-    auto* di_file = di_builder.createFile("<jit-batch>", ".");
-    auto* di_cu = di_builder.createCompileUnit(
-        llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
-    if (!module->getModuleFlag("Dwarf Version")) {
-        module->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
-    }
-    if (!module->getModuleFlag("Debug Info Version")) {
-        module->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
-                llvm::DEBUG_METADATA_VERSION);
-    }
-
-    auto lower_fast_entry = [&](const BatchCallee& callee, const BatchCalleeInfo& callee_info,
-            llvm::Function* fast_fn) -> bool {
-        const std::string& fast_name = callee_info.fast_name;
-        // Build param mapping: LocalVar* → LLVM function arg value
-        const UserVariantBase* uvb = callee.variant->getUserVariantBase();
-        const UserSignature* sig = uvb->getUserSignature();
-        std::unordered_map<const void*, llvm::Value*> param_map;
-        std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
-        for (unsigned i = 0; i < callee.num_params; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT fast entry parameter mapping")) {
-                error = "cancelled during JIT fast entry parameter mapping";
-                return false;
-            }
-            // the argument of a parameter that the caller of a reference parameter fast entry binds on the runtime
-            // stack is ignored: the body reads and writes the parameter there (issue #7271)
-            if (callee_info.ref_fast_entry && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
-                fast_fn->getArg(i)->setName(std::string("ref_arg") + std::to_string(i));
+        // Forward-declare fast entry functions for Approach B eligible callees:
+        // uint64_t callee_fast(arg0, arg1, ..., ptr xsink)
+        for (const auto& callee : callees) {
+            auto info_it = batch_callee_map.find(callee.variant);
+            if (info_it == batch_callee_map.end()
+                    || (!info_it->second.approach_b_eligible && !info_it->second.ref_fast_entry)) {
                 continue;
             }
-            const void* key = reinterpret_cast<const void*>(sig->lv[i]);
-            param_map[key] = fast_fn->getArg(i);
-            param_kind_map[key] = i < callee_info.param_kinds.size()
-                ? callee_info.param_kinds[i] : BatchCalleeParamKind::Boxed;
-            fast_fn->getArg(i)->setName(std::string("arg") + std::to_string(i));
-        }
-        for (size_t i = 0; i < callee_info.capture_locals.size(); ++i) {
-            if (i && !(i % 100)
-                    && qore_check_cancel(nullptr,
-                        "JIT batch closure capture mapping")) {
-                error = "cancelled during JIT batch closure capture mapping";
-                return false;
+            const std::vector<BatchCalleeParamKind>* param_kinds =
+                info_it != batch_callee_map.end() ? &info_it->second.param_kinds : nullptr;
+            auto* double_ty = llvm::Type::getDoubleTy(lctx);
+            std::vector<llvm::Type*> fast_params;
+            fast_params.reserve(callee.num_params + callee.capture_locals.size() + 1);
+            for (unsigned i = 0; i < callee.num_params; ++i) {
+                if (i && !(i % 100)
+                        && qore_check_cancel(nullptr, "JIT batch fast-entry declaration parameter setup")) {
+                    lerror = "cancelled during JIT batch fast-entry declaration parameter setup";
+                    return 0;
+                }
+                BatchCalleeParamKind kind = param_kinds && i < param_kinds->size()
+                    ? (*param_kinds)[i] : BatchCalleeParamKind::Boxed;
+                fast_params.push_back(qore_jit_fast_entry_param_type(kind, i64_ty, double_ty));
             }
-            const void* key = reinterpret_cast<const void*>(
-                callee_info.capture_locals[i]);
-            unsigned arg_index = callee.num_params + static_cast<unsigned>(i);
-            param_map[key] = fast_fn->getArg(arg_index);
-            param_kind_map[key] = callee_info.capture_kinds[i];
-            fast_fn->getArg(arg_index)->setName(
-                std::string("capture") + std::to_string(i));
+            for (size_t i = 0; i < info_it->second.capture_kinds.size(); ++i) {
+                if (i && !(i % 100)
+                        && qore_check_cancel(nullptr,
+                            "JIT batch closure capture declaration")) {
+                    lerror = "cancelled during JIT batch closure capture declaration";
+                    return 0;
+                }
+                fast_params.push_back(qore_jit_fast_entry_param_type(
+                    info_it->second.capture_kinds[i], i64_ty, double_ty));
+            }
+            fast_params.push_back(ptr_ty);  // xsink
+            llvm::Type* fast_return_ty = i64_ty;
+            if (info_it->second.return_kind == BatchCalleeReturnKind::NativeFloat) {
+                fast_return_ty = double_ty;
+            } else if (info_it->second.return_kind == BatchCalleeReturnKind::NativeBool) {
+                fast_return_ty = llvm::Type::getInt1Ty(lctx);
+            }
+            auto* fast_fn_type = llvm::FunctionType::get(fast_return_ty, fast_params, false);
+            std::string fast_name = callee.ir_func->name + "_fast";
+            llvm::Function* fast_fn = llvm::Function::Create(fast_fn_type,
+                    llvm::Function::ExternalLinkage, fast_name, lmodule);
+            // Mark as InlineHint for LLVM's inliner
+            fast_fn->addFnAttr(llvm::Attribute::InlineHint);
         }
 
-        QoreIRToLLVM fast_lowering(*ctx);
-        if (callee.deopt_counter) {
-            fast_lowering.setDeoptCounter(callee.deopt_counter);
-        }
-        fast_lowering.setBatchCallees(&batch_callee_map);
-        fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
-        fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
-            nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
-        return fast_lowering.lowerFunction(*callee.ir_func, *module, error);
-    };
+        // Also forward-declare the root function
+        llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
+                root_func.name, lmodule);
 
-    // Lower bodies for callees that aren't already compiled
-    for (const auto& callee : callees) {
-        if (!already_compiled.count(callee.ir_func->name)) {
-            // Lower standard entry (only if not already compiled)
-            QoreIRToLLVM lowering(*ctx);
+        // Create shared debug info for all functions in this batch module
+        llvm::DIBuilder di_builder(lmodule);
+        auto* di_file = di_builder.createFile("<jit-batch>", ".");
+        auto* di_cu = di_builder.createCompileUnit(
+            llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
+        if (!lmodule.getModuleFlag("Dwarf Version")) {
+            lmodule.addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
+        }
+        if (!lmodule.getModuleFlag("Debug Info Version")) {
+            lmodule.addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                    llvm::DEBUG_METADATA_VERSION);
+        }
+
+        auto lower_fast_entry = [&](const BatchCallee& callee, const BatchCalleeInfo& callee_info,
+                llvm::Function* fast_fn) -> bool {
+            const std::string& fast_name = callee_info.fast_name;
+            // Build param mapping: LocalVar* → LLVM function arg value
+            const UserVariantBase* uvb = callee.variant->getUserVariantBase();
+            const UserSignature* sig = uvb->getUserSignature();
+            std::unordered_map<const void*, llvm::Value*> param_map;
+            std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
+            for (unsigned i = 0; i < callee.num_params; ++i) {
+                if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT fast entry parameter mapping")) {
+                    lerror = "cancelled during JIT fast entry parameter mapping";
+                    return 0;
+                }
+                // the argument of a parameter that the caller of a reference parameter fast entry binds on the runtime
+                // stack is ignored: the body reads and writes the parameter there (issue #7271)
+                if (callee_info.ref_fast_entry && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                    fast_fn->getArg(i)->setName(std::string("ref_arg") + std::to_string(i));
+                    continue;
+                }
+                const void* key = reinterpret_cast<const void*>(sig->lv[i]);
+                param_map[key] = fast_fn->getArg(i);
+                param_kind_map[key] = i < callee_info.param_kinds.size()
+                    ? callee_info.param_kinds[i] : BatchCalleeParamKind::Boxed;
+                fast_fn->getArg(i)->setName(std::string("arg") + std::to_string(i));
+            }
+            for (size_t i = 0; i < callee_info.capture_locals.size(); ++i) {
+                if (i && !(i % 100)
+                        && qore_check_cancel(nullptr,
+                            "JIT batch closure capture mapping")) {
+                    lerror = "cancelled during JIT batch closure capture mapping";
+                    return 0;
+                }
+                const void* key = reinterpret_cast<const void*>(
+                    callee_info.capture_locals[i]);
+                unsigned arg_index = callee.num_params + static_cast<unsigned>(i);
+                param_map[key] = fast_fn->getArg(arg_index);
+                param_kind_map[key] = callee_info.capture_kinds[i];
+                fast_fn->getArg(arg_index)->setName(
+                    std::string("capture") + std::to_string(i));
+            }
+
+            QoreIRToLLVM fast_lowering(lctx);
+            fast_lowering.setSizeReferenceMode(reference);
             if (callee.deopt_counter) {
-                lowering.setDeoptCounter(callee.deopt_counter);
+                fast_lowering.setDeoptCounter(callee.deopt_counter);
             }
-            // Callees also get the batch map so they can call each other directly
+            fast_lowering.setBatchCallees(&batch_callee_map);
+            fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+            fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
+                nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
+            return fast_lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
+        };
+
+        // Lower bodies for callees that aren't already compiled
+        for (const auto& callee : callees) {
+            if (!already_compiled.count(callee.ir_func->name)) {
+                // Lower standard entry (only if not already compiled)
+                QoreIRToLLVM lowering(lctx);
+                lowering.setSizeReferenceMode(reference);
+                if (callee.deopt_counter) {
+                    lowering.setDeoptCounter(callee.deopt_counter);
+                }
+                // Callees also get the batch map so they can call each other directly
+                lowering.setBatchCallees(&batch_callee_map);
+                lowering.setSharedDebugInfo(&di_builder, di_cu);
+                if (!lowering.lowerFunction(*callee.ir_func, lmodule, lerror)) {
+                    if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
+                        return 0;
+                    }
+                    // If a callee fails to lower, fall back to compiling root alone
+                    printd(2, "QoreJIT::compileFunctionBatch() callee '%s' lowering failed: %s\n",
+                        callee.ir_func->name.c_str(), lerror.c_str());
+                    if (!reference && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+                        fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
+                            callee.ir_func->name.c_str(), lerror.c_str(), root_func_name.c_str());
+                    }
+                    lerror.clear();
+                    return -1;
+                }
+            }
+
+            if (!already_compiled.count(callee.ir_func->name)) {
+                syms.push_back(callee.ir_func->name);
+            }
+
+            // Lower fast entry for Approach B eligible callees (even if standard entry
+            // is already compiled) unless an earlier batch module already defined it
+            auto fast_info = batch_callee_map.find(callee.variant);
+            if (fast_info != batch_callee_map.end()
+                    && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
+                    && !already_defined_fast.count(callee.ir_func->name + "_fast")) {
+                std::string fast_name = callee.ir_func->name + "_fast";
+                llvm::Function* fast_fn = lmodule.getFunction(fast_name);
+                assert(fast_fn && "fast entry function must be forward-declared");
+
+                if (!lower_fast_entry(callee, fast_info->second, fast_fn)) {
+                    if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
+                        return 0;
+                    }
+                    // the fast entry was declared before the batch was lowered, and the code of the other members (and
+                    // the callee's own standard entry) may call it already: the module is not compiled with an entry
+                    // that has no body, and the root is compiled alone instead, as when a callee fails (qore#6313)
+                    printd(2, "QoreJIT::compileFunctionBatch() fast entry '%s' lowering failed: %s\n",
+                        fast_name.c_str(), lerror.c_str());
+                    if (!reference && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+                        fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
+                            fast_name.c_str(), lerror.c_str(), root_func_name.c_str());
+                    }
+                    lerror.clear();
+                    return -1;
+                } else {
+                    // the ABI is recorded with the symbol only once the entry is actually defined: a later batch that
+                    // finds the name skips lowering the body, so recording a failed entry would bind its callers to a
+                    // symbol that was never defined
+                    abis.emplace_back(fast_name, qore_jit_fast_entry_abi_key(fast_info->second));
+                    syms.push_back(std::move(fast_name));
+                }
+            }
+        }
+
+        // Lower the root function last (can call all callees)
+        {
+            QoreIRToLLVM lowering(lctx);
+            lowering.setSizeReferenceMode(reference);
+            if (root_deopt_counter) {
+                lowering.setDeoptCounter(root_deopt_counter);
+            }
             lowering.setBatchCallees(&batch_callee_map);
             lowering.setSharedDebugInfo(&di_builder, di_cu);
-            if (!lowering.lowerFunction(*callee.ir_func, *module, error)) {
-                if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
-                    return false;
-                }
-                // If a callee fails to lower, fall back to compiling root alone
-                printd(2, "QoreJIT::compileFunctionBatch() callee '%s' lowering failed: %s\n",
-                    callee.ir_func->name.c_str(), error.c_str());
-                if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                    fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
-                        callee.ir_func->name.c_str(), error.c_str(), root_func_name.c_str());
-                }
-                error.clear();
-                return compileFunctionInternal(root_func, error, root_deopt_counter);
+            if (!lowering.lowerFunction(root_func, lmodule, lerror)) {
+                return 0;
             }
         }
 
-        if (!already_compiled.count(callee.ir_func->name)) {
-            new_batch_symbols.push_back(callee.ir_func->name);
-        }
-
-        // Lower fast entry for Approach B eligible callees (even if standard entry
-        // is already compiled) unless an earlier batch module already defined it
-        auto fast_info = batch_callee_map.find(callee.variant);
-        if (fast_info != batch_callee_map.end()
-                && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
-                && !already_defined_fast.count(callee.ir_func->name + "_fast")) {
-            std::string fast_name = callee.ir_func->name + "_fast";
-            llvm::Function* fast_fn = module->getFunction(fast_name);
-            assert(fast_fn && "fast entry function must be forward-declared");
-
-            if (!lower_fast_entry(callee, fast_info->second, fast_fn)) {
-                if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
-                    return false;
+        // A caller may request an owning entry after an earlier batch compiled the borrowing entry. Lower
+        // only the missing bodies needed for those specializations. Calls of the borrowing entry still bind
+        // to the earlier module. Lowering a body can request more entries for its own callees.
+        std::vector<llvm::Function*> borrowed_templates;
+        if (!already_defined_fast.empty()) {
+            std::unordered_map<std::string, const BatchCallee*> earlier;
+            size_t scanned = 0;
+            for (const auto& callee : callees) {
+                if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry collection")) {
+                    lerror = "cancelled during JIT owning entry collection";
+                    return 0;
                 }
-                // the fast entry was declared before the batch was lowered, and the code of the other members (and
-                // the callee's own standard entry) may call it already: the module is not compiled with an entry
-                // that has no body, and the root is compiled alone instead, as when a callee fails (qore#6313)
-                printd(2, "QoreJIT::compileFunctionBatch() fast entry '%s' lowering failed: %s\n",
-                    fast_name.c_str(), error.c_str());
-                if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                    fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
-                        fast_name.c_str(), error.c_str(), root_func_name.c_str());
+                const auto& info = batch_callee_map.at(callee.variant);
+                if (info.approach_b_eligible && already_defined_fast.count(info.fast_name)) {
+                    earlier.emplace(info.fast_name, &callee);
                 }
-                error.clear();
-                return compileFunctionInternal(root_func, error, root_deopt_counter);
-            } else {
-                // the ABI is recorded with the symbol only once the entry is actually defined: a later batch that
-                // finds the name skips lowering the body, so recording a failed entry would bind its callers to a
-                // symbol that was never defined
-                new_fast_entry_abis.emplace_back(fast_name, qore_jit_fast_entry_abi_key(fast_info->second));
-                new_batch_symbols.push_back(std::move(fast_name));
+            }
+            for (llvm::Function& fn : lmodule) {
+                if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry specialization")) {
+                    lerror = "cancelled during JIT owning entry specialization";
+                    return 0;
+                }
+                auto pos = fn.getName().rfind(QORE_OWNED_FAST_ENTRY_INFIX);
+                if (!fn.isDeclaration() || pos == llvm::StringRef::npos) {
+                    continue;
+                }
+                auto it = earlier.find(fn.getName().take_front(pos).str());
+                if (it == earlier.end()) {
+                    continue;
+                }
+                const BatchCallee& callee = *it->second;
+                const auto& info = batch_callee_map.at(callee.variant);
+                llvm::Function* fast_fn = lmodule.getFunction(info.fast_name);
+                if (!lower_fast_entry(callee, info, fast_fn)) {
+                    return 0;
+                }
+                borrowed_templates.push_back(fast_fn);
+                earlier.erase(it);
             }
         }
-    }
 
-    // Lower the root function last (can call all callees)
+        // Finalize shared debug info after all functions are lowered
+        di_builder.finalize();
+        if (!QoreIRToLLVM::materializeOwnedFastEntries(lmodule, lerror)) {
+            return 0;
+        }
+        for (size_t i = 0; i < borrowed_templates.size(); ++i) {
+            if (i && !(i % 10) && qore_check_cancel(nullptr, "JIT owning entry template cleanup")) {
+                lerror = "cancelled during JIT owning entry template cleanup";
+                return 0;
+            }
+            llvm::Function* fast_fn = borrowed_templates[i];
+            fast_fn->deleteBody();
+            fast_fn->setSubprogram(nullptr);
+        }
+
+        return 1;
+    };
     {
-        QoreIRToLLVM lowering(*ctx);
-        if (root_deopt_counter) {
-            lowering.setDeoptCounter(root_deopt_counter);
-        }
-        lowering.setBatchCallees(&batch_callee_map);
-        lowering.setSharedDebugInfo(&di_builder, di_cu);
-        if (!lowering.lowerFunction(root_func, *module, error)) {
+        int rc = lower_batch(*ctx, *module, false, new_batch_symbols, new_fast_entry_abis, error);
+        if (!rc) {
             return false;
+        }
+        if (rc < 0) {
+            error.clear();
+            return compileFunctionInternal(root_func, error, root_deopt_counter);
         }
     }
 
-    // A caller may request an owning entry after an earlier batch compiled the borrowing entry. Lower
-    // only the missing bodies needed for those specializations. Calls of the borrowing entry still bind
-    // to the earlier module. Lowering a body can request more entries for its own callees.
-    std::vector<llvm::Function*> borrowed_templates;
-    if (!already_defined_fast.empty()) {
-        std::unordered_map<std::string, const BatchCallee*> earlier;
-        size_t scanned = 0;
-        for (const auto& callee : callees) {
-            if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry collection")) {
-                error = "cancelled during JIT owning entry collection";
-                return false;
+    // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186); a member
+    // that fails to lower in the size reference mode leaves the batch on the IR tier, as an exception there does
+    QoreJITReferenceModule reference;
+    const llvm::Module* budget_module = qore_jit_budget_module(root_func_name, *module, 0, jit->getDataLayout(),
+        [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool ref, std::string& lerror) -> bool {
+            std::vector<std::string> syms;
+            std::vector<std::pair<std::string, std::string>> abis;
+            int rc = lower_batch(lctx, lmodule, ref, syms, abis, lerror);
+            if (rc < 0 && lerror.empty()) {
+                lerror = "a member of the batch failed to lower";
             }
-            const auto& info = batch_callee_map.at(callee.variant);
-            if (info.approach_b_eligible && already_defined_fast.count(info.fast_name)) {
-                earlier.emplace(info.fast_name, &callee);
-            }
-        }
-        for (llvm::Function& fn : *module) {
-            if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry specialization")) {
-                error = "cancelled during JIT owning entry specialization";
-                return false;
-            }
-            auto pos = fn.getName().rfind(QORE_OWNED_FAST_ENTRY_INFIX);
-            if (!fn.isDeclaration() || pos == llvm::StringRef::npos) {
-                continue;
-            }
-            auto it = earlier.find(fn.getName().take_front(pos).str());
-            if (it == earlier.end()) {
-                continue;
-            }
-            const BatchCallee& callee = *it->second;
-            const auto& info = batch_callee_map.at(callee.variant);
-            llvm::Function* fast_fn = module->getFunction(info.fast_name);
-            if (!lower_fast_entry(callee, info, fast_fn)) {
-                return false;
-            }
-            borrowed_templates.push_back(fast_fn);
-            earlier.erase(it);
-        }
-    }
-
-    // Finalize shared debug info after all functions are lowered
-    di_builder.finalize();
-    if (!QoreIRToLLVM::materializeOwnedFastEntries(*module, error)) {
-        return false;
-    }
-    for (size_t i = 0; i < borrowed_templates.size(); ++i) {
-        if (i && !(i % 10) && qore_check_cancel(nullptr, "JIT owning entry template cleanup")) {
-            error = "cancelled during JIT owning entry template cleanup";
-            return false;
-        }
-        llvm::Function* fast_fn = borrowed_templates[i];
-        fast_fn->deleteBody();
-        fast_fn->setSubprogram(nullptr);
-    }
+            return rc > 0;
+        }, reference, error);
 
     // the optimization level is read from the Program while the lowering phase lasts
     const int opt_level = getEffectiveJITOptLevel(root_func.pgm);
@@ -2874,13 +3008,19 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     // work owns, and the names were copied above.
     bgEndLowering();
 
-    // a batch whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier
-    if (!jit_check_llvm_budget(root_func_name, *module, error)) {
+    // a batch whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier; the
+    // size is that of the code before the reductions of its size (qore_jit_budget_module(), qore#8186)
+    if (!budget_module) {
+        return false;
+    }
+    if (!jit_check_llvm_budget(root_func_name, *budget_module, error)) {
         if (over_llvm_budget) {
             *over_llvm_budget = true;
         }
         return false;
     }
+    reference.module.reset();
+    reference.ctx.reset();
 
     // Run LLVM optimization passes
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);

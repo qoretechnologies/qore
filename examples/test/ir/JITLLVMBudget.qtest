@@ -85,7 +85,7 @@ class JITLLVMBudgetTest inherits QUnit::Test {
 
     testSettings() {
         string code = getCode(20, False);
-        int size = loweredSize(code);
+        int size = measuredSize(code);
         assertTrue(size > 0, "the lowered size is reported");
         # a budget under the function's size keeps it on the IR tier, one at its size compiles it
         hash<auto> r = run(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + (size - 1));
@@ -135,6 +135,24 @@ class JITLLVMBudgetTest inherits QUnit::Test {
     #! returns True if big() was compiled to native code
     private static bool compiledNatively(hash<auto> r) {
         return (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size() == 1;
+    }
+
+    #! the size that the budget is checked on: that of the size reference lowering of a function whose lowered size
+    #! is between a quarter of the budget and the budget, with its lowered size as the budget (qore#8186)
+    private int measuredSize(string code) {
+        int size = loweredSize(code);
+        if (!size) {
+            return 0;
+        }
+        hash<auto> r = run(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + size);
+        foreach string line in (r.trace) {
+            *list<*string> m = regex_extract(line, "^\\[JIT\\] size reference lowering of 'big@[^']*': ([0-9]+) LLVM "
+                + "instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+        return size;
     }
 
     #! returns the lowered size of big() in \a code, which a compilation skipped for it reports, or 0

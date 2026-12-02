@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class JitSizeBudgetReferenceTest
+
+#! The JIT's size budget is measured on the code before the reductions of its size (qore#8186)
+/** A function whose lowered code is larger than QORE_JIT_MAX_LLVM_INSTRUCTIONS stays on the IR tier.  The lowering
+    makes the code of most functions smaller than it did (the step events of a debugger in one runtime call, the locals
+    of a function with many exit edges released with the cleanup table), which made functions just over the budget
+    compile natively, at a compile cost that the budget is there to avoid.  The budget is now checked on the code that
+    the lowering makes in its size reference mode, without those reductions, for a function whose reduced code is
+    between a quarter of the budget and the budget (qore_jit_budget_module() in QoreJIT.cpp); smaller and larger
+    functions are checked as they are lowered, without lowering them again.
+
+    The tests set the budget around the sizes that the trace of each fixture reports: the reduced size (with a budget
+    of 1, which every function exceeds) and the size of the reference lowering (with the reduced size as the budget).
+    A top-level function and a function compiled with a callee as a batch are checked.
+*/
+class JitSizeBudgetReferenceTest inherits QUnit::Test {
+    public {
+        #! the statements of the fixtures: each assigns a local of its own, as the flat cases of qore#8143
+        const Statements = 120;
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir dir("qore-jit-size-budget-reference-");
+    }
+
+    constructor() : QUnit::Test("JIT size budget reference", "1.0", \ARGV) {
+        addTestCase("a top-level function between the reduced and the reference size stays on the IR tier",
+            \testTopLevel());
+        addTestCase("a batch between the reduced and the reference size stays on the IR tier", \testBatch());
+        addTestCase("a function under a quarter of the budget is not lowered again", \testSmall());
+        set_return_value(main());
+    }
+
+    #! the top-level fixture: Statements distinct locals each assigned once
+    private static string topLevelCode() {
+        list<string> l = ("%modern", "int x = 1;");
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("int y%d;", i);
+        }
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("y%d = x + %d;", i, i);
+        }
+        l += sprintf("printf(\"%%d\\n\", y%d);", Statements - 1);
+        return l.join("\n") + "\n";
+    }
+
+    #! the batch fixture: the same body in a function that calls a small function, both called twice
+    private static string batchCode() {
+        list<string> l = ("%modern", "int sub g(int v) { return v + 1; }", "int sub big(int x) {");
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("    int y%d;", i);
+        }
+        for (int i = 0; i < Statements; ++i) {
+            l += sprintf("    y%d = g(x) + %d;", i, i);
+        }
+        l += sprintf("    return y%d;", Statements - 1);
+        l += "}";
+        l += "printf(\"%d\\n\", big(1));";
+        l += "printf(\"%d\\n\", big(2));";
+        return l.join("\n") + "\n";
+    }
+
+    private string writeFixture(string name, string code) {
+        string path = dir.path + "/" + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    #! runs a fixture in jit mode with a size budget; returns the result
+    private hash<ExecModeHarness::ModeRunResult> runWith(string path, *int budget) {
+        string env = ExecModeHarness::TraceEnv;
+        if (exists budget) {
+            env += " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + budget;
+        }
+        return ExecModeHarness::run_command(sprintf("%s --exec-mode=jit %s", qore_bin, path), NOTHING, env);
+    }
+
+    #! the LLVM instructions of \a func in a trace line that reports that the budget was exceeded, or NOTHING
+    private static *int skippedSize(list<string> trace, string func) {
+        foreach string line in (trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] skipped native compilation of '" + func
+                + "@[^']*' \\(LLVM budget exceeded; ([0-9]+) LLVM instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+    }
+
+    #! the sizes of \a func in its reference lowering trace line, or NOTHING if it was not lowered again
+    private static *list<int> referenceSizes(list<string> trace, string func) {
+        foreach string line in (trace) {
+            *list<*string> m = line.regexExtract("^\\[JIT\\] size reference lowering of '" + func
+                + "@[^']*': ([0-9]+) LLVM instructions, ([0-9]+) as lowered");
+            if (m) {
+                return (m[0].toInt(), m[1].toInt());
+            }
+        }
+    }
+
+    #! true if \a func was compiled natively according to the trace
+    private static bool compiled(list<string> trace, string func) {
+        # a background compile, or the synchronous compile of top-level code
+        string bg_prefix = "[BG-JIT] compiled '" + func + "@";
+        string sync_prefix = "[JIT] compiled '" + func + "@";
+        foreach string line in (trace) {
+            if (line.equalPartial(bg_prefix) || line.equalPartial(sync_prefix)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! checks that \a func of the fixture stays on the IR tier with a budget between its reduced and its reference size
+    private checkWindow(string name, string code, string func) {
+        string path = writeFixture(name, code);
+        string expected = trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path)));
+
+        # the reduced size: every function exceeds a budget of 1, and is checked as it is lowered
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
+        *int reduced = skippedSize(r.trace, func);
+        assertTrue(exists reduced, name + ": the reduced size is reported: " + r.trace.join("\n"));
+        if (!exists reduced) {
+            return;
+        }
+        assertEq(expected, trim(r.stdout), name + ": result on the IR tier");
+
+        # with the reduced size as the budget, the function is lowered again in the size reference mode, which is
+        # larger, and stays on the IR tier
+        r = runWith(path, reduced);
+        *list<int> sizes = referenceSizes(r.trace, func);
+        assertTrue(exists sizes, name + ": the reference lowering is made: " + r.trace.join("\n"));
+        if (!exists sizes) {
+            return;
+        }
+        assertEq(reduced, sizes[1], name + ": the size as lowered");
+        assertGt(reduced, sizes[0], name + ": the reductions make the code smaller");
+        assertEq(sizes[0], skippedSize(r.trace, func), name + ": the budget is checked on the reference size");
+        assertFalse(compiled(r.trace, func), name + ": stays on the IR tier");
+        assertEq(expected, trim(r.stdout), name + ": result with the reduced size as the budget");
+
+        # with the reference size as the budget, it compiles natively
+        r = runWith(path, sizes[0]);
+        assertTrue(compiled(r.trace, func), name + ": compiled with the reference size as the budget: "
+            + r.trace.join("\n"));
+        assertEq(expected, trim(r.stdout), name + ": result compiled natively");
+    }
+
+    testTopLevel() {
+        checkWindow("toplevel", topLevelCode(), "_toplevel");
+    }
+
+    testBatch() {
+        checkWindow("batch", batchCode(), "big");
+    }
+
+    #! a function under a quarter of the budget is checked as it is lowered: no second lowering
+    testSmall() {
+        string path = writeFixture("small", topLevelCode());
+        hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
+        *int reduced = skippedSize(r.trace, "_toplevel");
+        assertTrue(exists reduced, "the reduced size is reported");
+        if (!exists reduced) {
+            return;
+        }
+        # a quarter of the budget is the reduced size
+        r = runWith(path, reduced * 4);
+        assertFalse(exists referenceSizes(r.trace, "_toplevel"), "no reference lowering at a quarter of the budget");
+        assertTrue(compiled(r.trace, "_toplevel"), "compiled natively");
+        # nor with the default budget
+        r = runWith(path);
+        assertFalse(exists referenceSizes(r.trace, "_toplevel"), "no reference lowering with the default budget");
+        assertTrue(compiled(r.trace, "_toplevel"), "compiled natively with the default budget");
+    }
+}

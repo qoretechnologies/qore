@@ -331,6 +331,19 @@ public:
         emit_debug_info = v;
     }
 
+    //! Lowers in the size reference mode: the code that the JIT's size budget is measured on (qore#8186)
+    /** The JIT keeps a function on the IR tier when its lowered code is larger than
+        QoreJIT::getMaxJITLLVMInstructions(); that size is measured on the code that the lowering made before any
+        reduction of the size of the lowered code, so that a reduction makes the functions that it compiles cheaper
+        without making more functions compile natively (see qore_jit_reference_instruction_count() in QoreJIT.cpp).
+        Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
+        this mode: the step events of a debugger (emitDebugStepHook()) and the release of the locals and iterators
+        with the cleanup table below getCleanupPhiBudget() (getExitPhiBudget()) do.
+    */
+    void setSizeReferenceMode(bool v) {
+        size_reference_mode = v;
+    }
+
     //! Enable deferred exception checking for code proven not to observe exceptions
     //! before function exit.
     //! This is not semantics-preserving for ordinary code: later instructions can
@@ -2322,6 +2335,8 @@ private:
     // Controls whether DWARF is emitted (-g / --strip-debug-info).
     // Default true to match existing behavior; qcc flag flips it.
     bool emit_debug_info = true;
+    //! true when lowering the code that the JIT's size budget is measured on (see setSizeReferenceMode())
+    bool size_reference_mode = false;
     // Owned DIBuilder for single-function-per-module case
     std::unique_ptr<llvm::DIBuilder> di_builder;
     // Shared DIBuilder/CU for multi-function-per-module case (AOT/batch)
@@ -2679,8 +2694,9 @@ private:
 
     //! The PHI-operand budget of the exits above which the locals and iterators are released with the tables of the
     //! cleanup frame (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray())
-    /** getCleanupPhiBudget() in AOT code and where QORE_JIT_CLEANUP_PHI_BUDGET is set; otherwise 192 in the JIT,
-        whose compile time the PHIs dominate long before the 4096 of getCleanupPhiBudget() (qore#8186)
+    /** getCleanupPhiBudget() in AOT code, where QORE_JIT_CLEANUP_PHI_BUDGET is set and in the size reference mode
+        (setSizeReferenceMode()); otherwise 192 in the JIT, whose compile time the PHIs dominate long before the 4096
+        of getCleanupPhiBudget() (qore#8186)
     */
     size_t getExitPhiBudget() const;
 

@@ -1213,6 +1213,25 @@ temporaries are not affected: their exits keep the table calls that
 `gateExitCleanupCalls()` gates (qore#8197), and `inlineExitCleanupCalls()` still
 compares its releases with `getCleanupPhiBudget()`.
 
+**The size reference mode.** The JIT's size budget (`QORE_JIT_MAX_LLVM_INSTRUCTIONS`,
+`jit_check_llvm_budget()` and `jit_check_llvm_function_budget()` in `QoreJIT.cpp`) is
+measured on the code that the lowering makes without the reductions of the size of
+the code, so that a reduction makes the functions that compile natively cheaper
+without making more functions compile natively (a function of 1600 top-level
+statements that stayed on the IR tier compiled in 17 s with the reductions above,
+#8143). `qore_jit_budget_module()` is the one place that takes that size: a lowered
+module (of a function, a split function or a batch) over the budget, or at most a
+quarter of it, is checked as it is; between the two, the code is lowered again with
+`QoreIRToLLVM::setSizeReferenceMode()` into a module and a context of their own,
+which the budget is checked on and which are then destroyed; a failure or an
+exception of that lowering keeps the function on the IR tier. `QORE_JIT_TIMING`
+reports it as a size reference lowering. **Every lowering that reduces the size of
+the code that the JIT generates must emit the form it replaces in the size reference
+mode**: `emitDebugStepHook()` emits the inline step event, and `getExitPhiBudget()` is
+`getCleanupPhiBudget()` there; nested lowerings inherit the mode
+(`lowerNestedFunction()`). The quarter assumes that the reductions together remove
+less than three quarters of the code of any function.
+
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator
 cleanup is written both in the shared error-return block and, by
