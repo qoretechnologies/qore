@@ -4025,6 +4025,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         return nullptr;
     }
 
+    // Refuse reloading a module that has already been unloaded during process shutdown, so a destructor that loads a
+    // module requiring a deleted module (or reloading itself) cannot trigger an endless teardown loop (qore#5578).
+    if (teardown_deleted.find(name) != teardown_deleted.end()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot load module '%s': the module "
+            "has already been unloaded during process shutdown", name);
+        return nullptr;
+    }
+
     // check for recursive / concurrent loads
     while (true) {
         module_load_map_t::iterator i = module_load_map.find(name);
@@ -8776,6 +8784,10 @@ bool QoreModuleManager::deleteUnrequiredNativeModule() {
         if (required.find(i->first) == required.end()) {
             printd(5, "QoreModuleManager::deleteUnrequiredNativeModule() deleting '%s'\n", i->first);
             QoreAbstractModule* m = i->second;
+            {
+                AutoLocker al(mutex);
+                teardown_deleted.insert(m->getName());
+            }
             map.erase(i);
             delete m;
             return true;
@@ -8826,6 +8838,13 @@ void QoreModuleManager::deleteUserModule(module_map_t::iterator i) {
     // requires in its place (qore#7310)
     passNativeRequirementsToImporters(m->getName());
     removeUserModuleDependency(m->getName(), orig_name);
+    {
+        AutoLocker al(mutex);
+        teardown_deleted.insert(m->getName());
+        if (orig_name) {
+            teardown_deleted.insert(orig_name);
+        }
+    }
     map.erase(i);
     delete m;
 }
@@ -9109,11 +9128,19 @@ void QoreModuleManager::cleanup() {
             deleteUserModule(i);
         } else {
             QoreAbstractModule* m = i->second;
+            {
+                AutoLocker al(mutex);
+                teardown_deleted.insert(m->getName());
+            }
             map.erase(i);
             delete m;
         }
         // If a destructor loaded a new module during teardown, rebuild the dependency graph so the late-loaded
-        // module is deleted before any provider module it requires (qore#5578).
+        // module is deleted before any provider module it requires (qore#5578).  Name-only detection is sufficient
+        // because teardown_deleted prevents reloading any module already deleted in this teardown.  rebuild_graph()
+        // reads current QoreModuleManager state (including runtime_importer_map edges updated by
+        // passNativeRequirementsToImporters() during deleteUserModule()), so the rebuilt graph reflects all live
+        // modules and propagated native dependencies.
         bool late_loaded = false;
         for (const auto& entry : map) {
             if (required_mods.find(entry.first) == required_mods.end()) {
@@ -9122,11 +9149,6 @@ void QoreModuleManager::cleanup() {
             }
         }
         if (late_loaded) {
-            {
-                ExceptionSink xsink;
-                qore_aot_clear_all_module_namespace_data(xsink);
-                qore_aot_clear_all_module_opaque_targets(xsink);
-            }
             rebuild_graph();
             continue;
         }
@@ -9148,6 +9170,10 @@ void QoreModuleManager::cleanup() {
     }
 
     assert(modset.empty());
+    {
+        AutoLocker al(mutex);
+        teardown_deleted.clear();
+    }
 }
 
 void QoreModuleManager::issueParseCmd(const QoreProgramLocation* loc, const char* mname, const QoreString& cmd) {

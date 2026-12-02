@@ -11,4 +11,5 @@ module TdZzzLate {
 class TdZzzLateTracker {
     destructor() { printf("late destroyed\n"); }
 }
+public const TdZzzLateKeepObj = new TdBbbKeepObj();
 public const TdZzzLateValue = new TdZzzLateTracker();
