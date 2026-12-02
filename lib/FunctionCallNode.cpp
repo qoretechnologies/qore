@@ -564,12 +564,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execByNameImpl(Lexic
             return QoreValue();
         }
         const qore_class_private* priv = qore_class_private::get(*o->getClass());
-        std::optional<QoreMethodDispatchEntry> dispatch_entry;
         if (priv->mayNeedCrossProgramDispatchEntry(o->getProgram())) {
-            dispatch_entry.emplace(xsink);
+            // out of line: the dispatch entry would enlarge the frame of exec()
+            return execByNameTmpArgsDispatchEntry<Lexical>(policy, o, c_str, ctx, rc, xsink);
         }
-        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink,
-            dispatch_entry ? &*dispatch_entry : nullptr);
+        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink);
         if (*xsink) {
             return QoreValue();
         }
@@ -582,6 +581,31 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execByNameImpl(Lexic
         }
     }
     return qore_class_private::get(*o->getClass())->evalMethodWithPolicy<Lexical>(policy, o, c_str, args, ctx, rc, xsink, explicit_inst);
+}
+
+// documented in FunctionCallNode.h
+template <bool Lexical>
+QORE_INTERN_NOINLINE QoreValue AbstractMethodCallNode::execByNameTmpArgsDispatchEntry(LexicalSemanticPolicy policy,
+        QoreObject* o, const char* c_str, const qore_class_private* ctx, RuntimeConfig& rc, ExceptionSink* xsink)
+        const {
+    const QoreTypeParamInstantiation* explicit_inst = getExplicitTypeParamInstantiation();
+    const qore_class_private* priv = qore_class_private::get(*o->getClass());
+    {
+        // released before the fallback below, as when the method is not found
+        QoreMethodDispatchEntry dispatch_entry(xsink);
+        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink, &dispatch_entry);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (w) {
+            if (reusable_tmp_args && args) {
+                return execReusableTmpArgs<Lexical>(policy, *w, rc, o, ctx, nullptr, xsink);
+            }
+            return qore_method_private::evalTmpArgsWithPolicy<Lexical>(policy, *w, xsink, rc, o, args, ctx, nullptr,
+                nullptr, explicit_inst);
+        }
+    }
+    return priv->evalMethodWithPolicy<Lexical>(policy, o, c_str, args, ctx, rc, xsink, explicit_inst);
 }
 
 QoreValue AbstractMethodCallNode::exec(QoreObject* o, const char* c_str, const qore_class_private* ctx,
