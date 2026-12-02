@@ -12,6 +12,15 @@
 
 %exec-class FailedTlsHandshakeTest
 
+#! Minimal AbstractHttpPollConnection stub for driving Http1ClientPollOperationBase in tests
+class DummyHttpPollConnection inherits AbstractHttpPollConnection {
+    constructor() : AbstractHttpPollConnection() {
+    }
+    onConnectionReady() {}
+    onConnectionError(hash<ExceptionInfo> err) {}
+    onConnectionClosed() {}
+}
+
 #! Verifies that a failed or abandoned TLS handshake clears the socket's TLS state (qore#8305)
 /** When a client or server TLS handshake fails (e.g., non-TLS peer) or is abandoned mid-handshake,
     the socket must not remain in TLS mode (isSecure() == False), subsequent plain I/O must not
@@ -28,6 +37,10 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
         addTestCase("blocking upgradeServerToSSL against non-TLS client", \blockingServerNonTlsTest());
         addTestCase("poll startPollUpgradeServerToSSL against non-TLS client", \pollServerNonTlsTest());
         addTestCase("abandoned startPollUpgradeServerToSSL mid-handshake", \abandonedServerPollTest());
+        addTestCase("layered TLS failure closes proxy tunnel socket", \layeredClientNonTlsTest());
+        addTestCase("abandoned layered TLS handshake closes proxy tunnel socket", \layeredClientAbandonedTest());
+        addTestCase("constructor alloc failure rolls back client TLS state", \constructorAllocFailureClientTest());
+        addTestCase("constructor alloc failure rolls back server TLS state", \constructorAllocFailureServerTest());
         set_return_value(main());
     }
 
@@ -243,5 +256,135 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
 
         p.client.send("sabd");
         assertEq("sabd", p.server.recv(4, 2s), "plain server recv succeeds after abandoned handshake");
+    }
+
+    private hash<auto> startHttpsProxy(bool send_bad_inner_tls) {
+        Socket listener();
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Counter done(1);
+        Queue stop_q();
+        background sub () {
+            on_exit done.dec();
+            Socket srv;
+            try {
+                srv = listener.acceptSSL(5s);
+                # Read HTTP CONNECT request headers
+                string req = "";
+                while (req.find("\r\n\r\n") < 0) {
+                    req += srv.recv(0, 5s);
+                }
+                srv.send("HTTP/1.1 200 Connection Established\r\n\r\n");
+                if (send_bad_inner_tls) {
+                    srv.send("not a TLS target\r\n\r\n");
+                }
+                # Keep proxy socket open until client finishes or test stops
+                stop_q.get(5s);
+            } catch (hash<ExceptionInfo> ex) {
+                # Expected when client closes or aborts
+            }
+            if (srv) {
+                srv.close();
+            }
+        }();
+        return {
+            "listener": listener,
+            "port": port,
+            "done": done,
+            "stop_q": stop_q,
+        };
+    }
+
+    layeredClientNonTlsTest() {
+        hash<auto> px = startHttpsProxy(True);
+        Socket sock();
+        on_exit {
+            px.stop_q.push(True);
+            sock.close();
+            px.listener.close();
+            px.done.waitForZero(5s);
+        }
+        DummyHttpPollConnection conn();
+        Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
+            True, True, False, conn, True);
+        *hash<ExceptionInfo> ex = drive(op);
+        *hash<auto> err = ex ?? op.getError();
+        assertTrue(exists err, "layered TLS handshake failed against non-TLS tunnel target");
+        assertEq("SOCKET-SSL-ERROR", err.err, "layered TLS failure reported SOCKET-SSL-ERROR");
+        assertFalse(sock.isOpen(), "layered TLS failure closes proxy tunnel socket");
+        assertFalse(sock.isSecure(), "layered TLS failure clears TLS state");
+        remove op;
+    }
+
+    layeredClientAbandonedTest() {
+        hash<auto> px = startHttpsProxy(False);
+        Socket sock();
+        on_exit {
+            px.stop_q.push(True);
+            sock.close();
+            px.listener.close();
+            px.done.waitForZero(5s);
+        }
+        DummyHttpPollConnection conn();
+        Http1ClientPollOperationBase op(sock, "127.0.0.1:" + px.port, "127.0.0.1", 443,
+            True, True, False, conn, True);
+        # Drive until Http1ClientPollOperationBase enters the inner layered ssl_upgrade state
+        bool reached_ssl_upgrade = False;
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            if (op.getState() == "ssl_upgrade") {
+                reached_ssl_upgrade = True;
+                break;
+            }
+            Socket::poll((pi,), 5s);
+        }
+        assertTrue(reached_ssl_upgrade, "reached layered ssl_upgrade state");
+        # Abandon the poll operation mid-handshake
+        remove op;
+        assertFalse(sock.isOpen(), "abandoned layered TLS handshake closes proxy tunnel socket");
+        assertFalse(sock.isSecure(), "abandoned layered TLS handshake clears TLS state");
+    }
+
+    constructorAllocFailureClientTest() {
+%ifdef QoreDebug
+        hash<auto> p = makePair();
+        on_exit {
+            dbg_fail_allocation(0, -1);
+            p.client.close();
+            p.server.close();
+            p.listener.close();
+        }
+        Queue eq();
+        p.client.setEventQueue(eq);
+        # Fail first hash member creation inside do_start_ssl_event() -> getEvent(QORE_EVENT_START_SSL)
+        dbg_fail_allocation(1, -1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \p.client.startPollUpgradeClientToSSL());
+        dbg_fail_allocation(0, -1);
+        assertFalse(p.client.isSecure(), "client TLS state rolled back on constructor std::bad_alloc");
+%else
+        testSkip("requires debug build (dbg_fail_allocation)");
+%endif
+    }
+
+    constructorAllocFailureServerTest() {
+%ifdef QoreDebug
+        hash<auto> p = makePair(True);
+        on_exit {
+            dbg_fail_allocation(0, -1);
+            p.client.close();
+            p.server.close();
+            p.listener.close();
+        }
+        Queue eq();
+        p.server.setEventQueue(eq);
+        dbg_fail_allocation(1, -1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \p.server.startPollUpgradeServerToSSL());
+        dbg_fail_allocation(0, -1);
+        assertFalse(p.server.isSecure(), "server TLS state rolled back on constructor std::bad_alloc");
+%else
+        testSkip("requires debug build (dbg_fail_allocation)");
+%endif
     }
 }

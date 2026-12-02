@@ -3885,7 +3885,9 @@ AbstractPollOperation<auto> Socket::startPollReadServerSentEvent() {
 */
 AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
     s->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeClientSslPollOperation(xsink, s), xsink);
+    sock_ref.release();
     ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
@@ -3914,7 +3916,9 @@ AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
 */
 AbstractPollOperation<auto> Socket::startPollUpgradeServerToSSL() {
     s->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeServerSslPollOperation(xsink, s), xsink);
+    sock_ref.release();
     ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
