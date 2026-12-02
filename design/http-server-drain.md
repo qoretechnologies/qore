@@ -387,19 +387,22 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   `submission_releases`, changed) makes the stopping check again under the controller's lock before it submits the
   operation, as the controller may have been stopped meanwhile (by that code or by another thread), and the stop
   dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, or the controller
-  was started again after such a stop (its `start_gen` is not the one that the submission read when it was counted;
-  a `start()` of the running controller in that code changes it too, and the connection is then closed as well), the
-  submission is refused as one that finds the controller stopping (`refuseReleasedSubmission()`: the entry is removed,
-  the socket closed, a stream operation completed and an SSE stream ended). The re-check is static and takes the
+  was started again after such a stop (the stop set `stop_gen` to the run that it stopped, which is not less than the
+  `start_gen` that the submission read when it was counted; a `start()` of the running controller claims no stop, and
+  the submission is made), the submission is refused as one that finds the controller stopping
+  (`refuseReleasedSubmission()`: the entry is removed, the socket closed, a stream operation completed and an SSE
+  stream ended). The re-check is static and takes the
   controller (`*HttpAsyncSocketIoController`), as no method of a deleted controller can be called: when the
   controller was deleted meanwhile (by that code, whose `delete` runs the destructor's stop, or by another thread),
   it is no value for the class-typed parameter (a deleted object is no value for a class type, qore#7760), or, if it
   is deleted after the call, its lock and members raise `OBJECT-ALREADY-DELETED`; the submission is then refused with
   the connection closed once without the controller
   (`closeRefusedConnection()`); the destructor's stop dropped the entry and reported the end of an SSE stream, whose
-  end is reported once in any case (its close callback is taken). No operation is thus registered after a stop, after
-  a restart that followed it, or into a deleted controller. The count of the submission is ended exactly once on every
-  path, after the refusal or the submission, and on an exception. The re-check is defensive: in a build of the
+  end is reported once in any case (its close callback is taken). Another error of the re-check's lock (such as a
+  cancellation) is raised after the connection is closed as by a refusal, so that a handler that waits for its stream
+  operation resumes. No operation is thus registered after a stop, after a restart that followed it, or into a deleted
+  controller. The count of the submission is ended exactly once on every path (after the refusal or the submission,
+  or in the handler of an exception, which then raises it again). The re-check is defensive: in a build of the
   library without debugging, no code that can stop a controller runs between the count's push and the operation's
   `controller.submit()` in `submitConnectionOpIntern()` but a logger's appenders, on paths that return without a
   submission (an unknown state, a missing stream operation), or for the trace of `QORE_HTTP_ACCEPT_TRACE` (debugging
@@ -409,10 +412,10 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   release removes only the wait for submissions from a cycle of waits; concurrent stops of a
   controller, such as one in a callback of the async I/O controller and one in a pool task, do not wait for each
   other because the second joins the first (`joinStop()`, qore#8109: a stop in a callback returns at once, and a
-  stop in a pool task no longer counts as an active task of the pool). A wait that is interrupted (the stopping thread is cancelled)
-  is logged, and the stop goes on with its other steps, each of which handles its own error (in a cancelled thread
-  these are interrupted too, as before). Other submissions of the controller (accepts, TLS handshakes) are covered by
-  the stop's cancellation by listener and its second pass, as before.
+  stop in a pool task no longer counts as an active task of the pool). A wait that is interrupted (the stopping
+  thread is cancelled) is logged, and the stop goes on with its other steps, each of which handles its own error (in
+  a cancelled thread these are interrupted too, as before). Other submissions of the controller (accepts, TLS
+  handshakes) are covered by the stop's cancellation by listener and its second pass, as before.
 - the wait for submissions and the joined stops (qore#8097 with qore#8109, qore#8182 and qore#8206). A stop that
   starts while another thread stops the running controller joins that stop (`joinStop()`: it returns when the stop
   in progress has ended, at once in a callback of the async I/O controller, and the destructor, also in a callback,
@@ -553,4 +556,7 @@ submission resumes on the deleted controller) and that stops and starts the cont
 refused, as the test hook of the refusal reports (`HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook()`, with
 whether the controller was deleted), its connection closed, no operation is submitted after the stop (none completes
 without the connection's entry, which the debug log reports) and, on the restarted controller, the request's result is
-handled without an error (the result hook is not called with a deleted controller).
+handled without an error (the result hook is not called with a deleted controller). A third stops another controller in
+the submission (which releases its count) and starts its own running controller: the submission is made and the
+request answered. The tests check that no operation is left only after the refusal hook (or the request's result hook)
+has run for the held submission, when no operation can be submitted for its connection any more.

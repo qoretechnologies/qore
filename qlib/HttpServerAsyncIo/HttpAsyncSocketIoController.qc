@@ -5784,13 +5784,16 @@ public class HttpAsyncSocketIoController {
     /** The stop dropped the connection's entry and closed its socket, so an operation submitted now would be
         registered for a connection that no stop or destructor cancels, or fail on the closed socket: the connection is
         ended as by a submission that finds the controller stopping (see submitConnectionOp()).  A controller that was
-        started again after the stop (its run, \c start_gen, is not \a gen) is not stopping, but the stop dropped the
-        entry all the same (a start() of the running controller in that code changes the run too, and the connection
-        is then closed as well).  A controller that was deleted meanwhile (no value here, as a deleted object is no
+        started again after the stop is not stopping, but the stop dropped the entry all the same: the stop set
+        \c stop_gen to the run that it stopped, which is not less than \a gen (a stop claimed in that run before the
+        check left the controller stopped for the check, whose submissions close their connections after the
+        response, and is refused too); a start() of the running controller claims no stop, and the submission is
+        made.  A controller that was deleted meanwhile (no value here, as a deleted object is no
         value for a class type, qore#7760, or one deleted after the call, whose lock and members raise
         \c OBJECT-ALREADY-DELETED; the destructor's stop dropped the entry) refuses the submission as well: the
-        connection is closed once, without the controller.  Static, as no method of a deleted controller can be
-        called
+        connection is closed once, without the controller.  An exception of the check other than
+        \c OBJECT-ALREADY-DELETED is raised after the connection is closed as by a refusal.  Static, as no method of a
+        deleted controller can be called
 
         @param ctrl the controller of the submission; no value if it was deleted
         @param gen the run of the controller that the submission's check was made in
@@ -5806,15 +5809,21 @@ public class HttpAsyncSocketIoController {
         if (!deleted) {
             try {
                 AutoWriteLock al(ctrl.m);
-                if (!ctrl.stopping && !ctrl.has_been_stopped && ctrl.start_gen == gen) {
+                # a stop claimed after the submission's check set stop_gen to the run that it stopped, which is gen or a
+                # later one; a stop claimed in gen's run before the check left the controller stopped for the check
+                # (its submissions close their connections after the response), and a start() claims no stop
+                if (!ctrl.stopping && !ctrl.has_been_stopped && ctrl.stop_gen < gen) {
                     return False;
                 }
                 remove ctrl.connections{uh};
             } catch (hash<ExceptionInfo> ex) {
-                # the controller was deleted after the call
                 if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    # the connection is ended as by a refusal (the socket closed, a stream operation completed, so
+                    # that a handler that waits for it resumes), then the caller's error path ends the dispatch
+                    HttpAsyncSocketIoController::closeRefusedConnection(cinfo);
                     rethrow;
                 }
+                # the controller was deleted after the call
                 deleted = True;
             }
         }
@@ -5913,8 +5922,8 @@ public class HttpAsyncSocketIoController {
         the stop of a server (callWithThreadSubmissionsReleased()), so
         that it does not wait for itself, and that no stop waits for a thread whose own stop waits (for a submission,
         for the controller's handler pool, for a stop in progress or for the callbacks of the async I/O controller);
-        such a submission checks the controller again when it resumes, and is refused if the controller was stopped
-        or deleted meanwhile (see submitCountedConnectionOp()).  The wait does not
+        such a submission checks the controller again when it resumes, and is refused if the controller was stopped,
+        started again after a stop, or deleted meanwhile (see submitCountedConnectionOp()).  The wait does not
         form a cycle with the flushes of the callbacks of a stop in progress either (a stop or the destructor in a
         callback, qore#8182): the submission itself waits for no callback or stop, and code that it calls holds no
         count while it stops a controller or a server or waits for a server's stop.  The stop runs with thread

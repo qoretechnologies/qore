@@ -323,6 +323,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             \controllerDeleteInSubmissionTest());
         addTestCase("h1: a submission whose code stops and restarts its controller is refused",
             \controllerRestartInSubmissionTest());
+        addTestCase("h1: a submission whose code starts its running controller is made",
+            \runningStartInSubmissionTest());
         set_return_value(main());
     }
 
@@ -652,16 +654,20 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         Queue events();
         bool armed1 = True;
         bool armed2 = True;
+        # the connections of the held submissions
+        hash<string, bool> held_uhs;
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
             sub (HttpAsyncSocketIoController c, string uh) {
                 if (c == c1 && armed1) {
                     armed1 = False;
+                    held_uhs{uh} = True;
                     both.dec();
                     both.waitForZero(HangTimeout);
                     c2.stop();
                     events.push("c2 stopped");
                 } else if (c == c2 && armed2) {
                     armed2 = False;
+                    held_uhs{uh} = True;
                     both.dec();
                     both.waitForZero(HangTimeout);
                     c1.stop();
@@ -675,6 +681,16 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
                 waited.push(c == c1 ? "c1" : "c2");
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+        # receives the unique hash of each held submission when it is refused (qore#8097); the checks below run after
+        # it, when no operation can be submitted for the connection any more
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (held_uhs{uh}) {
+                    refused.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
 
         Socket a();
         on_exit a.close();
@@ -690,6 +706,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq(("c1 stopped", "c2 stopped"), sort(stopped), "both stops return");
         # each submission, whose stop in its own thread released its count, finds its controller stopped by the other
         # thread when it resumes, and is refused: its connection is closed, and no operation is left (qore#8097)
+        list<string> refused_uhs = (refused.get(HangTimeout), refused.get(HangTimeout));
+        assertEq(sort(keys held_uhs), sort(refused_uhs), "both submissions are refused");
         closedCheck(a, "the connection of the first controller is closed");
         closedCheck(b, "the connection of the second controller is closed");
         AsyncIoController::flushCallbacks();
@@ -716,10 +734,13 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         Queue t1_waiting();
         Queue t2_returned();
         bool armed;
+        # the connection of the held submission
+        hash<string, bool> held_uhs;
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
             sub (HttpAsyncSocketIoController c, string uh) {
                 if (c == ctl && armed && gettid() == h.b_tid) {
                     armed = False;
+                    held_uhs{uh} = True;
                     held.push(uh);
                     t1_waiting.get(HangTimeout);
                     ctl.stop();
@@ -740,6 +761,16 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
                 t1_waiting.push("end");
             }
         }
+        # receives the unique hash of each held submission when it is refused (qore#8097); the checks below run after
+        # it, when no operation can be submitted for the connection any more
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (held_uhs{uh}) {
+                    refused.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
 
         # the lingering close of request A's connection, whose response is sent after its stop (qore#8088)
         Queue a_closed();
@@ -780,6 +811,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         a_closed.get(HangTimeout);
         # request B's submission, whose stop in its own thread released its count, finds the controller stopped when
         # it resumes, and is refused: its connection is closed, and no operation is left (qore#8097)
+        assertEq(keys held_uhs, (refused.get(HangTimeout),), "the submission of request B is refused");
         closedCheck(b, "the connection of request B is closed");
         AsyncIoController::flushCallbacks();
         assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
@@ -833,9 +865,10 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
 
-        # receives "handled" when B's result has been handled without an error: a submission that resumes after the
-        # deletion of the controller is refused; one that ran into the deleted controller failed, and the dispatch
-        # ended on its error path, which does not call the hook
+        # receives "handled" when B's result has been handled without an error: the submission, which resumes after
+        # the server's stop and deletion (the server is deleted, its controller is not: a server does not delete its
+        # controller), is refused; one that failed, or raised an exception, ended the dispatch on its error path,
+        # which does not call the hook
         Queue b_result();
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
             sub (HttpAsyncSocketIoController c, string uh) {
@@ -864,13 +897,14 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         }();
         assertEq("deleted", deleted.get(HangTimeout), "the server is deleted in the submission");
         assertEq("stopped", stop_done.get(HangTimeout), "the stop of the server returns");
-        # B's submission resumes after the server's stop and deletion, and is refused: its connection is closed, and
-        # no operation is left (qore#8097)
+        # B's submission resumes after the server's stop and deletion, and is refused: its result is handled without
+        # an error, its connection is closed, and no operation is left (qore#8097); the hook runs in B's pool task
+        # after the refusal, so the checks below run when no operation can be submitted for B any more
+        assertEq("handled", b_result.get(HangTimeout), "the result of request B was handled without an error");
         closedCheck(b, "the connection of request B is closed");
         AsyncIoController::flushCallbacks();
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
         noFailureCheck(s);
-        assertEq(1, b_result.size(), "the result of request B was handled without an error");
     }
 
     serverStopInSubmissionTest() {
@@ -898,10 +932,13 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         Queue waiting();
         Queue t_returned();
         bool armed;
+        # the connection of the held submission
+        hash<string, bool> held_uhs;
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
             sub (HttpAsyncSocketIoController c, string uh) {
                 if (c == x && armed && gettid() == h1.b_tid) {
                     armed = False;
+                    held_uhs{uh} = True;
                     held.push(uh);
                     if (waiting.get(HangTimeout) == "waiting") {
                         srv2.stopImmediate();
@@ -916,6 +953,16 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
                 waiting.push("end");
             }
         }
+        # receives the unique hash of each held submission when it is refused (qore#8097); the checks below run after
+        # it, when no operation can be submitted for the connection any more
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (held_uhs{uh}) {
+                    refused.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
             sub (HttpAsyncSocketIoController c) {
                 if (c == x) {
@@ -944,6 +991,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq(Type::Int, h3.stopped.get(HangTimeout).type(), "the stop of controller X in the callback returns");
         assertFalse(x.running(), "controller X is stopped");
         # B's submission resumes after U's stop of X, and is refused: its connection is closed (qore#8097)
+        assertEq(keys held_uhs, (refused.get(HangTimeout),), "the submission of request B is refused");
         closedCheck(b, "the connection of request B is closed");
         # server 3 keeps U's connection; it is stopped, and then no operation is left
         stopServer(srv3);
@@ -1050,5 +1098,68 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             ctl.start();
             assertTrue(ctl.running(), "the controller runs again");
         }, "the controller is stopped and started in the submission", False);
+    }
+
+    runningStartInSubmissionTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+        # request B runs in the handler pool
+        srv.lt.no_inline = True;
+        # another server, whose controller the submission stops, so that the submission's count is released
+        StopHandler h2();
+        hash<auto> s2 = startServer(h2);
+        TestServer srv2 = s2.srv;
+        on_exit stopServer(srv2);
+        PoolController other = s2.ctl;
+
+        # B's submission stops the other controller (which releases its count) and starts its own running
+        # controller, which stops nothing: the submission is made, and B is answered (qore#8097)
+        Queue done();
+        bool armed;
+        string b_uh;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == ctl && armed && gettid() == h.b_tid) {
+                    armed = False;
+                    b_uh = uh;
+                    try {
+                        other.stop();
+                        ctl.start();
+                        done.push("done");
+                    } catch (hash<ExceptionInfo> ex) {
+                        done.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (uh == b_uh) {
+                    refused.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
+
+        Socket b();
+        on_exit b.close();
+        armed = True;
+        b.connect("127.0.0.1:" + s.port, HangTimeout);
+        b.send("GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertEq("done", done.get(HangTimeout), "the submission stops the other controller and starts its own");
+        assertTrue(ctl.running(), "the controller runs");
+        # B is answered on its kept connection: its operation was submitted, so the submission was not refused
+        hash<auto> resp;
+        try {
+            resp = b.readHTTPHeader(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = {"error": ex.err};
+        }
+        assertEq(200, resp.status_code, "request B is answered");
+        assertEq(0, refused.size(), "the submission of request B is not refused");
+        assertEq(1, ctl.getStats().connections, "the controller keeps B's connection");
     }
 }
