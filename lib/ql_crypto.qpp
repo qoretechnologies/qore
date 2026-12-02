@@ -260,6 +260,18 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     return md;
 }
 
+// returns a digest of OpenSSL's legacy provider (MD2, MDC2), fetched by name at run time, or raises err and returns
+// nullptr if the OpenSSL library does not provide it: the digest is never referenced at link time, as a library can
+// declare it in its headers but not export it (ex: the system OpenSSL of Fedora does not export the MDC2 digest)
+static const EVP_MD* q_lookup_legacy_digest(const char* err, const char* name, ExceptionSink* xsink) {
+    const EVP_MD* md = q_lookup_digest(name);
+    if (!md) {
+        xsink->raiseException(err, "the %s digest is not available from the OpenSSL library (it is provided by "
+            "OpenSSL's legacy provider, which is not available or does not provide it)", name);
+    }
+    return md;
+}
+
 void digest_cache_cleanup() {
     // refs #4910: free all cached digest references
     AutoLocker al(digest_cache_lock);
@@ -1878,7 +1890,8 @@ string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
 string MD2(data[doc] data) [flags=NAMED_ARGS] {
 #ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2193,7 +2206,8 @@ string str = MDC2("hello"); # returns "4517036cf97b2407d6fe22aa5ab878a3"
 string MDC2(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2255,7 +2269,8 @@ binary bin = MD2_bin("hello");
 binary MD2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2556,7 +2571,8 @@ binary bin = MDC2_bin("hello");
 binary MDC2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 #ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
