@@ -32,7 +32,10 @@
 #include "qore/intern/DatasourcePool.h"
 #include "qore/intern/qore_ds_private.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 
 DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
@@ -152,11 +155,10 @@ Datasource* DatasourceConfig::get(DatasourceStatementHelper* dsh, ExceptionSink*
 DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass,
                                const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port, const QoreHashNode* opts,
                                Queue* q, QoreValue a) :
-    pool(new Datasource*[mx]()),
-    tid_list(new int[mx]()),
     min(mn),
     max(mx),
     cmax(0),
+    capacity(0),
     wait_count(0),
     wait_max(0),
     tl_warning_ms(0),
@@ -172,8 +174,8 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
 
     // create minimum datasources if possible
     // the user name, the password and the database name are not shown (qore#6961)
-    printd(5, "DatasourcePool::DatasourcePool(driver: %p charset: %s host: %s min: %d max: %d port: %d) pool: %p\n",
-            ndsl, charset ? charset : "(null)", hostname ? hostname : "(null)", min, max, port, pool.get());
+    printd(5, "DatasourcePool::DatasourcePool(driver: %p charset: %s host: %s min: %d max: %d port: %d) this: %p\n",
+            ndsl, charset ? charset : "(null)", hostname ? hostname : "(null)", min, max, port, this);
 
     init(xsink);
     forkRegister();
@@ -193,11 +195,10 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
 // so they are copied with it held as well
 DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
         CopyLock&& lock, ExceptionSink* xsink) :
-    pool(new Datasource*[old.max]()),
-    tid_list(new int[old.max]()),
     min(old.min),
     max(old.max),
     cmax(0),
+    capacity(0),
     wait_count(0),
     wait_max(0),
     tl_warning_ms(old.tl_warning_ms),
@@ -229,42 +230,66 @@ DatasourcePool::~DatasourcePool() {
 // common constructor code
 void DatasourcePool::init(ExceptionSink* xsink) {
     assert(xsink);
-    // the connections opened here are stored in pool[] and tid_list[], which have room for max connections; a pool
-    // with no minimum or with a minimum above its maximum would write past them (qore#8316)
+    assert(!cmax);
+    // the connections opened here are stored in pool[] and tid_list[], which get room for min connections here and
+    // grow up to max; a pool with no minimum or with a minimum above its maximum would grow past it (qore#8316)
     if (!min || min > max) {
         xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "the minimum number of connections (%u) must be > 0 "
             "and <= the maximum number of connections (%u)", min, max);
         return;
     }
-    // ths initial Datasource creation could throw an exception if there is an error in a driver option, for example
-    std::unique_ptr<Datasource> ds(config.get(this, xsink));
-    if (*xsink)
-        return;
-
-    ds->open(xsink);
-    if (*xsink)
-        return;
-
-    pool[0] = ds.release();
-    //printd(5, "DP::init() open %s: %p (%d)\n", ndsl->getName(), pool[0], xsink->isEvent());
-    // add to free list
-    free_list.push_back(0);
-
-    while (++cmax < min) {
-        ds.reset(config.get(this, xsink));
-        if (*xsink) {
-            return;
+    try {
+        // room for the connections opened here; more is allocated as the pool opens more (qore#8328)
+        reserveStorage(min);
+        while (cmax < min) {
+            // the creation of a connection can raise an exception if there is an error in a driver option, for example
+            std::unique_ptr<Datasource> ds(config.get(this, xsink));
+            if (*xsink) {
+                return;
+            }
+            ds->open(xsink);
+            if (*xsink) {
+                return;
+            }
+            // the storage has room for it, so nothing fails until the connection is in the pool, which closes it
+            pool[cmax] = ds.release();
+            tid_list[cmax] = 0;
+            if (!cmax) {
+                first_ds = pool[0];
+            }
+            //printd(5, "DP::init() open %s: %p (%d)\n", ndsl->getName(), pool[cmax], xsink->isEvent());
+            ++cmax;
+            // add to free list; if it fails, the connection is closed with the pool, which is not created
+            free_list.push_back(cmax - 1);
         }
-        ds->open(xsink);
-        if (*xsink) {
-            return;
-        }
-        pool[cmax] = ds.release();
-        //printd(5, "DP::init() open %s: %p (%d)\n", ndsl->getName(), pool[cmax], xsink->isEvent());
-        // add to free list
-        free_list.push_back(cmax);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the connections of a DatasourcePool");
+        return;
     }
     valid = true;
+}
+
+void DatasourcePool::reserveStorage(unsigned n) {
+    assert(n > cmax);
+    assert(n > capacity);
+    assert(n <= max);
+#ifdef DEBUG
+    if (dbg_fail_storage_growth) {
+        dbg_fail_storage_growth = false;
+        throw std::bad_alloc();
+    }
+#endif
+    std::unique_ptr<Datasource*[]> new_pool(new Datasource*[n]);
+    std::unique_ptr<int[]> new_tid_list(new int[n]);
+    std::copy(pool.get(), pool.get() + cmax, new_pool.get());
+    std::copy(tid_list.get(), tid_list.get() + cmax, new_tid_list.get());
+    // a child process created with fork() while this thread replaces the arrays reads them in forkCheckUnlocked()
+    // with the pool lock that it held: each array is filled before it replaces the old one with a single store, and
+    // the old ones are freed after both are replaced, so the child reads the first cmax entries of either
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    pool.swap(new_pool);
+    tid_list.swap(new_tid_list);
+    capacity = n;
 }
 
 int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mode, bool remove_resource) {
@@ -278,7 +303,7 @@ int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mod
                 fork_lost_tx_tid = 0;
             }
             if (raise) {
-                qore_dbi_raise_fork_error(xsink, *pool[0], QoreDbiForkReasonPoolTransaction);
+                qore_dbi_raise_fork_error(xsink, *first_ds, QoreDbiForkReasonPoolTransaction);
                 return -1;
             }
         }
@@ -319,7 +344,7 @@ int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mod
     }
     if (in_transaction) {
         if (mode == QoreDbiForkCheck::Raise) {
-            qore_dbi_raise_fork_error(xsink, *pool[0], QoreDbiForkReasonPoolTransaction);
+            qore_dbi_raise_fork_error(xsink, *first_ds, QoreDbiForkReasonPoolTransaction);
             return -1;
         }
         if (mode == QoreDbiForkCheck::Defer) {
@@ -342,6 +367,8 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    }
    thread_use_t::iterator i = tmap.find(tid);
    assert(i != tmap.end());
+   // the storage is replaced when the pool grows, so the connection is read with the lock held
+   Datasource* ds = pool[i->second];
    sl.unlock();
 
 #ifndef DEBUG_1
@@ -354,7 +381,7 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
 #endif
 
    // execute rollback on Datasource before releasing to pool
-   pool[i->second]->rollback(xsink);
+   ds->rollback(xsink);
 
    // grab lock to add to free list and erase thread map entry
    sl.lock();
@@ -389,10 +416,12 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
 
     if (i != tmap.end() && pool[curr]->isInTransaction()) {
         xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d deleted DatasourcePool while in a transaction; transaction will be automatically rolled back", config.getMaskedDesc().c_str(), tid);
+        // the storage is replaced when the pool grows, so the connection is read with the lock held
+        Datasource* ds = pool[curr];
         sl.unlock();
 
         // execute rollback on Datasource before releasing to pool
-        pool[curr]->rollback(xsink);
+        ds->rollback(xsink);
 
         freeDS(xsink);
     }
@@ -592,11 +621,18 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
     while (true) {
         if (!free_list.empty()) {
             int fi = free_list.front();
-            free_list.pop_front();
             // DEBUG
             //printf("DSP::getDS() assigning tid %d index %d from free list (%N)\n", $tid, $i, $.p[$i]);
 
-            tmap[tid] = fi;
+            // the allocation is recorded before the connection leaves the free list, so that a failure to record it
+            // leaves the connection free
+            try {
+                tmap.emplace(tid, fi);
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(xsink, "a DatasourcePool connection allocation");
+                return nullptr;
+            }
+            free_list.pop_front();
             ds = pool[fi];
             tid_list[fi] = tid;
 
@@ -608,10 +644,22 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
 
         // see if we can open a new connection
         if (cmax < max) {
-            ds = pool[cmax] = config.get(this, xsink);
-            assert(!*xsink);
-
-            tmap[tid] = cmax;
+            // the storage, the connection and the allocation are created first; a failure leaves the pool unchanged
+            try {
+                if (cmax == capacity) {
+                    // the storage at most doubles, up to the maximum (qore#8328)
+                    reserveStorage(static_cast<unsigned>(std::min<uint64_t>(max, static_cast<uint64_t>(capacity) * 2)));
+                }
+                std::unique_ptr<Datasource> nds(config.get(this, xsink));
+                if (*xsink) {
+                    return nullptr;
+                }
+                tmap.emplace(tid, cmax);
+                ds = pool[cmax] = nds.release();
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(xsink, "a DatasourcePool connection");
+                return nullptr;
+            }
             tid_list[cmax++] = tid;
 
             // increase hit counter
@@ -870,42 +918,42 @@ unsigned DatasourcePool::getMax() const {
 
 QoreStringNode* DatasourcePool::getPendingUsername() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingUsername();
+    return first_ds->getPendingUsername();
 }
 
 QoreStringNode* DatasourcePool::getPendingPassword() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingPassword();
+    return first_ds->getPendingPassword();
 }
 
 QoreStringNode* DatasourcePool::getPendingDBName() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingDBName();
+    return first_ds->getPendingDBName();
 }
 
 QoreStringNode* DatasourcePool::getPendingDBEncoding() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingDBEncoding();
+    return first_ds->getPendingDBEncoding();
 }
 
 QoreStringNode* DatasourcePool::getPendingHostName() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingHostName();
+    return first_ds->getPendingHostName();
 }
 
 int DatasourcePool::getPendingPort() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getPendingPort();
+    return first_ds->getPendingPort();
 }
 
 void DatasourcePool::appendMaskedPendingDesc(QoreString& str) const {
     // depends on static configuration, can be called disconnected
-    q_ds_append_masked_pending(str, *pool[0]);
+    q_ds_append_masked_pending(str, *first_ds);
 }
 
 const QoreEncoding* DatasourcePool::getQoreEncoding() const {
     // depends on static configuration, can be called disconnected
-    return pool[0]->getQoreEncoding();
+    return first_ds->getQoreEncoding();
 }
 
 bool DatasourcePool::inTransaction() {
@@ -1067,10 +1115,9 @@ void DatasourcePool::dbgAddNextWait(int64 us) {
     dbg_next_wait_us = us;
 }
 
-void DatasourcePool::dbgGetStorage(unsigned& capacity, unsigned& connections) const {
+void DatasourcePool::dbgGetStorage(unsigned& cap, unsigned& connections) const {
     AutoLocker al((QoreThreadLock*)const_cast<DatasourcePool*>(this));
-    // the arrays are allocated for the maximum when the pool is created
-    capacity = max;
+    cap = capacity;
     connections = cmax;
 }
 
@@ -1156,10 +1203,10 @@ int DatasourcePool::reportMutationStreamEnd(int64 consumed_bytes, bool ok, Excep
 
 QoreListNode* DatasourcePool::getCapabilityList() const {
     // depends on the driver, can be called disconnected
-    return pool[0]->getCapabilityList();
+    return first_ds->getCapabilityList();
 }
 
 int DatasourcePool::getCapabilities() const {
     // depends on the driver, can be called disconnected
-    return pool[0]->getCapabilities();
+    return first_ds->getCapabilities();
 }
