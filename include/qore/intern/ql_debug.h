@@ -526,6 +526,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! is about to close the stream's channel (the I/O thread, or for an HTTP/3 response that arrived before its
     //! request was registered, the thread that registered it; qore#8145)
     StreamEndClose,
+    //! a synchronous acquisition of HttpClientConnectionManagerBase took a connection from its pool that has not been
+    //! ready yet and is about to wait for it, with no lock held (armed with a release Counter of 0, the point only
+    //! reports it; qore#8278)
+    PoolHitWait,
     //! the number of hold points
     Count,
 };

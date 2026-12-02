@@ -31030,6 +31030,473 @@ static void ut_parse_find_variant_no_args_type_param_inst(UnitTestCounters& c) {
     pgm->waitForTerminationAndDeref(&xsink);
 }
 
+// --- qore#8278: a synchronous pool hit waits for a connection that is still connecting ---
+
+//! A pooled connection with no I/O that is connecting until a test makes it ready or closes it; it has room for
+//! several requests, as an HTTP/2 connection has before its peer's settings arrive (qore#8278)
+class UtPoolHitConnection : public UtNotifiedConnection {
+public:
+    DLLLOCAL UtPoolHitConnection() : UtNotifiedConnection(nullptr) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return 4;
+    }
+
+    //! Closes the connection as one whose connect failed with the given error
+    DLLLOCAL void failConnect(const char* err, const char* desc) {
+        setErrorInfo(err, desc);
+        setClosed();
+    }
+
+    //! Returns true if a streaming-send reservation can be taken, releasing it again: false while one is held
+    DLLLOCAL bool streamingSendSlotFree() {
+        if (!tryReserveStream(true)) {
+            return false;
+        }
+        releaseStreamReservation(true);
+        return true;
+    }
+};
+
+//! A manager that pools connections that a test made and tells whether the creation of a key is taken
+class UtPoolHitManager : public UtCloseQueueManager {
+public:
+    DLLLOCAL UtPoolHitManager(const Options& opts, ExceptionSink* xsink) : UtCloseQueueManager(opts, xsink) {
+    }
+
+    DLLLOCAL bool isCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        return !creating_.empty();
+    }
+};
+
+//! What the pool-hit hooks saw, and the connection that the pool-miss hook pools (qore#8278)
+struct UtPoolHitState {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the number of acquisitions that were about to wait for a pooled connection
+    int waits = 0;
+    //! true if the last of them took the connection in the recheck of the pool
+    bool recheck = false;
+    //! true if the creation of a key was taken while an acquisition was about to wait (read in the hook)
+    bool creating_in_wait = false;
+    //! the manager whose pool the pool-miss hook adds @ref add_on_miss to, and whose creation state is read
+    UtPoolHitManager* mgr = nullptr;
+    //! a connection that the pool-miss hook pools once
+    HttpClientConnectionBase* add_on_miss = nullptr;
+    //! the number of pool misses
+    int misses = 0;
+};
+
+static std::atomic<UtPoolHitState*> ut_pool_hit_state{nullptr};
+
+static void ut_pool_hit_wait_hook(HttpClientConnectionBase* conn, bool recheck) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st) {
+        return;
+    }
+    bool creating = st->mgr && st->mgr->isCreating();
+    std::lock_guard<std::mutex> l(st->m);
+    ++st->waits;
+    st->recheck = recheck;
+    st->creating_in_wait = creating;
+    st->cond.notify_all();
+}
+
+static void ut_pool_miss_hook(HttpClientConnectionManagerBase* mgr) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st) {
+        return;
+    }
+    HttpClientConnectionBase* conn;
+    {
+        std::lock_guard<std::mutex> l(st->m);
+        ++st->misses;
+        conn = st->add_on_miss;
+        st->add_on_miss = nullptr;
+    }
+    if (conn && st->mgr == mgr) {
+        st->mgr->addPooledForOrigin(conn, "unit-test.invalid", 80, false);
+    }
+}
+
+//! Installs the pool-hit hooks with a state for a test, and removes them on every exit
+class UtPoolHitHooks {
+public:
+    DLLLOCAL UtPoolHitHooks(UtPoolHitState& st) {
+        ut_pool_hit_state = &st;
+        qore_http_manager_pool_hit_wait_hook = ut_pool_hit_wait_hook;
+        qore_http_manager_pool_miss_hook = ut_pool_miss_hook;
+    }
+
+    DLLLOCAL ~UtPoolHitHooks() {
+        qore_http_manager_pool_hit_wait_hook = nullptr;
+        qore_http_manager_pool_miss_hook = nullptr;
+        ut_pool_hit_state = nullptr;
+    }
+};
+
+//! The hang guard of the pool-hit tests: never a timing assertion
+constexpr int UT_POOL_HIT_HANG_GUARD_MS = 30000;
+
+//! A synchronous acquisition run on a Qore thread of its own
+struct UtPoolHitAcquire {
+    HttpClientConnectionManagerBase* mgr = nullptr;
+    bool streaming_send = false;
+    UtPoolHitState* st = nullptr;
+    //! set when the acquisition has returned, under the state's lock
+    bool done = false;
+    HttpClientConnectionBase* conn = nullptr;
+    std::string err;
+    std::string desc;
+};
+
+static void ut_pool_hit_acquire_thread(ExceptionSink* /* xsink */, void* arg) {
+    UtPoolHitAcquire* a = static_cast<UtPoolHitAcquire*>(arg);
+    ExceptionSink xs;
+    HttpClientConnectionBase* conn = a->streaming_send
+        ? a->mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xs)
+        : a->mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xs);
+    std::string err;
+    std::string desc;
+    if (xs) {
+        QoreStringValueHelper e(xs.getExceptionErr());
+        err = e->c_str();
+        QoreStringValueHelper d(xs.getExceptionDesc());
+        desc = d->c_str();
+    }
+    xs.clear();
+    std::lock_guard<std::mutex> l(a->st->m);
+    a->conn = conn;
+    a->err = err;
+    a->desc = desc;
+    a->done = true;
+    a->st->cond.notify_all();
+}
+
+//! Starts the acquisition and waits until it is about to wait for the pooled connection or has returned
+/** @return true if the acquisition is about to wait for the connection (it has not returned)
+*/
+static bool ut_pool_hit_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a, const std::string& when) {
+    a.st = &st;
+    ExceptionSink xsink;
+    if (q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a) < 0) {
+        xsink.clear();
+        UT_ASSERT(c, false, ("the acquisition's thread starts" + when).c_str());
+        // nothing waits for the acquisition: it is marked as done
+        a.done = true;
+        return false;
+    }
+    std::unique_lock<std::mutex> l(st.m);
+    st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+        [&st, &a]() { return st.waits > 0 || a.done; });
+    bool waiting = st.waits > 0 && !a.done;
+    UT_ASSERT(c, waiting, ("the acquisition waits for the pooled connection that is still connecting" + when).c_str());
+    return waiting;
+}
+
+//! Waits until the acquisition has returned (a hang guard only)
+static void ut_pool_hit_join(UtPoolHitState& st, UtPoolHitAcquire& a) {
+    std::unique_lock<std::mutex> l(st.m);
+    // the thread must have ended its use of the state before the test's frame is left, so this wait has no limit
+    // once the test has released what the acquisition waits for
+    st.cond.wait(l, [&a]() { return a.done; });
+}
+
+//! Releases the reservation and reference of a connection that an acquisition returned
+static void ut_pool_hit_release(HttpClientConnectionBase* conn, bool streaming_send) {
+    if (conn) {
+        conn->releaseStreamReservation(streaming_send);
+        ExceptionSink xs;
+        conn->deref(&xs);
+        xs.clear();
+    }
+}
+
+//! Makes a manager for the pool-hit tests
+static UtPoolHitManager* ut_pool_hit_manager(UnitTestCounters& c, int connect_timeout_ms, const std::string& when) {
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    opts.connect_timeout_ms = connect_timeout_ms;
+    UtPoolHitManager* mgr = new UtPoolHitManager(opts, &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    xsink.clear();
+    return mgr;
+}
+
+// A synchronous acquisition that takes a connection that is still connecting from its pool waits for it, in the first
+// scan of the pool and in the recheck after a miss, and gets it when it is ready; the creation of the key is not held
+// by the wait, and the reservation of another caller of the connection is kept
+static void ut_manager_pool_hit_waits_for_ready(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (recheck" : " (first scan") + (streaming_send ? ", streaming send)"
+        : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    // the reservation of the asynchronous acquisition that made the connection
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT(c, st.recheck == recheck, ("the connection was taken in the expected scan" + when).c_str());
+            UT_ASSERT(c, !st.creating_in_wait, ("the wait does not hold the creation of the key" + when).c_str());
+            if (recheck) {
+                UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+            }
+        }
+        UT_ASSERT_EQ(c, 2, conn->getPendingStreamCount(), ("the waiting acquisition holds a reservation" + when)
+            .c_str());
+        if (streaming_send) {
+            UT_ASSERT(c, !conn->streamingSendSlotFree(),
+                ("the waiting acquisition holds the streaming-send slot" + when).c_str());
+        }
+        {
+            // the acquisition cannot return before the connection is ready, which it is not yet
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT(c, !a.done, ("the acquisition has not returned before the connection is ready" + when).c_str());
+        }
+        UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+            ("the connection is still connecting while the acquisition waits" + when).c_str());
+        conn->markReady();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, a.conn == *conn, ("the acquisition gets the pooled connection" + when).c_str());
+    UT_ASSERT(c, a.err.empty(), ("the acquisition raises no error: " + a.err + when).c_str());
+    UT_ASSERT(c, conn->isReady(), ("the connection is ready when it is returned" + when).c_str());
+    UT_ASSERT_EQ(c, 2, conn->getPendingStreamCount(), ("the caller holds its reservation" + when).c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the other reservation is kept" + when).c_str());
+    if (streaming_send) {
+        UT_ASSERT(c, conn->streamingSendSlotFree(), ("the streaming-send slot is released" + when).c_str());
+    }
+    conn->releaseStreamReservation();
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition waiting for a pooled connection whose connect fails gets the connection's error; its
+// reservation (with the streaming-send slot) and its reference are released once, and the reservation of another
+// caller of the connection is kept
+static void ut_manager_pool_hit_connect_error(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (connect error, recheck" : " (connect error, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    int refs_before = 0;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        // the test's, the pool's and the waiting caller's
+        refs_before = conn->reference_count();
+        UT_ASSERT_EQ(c, 3, refs_before, ("the waiting caller holds a reference" + when).c_str());
+        conn->failConnect("UT-CONNECT-ERROR", "the connect failed");
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "UT-CONNECT-ERROR", ("the acquisition gets the connection's error: " + a.err + when)
+        .c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    // a connection returned by mistake is released, so that the checks below see only the other reservation
+    ut_pool_hit_release(a.conn, streaming_send);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->drainClosed(&xsink);
+    UT_ASSERT_EQ(c, 0, mgr->getPoolSize(), ("the failed connection leaves the pool" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition whose wait for a pooled connection times out gets the timeout error; its reservation
+// (with the streaming-send slot) and its reference are released once, and the connection, which other callers share,
+// is not closed (a connect timeout of 0 is an immediate timeout: see HttpClientConnectionManagerBase::Options)
+static void ut_manager_pool_hit_timeout(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (timeout, recheck" : " (timeout, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 0, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    HttpClientConnectionBase* got = streaming_send
+        ? mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xsink)
+        : mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, !got, ("the acquisition gets no connection" + when).c_str());
+    std::string err;
+    std::string desc;
+    if (xsink) {
+        QoreStringValueHelper e(xsink.getExceptionErr());
+        err = e->c_str();
+        QoreStringValueHelper d(xsink.getExceptionDesc());
+        desc = d->c_str();
+    }
+    xsink.clear();
+    // a connection returned by mistake is released, so that the checks below see only the other reservation
+    ut_pool_hit_release(got, streaming_send);
+    UT_ASSERT(c, err == "HTTPCLIENT-CONNECT-ERROR" && desc.find("timed out") != std::string::npos,
+        ("the acquisition gets the timeout error: " + err + ": " + desc + when).c_str());
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.waits, ("the acquisition waited for the connection" + when).c_str());
+        UT_ASSERT(c, st.recheck == recheck, ("the connection was taken in the expected scan" + when).c_str());
+    }
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's and the pool's
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the shared connection is not closed" + when).c_str());
+    UT_ASSERT_EQ(c, 1, mgr->getPoolSize(), ("the shared connection stays in the pool" + when).c_str());
+    UT_ASSERT(c, conn->streamingSendSlotFree(), ("no streaming-send slot is left" + when).c_str());
+    // the connection is still usable for its other callers
+    conn->markReady();
+    got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the connection is used when it is ready" + when).c_str());
+    xsink.clear();
+    ut_pool_hit_release(got, false);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition waiting for a pooled connection when its manager shuts down gets the error of the closed
+// connection; its reservation (with the streaming-send slot) and its reference are released once
+static void ut_manager_pool_hit_shutdown(UnitTestCounters& c, bool streaming_send) {
+    std::string when = streaming_send ? " (shutdown, streaming send)" : " (shutdown)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        mgr->closeAll(&xsink);
+        xsink.clear();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "HTTPCLIENT-CONNECT-ERROR",
+        ("the acquisition gets the error of the closed connection: " + a.err + when).c_str());
+    UT_ASSERT(c, conn->isClosed(), ("the shutdown closed the connection" + when).c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's only: the pool's was released by the shutdown, the caller's by the acquisition
+    UT_ASSERT_EQ(c, 1, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    // a later acquisition is refused
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, !got && xsink.isException(), ("the manager refuses acquisitions after its shutdown" + when).c_str());
+    ut_pool_hit_release(got, false);
+    xsink.clear();
+}
+
+// An asynchronous acquisition takes a pooled connection that is still connecting without waiting for it, in both
+// scans; a synchronous one takes a ready pooled connection without waiting
+static void ut_manager_pool_hit_async_does_not_wait(UnitTestCounters& c, bool recheck) {
+    std::string when = recheck ? " (asynchronous, recheck)" : " (asynchronous, first scan)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    // the connection never becomes ready while the acquisition runs: a wait would last the whole hang guard of the
+    // manager's connect timeout, and would be reported by the hook
+    HttpClientConnectionBase* got = mgr->acquireConnectionAsyncRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the asynchronous acquisition gets the pooled connection" + when).c_str());
+    xsink.clear();
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the connection is returned while it is still connecting" + when).c_str());
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 0, st.waits, ("the asynchronous acquisition does not wait" + when).c_str());
+        if (recheck) {
+            UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+        }
+    }
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller holds its reservation" + when).c_str());
+    ut_pool_hit_release(got, false);
+
+    // a ready connection is not waited for
+    conn->markReady();
+    got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the synchronous acquisition gets the ready connection" + when).c_str());
+    xsink.clear();
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 0, st.waits, ("a ready connection is not waited for" + when).c_str());
+    }
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+//! Debug-only: runs the unit tests of the readiness of the connections that a connection manager takes from its pool
+//! (qore#8278)
+static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    UnitTestCounters c;
+    for (bool recheck : {false, true}) {
+        for (bool streaming_send : {false, true}) {
+            ut_manager_pool_hit_waits_for_ready(c, recheck, streaming_send);
+            ut_manager_pool_hit_connect_error(c, recheck, streaming_send);
+            ut_manager_pool_hit_timeout(c, recheck, streaming_send);
+        }
+        ut_manager_pool_hit_async_does_not_wait(c, recheck);
+    }
+    ut_manager_pool_hit_shutdown(c, false);
+    ut_manager_pool_hit_shutdown(c, true);
+    return make_unit_test_result(c, xsink);
+}
+
 //! Debug-only: runs the unit tests of the parse-time variant search
 static QoreValue f_dbg_run_variant_search_tests(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -39739,7 +40206,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
-    to close the stream's channel (qore#8145)
+    to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
+    took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
+    release Counter of 0, it only reports it; qore#8278)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -39796,6 +40265,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::AcquireStart);
     } else if (!strcmp(name->c_str(), "stream-end-close")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamEndClose);
+    } else if (!strcmp(name->c_str(), "pool-hit-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PoolHitWait);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -42394,6 +42865,8 @@ void init_debug_functions(QoreNamespace& qns) {
 #endif
     qns.addBuiltinVariant("dbg_run_variant_search_tests", f_dbg_run_variant_search_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_run_http_pool_hit_readiness_tests", f_dbg_run_http_pool_hit_readiness_tests,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
 #if OPENSSL_VERSION_NUMBER >= 0x10101000L
     qns.addBuiltinVariant("dbg_run_tls_duplex_tests", f_dbg_run_tls_duplex_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
