@@ -10586,9 +10586,52 @@ bool QoreIRToLLVM::findComparedMemberReads(const QoreIRFunction& func) {
     if (disable_env.get()) {
         return true;
     }
-    // the uses of each value, also those in the dedicated fields of instructions and in phis
-    std::unordered_map<uint32_t, uint32_t> uses;
+    // the self member site cache is the fused read's
+    const bool fuse_self_members = !QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE");
+    // the class of a method (not a closure, nor the code of a try block lowered on its own, which have no variant),
+    // whose members are known
+    const MethodVariantBase* method_variant = fuse_self_members
+        ? dynamic_cast<const MethodVariantBase*>(func.source_variant) : nullptr;
+    const qore_class_private* lexical_cls = method_variant && dynamic_cast<const UserMethodVariant*>(method_variant)
+        ? method_variant->getClassPriv() : nullptr;
+    // most functions have no candidate: a block with a comparison after a read of a member of self or a constant-key
+    // read, or with two reads of members of self; they are left at once, without the use counts
     size_t check_count = 0;
+    bool candidates = false;
+    for (const auto& block : func.blocks) {
+        bool member_read = false;
+        bool key_read = false;
+        unsigned self_reads = 0;
+        for (const auto& inst : block->instructions) {
+            if (!(++check_count % 100) && qore_check_cancel(nullptr, "LLVM compared member read analysis")) {
+                return false;
+            }
+            if (!inst) {
+                continue;
+            }
+            if (inst->opcode == QoreIROpcode::LoadSelfMember) {
+                member_read = true;
+                if (++self_reads > 1 && lexical_cls) {
+                    candidates = true;
+                    break;
+                }
+            } else if (inst->opcode == QoreIROpcode::HashKeyAccess) {
+                key_read = true;
+            } else if (qore_ir_is_borrowing_comparison(inst->opcode) && (key_read
+                    || (member_read && fuse_self_members))) {
+                candidates = true;
+                break;
+            }
+        }
+        if (candidates) {
+            break;
+        }
+    }
+    if (!candidates) {
+        return true;
+    }
+    // the uses of each value, also those in the dedicated fields of instructions and in phis
+    std::vector<uint32_t> uses(static_cast<size_t>(func.max_value_id) + 1, 0);
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (!inst) {
@@ -10596,6 +10639,9 @@ bool QoreIRToLLVM::findComparedMemberReads(const QoreIRFunction& func) {
             }
             if (!qore_ir_visit_value_operands(*inst, [&uses](QoreIRValue v) {
                         if (v.isValid()) {
+                            if (v.id >= uses.size()) {
+                                uses.resize(static_cast<size_t>(v.id) + 1, 0);
+                            }
                             ++uses[v.id];
                         }
                     }, &check_count, "LLVM compared member read analysis")) {
@@ -10604,19 +10650,10 @@ bool QoreIRToLLVM::findComparedMemberReads(const QoreIRFunction& func) {
         }
     }
     auto single_use = [&uses](const QoreIRValue& v) {
-        auto i = uses.find(v.id);
-        return i != uses.end() && i->second == 1;
+        return v.id < uses.size() && uses[v.id] == 1;
     };
-    // the self member site cache is the fused read's
-    const bool fuse_self_members = !QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE");
     // the reads of self members that a later read shares
     std::unordered_set<uint32_t> shared_sources;
-    // the class of a method (not a closure, nor the code of a try block lowered on its own, which have no variant),
-    // whose members are known
-    const MethodVariantBase* method_variant = fuse_self_members
-        ? dynamic_cast<const MethodVariantBase*>(func.source_variant) : nullptr;
-    const qore_class_private* lexical_cls = method_variant && dynamic_cast<const UserMethodVariant*>(method_variant)
-        ? method_variant->getClassPriv() : nullptr;
     for (const auto& block : func.blocks) {
         const auto& insts = block->instructions;
         // the repeated reads of members of self: the first read of each member since the last instruction that ends
