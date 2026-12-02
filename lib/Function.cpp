@@ -10893,7 +10893,7 @@ static bool qore_ir_test_promote_in_call() {
     deterministically: the second call then waits for the first one's lowering (std::call_once) and runs the IR that
     it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
 */
-// not in an anonymous namespace: the lambdas of evalTiered(), a member of a class with external linkage, capture a
+// not in an anonymous namespace: the lambda of promoteToIRTier(), a member of a class with external linkage, captures a
 // pointer to it (-Wsubobject-linkage)
 class QoreIRLazyLowerPairHook {
 public:
@@ -10939,6 +10939,34 @@ static void qore_trace_lazy_lowering(const char* name, bool lowered) {
     if (trace_lazy_lowering.get()) {
         fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>", lowered ? "lowered" : "failed");
         fflush(stderr);
+    }
+}
+
+// documented in Function.h
+QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, bool lazy_module_code) const {
+    // Re-read rather than reuse the entry-time value: another thread may have
+    // published a body since this call started, and that body must promote the tier.
+    if (getCachedIR()) {
+        // Batch compilation can lower an internal closure without publishing
+        // its IR tier.  Publish that already-cached body once the closure
+        // independently reaches the normal IR threshold.
+        current_tier.store(TIER_IR, std::memory_order_release);
+    } else {
+        // one call lowers the function; the calls made at the same time wait in std::call_once() until it has
+        // published the IR (or failed), and then run on the tier that it left
+        QoreIRLazyLowerPairHook* pair_hook = lazy_module_code ? QoreIRLazyLowerPairHook::get(name) : nullptr;
+        if (pair_hook) {
+            pair_hook->enter();
+        }
+        std::call_once(ir_lower_once, [this, name, lazy_module_code, pair_hook]() {
+            if (pair_hook) {
+                pair_hook->waitForPair();
+            }
+            attemptIRLowering(name);
+            if (lazy_module_code) {
+                qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
+            }
+        });
     }
 }
 
@@ -11360,32 +11388,9 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // runtime IR that changes the code it generates
     const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();
 
-    // promotes the function to the IR tier
+    // promotes the function to the IR tier (out of line: promoteToIRTier())
     auto promote_to_ir = [this, name, lazy_module_code]() {
-        // Re-read rather than reuse the entry-time value: another thread may have
-        // published a body since this call started, and that body must promote the tier.
-        if (getCachedIR()) {
-            // Batch compilation can lower an internal closure without publishing
-            // its IR tier.  Publish that already-cached body once the closure
-            // independently reaches the normal IR threshold.
-            current_tier.store(TIER_IR, std::memory_order_release);
-        } else {
-            // one call lowers the function; the calls made at the same time wait in std::call_once() until it has
-            // published the IR (or failed), and then run on the tier that it left
-            QoreIRLazyLowerPairHook* pair_hook = lazy_module_code ? QoreIRLazyLowerPairHook::get(name) : nullptr;
-            if (pair_hook) {
-                pair_hook->enter();
-            }
-            std::call_once(ir_lower_once, [this, name, lazy_module_code, pair_hook]() {
-                if (pair_hook) {
-                    pair_hook->waitForPair();
-                }
-                attemptIRLowering(name);
-                if (lazy_module_code) {
-                    qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
-                }
-            });
-        }
+        promoteToIRTier(name, lazy_module_code);
     };
 
     // test hook: promote the function to the IR tier here, whatever the IR threshold, after this call found it on the
