@@ -103,21 +103,28 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
     }
 
     retiredClassTest() {
-        *int c0 = AncestryProbe::programAliveCount();
-        if (!exists c0) {
-            testSkip("the libqore test hooks are only available in debug builds");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_is_live_program() requires library debugging");
         }
+        int id;
         {
             Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
             # a class named by a derived type, which is retired, not freed, when its Program is destroyed; the method
             # call looks up the Program that owns its namespace
             p.parse("class RetiredFoo { int m() { return 1; } } int sub f() { list<RetiredFoo> l = (new RetiredFoo(),); "
                 "return l[0].m(); }", "retired");
             assertEq(1, p.callFunction("f"));
+            assertTrue(isLiveProgram(id));
             delete p;
         }
-        # the private data of the Program is freed once it is destroyed
-        assertEq(c0, AncestryProbe::programAliveCount());
+        # this Program's private data is freed when it is deleted: the retired class does not keep it alive
+        assertFalse(isLiveProgram(id));
+    }
+
+    #! returns True if the private data of the Program with the given ID has not been freed (library debugging only)
+    private:internal static bool isLiveProgram(int id) {
+        return call_function("dbg_is_live_program", id);
     }
 
     concurrentTest() {

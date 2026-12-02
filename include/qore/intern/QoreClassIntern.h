@@ -5160,10 +5160,10 @@ public:
 
     //! Returns the namespace that declared the class, which the caller can dereference while \a h is in scope, or
     //! nullptr if it has none or if the Program that owns it has been deleted
-    /** The namespaces of a Program are destroyed only once no thread is in the Program (qore_program_private::del()):
-        if the thread is not in the Program that owns the namespace, \a h enters it without switching to it.  The
-        Program is not entered if it is \a entered, which the caller is in already, or the current Program, or if it
-        has module lifetime; a namespace that no Program owns is not destroyed by the teardown of a Program (qore#8155).
+    /** A Program destroys its namespaces only once no thread is in it (qore_program_private::del()), so nothing is
+        taken here if the Program that owns the namespace is \a entered, which the caller is in already, or the
+        current Program, or if it has module lifetime; a namespace that no Program owns is not destroyed by the
+        teardown of a Program (qore#8155).
 
         Called by the code that takes the read lock of the runtime namespace of the namespace's root namespace with
         QoreNamespaceEntry::lockRootOf(): a thread outside the Program that owns the namespace takes a reference to that
@@ -5177,14 +5177,11 @@ public:
         if (!n) {
             return nullptr;
         }
-        // the state is read after the namespace: it is the state of that namespace or of a later one, as the state is
-        // reset before the namespace is changed; the namespace is read again to tell which
         // a Program that the caller is in does not destroy its namespaces, and a namespace that no Program owns is not
         // destroyed by the teardown of a Program
-        // the cached owner is that of n or of a later namespace (it is cleared before the namespace is changed), and a
-        // class can be moved to another namespace of the same Program while it runs (updateNamespace() in a runtime
-        // merge): the namespace is read again, so that n is a namespace of the Program that the thread is in, which
-        // it does not destroy
+        // the cached owner and state are those of n or of a later namespace (they are reset before the namespace is
+        // changed), and a class can be moved to another namespace of the same Program while it runs (updateNamespace()
+        // in a runtime merge): the namespace is read again, so that n is the namespace that they describe
         if (const QoreProgram* p = ns_pgm.load(std::memory_order_acquire)) {
             if (isEnteredProgram(p, entered) && decl_ns.load(std::memory_order_acquire) == n) {
                 return n;
@@ -5205,7 +5202,8 @@ public:
     }
 
     //! Calls \a f with the namespace that declared the class, if any, under dataLock(), which namespaceDeleted() takes
-    //! before the namespace is destroyed; for a thread that cannot enter the Program that owns it (qore#8155)
+    //! before the namespace is destroyed; for code that needs only the namespace's path or wrapper, without the
+    //! runtime namespace lock of enterNamespace() (qore#8155)
     /** \a f takes no lock
     */
     template <typename F>
@@ -8543,8 +8541,8 @@ private:
     //! it; called with dataLock() held, it caches the Program
     DLLLOCAL bool lookupNamespaceOwnerLocked(qore_ns_private*& n, QoreProgram*& p, qore_program_id_t& id) const;
 
-    //! the part of enterNamespace() that enters the Program that owns the namespace \a n0 read by the caller, if
-    //! needed
+    //! the part of enterNamespace() for a namespace \a n0 read by the caller that a Program owns that the caller is
+    //! not in: takes a reference to the runtime namespace lock of its root namespace and the read lock in \a h
     DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h,
             qore_ns_private* n0) const;
 

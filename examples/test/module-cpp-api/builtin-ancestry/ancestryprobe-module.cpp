@@ -100,7 +100,6 @@
       the class is called; the flags of a system class are not written again (qore#7993)
     - <tt>AncestryProbe::classNamespaceRace(int point)</tt>, <tt>AncestryProbe::classNamespaceEntered()</tt>,
       <tt>AncestryProbe::classNamespaceMethodCall()</tt>, <tt>AncestryProbe::classNamespaceWriterWait()</tt>,
-      <tt>AncestryProbe::programAliveCount()</tt>,
       <tt>AncestryProbe::classNamespaceConcurrent(int threads, int rounds, int reads)</tt>: the namespace of copies
       of a class (sharing its private data) is read while the Program whose namespace declared the class is destroyed;
       a reader must not use the namespace destroyed (qore#8155)
@@ -4203,19 +4202,6 @@ QoreValue f_class_namespace_writer_wait(const QoreListNode* args, RuntimeConfig&
     return rv.release();
 }
 
-typedef int64 (*program_alive_count_t)();
-
-//! AncestryProbe::programAliveCount(): the number of the private data of Programs allocated
-//! (\c qore_dbg_program_alive_count(), qore#8155); nothing in a release build
-QoreValue f_program_alive_count(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
-    program_alive_count_t count = reinterpret_cast<program_alive_count_t>(dlsym(RTLD_DEFAULT,
-        "qore_dbg_program_alive_count"));
-    if (!count) {
-        return QoreValue();
-    }
-    return count();
-}
-
 //! AncestryProbe::classNamespaceMethodCall(): a Program declares a class in one of its namespaces, which another
 //! Program has a copy of; a thread of the other Program calls a method of an object of the copy by name and waits in
 //! the test hook of the readers (\c qore_dbg_set_class_ns_hook(), point 5) after the call has tested that the Program
@@ -4599,8 +4585,6 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("classNamespaceWriterWait", f_class_namespace_writer_wait, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
-    module_ns->addBuiltinVariant("programAliveCount", f_program_alive_count, QCF_NO_FLAGS, QDOM_DEFAULT,
-        bigIntOrNothingTypeInfo);
     module_ns->addBuiltinVariant("classNamespaceConcurrent", f_class_namespace_concurrent, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "rounds", bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");

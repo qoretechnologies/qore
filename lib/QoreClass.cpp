@@ -1071,7 +1071,8 @@ qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h, q
             l = root->runtime_ns_lock;
             l->ref();
         }
-        // released by the entry, also if this fails
+        // released by the entry, also if this fails; the entry holds nothing yet (it is released before a retry)
+        assert(!h.state);
         h.state = reinterpret_cast<uintptr_t>(l) | QoreNamespaceEntry::REFERENCED;
 #ifdef DEBUG
         qore_class_ns_test_hook(cls, 7);
