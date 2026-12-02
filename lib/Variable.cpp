@@ -718,6 +718,23 @@ QoreValue Var::eval() const {
     return val.getReferencedValue();
 }
 
+bool Var::referenceFastRead(QoreValue& rv) const {
+    assert(referenceFastReadable());
+    QoreAutoVarRWReadLocker al(rwl);
+    switch (val.getType()) {
+        case NT_REFERENCE:
+        case NT_WEAKREF:
+        case NT_WEAKREF_HASH:
+        case NT_WEAKREF_LIST:
+            return false;
+        default:
+            break;
+    }
+    // as eval()
+    rv = val.getReferencedValue();
+    return true;
+}
+
 int Var::evalInt(int64& result) const {
     if (is_thread_local) {
         return -1;
@@ -7373,8 +7390,57 @@ QoreValue reference_fast_read(const lvalue_ref& lr, const ClosureVarValue& cvv, 
     return cvv.val.getReferencedValue();
 }
 
+//! Reads a global variable that a reference refers to without the context of the reference (qore#8263)
+/** The read is the one that RuntimeReferenceHelper makes in the context of the reference with VarRefNode::evalImpl()
+    and Var::eval(), with the same reasoning as reference_fast_read() for a closure-bound variable: the Program of
+    the reference is the one that the thread runs, the stack check and the circular-reference detection are made in
+    the same order, and the read runs no code and reads no context.  The variable is read here only if:
+    - the VarRefNode is not a declaration (VarRefNode::isGlobalDecl()): a declaration can also assign the variable
+      when it is evaluated, as the constructor call of a VarRefNewObjectNode does (\our Foo x())
+    - the variable is neither imported nor thread_local (Var::referenceFastReadable()); Var::eval() of such a variable
+      does not depend on the Program that the thread runs
+    - the variable holds neither a reference nor a weak reference (Var::referenceFastRead())
+    so that Var::eval() would read the same value under the same lock.
+
+    Not inlined, so that the checks of a global do not change the code of the fast read of a closure-bound variable
+    in qore_local_reference_eval().
+
+    @param lr the reference
+    @param v the lvalue of the reference, a VarRefNode of a global variable (VT_GLOBAL)
+    @param needs_deref set to true if the variable was read
+    @param read set to true if the variable was read or an exception was raised; false if the reference must be read
+    with RuntimeReferenceHelper (nothing was changed then)
+    @param xsink for the exception of the stack check
+
+    @return the value of the variable, referenced, if it was read
+*/
+QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, const VarRefNode& v,
+        bool& needs_deref, bool& read, ExceptionSink* xsink) {
+    assert(v.getType() == VT_GLOBAL);
+    const Var* var = v.ref.var;
+    if (v.isGlobalDecl() || !var->referenceFastReadable()) {
+        read = false;
+        return QoreValue();
+    }
+    int rc = qore_reference_fast_resolution_enter(lr.pgm, &lr, xsink);
+    if (rc <= 0) {
+        read = rc < 0;
+        return QoreValue();
+    }
+    ReferenceFastResolutionHelper rfrh(&lr);
+    QoreValue rv;
+    read = var->referenceFastRead(rv);
+    if (read) {
+        needs_deref = true;
+    }
+    return rv;
+}
+
 //! Returns the value read through a reference as qore_local_reference_eval() returns it
-QoreValue reference_read_result(QoreValue rv, bool& needs_deref, ExceptionSink* xsink) {
+/** inlined in each of its callers, as when qore_local_reference_eval() had only one fast read (qore#8263)
+*/
+QORE_INTERN_ALWAYS_INLINE QoreValue reference_read_result(QoreValue rv, bool& needs_deref,
+        ExceptionSink* xsink) {
     if (rv.needsEval()) {
         bool ref_needs_deref = needs_deref;
         bool eval_needs_deref = true;
@@ -7386,6 +7452,23 @@ QoreValue reference_read_result(QoreValue rv, bool& needs_deref, ExceptionSink* 
         return *xsink ? QoreValue() : resolved;
     }
     return rv;
+}
+
+//! Returns the value of a fast read through a reference (reference_fast_read(), reference_fast_read_global())
+/** inlined in each of its callers, so that the fast read of a closure-bound variable is not changed by the second
+    fast read (qore#8263)
+*/
+QORE_INTERN_ALWAYS_INLINE QoreValue reference_fast_read_result(QoreValue rv, bool& needs_deref,
+        ExceptionSink* xsink) {
+    // an exception raised before the read (one being propagated while a destructor runs) gives no value, as with
+    // RuntimeReferenceHelper in qore_local_reference_eval()
+    if (*xsink) {
+        if (needs_deref) {
+            rv.discard(xsink);
+        }
+        return QoreValue();
+    }
+    return reference_read_result(rv, needs_deref, xsink);
 }
 }
 
@@ -7407,6 +7490,8 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
     lvalue_ref* lr = lvalue_ref::get(&ref);
     // a reference to a closure-bound variable itself has the variable as its lvalue (ClosureVarValue::getReference()),
     // which is read without the context of the reference if that changes nothing (qore#7268)
+    // a reference to a global variable of the current Program that is not imported is read the same way, unless its
+    // lvalue is a declaration (reference_fast_read_global(); qore#8263)
     if (lr->vexp.getType() == NT_VARREF) {
         const VarRefNode* v = lr->vexp.get<const VarRefNode>();
         if (v->getType() == VT_IMMEDIATE) {
@@ -7414,15 +7499,13 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
             bool read;
             QoreValue rv = reference_fast_read(*lr, *v->ref.cvv, needs_deref, read, xsink);
             if (read) {
-                // an exception raised before the read (one being propagated while a destructor runs) gives no value,
-                // as with RuntimeReferenceHelper below
-                if (*xsink) {
-                    if (needs_deref) {
-                        rv.discard(xsink);
-                    }
-                    return QoreValue();
-                }
-                return reference_read_result(rv, needs_deref, xsink);
+                return reference_fast_read_result(rv, needs_deref, xsink);
+            }
+        } else if (v->getType() == VT_GLOBAL) {
+            bool read;
+            QoreValue rv = reference_fast_read_global(*lr, *v, needs_deref, read, xsink);
+            if (read) {
+                return reference_fast_read_result(rv, needs_deref, xsink);
             }
         }
     }

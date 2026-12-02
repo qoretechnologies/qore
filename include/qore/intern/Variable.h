@@ -471,6 +471,27 @@ public:
 
     DLLLOCAL QoreValue eval() const;
 
+    //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
+    /** The variable is neither imported from another Program (its value is then that of the other Program's
+        variable, read with that variable's lock) nor thread_local (its value is the thread's); both are fixed when
+        the variable is created, so this can be read without the lock
+    */
+    DLLLOCAL bool referenceFastReadable() const {
+        return !is_ref && !is_thread_local;
+    }
+
+    //! Reads the value of a global variable for a read through a reference to it, as eval() reads it (qore#8263)
+    /** The variable must be referenceFastReadable(); it is read only if it holds neither a reference, which is
+        followed in the context of the reference, nor a weak reference; the type of the value is read under the
+        variable's read lock, as another thread can assign it
+
+        @param rv takes a reference to the value if the variable was read, as eval() gives it
+
+        @return true if the variable was read; false if it must be read with eval() in the context of the reference
+        (nothing was read then)
+    */
+    DLLLOCAL bool referenceFastRead(QoreValue& rv) const;
+
     // Returns 1 for an assigned integer, 0 for NOTHING, and -1 when the
     // variable requires the general reference-aware evaluation path.
     DLLLOCAL int evalInt(int64& result) const;
