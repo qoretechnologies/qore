@@ -1365,6 +1365,12 @@ ds.setWarningCallback(5s, cb);
 
     @note that the warning timeout has a resolution of milliseconds, but the actual wait time is reported in microseconds (1 ms = 1000 us)
 
+    @note if the warning callback releases the current thread's connection (for example by calling
+    @ref Qore::SQL::DatasourcePool::rollback() "rollback()" or @ref Qore::SQL::DatasourcePool::commit() "commit()")
+    without raising an exception, the operation raises a \c DATASOURCEPOOL-ERROR exception instead of proceeding
+    with a connection the thread no longer owns; if the callback raises an exception after releasing the connection,
+    that exception propagates without releasing the connection again
+
     @since %Qore 0.8.9
 */
 DatasourcePool::setWarningCallback(timeout warning_ms, code callback, auto argument) [flags=NAMED_ARGS] {

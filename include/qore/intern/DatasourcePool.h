@@ -315,6 +315,9 @@ protected:
         release it again (qore#8226)
     */
     DLLLOCAL void freeDSIfHeld(Datasource* ds, ExceptionSink* xsink);
+    //! ends a DatasourcePoolActionHelper action if this thread still holds \a ds, checking ownership and release
+    //! conditions under one lock acquisition (qore#8226)
+    DLLLOCAL void endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink);
     // share the code for exec() and execRaw()
     DLLLOCAL QoreValue exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL int checkWait(int64 warn_total, ExceptionSink* xsink);

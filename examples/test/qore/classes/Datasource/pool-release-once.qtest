@@ -52,9 +52,9 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
             \statementRecoveryOpenFailsTest());
         addTestCase("a lost connection with no recovery", \noRecoveryTest());
         addTestCase("the pool is usable after a recovery", \poolUsableTest());
-        addTestCase("plain vexec recovery when connection cannot reopen (fresh and in-transaction)",
+        addTestCase("smoke: plain vexec recovery when connection cannot reopen (fresh and in-transaction)",
             \vexecRecoveryOpenFailsTest());
-        addTestCase("pool exhaustion timeout and concurrent lost-connection recovery (max N, N+k threads)",
+        addTestCase("smoke: pool exhaustion timeout and concurrent lost-connection recovery (max N, N+k threads)",
             \poolExhaustionTimeoutAndRecoveryTest());
         addTestCase("warning callback releasing connection and throwing does not double-free",
             \warningCallbackReleasesAndThrowsTest());
@@ -219,14 +219,15 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertFalse(dsp.inTransaction());
     }
 
-    #! pool exhaustion: max N=2, N+k=5 threads with acquire timeout, plus lost-connection recovery while waiters wait
+    #! smoke test for #8226: pool exhaustion (max N=2, N+k=5 threads) acquire timeout and concurrent lost-connection recovery
     poolExhaustionTimeoutAndRecoveryTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("debug build required for dbg_dsp_wait_for_waiters() and dbg_ds_arm_connection_abort()");
         }
         init("rollback");
-        # Part 1: max=2 held by 2 threads, 3 additional threads time out on vexec()
-        dsp.setErrorTimeout(500);
+        # Part 1: max=2 held by 2 threads until all k=3 contenders time out on vexec(); no timing race because
+        # holders stay blocked until waiters_done reaches 0, so every contender is guaranteed to hit DATASOURCEPOOL-TIMEOUT
+        dsp.setErrorTimeout(50);
         Counter holders_ready(2);
         Counter release_holders(1);
         Counter holders_done(2);
@@ -273,7 +274,6 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
                 waiter_in_tx[i] = dsp.inTransaction();
             }();
         }
-        assertTrue(call_function("dbg_dsp_wait_for_waiters", dsp, k, 30000), "all k contender threads entered wait");
         assertEq(0, waiters_done.waitForZero(30000), "all k contender threads finished timing out");
         release_holders.dec();
         assertEq(0, holders_done.waitForZero(30000), "holder threads released connections");

@@ -39,17 +39,7 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (!ds)
         return;
 
-    // check ownership before reading *ds: recovery code (ex: a mutation observer) can have released this connection
-    // back to the pool, where a waiting thread may already have acquired it (qore#8226)
-    if (dsp.findAllocatedDS() != ds)
-        return;
-
-    bool keep_lock = qore_ds_private::get(*ds)->keepLock();
-
-    if (cmd == DAH_RELEASE
-        || ds->wasConnectionAborted()
-        || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))
-        dsp.freeDSIfHeld(ds, xsink);
+    dsp.endActionIfHeld(ds, cmd, new_ds, xsink);
 }
 
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
@@ -342,6 +332,7 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    }
    thread_use_t::iterator i = tmap.find(tid);
    assert(i != tmap.end());
+   // defensive guard for release builds where assert() is compiled out
    if (i == tmap.end()) {
        return;
    }
@@ -484,6 +475,26 @@ void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
     freeDS(xsink);
 }
 
+void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, ExceptionSink* xsink) {
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        // in a child process created with fork(), the connections of the parent are given up first
+        forkCheckUnlocked(nullptr, QoreDbiForkCheck::Defer);
+        thread_use_t::iterator i = tmap.find(q_gettid());
+        if (i == tmap.end() || pool[i->second] != ds) {
+            return;
+        }
+        bool keep_lock = qore_ds_private::get(*ds)->keepLock();
+        if (!(cmd == DAH_RELEASE
+                || ds->wasConnectionAborted()
+                || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))) {
+            return;
+        }
+    }
+    // only this thread changes its own entry
+    freeDS(xsink);
+}
+
 Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
    assert(xsink);
    assert(!*xsink);
@@ -520,6 +531,7 @@ Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
    // recovery code, ex: from a mutation observer; qore#8226)
    if (!ds->isOpen()) {
       if (ds->open(xsink)) {
+         assert(!ds->isInTransaction());
          // the closed connection is released, whoever allocated it: the call that did (which lost the connection)
          // releases it again only if this thread still holds it (see freeDSIfHeld())
          freeDSIfHeld(ds, xsink);
@@ -559,6 +571,7 @@ Datasource* DatasourcePool::getAllocatedDS() {
    // see if thread already has a datasource allocated
    thread_use_t::iterator i = tmap.find(q_gettid());
    assert(i != tmap.end());
+   // defensive guard for release builds where assert() is compiled out
    return i == tmap.end() ? nullptr : pool[i->second];
 }
 
