@@ -165,6 +165,7 @@
 #ifdef DEBUG
 std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook{nullptr};
 std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_hook{nullptr};
+std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_before_count_hook{nullptr};
 std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook{nullptr};
 std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook{nullptr};
 
@@ -7645,7 +7646,49 @@ static const char* QORE_MODULE_PROGRAMS_CLOSED_DESC = "the Program of a module c
 
 static QORE_INTERN_NOINLINE void qore_raise_module_programs_closed(ThreadData* td, ExceptionSink* xsink) {
     ++td->module_entry_refusals;
-    xsink->raiseException("PROGRAM-ERROR", "%s", QORE_MODULE_PROGRAMS_CLOSED_DESC);
+    if (xsink) {
+        xsink->raiseException("PROGRAM-ERROR", "%s", QORE_MODULE_PROGRAMS_CLOSED_DESC);
+    }
+}
+
+bool qore_module_programs_closed_current() {
+    int tid = module_programs_closed_tid.load(std::memory_order_seq_cst);
+    if (tid < 0) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    return td && tid != td->tid && !td->module_cleanup_delegate;
+}
+
+#ifdef DEBUG
+static thread_local int qore_dbg_program_plock_depth = 0;
+
+void qore_dbg_program_plock_enter() {
+    ++qore_dbg_program_plock_depth;
+}
+
+void qore_dbg_program_plock_leave() {
+    assert(qore_dbg_program_plock_depth > 0);
+    --qore_dbg_program_plock_depth;
+}
+#endif
+
+void qore_raise_module_programs_closed_current(ExceptionSink* xsink) {
+#ifdef DEBUG
+    // Never construct a QoreException (which walks frames and calls Program::getStatementId() -> plock) while
+    // holding any Program's plock (qore#8252).
+    assert(qore_dbg_program_plock_depth == 0);
+#endif
+    ThreadData* td = thread_data.get();
+    if (td) {
+        qore_raise_module_programs_closed(td, xsink);
+    } else if (xsink) {
+        xsink->raiseException("PROGRAM-ERROR", "%s", QORE_MODULE_PROGRAMS_CLOSED_DESC);
+    }
+}
+
+const char* qore_module_programs_closed_desc() {
+    return QORE_MODULE_PROGRAMS_CLOSED_DESC;
 }
 
 //! returns true if the value is a string equal to the given one
@@ -8425,8 +8468,10 @@ void ProgramThreadCountContextHelper::releaseThreadCount(ThreadData* td, QorePro
 void ProgramThreadCountContextHelper::takeModuleThreadCount(QoreReferenceProgramEntry& rv) {
     assert(module_uncounted);
     // the Program's teardown cannot have started: the module cleanup stops the uncounted entries, and waits for this
-    // one to be left, before it clears the data of the module Programs (see qore_stop_module_uncounted_entries())
-    bool entered = qore_program_private::get(*count_pgm)->enterWithoutContext(count_tid);
+    // one to be left, before it clears the data of the module Programs (see qore_stop_module_uncounted_entries());
+    // allow_closed_promotion = true permits an already-held foreign uncounted entry to promote even after
+    // qore_close_module_programs() has closed fresh entries (qore#8252)
+    bool entered = qore_program_private::get(*count_pgm)->enterWithoutContext(count_tid, true, true);
     assert(entered);
     if (entered) {
         rv.pgm = count_pgm;
@@ -8435,9 +8480,9 @@ void ProgramThreadCountContextHelper::takeModuleThreadCount(QoreReferenceProgram
 }
 
 QORE_INTERN_ALWAYS_INLINE void ProgramThreadCountContextHelper::setSlow(ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime, bool held) {
+        bool runtime, bool held, bool allow_existing_tidmap) {
     try {
-        setRethrow(xsink, pgm, runtime, held);
+        setRethrow(xsink, pgm, runtime, held, allow_existing_tidmap);
     } catch (std::exception& e) {
         // the entry left the thread as it was; the code that enters the Program gets a Qore exception instead, which
         // it can catch (issue #6255), as for a Qore exception of the entry handler; an exception already in xsink
@@ -8482,6 +8527,23 @@ void ProgramThreadCountContextHelper::set(ExceptionSink* xsink, QoreProgram* pgm
         }
     }
     setSlow(xsink, pgm, runtime);
+}
+
+void ProgramThreadCountContextHelper::setForReference(ExceptionSink* xsink, QoreProgram* pgm, bool runtime) {
+    if (!pgm) {
+        return;
+    }
+    {
+        ThreadData* td = thread_data.get();
+        if (thread_program_entry_is_noop(td, pgm)) {
+            assert(td->tlpd->pgm == pgm);
+            assert(!old_pgm);
+            assert(!entry_frame.isActive());
+            ctx_td = td;
+            return;
+        }
+    }
+    setSlow(xsink, pgm, runtime, false, true);
 }
 
 //! returns true if a call of a method of a lent object from the given Program needs a capability frame (qore#7052)
@@ -8673,7 +8735,8 @@ void ProgramThreadCountContextHelper::setHeld(ExceptionSink* xsink, QoreProgram*
     setSlow(xsink, pgm, true, true);
 }
 
-void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held) {
+void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held,
+        bool allow_existing_tidmap) {
     if (!pgm) {
         return;
     }
@@ -8715,7 +8778,7 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
         }
         return;
     }
-    setOtherProgram(td, xsink, pgm, runtime, held);
+    setOtherProgram(td, xsink, pgm, runtime, held, allow_existing_tidmap);
     // the entry, the entry handler or the thread initialization code raised an exception
     if (*xsink) {
         failed = true;
@@ -8740,7 +8803,7 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
 }
 
 void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime, bool held) {
+        bool runtime, bool held, bool allow_existing_tidmap) {
     old_pgm = td->current_pgm;
     old_tlpd = td->tlpd;
     old_frameCount = old_tlpd ? old_tlpd->lvstack.getFrameCount() : -1;
@@ -8798,16 +8861,16 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             }
 #endif
         } else {
-            // once the module cleanup has started to clear the data of the modules, only the thread that runs it can
-            // enter their Programs (see qore_close_module_programs()); the cleanup waits for the threads that
-            // entered before
-            if (pp->module_lifetime.load(std::memory_order_acquire) && qore_module_programs_closed(td)) {
-                qore_raise_module_programs_closed(td, xsink);
-                return;
+#ifdef DEBUG
+            // a test can hold the thread here, right before the atomic closed check + counted entry (qore#8252)
+            if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_before_count_hook.load()) {
+                hook(pgm);
             }
-            // try to increment thread count
-            // a refused entry (the Program is deleted or parsed) runs none of the Program's code
-            if (pp->incThreadCount(td->tid, xsink)) {
+#endif
+            // try to increment thread count; incThreadCount() atomically checks whether module cleanup has closed
+            // module-lifetime Programs under plock before counting the thread (qore#8252)
+            // a refused entry (the Program is closed, deleted or parsed) runs none of the Program's code
+            if (pp->incThreadCount(td->tid, xsink, allow_existing_tidmap)) {
                 printd(5, "ProgramThreadCountContextHelper::set() failed\n");
                 failed = true;
                 return;
@@ -15614,11 +15677,10 @@ bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, Exceptio
     qore_program_private* pp = qore_program_private::get(*p);
     // a module's Program is held as ProgramThreadCountContextHelper::setOtherProgram() enters it: the module cleanup,
     // which deletes the Programs of the modules, first stops the entries without the thread count and waits for them
-    // (see qore_stop_module_uncounted_entries()), then refuses the other threads (qore_module_programs_closed())
+    // (see qore_stop_module_uncounted_entries()), then closes module Programs (qore_close_module_programs()); once
+    // uncounted entries have stopped, enterWithoutContext() below atomically checks closed + counts the thread under
+    // plock (qore#8252)
     if (pp->module_lifetime.load(std::memory_order_acquire)) {
-        if (qore_module_programs_closed(td)) {
-            return false;
-        }
         if (qore_module_uncounted_entry(td)) {
             pgm = p;
             tid = -1;
@@ -15627,8 +15689,15 @@ bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, Exceptio
         }
         // the entries without the thread count have stopped: the thread is counted in the Program
     }
+#ifdef DEBUG
+    // a test can hold the thread here, right before the atomic closed check + counted entry (qore#8252)
+    if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_before_count_hook.load()) {
+        hook(p);
+    }
+#endif
     try {
-        if (!pp->enterWithoutContext(td->tid)) {
+        // Fresh call pin: refuse once module Programs are closed even if the thread holds a metadata entry in tidmap
+        if (!pp->enterWithoutContext(td->tid, false)) {
             return false;
         }
     } catch (std::exception&) {

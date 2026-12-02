@@ -8755,6 +8755,8 @@ void QoreModuleManager::delUser() {
     // qore_stop_module_uncounted_entries())
     qore_stop_module_uncounted_entries();
     // and no other thread can enter module code from now on; those that are in it are waited for below
+    // (an already-entered foreign thread with module_uncounted set promotes via takeModuleThreadCount() using
+    // allow_closed_promotion = true so fresh callers remain closed even if delUser() returns below)
     qore_close_module_programs();
 
     // a foreign thread runs module code that nothing will end: the modules are left as they are (see
