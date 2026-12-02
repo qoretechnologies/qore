@@ -1158,6 +1158,30 @@ static bool qore_ir_fast_entry_container_param_unreached(const UserVariantBase* 
         && callee_ir->unreferenced_param_locals.count(reinterpret_cast<const void*>(param));
 }
 
+//! Returns true if an \c object parameter takes an argument of a class type unchanged (qore#8015)
+/** An \c object parameter accepts the object of every class, and binding does no conversion for it (the value is the
+    same object, and its class check is true for the type of the argument): the argument is not accepted by
+    acceptsInputUnchecked() only because the signatures of the types differ.  The compiled body of the callee can use
+    the declared type only, as its members and methods are looked up in the class of the object when the code runs.
+
+    The argument must be an object of one class (not an optional \c *C, not \c object, not a type parameter), and
+    not of a parameterized class.  The parameter is \c object itself: a parameter of a class does not reach this
+    test, because the callee keeps an object of a class on the runtime stack (qore_ir_fast_entry_param_is_private()),
+    so that it has no fast entry.  Nothing here depends on another module, so the call of a function of another
+    module takes the entry that the provider registered as well (the type \c object is part of its contract)
+
+    A deleted object is still checked by the live-value guard of the call (QFE_DEAD_OBJECT), as for an argument of the
+    parameter's own type.  An object of another Program reaches the call as the type object or auto, unless it is
+    cast to a class (see AOTObjectParamFastEntry.qtest)
+*/
+static bool qore_ir_fast_entry_object_param_accepts(const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
+    if (!arg_ti || param_ti != objectTypeInfo || QORE_ENV_IS_SET("QORE_DISABLE_AOT_OBJECT_PARAM_FAST_ENTRY")) {
+        return false;
+    }
+    return QoreTypeInfo::returnsSingle(arg_ti) && !QoreTypeInfo::getParameterizedClassType(arg_ti)
+        && QoreTypeInfo::getUniqueReturnClass(arg_ti);
+}
+
 //! qore_ir_fast_entry_args_need_no_binding() without clearing @a date_kind_guards when it returns false
 static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
@@ -1227,7 +1251,8 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             }
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
                     || (unreached_containers
-                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))) {
+                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))
+                    || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti)) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
@@ -1250,7 +1275,6 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             return false;
         }
     }
-
     return true;
 }
 
