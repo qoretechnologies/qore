@@ -26194,52 +26194,12 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_fast_method_call_denie
         method->getName(), xsink);
 }
 
-//! calls a method of one int parameter returning int (or of one float parameter returning float) through the native
-//! entry that its normal body published (#5578 step 5a-4), with the int (float) argument: no parameter is bound, as its
-//! body uses neither self nor argv; the call keeps the frame and the return check of the normal body's call
-/** @return false if the call does not take the entry (no entry published, or an argument of another type), true if
-    it was made (the result or the exception is in \a result and \a xsink)
-
-    It is out of line, so that its code does not grow the dispatch of every other method call.
-*/
-template <bool CONSUME>
-static QORE_INTERN_NOINLINE bool try_call_native_unary_method_entry(const UserVariantBase* uvb,
-        const UserSignature* sig, uint64_t* args, uint64_t** arg_cleanups, QoreProgram* exec_pgm,
-        QoreProgram* caller_pgm, const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink, uint64_t& result) {
-    QoreAOTContext* aot_ctx = uvb->getCachedAOTContext();
-    if (!aot_ctx || aot_ctx->uses_self || aot_ctx->uses_argv) {
-        return false;
-    }
-    QoreValue arg = fromBits(args[0]);
-    QoreAOTContext::NativeIntUnaryMethodEntry int_entry = nullptr;
-    QoreAOTContext::NativeFloatUnaryMethodEntry float_entry = nullptr;
-    int64 int_arg = 0;
-    double float_arg = 0.0;
-    const QoreTypeInfo* type;
-    switch (arg.getType()) {
-        case NT_INT:
-            int_entry = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
-            if (!int_entry) {
-                return false;
-            }
-            int_arg = arg.getAsBigInt();
-            type = bigIntTypeInfo;
-            break;
-        case NT_FLOAT:
-            float_entry = aot_ctx->native_float_unary_method_entry.load(std::memory_order_acquire);
-            if (!float_entry) {
-                return false;
-            }
-            float_arg = arg.getAsFloat();
-            type = floatTypeInfo;
-            break;
-        default:
-            return false;
-    }
-    if (sig->getParamTypeInfo(0) != type || sig->getReturnTypeInfo() != type
-            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
-        return false;
-    }
+//! calls the native entry of a method's body with its int or float argument (try_call_native_unary_method_entry())
+template <bool CONSUME, typename T>
+static QORE_INTERN_ALWAYS_INLINE bool call_native_unary_method_entry(const UserVariantBase* uvb,
+        QoreAOTContext* aot_ctx, T (*entry)(T, QoreAOTContext*, ExceptionSink*), T value, uint64_t** arg_cleanups,
+        QoreProgram* exec_pgm, QoreProgram* caller_pgm, const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink,
+        uint64_t& result) {
 #ifdef DEBUG
     qore_rt_dbg_count_aot_native_method_entry();
 #endif
@@ -26259,13 +26219,54 @@ static QORE_INTERN_NOINLINE bool try_call_native_unary_method_entry(const UserVa
         execJITWithDeopt<false, QoreRtReturnCheck::Method>(frame, uvb, call_name,
                 [&](ExceptionSink* xs, bool& invalidated) -> uint64_t {
             invalidated = false;
-            return int_entry
-                ? toBits(QoreValue(int_entry(int_arg, aot_ctx, xs)))
-                : toBits(QoreValue(float_entry(float_arg, aot_ctx, xs)));
+            return toBits(QoreValue(entry(value, aot_ctx, xs)));
         }, val, xsink, caller_pgm, receiver_type_info, exec_pgm);
     }
     result = toBits(qore_release_value_with_exception(val, xsink));
     return true;
+}
+
+//! calls a method of one int parameter returning int (or of one float parameter returning float) through the native
+//! entry that its normal body published (#5578 step 5a-4), with the int (float) argument: no parameter is bound, as its
+//! body uses neither self nor argv; the call keeps the frame and the return check of the normal body's call
+/** @return false if the call does not take the entry (no entry published, or an argument of another type), true if
+    it was made (the result or the exception is in \a result and \a xsink)
+
+    It is out of line, so that its code does not grow the dispatch of every other method call.
+*/
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool try_call_native_unary_method_entry(const UserVariantBase* uvb,
+        const UserSignature* sig, uint64_t* args, uint64_t** arg_cleanups, QoreProgram* exec_pgm,
+        QoreProgram* caller_pgm, const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink, uint64_t& result) {
+    QoreAOTContext* aot_ctx = uvb->getCachedAOTContext();
+    if (!aot_ctx || aot_ctx->uses_self || aot_ctx->uses_argv) {
+        return false;
+    }
+    QoreValue arg = fromBits(args[0]);
+    switch (arg.getType()) {
+        case NT_INT: {
+            QoreAOTContext::NativeIntUnaryMethodEntry entry
+                = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
+            if (!entry || sig->getParamTypeInfo(0) != bigIntTypeInfo || sig->getReturnTypeInfo() != bigIntTypeInfo
+                    || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+                return false;
+            }
+            return call_native_unary_method_entry<CONSUME, int64_t>(uvb, aot_ctx, entry, arg.getAsBigInt(),
+                arg_cleanups, exec_pgm, caller_pgm, receiver_type_info, xsink, result);
+        }
+        case NT_FLOAT: {
+            QoreAOTContext::NativeFloatUnaryMethodEntry entry
+                = aot_ctx->native_float_unary_method_entry.load(std::memory_order_acquire);
+            if (!entry || sig->getParamTypeInfo(0) != floatTypeInfo || sig->getReturnTypeInfo() != floatTypeInfo
+                    || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
+                return false;
+            }
+            return call_native_unary_method_entry<CONSUME, double>(uvb, aot_ctx, entry, arg.getAsFloat(),
+                arg_cleanups, exec_pgm, caller_pgm, receiver_type_info, xsink, result);
+        }
+        default:
+            return false;
+    }
 }
 
 template <bool CONSUME>
