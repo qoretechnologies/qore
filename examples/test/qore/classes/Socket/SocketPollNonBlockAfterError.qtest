@@ -27,7 +27,9 @@
     listener was closed releases its claim on the listener.  The check is made at the step that the Qore-language
     continuePoll() and the asynchronous I/O controller share: a failed operation handed to the controller is not
     driven either, and one that the controller ended because the descriptor that it waited on was replaced is not
-    continued against the socket's new descriptor.
+    continued against the socket's new descriptor.  A step that the controller makes while another thread runs one is
+    refused: the refusal is the result of the submission, and neither ends the operation nor releases its claim, which
+    the other thread keeps driving.
 */
 class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("socket poll operation non-blocking claim after an error", "1.0") {
@@ -45,6 +47,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         addTestCase("a failed TLS handshake handed to the asynchronous I/O controller", \controllerFailedTlsTest());
         addTestCase("an operation that the controller ended as its descriptor was replaced",
             \descriptorReplacedTest());
+        addTestCase("a receive submitted to the controller while another thread runs its step",
+            \controllerRejectedRecvTest());
+        addTestCase("an accept submitted to the controller while another thread runs its step",
+            \controllerRejectedAcceptTest());
         set_return_value(main());
     }
 
@@ -296,6 +302,72 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq(NOTHING, drive(next), "a new receive completes");
         assertEq("abcd", next.getOutput());
         remove op;
+    }
+
+    controllerRejectedRecvTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        checkRejectedSubmission(client, op);
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { client.startPollRecvString(1); }),
+            "the receive keeps its claim");
+        server.send("abcd");
+        assertEq(NOTHING, drive(op), "the receive that the other thread drives completes");
+        assertEq("abcd", op.getOutput());
+    }
+
+    controllerRejectedAcceptTest() {
+        Socket listener = listen();
+        AbstractPollOperation op = listener.startPollAccept();
+        checkRejectedSubmission(listener, op);
+        assertEq("SOCKET-NON-BLOCK-ERROR", startResult(sub () { listener.startPollRecvString(1); }),
+            "the accept keeps its claim");
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        assertEq(NOTHING, drive(op), "the accept that the other thread drives completes");
+    }
+
+    #! Submits @p op to the controller while another thread runs its step, which returns a wait (a socket that is not
+    #! ready); the controller's step, refused, holds until the other thread's step has ended, and its result reports
+    #! the refusal
+    private checkRejectedSubmission(Socket s, AbstractPollOperation op) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 1);
+        }
+        # the other thread's step is held after its admission
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+        # the controller's step is held after it was refused
+        call_function("dbg_poll_step_hold", op, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": s,
+            "spop": op,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s), "the controller made its step");
+        # the other thread's step ends with a wait
+        call_function("dbg_poll_step_release", 0);
+        auto rv = direct.get();
+        assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
+        # the controller's result is delivered after the other thread's step ended
+        call_function("dbg_poll_step_release", 1);
+        hash<SocketPollResultInfo> r = q.get();
+        assertEq("SOCKET-POLL-OPERATION-ERROR", r.ex.err, "the controller's step was refused");
     }
 
     #! submits the operation to the controller: the error of its result, if any

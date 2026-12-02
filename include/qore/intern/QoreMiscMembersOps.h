@@ -642,11 +642,11 @@ public:
     DLLLOCAL int beginStep(ExceptionSink* xsink) {
         return beginStepImpl(b, xsink);
     }
-    //! ends a step under the socket's lock: an operation whose step raised an error has ended (and releases its claim
-    //! if \a release_on_error), one that reached its goal releases its claim (qore#8298)
-    DLLLOCAL static void endStepImpl(SocketPollSocketOperationBase* b, bool error, bool release_on_error);
-    DLLLOCAL void endStep(bool error, bool release_on_error) {
-        endStepImpl(b, error, release_on_error);
+    //! ends a step under the socket's lock: an operation whose step raised an error has ended and releases its claim,
+    //! one that reached its goal releases its claim (qore#8298)
+    DLLLOCAL static void endStepImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL void endStep(bool error) {
+        endStepImpl(b, error);
     }
     //! ends the operation with an error without using the socket's descriptor: releases its claim and marks it ended,
     //! as the controller does for a wait whose descriptor was closed or replaced (qore#8298)

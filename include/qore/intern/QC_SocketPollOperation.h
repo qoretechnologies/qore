@@ -548,7 +548,7 @@ public:
     }
 
     //! ends a step under the socket's lock: an accept releases its claim when its step ends it (qore#8298)
-    DLLLOCAL void endStep(bool error, bool release_on_error) {
+    DLLLOCAL void endStep(bool error) {
         if (!sock) {
             return;
         }
@@ -556,9 +556,7 @@ public:
         step_active = false;
         if (error) {
             ended_with_error = true;
-            if (release_on_error) {
-                releaseAcceptClaimLocked();
-            }
+            releaseAcceptClaimLocked();
         } else if (goalReached()) {
             releaseAcceptClaimLocked();
         }
@@ -609,7 +607,13 @@ public:
         claim can be released here whatever the order.
     */
     DLLLOCAL virtual bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override {
-        releaseAcceptClaim();
+        // a step that another caller runs now decides for itself when it ends (qore#8298)
+        if (sock) {
+            AutoLocker al(sock->priv->m);
+            if (!step_active) {
+                releaseAcceptClaimLocked();
+            }
+        }
         return false;
     }
 

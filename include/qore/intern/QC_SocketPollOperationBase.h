@@ -64,16 +64,40 @@ DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase
 //! step uses (the Qore-language continuePoll() and the asynchronous I/O controller; qore#8298)
 /** For an operation that claims a socket, the step begins and ends under the socket's lock: an operation that ended
     with an error is not continued (SOCKET-POLL-OPERATION-ENDED), nor is one whose step runs in another thread
-    (SOCKET-POLL-OPERATION-ERROR); a step that raises an error ends the operation (and releases its claim if
-    \a release_on_error: the controller passes false for the last attempt of an operation that timed out, whose
-    abort() decides whether its socket is closed), and one that reaches its goal releases its claim
+    (SOCKET-POLL-OPERATION-ERROR); a step that raises an error ends the operation and releases its claim (also the
+    last attempt of an operation whose deadline has passed: an I/O error ends it as an error, while one that asks to
+    wait again times out and is aborted by the controller), and one that reaches its goal releases its claim
+
+    A step that is refused is not a step of the operation: it changes nothing of the operation, whose step the other
+    caller drives, and \a rejected tells the caller so that the refusal is reported without ending the operation or
+    releasing its claim
 
     @param op the operation
     @param xsink for the exceptions of the step
-    @param release_on_error true if a step that raises an error releases the operation's claim on its socket
+    @param rejected if not null, set to true if the step was refused (the operation ended, or another thread runs a
+    step)
 */
 DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
-        bool release_on_error = true);
+        bool* rejected = nullptr);
+
+#ifdef DEBUG
+//! the points where a test holds a step of a socket poll operation (qore#8298)
+enum class QoreDbgPollStepHoldPoint : int {
+    //! qore_socket_poll_op_continue() admitted the step (step_active is set) and is about to call the operation
+    Admitted = 0,
+    //! the asynchronous I/O controller's step of the operation returned (or was refused), before its result is used
+    ControllerStepped = 1,
+};
+
+//! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint point, const SocketPollOperationBase* op);
+//! arms the hold at @p point (a QoreDbgPollStepHoldPoint) for @p op (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_arm(int point, const SocketPollOperationBase* op);
+//! waits until a step is held at @p point; returns false on a timeout (DEBUG builds only)
+DLLLOCAL bool qore_dbg_poll_step_wait_held(int point, int timeout_ms);
+//! releases the step held at @p point and disarms it (DEBUG builds only)
+DLLLOCAL void qore_dbg_poll_step_release(int point);
+#endif
 
 //! Ends a socket poll operation with an error without using its socket's descriptor (qore#8298)
 /** Releases its claim on its socket and marks it ended, so that it is not continued again: the asynchronous I/O

@@ -9763,6 +9763,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             bool timed_out;
             bool completed;
             bool socket_wait_generation_changed;
+            //! the controller's step was refused (the operation ended, or another caller runs its step): the result
+            //! reports the refusal without ending the operation or releasing its claim (qore#8298)
+            bool step_rejected;
         };
         std::vector<PollResult> poll_results;
 
@@ -9813,6 +9816,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             result.timed_out = op.timed_out;
             result.completed = false;
             result.socket_wait_generation_changed = false;
+            result.step_rejected = false;
 
             result.ex_hash = makeSocketWaitGenerationException(node->second, xsink);
             if (result.ex_hash) {
@@ -9896,10 +9900,13 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // context on this thread records (qore#7232)
                     const QoreSandboxContext* ctx = node->second.sandbox_ctx.get();
                     QoreExceptionOriginScope origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0);
-                    // the step boundary of every caller (qore#8298): the last attempt of an operation that timed out
-                    // keeps its claim on an error, as its abort() decides whether its socket is closed
-                    new_info = qore_socket_poll_op_continue(op.spop_base, &poll_xsink, !op.timed_out);
+                    // the step boundary of every caller (qore#8298); a refused step is an outcome of this submission,
+                    // not a step of the operation, which another caller can be driving
+                    new_info = qore_socket_poll_op_continue(op.spop_base, &poll_xsink, &result.step_rejected);
                 }
+#ifdef DEBUG
+                qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::ControllerStepped, op.spop_base);
+#endif
                 // the step can have removed or replaced its own operation (a direct submit with its key), which may
                 // have been released: nothing of the operation is read before its entry is found again
                 node = find_queued(op);
@@ -10090,7 +10097,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         }
                     }
 
-                    if (result.socket_wait_generation_changed) {
+                    if (result.step_rejected) {
+                        // the controller's step was refused: the operation ended already, or another caller runs its
+                        // step; the refusal is reported to the submitter, and neither ends the operation nor releases
+                        // its claim (qore#8298)
+                    } else if (result.socket_wait_generation_changed) {
                         // the operation is ended without abort(), which can close the descriptor that the socket
                         // has now; its claim on the socket is released before its result is delivered, as the
                         // operation object can outlive the delivery (its last references can be released on a
@@ -10111,7 +10122,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         qore_socket_poll_op_release_claim_if_ended(pinfo.spop_base, result.ex_hash != nullptr);
                     }
 
-                    bool handled = pinfo.spop_base
+                    // a refused step completes only the submission: the operation's completion is left to the caller
+                    // that drives it (qore#8298)
+                    bool handled = pinfo.spop_base && !result.step_rejected
                         ? pinfo.spop_base->handleCompletion(false, result.ex_hash, xsink)
                         : false;
                     bool deliver_result = pinfo.queue || pinfo.has_qore_on_complete || !handled;
