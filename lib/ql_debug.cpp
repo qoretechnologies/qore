@@ -160,6 +160,7 @@
 #include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #ifdef __linux__
 #include <dirent.h>
 #endif
@@ -3190,14 +3191,14 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
         std::thread writer([&]() {
             AutoLocker al(priv->m);
             // the state of the insertion in getTypedResultHashDecl() between operator[] and the assignment
-            priv->typed_result_hashdecl_cache.reset(new qore_ds_private::typed_result_hashdecl_cache_t);
-            (*priv->typed_result_hashdecl_cache)[signature];
+            priv->typed_result_hashdecl_cache.reset();
+            priv->typed_result_hashdecl_cache.get()[signature];
             std::unique_lock<std::mutex> ul(m);
             ready = true;
             cv.notify_all();
             cv.wait(ul, [&]() { return release; });
             // the parent's insertion does not complete with a hashdecl here: the entry is removed
-            priv->typed_result_hashdecl_cache->clear();
+            priv->typed_result_hashdecl_cache.get().clear();
         });
         {
             std::unique_lock<std::mutex> ul(m);
@@ -3218,8 +3219,8 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
             }
             // the same shape: the child mints a hashdecl of its own instead of reading the inherited entry
             const TypedHashDecl* hd = priv->getTypedResultHashDecl("test", signature, {}, &xsink);
-            bool ok = hd && !xsink && priv->typed_result_hashdecl_cache
-                && priv->typed_result_hashdecl_cache->size() == 1 && !priv->typed_result_hashdecl_cache_inherited;
+            const qore_ds_private::typed_result_hashdecl_cache_t* cache = priv->typed_result_hashdecl_cache.peek();
+            bool ok = hd && !xsink && cache && cache->size() == 1 && !priv->typed_result_hashdecl_cache.isInherited();
             xsink.clear();
             // the child's own cache is released normally
             ds.reset();
@@ -3241,9 +3242,217 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
                     : "the child destroys a closed datasource without releasing the inherited typed result cache");
             UT_ASSERT_EQ(c, 0, ut_wait_child(pid), what);
         }
-        UT_ASSERT(c, !priv->typed_result_hashdecl_cache_inherited, "the parent's cache is its own");
-        UT_ASSERT(c, priv->typed_result_hashdecl_cache && priv->typed_result_hashdecl_cache->empty(),
-            "the parent completes its own cache update");
+        UT_ASSERT(c, !priv->typed_result_hashdecl_cache.isInherited(), "the parent's cache is its own");
+        const qore_ds_private::typed_result_hashdecl_cache_t* cache = priv->typed_result_hashdecl_cache.peek();
+        UT_ASSERT(c, cache && cache->empty(), "the parent completes its own cache update");
+    }
+}
+
+namespace {
+// defined with the other unit tests of the DBI layer below
+DBIDriver* ut_dsopt_driver();
+
+//! a page that faults on every access: a container that a child process must not read or write points to it
+class UtFaultingPage {
+public:
+    UtFaultingPage() : p(mmap(nullptr, size(), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) {
+    }
+
+    ~UtFaultingPage() {
+        if (p != MAP_FAILED) {
+            munmap(p, size());
+        }
+    }
+
+    UtFaultingPage(const UtFaultingPage&) = delete;
+    UtFaultingPage& operator=(const UtFaultingPage&) = delete;
+
+    explicit operator bool() const {
+        return p != MAP_FAILED;
+    }
+
+    //! returns the page as a pointer to a container; the container is never constructed, and every access faults
+    template <typename T>
+    T* as() const {
+        static_assert(sizeof(T) <= 4096, "the container fits in a page");
+        return static_cast<T*>(p);
+    }
+
+private:
+    void* p;
+
+    static size_t size() {
+        return static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    }
+};
+
+//! forks while another thread holds \a lock with the containers of its object set to a page that faults on access
+/** \a poison sets the containers and \a restore restores them, both in the thread that holds the lock, so the parent
+    never uses the faulting page; the child runs \a in_child, whose result is its exit status, and is killed if it
+    reads or writes an inherited container.
+
+    @return the exit status of the child (see ut_wait_child()), or -3 if fork() failed
+*/
+int ut_fork_with_faulting_containers(QoreThreadLock& lock, const std::function<void()>& poison,
+        const std::function<void()>& restore, const std::function<int()>& in_child) {
+    std::mutex m;
+    std::condition_variable cv;
+    bool ready = false;
+    bool release = false;
+    std::thread holder([&]() {
+        AutoLocker al(lock);
+        poison();
+        std::unique_lock<std::mutex> ul(m);
+        ready = true;
+        cv.notify_all();
+        cv.wait(ul, [&]() { return release; });
+        restore();
+    });
+    {
+        std::unique_lock<std::mutex> ul(m);
+        cv.wait(ul, [&]() { return ready; });
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        // a guard only: a child that waits forever is killed
+        alarm(10);
+        _exit(in_child());
+    }
+    {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+    holder.join();
+    return pid > 0 ? ut_wait_child(pid) : -3;
+}
+}
+
+//! A child process created with fork() gives up the statement containers of a Datasource without any operation on them
+/** Another thread of the parent holds the datasource's lock when the process is forked; it can be changing the set of
+    active statements or the placeholders of destroyed statements then, so the child's copies can be half-written or
+    point to freed memory (qore#8331).  The test sets both containers to a page that faults on every access: the child
+    is killed if it reads or writes either of them.  Before they were held in QoreDbiForkContainer, the child swapped
+    them (abandon(), which writes to the root node of the set), read them (statement removal, closeOrphans(),
+    transactionDone()) or freed them (the destruction of a closed datasource).  No driver is called: an open inherited
+    connection is given up without the driver.
+*/
+static void ut_fork_dbi_statement_containers(UnitTestCounters& c) {
+    UtFaultingPage page;
+    UT_ASSERT(c, static_cast<bool>(page), "a page that faults on every access is mapped");
+    if (!page) {
+        return;
+    }
+    enum class Use { Close, Statements, Destroy };
+    for (Use use : {Use::Close, Use::Statements, Use::Destroy}) {
+        bool open = use == Use::Close;
+        std::unique_ptr<Datasource> ds(new Datasource(nullptr, nullptr));
+        qore_ds_private* priv = qore_ds_private::get(*ds);
+        priv->isopen = open;
+        priv->open_generation = qore_fork_get_generation();
+        stmt_set_t* set = nullptr;
+        std::vector<SQLStatement*>* orphans = nullptr;
+        int rc = ut_fork_with_faulting_containers(priv->m, [&]() {
+            set = priv->dbgStatementSet().dbgExchange(page.as<stmt_set_t>());
+            orphans = priv->dbgOrphanStatements().dbgExchange(page.as<std::vector<SQLStatement*>>());
+        }, [&]() {
+            priv->dbgStatementSet().dbgExchange(set);
+            priv->dbgOrphanStatements().dbgExchange(orphans);
+        }, [&]() -> int {
+            if (use == Use::Destroy) {
+                // the datasource is closed; its destruction must not free the inherited containers
+                ds.reset();
+                return 0;
+            }
+            ExceptionSink xsink;
+            if (open && (ds->close(&xsink) || xsink)) {
+                return 1;
+            }
+            // the paths that find, close or clear statements
+            priv->removeStatement(nullptr);
+            priv->closeOrphans(&xsink);
+            priv->transactionDone(true, false, &xsink);
+            // the containers that the child uses now are its own, and empty
+            bool ok = !xsink && !priv->dbgStatementSet().isInherited() && !priv->dbgOrphanStatements().isInherited()
+                && priv->dbgStatementSet().empty() && priv->dbgOrphanStatements().empty();
+            xsink.clear();
+            ds.reset();
+            return ok ? 0 : 2;
+        });
+        priv->isopen = false;
+        const char* what = use == Use::Close
+            ? "the child closes the inherited connection without any operation on its statement containers"
+            : (use == Use::Statements
+                ? "the child finds, closes and clears statements without any operation on the inherited containers"
+                : "the child destroys a closed datasource without freeing its inherited statement containers");
+        UT_ASSERT_EQ(c, 0, rc, what);
+        UT_ASSERT(c, !priv->dbgStatementSet().isInherited() && priv->dbgStatementSet().empty()
+            && !priv->dbgOrphanStatements().isInherited() && priv->dbgOrphanStatements().empty(),
+            "the parent's statement containers are its own and unchanged");
+    }
+}
+
+//! A child process created with fork() gives up the thread map and the free list of a DatasourcePool without any
+//! operation on them
+/** Another thread of the parent holds the pool's lock when the process is forked; it can be changing the map of the
+    connections that threads hold or the free list then (qore#8331).  The test sets both to a page that faults on every
+    access: the child is killed if it reads or writes either of them.  Before they were held in QoreDbiForkContainer,
+    the child swapped them (forkCheckUnlocked(), which writes to the root node of the map) or freed them (the
+    destruction of the pool).  The pool's connections use the unit-test driver, which connects to nothing.
+*/
+static void ut_fork_dbi_pool_containers(UnitTestCounters& c) {
+    UtFaultingPage page;
+    UT_ASSERT(c, static_cast<bool>(page), "a page that faults on every access is mapped");
+    if (!page) {
+        return;
+    }
+    DBIDriver* drv = ut_dsopt_driver();
+    enum class Use { Use, Destroy };
+    for (Use use : {Use::Use, Use::Destroy}) {
+        ExceptionSink xsink;
+        DatasourcePool* dsp = new DatasourcePool(&xsink, drv, "u", "p", "db", nullptr, nullptr, 1, 2);
+        UT_ASSERT(c, !xsink, "the pool is created");
+        if (xsink) {
+            xsink.clear();
+            dsp->deref(&xsink);
+            xsink.clear();
+            continue;
+        }
+        thread_use_t* tmap = nullptr;
+        free_list_t* free_list = nullptr;
+        int rc = ut_fork_with_faulting_containers(*dsp, [&]() {
+            tmap = dsp->dbgThreadMap().dbgExchange(page.as<thread_use_t>());
+            free_list = dsp->dbgFreeList().dbgExchange(page.as<free_list_t>());
+        }, [&]() {
+            dsp->dbgThreadMap().dbgExchange(tmap);
+            dsp->dbgFreeList().dbgExchange(free_list);
+        }, [&]() -> int {
+            ExceptionSink xs;
+            if (use == Use::Destroy) {
+                // the pool is not used in the child: its deletion gives up the parent's allocations (the deletion
+                // checks the fork generation first) and frees only the containers of the child
+                dsp->destructor(&xs);
+                dsp->deref(&xs);
+                return xs ? 1 : 0;
+            }
+            // the first use of the pool gives up the parent's allocations; the pool's one connection is free then
+            SimpleRefHolder<QoreStringNode> str(dsp->toString());
+            bool ok = str && strstr(str->c_str(), "thread_map = (), free_list = (0)")
+                && !dsp->dbgThreadMap().isInherited() && !dsp->dbgFreeList().isInherited();
+            return ok ? 0 : 2;
+        });
+        UT_ASSERT_EQ(c, 0, rc, use == Use::Use
+            ? "the child uses the pool without any operation on its inherited thread map and free list"
+            : "the child deletes the pool without any operation on its inherited thread map and free list");
+        {
+            SimpleRefHolder<QoreStringNode> str(dsp->toString());
+            UT_ASSERT(c, str && strstr(str->c_str(), "thread_map = (), free_list = (0)"),
+                "the parent's thread map and free list are its own and unchanged");
+        }
+        dsp->destructor(&xsink);
+        dsp->deref(&xsink);
+        UT_ASSERT(c, !xsink, "the pool is destroyed in the parent");
+        xsink.clear();
     }
 }
 
@@ -35282,6 +35491,8 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_smart_lock_sites(c);
     ut_fork_lazy_value_in_first_use(c);
     ut_fork_dbi_typed_result_cache(c);
+    ut_fork_dbi_statement_containers(c);
+    ut_fork_dbi_pool_containers(c);
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);
     Http3ClientResponseRegistrationTest::run(c);

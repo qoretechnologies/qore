@@ -32,6 +32,8 @@
 #ifndef _QORE_INTERN_DBIFORKREGISTRY_H
 #define _QORE_INTERN_DBIFORKREGISTRY_H
 
+#include <memory>
+
 /** @file DbiForkRegistry.h
     The DBI objects whose locks are initialized again in a child process created with fork(), and the connections
     that such a child gives up; see design/dbi-fork.md.
@@ -108,6 +110,148 @@ constexpr const char* QoreDbiForkReasonPoolTransaction = "the connection that th
     to them makes them reachable memory rather than leaks for memory checkers.  Thread-safe.
 */
 DLLLOCAL void qore_dbi_keep_abandoned(void* p);
+
+//! a container of a DBI object that a child process created with fork() gives up without any operation on it
+/** A thread of the parent can have been changing the container when the process was copied: an insertion half done
+    (a tree in the middle of a rebalance) or a clear() that had freed its nodes without resetting the container yet.
+    Any operation on the child's copy can then read or write freed memory, also a swap(), which writes to the root node
+    of a tree (qore#8331).  The container is therefore held by pointer, created when it is first needed:
+    markInherited(), called by the owner's QoreDbiForkObject::forkChild(), marks it as inherited without touching it,
+    and the first access in the child gives it up: the pointer is kept reachable until the process ends (see
+    qore_dbi_keep_abandoned()), and the container is neither read, changed nor freed.  The container that the child
+    creates afterwards is its own; a grandchild gives it up in the same way.
+
+    Every member function except markInherited() and emptyOrInherited() is called with the lock of the owner held.
+    Giving up a container raises no exception, so that the paths that release statements and connections in a
+    destructor can give up an inherited container: if the pointer cannot be kept (no memory), the container is left
+    unreachable, but it is still not touched.  Only get(), which creates the container, and replace() can raise
+    std::bad_alloc.
+*/
+template <typename T>
+class QoreDbiForkContainer {
+public:
+    DLLLOCAL QoreDbiForkContainer() = default;
+
+    //! frees a container of this process; an inherited container is kept reachable and is not freed
+    DLLLOCAL ~QoreDbiForkContainer() {
+        if (inherited) {
+            giveUpIntern();
+        }
+    }
+
+    QoreDbiForkContainer(const QoreDbiForkContainer&) = delete;
+    QoreDbiForkContainer& operator=(const QoreDbiForkContainer&) = delete;
+
+    //! marks the container as inherited in a child process created with fork(); reads and writes nothing else
+    /** Called by the owner's QoreDbiForkObject::forkChild(), in the child, where only the forking thread exists; takes
+        no lock and allocates nothing
+    */
+    DLLLOCAL void markInherited() noexcept {
+        inherited = true;
+    }
+
+    //! gives up an inherited container without any operation on it
+    /** @return true if an inherited container was given up, false if the container is the process's own
+    */
+    DLLLOCAL bool discardInherited() noexcept {
+        if (!inherited) {
+            return false;
+        }
+        giveUpIntern();
+        inherited = false;
+        return true;
+    }
+
+    //! returns the container of this process, or nullptr if it has none (it is then empty)
+    DLLLOCAL T* peek() noexcept {
+        discardInherited();
+        return c.get();
+    }
+
+    //! returns the container of this process, which is created if it has none
+    DLLLOCAL T& get() {
+        discardInherited();
+        if (!c) {
+            c.reset(new T);
+        }
+        return *c;
+    }
+
+    //! returns true if the process has no container or an empty one
+    DLLLOCAL bool empty() noexcept {
+        T* p = peek();
+        return !p || p->empty();
+    }
+
+    //! frees the container of this process; an inherited container is given up instead
+    DLLLOCAL void reset() noexcept {
+        if (!discardInherited()) {
+            c.reset();
+        }
+    }
+
+    //! gives up the container, inherited or not, without any operation on it
+    /** For an owner that gives up everything that it holds for the parent of a child process (see
+        qore_ds_private::abandon()); the next access creates an empty container
+    */
+    DLLLOCAL void giveUp() noexcept {
+        giveUpIntern();
+        inherited = false;
+    }
+
+    //! gives up the container, inherited or not, without any operation on it, and uses \a n in its place
+    /** For an owner that makes the container of the child before it changes anything else, so that an allocation
+        error leaves it as it was
+    */
+    DLLLOCAL void replace(std::unique_ptr<T>&& n) noexcept {
+        giveUp();
+        c = std::move(n);
+    }
+
+    //! returns true if the container is inherited or empty; reads no inherited container
+    /** For assertions, which must not read an inherited container
+    */
+    DLLLOCAL bool emptyOrInherited() const noexcept {
+        return inherited || !c || c->empty();
+    }
+
+    //! returns true if the container is marked as inherited
+    DLLLOCAL bool isInherited() const noexcept {
+        return inherited;
+    }
+
+#ifdef DEBUG
+    //! for tests: replaces the pointer to the container without any operation on either container
+    /** A test sets a pointer that faults on every access, so that a child process created with fork() that reads or
+        writes the inherited container is killed, and restores the container afterwards
+
+        @return the previous pointer, which the caller owns
+    */
+    DLLLOCAL T* dbgExchange(T* p) noexcept {
+        T* old = c.release();
+        c.reset(p);
+        return old;
+    }
+#endif
+
+private:
+    //! the container; nullptr until it is first needed
+    std::unique_ptr<T> c;
+    //! true in a child process created with fork() until the inherited container is given up
+    bool inherited = false;
+
+    //! keeps the container reachable without any operation on it, and forgets it
+    DLLLOCAL void giveUpIntern() noexcept {
+        if (c) {
+            try {
+                qore_dbi_keep_abandoned(c.get());
+            } catch (...) {
+                // no memory to record it: the container is left unreachable, but it is not touched
+            }
+            (void)c.release();
+        }
+    }
+};
 
 //! raises DATASOURCE-FORK-ERROR for an action on a connection that a child process created with fork() gave up
 /** @param ds the datasource (for the connection description)

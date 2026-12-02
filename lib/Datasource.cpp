@@ -473,30 +473,15 @@ void qore_ds_private::statementExecuted(int rc) {
         active_transaction = true;
 }
 
-bool qore_ds_private::discardInheritedTypedResultHashDeclCache() {
-    if (!typed_result_hashdecl_cache_inherited) {
-        return false;
-    }
-    // the parent's map is neither read, changed nor released in the child: only the pointer to it is kept
-    if (typed_result_hashdecl_cache) {
-        qore_dbi_keep_abandoned(typed_result_hashdecl_cache.get());
-        (void)typed_result_hashdecl_cache.release();
-    }
-    typed_result_hashdecl_cache_inherited = false;
-    return true;
-}
-
 void qore_ds_private::clearTypedResultHashDeclCache() {
     QoreDsLock al(m);
     // a cache inherited from the parent of a child process created with fork() is given up, not released
-    if (discardInheritedTypedResultHashDeclCache()) {
-        return;
-    }
-    if (!typed_result_hashdecl_cache) {
+    typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek();
+    if (!cache) {
         return;
     }
     size_t count = 0;
-    for (auto& i : *typed_result_hashdecl_cache) {
+    for (auto& i : *cache) {
         if (count && !(count % 100)) {
             qore_check_cancel(nullptr, "typed DBI result hashdecl cache cleanup");
         }
@@ -511,11 +496,9 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
     QoreDsLock al(m);
     // a cache inherited from the parent of a child process created with fork() is not read: the child mints its own
     // hashdecls
-    discardInheritedTypedResultHashDeclCache();
-
-    if (typed_result_hashdecl_cache) {
-        auto i = typed_result_hashdecl_cache->find(signature);
-        if (i != typed_result_hashdecl_cache->end()) {
+    if (typed_result_hashdecl_cache_t* cache = typed_result_hashdecl_cache.peek()) {
+        auto i = cache->find(signature);
+        if (i != cache->end()) {
             return i->second;
         }
     }
@@ -546,10 +529,7 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
         hd->addMember(member.first.c_str(), member.second, QoreValue());
     }
 
-    if (!typed_result_hashdecl_cache) {
-        typed_result_hashdecl_cache.reset(new typed_result_hashdecl_cache_t);
-    }
-    (*typed_result_hashdecl_cache)[signature] = hd_holder.release();
+    typed_result_hashdecl_cache.get()[signature] = hd_holder.release();
     return hd;
 }
 
@@ -1869,17 +1849,10 @@ void qore_ds_private::abandon() {
     assert(isInherited());
     {
         QoreDsLock al(m);
-        // the containers are replaced without being traversed; the statements drop their inherited data themselves
-        if (!stmt_set.empty()) {
-            std::unique_ptr<stmt_set_t> old(new stmt_set_t);
-            old->swap(stmt_set);
-            qore_dbi_keep_abandoned(old.release());
-        }
-        if (!orphan_stmts.empty()) {
-            std::unique_ptr<std::vector<SQLStatement*>> old(new std::vector<SQLStatement*>);
-            old->swap(orphan_stmts);
-            qore_dbi_keep_abandoned(old.release());
-        }
+        // the containers are given up without any operation on them, as a thread of the parent can have been
+        // changing them when the process was copied (qore#8331); the statements drop their inherited data themselves
+        stmt_set.giveUp();
+        orphan_stmts.giveUp();
     }
     qore_dbi_keep_abandoned(private_data);
     private_data = nullptr;
@@ -1960,7 +1933,9 @@ int Datasource::getCapabilities() const {
 
 void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     QoreDsLock al(m);
-    stmt_set.erase(stmt);
+    if (stmt_set_t* set = stmt_set.peek()) {
+        set->erase(stmt);
+    }
     if (!stmt->getPrivateData()) {
         // the connection's thread already closed it
         return;
@@ -1968,15 +1943,16 @@ void qore_ds_private::adoptStatementData(QoreSQLStatement* stmt) {
     // the placeholder is registered before the data is moved into it, so that the data is never left without an
     // owner
     std::unique_ptr<SQLStatement> placeholder(new SQLStatement(ds, nullptr));
-    orphan_stmts.push_back(placeholder.get());
+    orphan_stmts.get().push_back(placeholder.get());
     placeholder.release()->setPrivateData(stmt->takePrivateData());
 }
 
 void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
-    if (orphan_stmts.empty()) {
+    std::vector<SQLStatement*>* orphans = orphan_stmts.peek();
+    if (!orphans || orphans->empty()) {
         return;
     }
-    for (SQLStatement* stmt : orphan_stmts) {
+    for (SQLStatement* stmt : *orphans) {
         if (close) {
             qore_dbi_private::get(*dsl)->stmt_close(stmt, xsink);
         } else {
@@ -1985,10 +1961,10 @@ void qore_ds_private::orphansDone(bool close, ExceptionSink* xsink) {
         }
     }
     if (close) {
-        for (SQLStatement* stmt : orphan_stmts) {
+        for (SQLStatement* stmt : *orphans) {
             delete stmt;
         }
-        orphan_stmts.clear();
+        orphans->clear();
     }
 }
 
