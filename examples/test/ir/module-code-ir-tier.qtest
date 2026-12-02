@@ -41,6 +41,10 @@ class ModuleCodeIrTierTest inherits QUnit::Test {
         #! the functions and methods of TierMod that tier.q calls, which are lowered on their first call
         const TierLowered = ("g", "loop_f", "loop_m", "loop_o", "m", "om", "pm");
 
+        #! the functions and methods of TierMod that tier.q's own code calls: in --exec-mode=jit, the others (the
+        #! callees of these) can also be lowered by the native compilation of their caller, which lowers its callees
+        const TierEntries = ("loop_f", "loop_m", "loop_o", "pm");
+
         #! the trace of the fall back of the function of FallbackMod that cannot be lowered
         const FallbackLine = "^\\[ir-fallback\\] .*%old-style at .*FallbackMod\\.qm line [0-9]+ requires the AST tier$";
     }
@@ -80,8 +84,18 @@ class ModuleCodeIrTierTest inherits QUnit::Test {
             # back to it
             assertEq((), (select r.trace, ExecModeHarness::is_ast_trace_line($1)), mode);
             # each function and method of the module that ran was lowered once, on its first call; the script's own
-            # function was lowered when its Program was committed
-            assertEq(sort(map "[ir-lazy-lower] " + $1 + " lowered", TierLowered), sort(lazyLines(r)), mode);
+            # function was lowered when its Program was committed; in jit mode, the native compilation of a function,
+            # which its first call queues, lowers the callees that are not lowered yet as well (in the background,
+            # so either it or the first call of the callee lowers it, once)
+            list<string> lowered = map $1.substr(16, -8), lazyLines(r);
+            assertEq(lowered.size(), (map {$1: True}, lowered).size(), sprintf("%s: %y", mode, lowered));
+            if (mode == "jit") {
+                assertEq((), (select lowered, !inlist($1, TierLowered)), mode);
+                assertEq(sort(TierEntries), sort(select lowered, inlist($1, TierEntries)), mode);
+            } else {
+                assertEq(sort(TierLowered), sort(lowered), mode);
+            }
+            assertEq((), (select lazyLines(r), $1 !~ / lowered$/), mode);
             assertEq("", otherStderr(r), mode);
         }
     }

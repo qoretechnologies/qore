@@ -10,11 +10,13 @@
 %modern
 %requires TierMod
 
-Queue results();
-code call = sub (int x) {
+sub call(Queue results, int x) {
     results.push(TierMod::pair_f(x));
-};
-background call(1);
-background call(2);
-list<int> l = (results.get(), results.get());
+}
+
+Queue results();
+background call(results, 1);
+background call(results, 2);
+# bounded, so that a call that fails ends the run instead of blocking it
+list<int> l = (results.get(60s), results.get(60s));
 printf("%y\n", sort(l));
