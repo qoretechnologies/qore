@@ -1,5 +1,4 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connection lifecycle over loopback TCP, TLS and QUIC connections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
