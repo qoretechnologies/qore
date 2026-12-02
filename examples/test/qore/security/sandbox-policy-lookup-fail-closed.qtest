@@ -193,6 +193,10 @@ string sub read(string path) {
 
     #! see lentClassTest()
     private lentClassChildTest(string mode) {
+        # the parent runs the child only in a debug build (see lentClassTest()), and the guard is needed here as well
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
         string dir = tmp.path + "/lent-" + mode;
         mkdir(dir);
         string file = dir + "/file.txt";
