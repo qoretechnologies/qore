@@ -56,7 +56,8 @@ refer to the following files/locations for specific information:
       http://sourceforge.net/projects/flex
  * requires pcre2 headers and libraries for perl5-compatible regex support;
    POSIX regex support is no longer used
- * requires openssl headers and libraries
+ * requires OpenSSL 3.5 or later headers and libraries (QUIC/HTTP/3 support uses
+   ngtcp2's ngtcp2_crypto_ossl backend, which needs the QUIC API of OpenSSL 3.5)
  * requires zlib & bzlib headers and libraries
  * requires mpfr (and gmp) for the arbitrary-precision numeric support
  * requires Kerberos 5 / GSSAPI development headers and libraries for the

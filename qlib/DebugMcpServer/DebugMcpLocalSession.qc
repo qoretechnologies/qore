@@ -189,7 +189,7 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
 
         @throw DEBUG-MCP-ERROR a program is being debugged
     */
-    public hash<auto> launch(string script, *softlist<string> args, *hash<auto> opts) {
+    public hash<auto> launch(string script, *softlist<string> args, *hash<auto> opts) [dom=DEBUGGER,EMBEDDED_LOGIC] {
         if (running.getCount()) {
             throw "DEBUG-MCP-ERROR", "a program is being debugged; end it first (qore_debug_terminate)";
         }
@@ -224,7 +224,7 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
 
         @throw DEBUG-MCP-ERROR no program is being debugged
     */
-    public hash<auto> terminate() {
+    public hash<auto> terminate() [dom=DEBUGGER,THREAD_CONTROL] {
         if (!running.getCount()) {
             throw "DEBUG-MCP-ERROR", "no program is being debugged";
         }

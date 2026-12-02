@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
@@ -76,6 +77,15 @@ depfile.write_text(f"{output}: {source}\n")
 '''
 
 MODULES = ("Alpha", "Beta", "Gamma")
+
+
+# After a configure, GNU Make can see CMake's freshly written makefiles a fraction of a second ahead of its clock
+# (macOS, qore#8240). Keep the fixture's dependency timestamps intact: the checks below use their relative order.
+MAKE_PREFIX = r"^g?make(?:\[\d+\])?: "
+MAKEFILE_IN_FUTURE = re.compile(MAKE_PREFIX + r"Warning: File [`'](?:Makefile|CMakeFiles/Makefile2)' has modification "
+                                r"time \d+(?:\.\d+)?(?:e[+-]?\d+)? s in the future$", re.MULTILINE)
+MAKE_CLOCK_SKEW = re.compile(MAKE_PREFIX + r"warning: +Clock skew detected\. +Your build may be incomplete\.$",
+                             re.MULTILINE)
 
 
 class AotRuntimeIdentityRebuildTest(unittest.TestCase):
@@ -147,7 +157,10 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
     def run_cmake(self, *args):
         result = subprocess.run([CMAKE, *map(str, args)], capture_output=True, text=True, timeout=120)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertNotRegex(result.stdout + result.stderr, r"(?i)\bwarning\b")
+        stderr = result.stderr
+        if args[0] == "--build" and MAKEFILE_IN_FUTURE.search(stderr):
+            stderr = MAKE_CLOCK_SKEW.sub("", MAKEFILE_IN_FUTURE.sub("", stderr))
+        self.assertNotRegex(result.stdout + stderr, r"(?i)\bwarning\b")
         return result.stdout + result.stderr
 
     def configure(self, generator):
@@ -268,6 +281,25 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual(all_modules, self.build_all())
         self.assertNotEqual(previous, self.assert_current())
         self.assertEqual([], self.build_all())
+
+    def test_makefile_clock_skew_warnings(self):
+        skew = ("gmake: Warning: File 'Makefile' has modification time 0.029 s in the future\n"
+                "gmake[1]: Warning: File 'CMakeFiles/Makefile2' has modification time 0.0012 s in the future\n"
+                "gmake[1]: warning:  Clock skew detected.  Your build may be incomplete.\n")
+        result = subprocess.CompletedProcess([], 0, stdout="", stderr=skew)
+        with patch.object(subprocess, "run", return_value=result):
+            for diagnostic in (skew, skew.replace("gmake", "make").replace("File '", "File `")):
+                result.stderr = diagnostic
+                self.assertEqual(diagnostic, self.run_cmake("--build", self.build))
+            for warning in ("CMake Warning at CMakeLists.txt:1", "codegen.cpp:1: warning: unused variable",
+                            "gmake: Warning: File 'Alpha.qmod' has modification time 0.029 s in the future"):
+                with self.subTest(warning=warning):
+                    result.stderr = skew + warning + "\n"
+                    with self.assertRaises(AssertionError):
+                        self.run_cmake("--build", self.build)
+            result.stderr = skew
+            with self.assertRaises(AssertionError):
+                self.configure("Unix Makefiles")
 
     def test_identity_change_rebuilds_every_module(self):
         for generator in self.generators():

@@ -172,6 +172,12 @@ DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_
 typedef void (*qore_dbg_reference_lvalue_hook_t)(int64 value);
 DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook;
 
+//! called once a thread that runs code of another Program holds a Program for a call of its code, before the code
+//! runs: by ProgramThreadCountContextHelper::set() once the thread is counted in the Program, and by
+//! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
+typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
+
 //! called by qore_removed_object_needs_scan() after it has compared the sets of a removed object and of the object
 //! that it was removed from, before it reads the set; set by dbg_hold_removed_object_scan() (#6792)
 typedef void (*qore_dbg_removed_object_scan_hook_t)();
@@ -217,6 +223,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
 /** @param fn the name being opened; the link is replaced only if it is the name given to dbg_fs_swap_on_open()
 */
 DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
+
+//! Debug-only test hook: a reader of a StreamPipe input stream starts (\a start) or ends a wait for data (qore#8159)
+/** Called with the pipe's mutex held, right before the wait releases it and right after it took it again: a writer
+    that dbg_stream_pipe_wait_readers() released takes the mutex only once the reader waits
+*/
+DLLLOCAL void qore_dbg_stream_pipe_reader_waits(bool start);
 
 //! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
 //! see dbg_quic_stateless_reset_counts()

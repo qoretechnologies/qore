@@ -159,6 +159,8 @@
 #endif
 
 #ifdef DEBUG
+std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook{nullptr};
+
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
 struct QoreDbgFinishHold {
@@ -7971,6 +7973,12 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             thread_count_incremented = true;
             count_pgm = pgm;
             count_tid = td->tid;
+#ifdef DEBUG
+            // a test can hold the thread here, once it is counted in the Program, before any of its code runs
+            if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+                hook(pgm);
+            }
+#endif
         }
     }
 
@@ -10788,7 +10796,9 @@ static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
     Program whose calls of module code pass its restrictions on count also if it may lift the restrictions of its
     children
     @param positive if not nullptr, set to the positive options that every Program whose restrictions count has (all
-    of them if none counts); a restriction that comes from code that is not one Program (a record, the provenance of
+    of them if none counts); a Program on the call stack without restrictions, or whose restrictions do not count
+    (an exempt one), does not take part, as restrictForCreator() looks only at the options of the restricted code
+    that creates a Program; a restriction that comes from code that is not one Program (a record, the provenance of
     an object or call reference, a caller that a parse hid, the restrictions that module code runs with) gives none,
     as the positive options of its code are not known (fails closed; qore#8119)
 */
@@ -10820,9 +10830,8 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
         int rc = 0;
         // the restrictions of a Program on the call stack: the code of a Program with PO_NO_CHILD_PO_RESTRICTIONS
         // may create Programs with fewer restrictions than its own unless it is restricted sandboxed code (see
-        // qore_program_private_base::restrictForCreator()); a library module's own options are those of the
-        // Program that loaded it first, which say nothing about the code that calls it now (see
-        // qore_get_caller_domain_restrictions())
+        // qore_program_private_base::restrictForCreator()); a library module's own options are its own (qore#6874),
+        // which say nothing about the code that calls it now (see qore_get_caller_domain_restrictions())
         // (for a record, a Program whose restrictions are left out is recorded with it, so that the record holds only
         // while that Program still may lift the restrictions of its children: its sandbox can be tightened, or one
         // added, later; and for a record of module code, the restrictions of a Program whose calls of module code
@@ -11623,9 +11632,11 @@ int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSink* xsink,
             auto name = [] (const std::string* d) -> const char* {
                 return !d ? "" : (qore_isolation_domain_is_mixed(*d) ? "(more than one)" : d->c_str());
             };
-            xsink->raiseException("SANDBOX-ISOLATION-ERROR", "%s: a Program of isolation domain '%s' cannot be used "
-                "in a trusted build that sandboxed code of isolation domain '%s' called", operation, name(domain),
-                name(caller));
+            if (xsink) {
+                xsink->raiseException("SANDBOX-ISOLATION-ERROR", "%s: a Program of isolation domain '%s' cannot be "
+                    "used in a trusted build that sandboxed code of isolation domain '%s' called", operation,
+                    name(domain), name(caller));
+            }
             return -1;
         }
     }
@@ -14166,18 +14177,27 @@ ProgramRuntimeExternalParseContextHelper::operator bool() const {
 }
 
 ProgramRuntimeParseAccessHelper::ProgramRuntimeParseAccessHelper(ExceptionSink* xsink, QoreProgram* pgm,
-        bool read_only) : xsink(xsink), restore(false) {
+        bool read_only, bool* isolation_refused) : xsink(xsink), restore(false) {
+    assert(!isolation_refused || (read_only && !*isolation_refused));
     ThreadData* td = thread_data.get();
     if (pgm != td->current_pgm) {
-        // the Program of another tenant is not accessed in a trusted build that a tenant called (qore#6536)
-        if (qore_sandbox_check_program_isolation(pgm, xsink, "accessing a Program")) {
-            return;
+        // the Program of another tenant is not accessed in a trusted build that a tenant called (qore#6536); a
+        // reader that decides the refusal itself enters it without its context (qore#8174)
+        bool refused = false;
+        if (qore_sandbox_check_program_isolation(pgm, isolation_refused ? nullptr : xsink, "accessing a Program")) {
+            if (!isolation_refused) {
+                return;
+            }
+            *isolation_refused = refused = true;
         }
         bool with_context = true;
         if (read_only) {
             // a reader enters a Program that code parsed in it refuses the thread without its context (qore#6752)
             if (qore_program_private::get(*pgm)->enterForNativeCode(td->tid, with_context, xsink)) {
                 return;
+            }
+            if (refused) {
+                with_context = false;
             }
         } else if (qore_program_private::incThreadCount(*pgm, xsink)) {
             return;
@@ -14237,6 +14257,67 @@ bool QoreNativeDestructorProgramEntry::runWithoutContext(QoreProgram* p, Excepti
 
 void QoreNativeDestructorProgramEntry::leave() {
     qore_program_private::decThreadCount(*pgm, tid, xsink);
+}
+
+bool QoreNativeCallProgramPin::pin(QoreProgram* p, ExceptionSink* n_xsink) {
+    assert(!pgm);
+    if (!p) {
+        return true;
+    }
+    ThreadData* td = thread_data.get();
+    assert(td);
+    // the thread's current Program counts the thread already: the usual case, a call within the Program, which takes
+    // no more than this test
+    if (p == td->current_pgm) {
+        return true;
+    }
+    return pinOther(p, td, n_xsink);
+}
+
+bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, ExceptionSink* n_xsink) {
+    // a Program that the thread deletes keeps its data while the thread runs (see
+    // qore_reference_program_needs_entry())
+    if (td->pgm_teardown_depth && qore_program_torn_down_by_current_thread(p)) {
+        return true;
+    }
+    qore_program_private* pp = qore_program_private::get(*p);
+    if (pp->module_lifetime.load(std::memory_order_acquire)) {
+        // a module's Program is deleted only by the module cleanup at the end of the process
+        if (qore_module_lifetime_active()) {
+            return true;
+        }
+        // once the cleanup has closed the Programs of the modules to other threads, the generic call path refuses
+        // the call (see ProgramThreadCountContextHelper::setOtherProgram())
+        if (qore_module_programs_closed(td)) {
+            return false;
+        }
+    }
+    try {
+        if (!pp->enterWithoutContext(td->tid)) {
+            return false;
+        }
+    } catch (std::exception&) {
+        // the thread was not counted (an allocation failed): the generic call path makes the call, and reports the
+        // failure of its entry as an exception
+        return false;
+    }
+    pgm = p;
+    tid = td->tid;
+    xsink = n_xsink;
+#ifdef DEBUG
+    // a test can hold the thread here, once it holds the Program, before any of the code runs
+    if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+        hook(p);
+    }
+#endif
+    return true;
+}
+
+void QoreNativeCallProgramPin::release() {
+    QoreProgram* p = pgm;
+    pgm = nullptr;
+    // a deletion of the Program that the call made is completed here (see deferDerefIfRunning())
+    qore_program_private::decThreadCount(*p, tid, xsink);
 }
 
 bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid) {
@@ -16283,10 +16364,6 @@ static void qore_thread_cleanup(void* n = nullptr) {
     if (mpfr_buildopt_tls_p()) {
         mpfr_free_cache();
     }
-#endif
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    // issue #2135: ERR_remove_state() is deprecated and a noop in openssl 1.0.0+
-    ERR_remove_state(0);
 #endif
 }
 

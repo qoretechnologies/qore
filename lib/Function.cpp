@@ -6605,6 +6605,43 @@ bool QoreFunction::parseHasExplicitTypeArgsVariant(const qore_class_private* cla
     return false;
 }
 
+int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
+        const qore_class_private* class_ctx, bool include_inherited) const {
+    assert(!ilist.empty() && ilist.front().func == this);
+    bool first = true;
+    int64 rv = QCF_NO_FLAGS;
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    ilist_t::const_iterator aqfe = include_inherited ? ilist.end() : ilist.begin() + 1;
+
+    for (ilist_t::const_iterator aqfi = ilist.begin(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = include_inherited
+            ? ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access)
+            : const_cast<QoreFunction*>(this);
+        if (!aqf) {
+            break;
+        }
+        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
+            if (variant_filter && skipFilteredVariant(variant_filter, v)) {
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            int64 vf = v->getFlags();
+            if ((vf & QCF_RUNTIME_NOOP) && (v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS))) {
+                continue;
+            }
+            rv = first ? vf : (rv & vf);
+            first = false;
+            if (!rv) {
+                return QCF_NO_FLAGS;
+            }
+        }
+    }
+    return rv;
+}
+
 //! Returns the type of a parameter of a variant chosen at parse time, with its type parameters substituted with the
 //! receiver type and the variant's type arguments (issue #6152)
 /** Parse-time only: out of line, so that the inlining of the run-time code of this unit does not change. */
@@ -8032,6 +8069,7 @@ UserVariantBase::UserVariantBase(StatementBlock *b, int n_sig_first_line, int n_
             b ? b->pwo.parse_options : parse_get_parse_options()), statements(b),
         gate(synced ? new VRMutex : nullptr), pgm(getProgram()), pgm_id(pgm ? pgm->getProgramId() : 0),
         serial(getNextSerial()),
+        fast_call_blocks(synced ? FAST_CALL_BLOCK_SYNCHRONIZED : 0),
         recheck(false), init(false) {
     //printd(5, "UserVariantBase::UserVariantBase() this: %p params: %p rv: %p b: %p synced: %d\n", params, rv, b,
     //    synced);
@@ -8762,6 +8800,13 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
     if (auto* block = dynamic_cast<const StatementBlock*>(stmt)) {
         collectAllStatementLocals(block, locals);
     } else if (auto* if_stmt = dynamic_cast<const IfStatement*>(stmt)) {
+        // the branch that a boolean constant condition does not take is not lowered, and its locals are not the
+        // function's (qore#8129)
+        const StatementBlock* taken;
+        if (if_stmt->getConstantBranch(taken)) {
+            collectAllStatementLocals(taken, locals);
+            return;
+        }
         collectBlockLocals(if_stmt->getLVList(), locals);
         collectAllStatementLocals(if_stmt->getIfCode(), locals);
         collectAllStatementLocals(if_stmt->getElseCode(), locals);

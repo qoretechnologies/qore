@@ -169,7 +169,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a registration by a thread that holds the catalog lock, refused to sandboxed code",
             \lockOwnerRegistrationTest());
         addTestCase("only a thread that the catalog started runs as a worker", \untrackedWorkerTest());
-        addTestCase("a first load from the module path has a worker, unless restricted; from source and AOT",
+        addTestCase("a first load from the module path has a worker, also by restricted code; from source and AOT",
             \noWorkerTest());
         addTestCase("sandboxed code cannot set or clear a process-wide callback", \callbackSetterTest());
         addTestCase("an action that sandboxed code registers is refused before its callbacks run",
@@ -177,7 +177,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a module that sandboxed code loads first sets its callbacks only from the module path",
             \sandboxedCallbackModuleLoadTest());
         addTestCase("a module whose load fails removes its lazy values", \failedLoadValueTest());
-        addTestCase("a Program that may not use the sandbox APIs loads the module; registrations run at once",
+        addTestCase("a Program that may not use the sandbox APIs loads the module; registrations are deferred",
             \restrictedLoaderTest());
         set_return_value(main());
     }
@@ -973,8 +973,10 @@ DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 60s);
     }
 
     restrictedLoaderTest() {
-        # the first Program that loads the module may not use the sandbox APIs, which the module then may not use
-        # either: it loads, and runs lazy registrations and builds lazy values when they are registered
+        # the first Program that loads the module may not use the sandbox APIs; the module, library code with its own
+        # options (qore#6874), creates its catalog worker all the same, so the restricted Program's lazy registration
+        # is deferred as for any other caller; the module loaded by its path (not library code) has the restriction
+        # and builds its lazy value at once
         string dir = make_tmp_dir("lazy-safety-");
         on_exit remove_tree(dir);
         LazyAppActionsSafetyTest::writeFile(dir + "/restricted-code.q", "%requires DataProvider
@@ -1014,7 +1016,7 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
             output));
         string out = ReadOnlyFile::readTextFile(output);
         assertEq(0, rc, out);
-        assertLines(("[\"lazy-a\"] False 0 \"governed\"",), out);
+        assertLines(("[] True 0 \"governed\"",), out);
     }
 
     governedNowTest() {
@@ -1382,9 +1384,9 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
     }
 
     noWorkerTest() {
-        # the first load from the module path: by sandboxed code, and by trusted code serving sandboxed code under a
-        # policy barrier, initialize the module as library code, with a catalog worker; by code restricted with
-        # PO_NO_UNCONTROLLED_APIS, which may not create the worker's capability, without one
+        # the first load from the module path: by sandboxed code, by trusted code serving sandboxed code under a
+        # policy barrier, and by code restricted with PO_NO_UNCONTROLLED_APIS, initialize the module as library code
+        # with its own options, with a catalog worker (the restricted loader's options are not the module's: qore#6874)
         hash<string, hash<auto>> loaders = {
             "sandboxed": {"worker": True, "code": "Program loader(PO_NEW_STYLE, True);\n"
                 "loader.parse(\"sub load() { load_module('DataProvider'); }\", \"loader\");\n"
@@ -1395,7 +1397,7 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
                 "loader.parse(\"sub load(code cap) { cap(); }\", \"loader\");\n"
                 "loader.setSandboxManager(new SandboxManager());\n"
                 "loader.callFunction(\"load\", cap);\n"},
-            "restricted": {"worker": False, "code": "Program loader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS, True);\n"
+            "restricted": {"worker": True, "code": "Program loader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS, True);\n"
                 "loader.parse(\"sub load() { load_module('DataProvider'); }\", \"loader\");\n"
                 "loader.callFunction(\"load\");\n"},
         };

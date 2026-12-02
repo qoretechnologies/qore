@@ -247,7 +247,7 @@ public namespace DebugLinenoiseCmdLine {
         }
 
         #! Sets up command-line handling with linenoise
-        public runCmdLine() {
+        public runCmdLine() [dom=TERMINAL_IO] {
             Linenoise::history_set_max_len(1000);
             Linenoise::set_callback(\getLineCompletions());
             Linenoise::set_hints_callback(\getHints());

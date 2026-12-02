@@ -14,16 +14,31 @@
     @verbinclude example.qpp
 
     The declaration is the signature seen by %Qore callers. Its body is C++ and uses the arguments converted by
-    the wrapper. With <tt>NAMED_ARGS</tt>, a caller can write <tt>Example::is_zero(value: 0)</tt>. A group can also contain
-    a documented constant such as <tt>const BufferSize = 4096;</tt>. See <tt>modules/astparser/src/ql_ast.qpp</tt>
-    for namespaced constant groups.
+    the wrapper. With <tt>NAMED_ARGS</tt>, a caller can write <tt>Example::is_zero(value: 0)</tt>. The generated <tt>init_example_functions(QoreNamespace& ns)</tt>
+    registers a boolean-returning variant with one integer parameter named <tt>value</tt>. Call that initializer with
+    the module's <tt>Example</tt> namespace at startup. Put constants in a separate group of their own. See <tt>modules/astparser/src/ql_ast.qpp</tt> for namespaced constants.
 
     @section qpp_types Types, classes and methods
 
     Use %Qore types in signatures, including <tt>*string</tt> for a string that can also be <tt>nothing</tt>,
     <tt>list&lt;string&gt;</tt> and <tt>hash&lt;StatInfo&gt;</tt>. A <tt>hashdecl</tt> declares a named typed
-    hash. Give each field a documented %Qore type and name, followed by a semicolon. For example,
-    <tt>lib/ql_file.qpp</tt> declares <tt>hashdecl StatInfo</tt> and returns it from <tt>hstat()</tt>.
+    hash. Give each field a documented %Qore type and name, followed by a semicolon. Fields can have defaults.
+    A derived hash declares its base with <tt>inherits</tt>, as in <tt>hashdecl DirStatInfo inherits StatInfo</tt> in <tt>lib/QC_Dir.qpp</tt>.
+
+    For example, <tt>lib/ql_file.qpp</tt> declares <tt>hashdecl StatInfo</tt> with fields including
+    <tt>int size;</tt> and <tt>date atime;</tt>, each preceded by its own <tt>//!</tt> line.
+    qpp generates <tt>init_hashdecl_StatInfo(QoreNamespace& ns)</tt>, which creates the typed hash, adds the fields,
+    calls <tt>ns.addSystemHashDecl(hd)</tt> and returns the registered declaration.
+    In <tt>lib/QoreNamespace.cpp</tt>, the <tt>StaticSystemNamespace</tt> constructor registers the base before
+    its derived type:
+
+    @code{.cpp}
+    hashdeclStatInfo = init_hashdecl_StatInfo(qns);
+    hashdeclDirStatInfo = init_hashdecl_DirStatInfo(qns);
+    @endcode
+
+    The native implementation uses that same declaration when constructing the value returned to %Qore by
+    <tt>*hash&lt;StatInfo&gt; hstat(string path)</tt>.
 
     A <tt>qclass</tt> declaration introduces a builtin %Qore class. Define its methods by qualifying their name with
     that class. Here is the class declaration from <tt>lib/QC_Mutex.qpp</tt>:
@@ -32,28 +47,91 @@
     qclass Mutex [dom=THREAD_CLASS; arg=SmartMutex* m; ns=Qore::Thread; vparent=AbstractSmartLock];
     @endcode
 
-    - <tt>ns</tt> selects the public %Qore namespace. <tt>vparent</tt> names a builtin virtual base class.
-    - <tt>arg</tt> declares the private C++ data pointer available by that name in instance methods. The
-      <tt>Mutex::constructor()</tt> body attaches private data to <tt>self</tt>. Its destructor releases that data.
-      Follow the ownership conventions in @ref class_implementation.
-    - Class properties include <tt>public_members</tt>, <tt>private_members</tt>, <tt>internal_members</tt>, and
-      <tt>flags=final</tt>. See <tt>modules/astparser/src/QC_AstParser.qpp</tt> for a final module class.
-    - Method signatures support access modifiers, <tt>static</tt>, overloads and default arguments. Object parameters
-      can identify their C++ private data type, as in <tt>Socket[QoreSocketObject] socket</tt>. Check the generated
-      wrapper for the precise C++ representation and ownership of an argument.
+    @subsection qpp_class_properties Class properties
 
-    @section qpp_properties Code flags and functional domains
+    - <tt>ns</tt> names the %Qore namespace. <tt>module_public</tt> controls whether the module exports the class
+      (<tt>true</tt> or <tt>false</tt>).
+    - <tt>vparent</tt> lists builtin virtual bases, separated by commas. <tt>default_base</tt> supplies the C++
+      class pointer for a default builtin base.
+    - <tt>arg</tt> declares the private C++ data pointer that instance methods receive. The
+      <tt>Mutex::constructor()</tt> body attaches the private data to <tt>self</tt>, and the destructor releases it.
+      For a pseudo-class such as <tt>&lt;char&gt;</tt>, <tt>arg</tt> computes the receiver and <tt>argcheck</tt>
+      tests whether a non-pointer receiver is valid. See <tt>lib/Pseudo_QC_Char.qpp</tt> and @ref class_implementation.
+    - <tt>public_members</tt>, <tt>private_members</tt> and <tt>internal_members</tt> list typed member declarations
+      with the corresponding access. Each can include a <tt>static</tt> member.
+    - <tt>system_constructor</tt>, <tt>serializer</tt> and <tt>deserializer</tt> name the C++ callbacks to register.
+      See <tt>lib/QC_FileInputStream.qpp</tt> and <tt>lib/QC_Datasource.qpp</tt>.
+    - <tt>guard</tt> names the class's native check for instance methods. <tt>dom</tt> declares its functional
+      domains (see @ref qpp_properties).
+    - For a generic class such as <tt>Queue&lt;T&gt;</tt>, <tt>legacy_raw_accepts</tt> permits a raw type to
+      accept a parameterized instance. <tt>legacy_raw_construct</tt> defaults omitted type arguments to
+      <tt>auto</tt> during construction. <tt>legacy_raw</tt> enables both behaviors.
+    - Class <tt>flags</tt> take a comma-separated list of case-sensitive names. <tt>final</tt> prevents subclassing.
+      <tt>unsetPublicMemberFlag</tt> clears the class's public-member declaration marker after registering the
+      listed members, as in <tt>lib/QC_Socket.qpp</tt>.
+    - In builds with class deprecation support, <tt>flags=deprecated</tt> marks the class deprecated.
+      With native private-data visitor support, <tt>values_visitor</tt> names the callback that enumerates held
+      %Qore values, and <tt>flags=noQoreValues</tt> declares private data that holds none.
 
-    Separate bracketed properties with semicolons and values within a list with commas. For example,
-    <tt>lib/ql_file.qpp</tt> declares <tt>is_file(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM]</tt>.
+    @subsection qpp_methods Method signatures
 
-    - <tt>dom</tt> declares the functional domains required by the operation. Spell the domain as <tt>FILESYSTEM</tt>,
-      <tt>NETWORK</tt> or <tt>PROCESS</tt> in the declaration. The generated C++ uses the corresponding <tt>QDOM_*</tt> value.
-      Apply the domain to the class or individual operation that requires it.
-    - <tt>flags</tt> accepts Qore code flag names without the <tt>QCF_</tt> prefix. For example, <tt>NAMED_ARGS</tt> exposes
-      parameter names to callers, and <tt>DEPRECATED</tt> marks a deprecated binding. The compiler uses optimization flags
-      such as <tt>PURE</tt> and <tt>TOTAL</tt> when compiling callers. See the language reference for their contracts.
-    - A function or method marked <tt>doconly</tt> contributes documentation without generating a callable wrapper.
+    Qualify the method with its class name and put signature modifiers before the return type. The modifier names are
+    <tt>public</tt>, <tt>private</tt>, <tt>private:internal</tt>, <tt>static</tt>, <tt>synchronized</tt> and
+    <tt>abstract</tt>. Overloads and default arguments use %Qore parameter syntax. Object parameters can identify
+    their C++ private data type, as in <tt>Socket[QoreSocketObject] socket</tt>. A leading <tt>!</tt> on such
+    a type transfers the private data to the implementation and deletes the %Qore object on successful extraction. A parameter annotated with <tt>[doc]</tt> appears
+    in the public signature and qpp skips its local C++ variable. For example, the <tt>AsyncIoController</tt>
+    constructor declares <tt>bool[doc] auto_stop = True</tt>. End an abstract method declaration with a semicolon
+    and give a concrete method a C++ body.
+
+    @section qpp_properties Callable properties and functional domains
+
+    Put properties in square brackets after the parameter list. Separate properties with semicolons and
+    values of <tt>dom</tt> or callable <tt>flags</tt> with commas. For example, <tt>lib/ql_file.qpp</tt> declares
+    <tt>is_file(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM]</tt>.
+
+    - Free functions and methods accept <tt>dom</tt>, <tt>flags</tt> and <tt>doconly</tt>. A <tt>doconly</tt>
+      declaration contributes documentation without generating a callable wrapper.
+    - An instance method can use <tt>[const]</tt> to declare it callable on a read-only receiver. Explicit values
+      are <tt>true</tt>, <tt>1</tt>, <tt>false</tt> and <tt>0</tt>.
+    - On a class with a <tt>guard</tt>, the default method check uses the normal operation kind.
+      <tt>guard=close</tt> selects the close operation kind and <tt>guard=none</tt> omits the generated guard call.
+
+    @subsection qpp_domains Domain names
+
+    Use the domain name without its <tt>QDOM_</tt> prefix. For instance, <tt>dom=FILESYSTEM,NETWORK</tt> emits
+    <tt>QDOM_FILESYSTEM | QDOM_NETWORK</tt>. Omitting <tt>dom</tt> selects <tt>DEFAULT</tt>.
+    qpp accepts the following domain names:
+
+    - External resources: <tt>FILESYSTEM</tt>, <tt>NETWORK</tt>, <tt>DATABASE</tt>, <tt>GUI</tt>, <tt>TERMINAL_IO</tt>.
+    - Process and thread operations: <tt>PROCESS</tt>, <tt>EXTERNAL_PROCESS</tt>, <tt>THREAD_CLASS</tt>,
+      <tt>THREAD_CONTROL</tt>, <tt>THREAD_INFO</tt>, <tt>EXTERNAL_INFO</tt>, <tt>LOCALE_CONTROL</tt>.
+    - Language and module facilities: <tt>DEFAULT</tt>, <tt>MODULES</tt>, <tt>IN_MODULE</tt>,
+      <tt>EMBEDDED_LOGIC</tt>, <tt>REFLECTION</tt>, <tt>UNCONTROLLED_API</tt>.
+    - Explicitly enabled facilities: <tt>INJECTION</tt> corresponds to <tt>PO_ALLOW_INJECTION</tt> and
+      <tt>DEBUGGER</tt> to <tt>PO_ALLOW_DEBUGGER</tt>.
+
+    @subsection qpp_code_flags Code flags
+
+    Use these names without the C++ <tt>QCF_</tt> prefix. The flags describe an individual variant.
+    See @ref code_flags "Code Flags" for the runtime contracts.
+
+    - <tt>NO_FLAGS</tt> declares no flags. <tt>NAMED_ARGS</tt> exposes the parameter names for named calls.
+      <tt>USES_EXTRA_ARGS</tt> marks code that reads additional arguments. qpp adds it for a trailing <tt>...</tt>.
+      <tt>DEPRECATED</tt> marks a deprecated variant.
+    - <tt>NOOP</tt> and <tt>RUNTIME_NOOP</tt> identify compatibility overloads that return a default value
+      for the specified argument types. Strict argument and type settings affect their availability.
+    - <tt>RET_VALUE_ONLY</tt> declares a call whose only effect is its return value and which may raise an exception.
+      <tt>CONSTANT</tt> is the legacy diagnostic for an unused return value. <tt>CONSTANT_INTERN</tt> is its
+      internal flag bit.
+    - <tt>NO_SIDE_EFFECTS</tt> promises no observable mutation. <tt>DETERMINISTIC</tt> promises repeatable
+      results from the arguments and immutable state. <tt>NO_DOMAIN_THROW</tt> rules out input- or state-dependent
+      exceptions. <tt>HOST_PORTABLE</tt> promises bit-identical results across hosts and requires determinism.
+    - <tt>PURE</tt> combines <tt>RET_VALUE_ONLY</tt>, <tt>NO_SIDE_EFFECTS</tt> and <tt>DETERMINISTIC</tt>.
+      <tt>TOTAL</tt> also includes <tt>NO_DOMAIN_THROW</tt>. Resource exhaustion can still raise an exception.
+    - <tt>OWN_PROGRAM_STATE</tt> limits the operation to the running Program's state for the current thread.
+      <tt>CURRENT_THREAD_ONLY</tt> limits it to the calling thread. <tt>MODULE_OWNED</tt> identifies operations
+      whose implementation checks ownership of the supplied code or timer.
 
     Ordinary C++ helpers and includes can live alongside the bindings. Keep feature-dependent C++ inside the
     implementation body when the %Qore signature is available on all builds. Report runtime exceptions through
@@ -84,9 +162,6 @@
     - <tt>-D name</tt> defines a preprocessor name for qpp. <tt>--file-prefix-map=OLD=NEW</tt> rewrites
       emitted source paths. <tt>-t file</tt> processes Qore-format documentation tables and <tt>-T</tt> makes table
       issues errors. Run <tt>qpp --help</tt> for the full option syntax.
-    - The <tt>//! @@qppval: name=expression</tt> directive maps a named value to a C++ expression during
-      generation. <tt>//! @@qppinit: code</tt> adds C++ to generated constant initialization.
-      See <tt>lib/ql_crypto.qpp</tt> for examples.
 
     In a CMake module, <tt>qore_wrap_qpp_value(cpp_sources example.qpp)</tt> adds a generation rule and appends
     the generated C++ to <tt>cpp_sources</tt>. Its <tt>DOXLIST</tt>, <tt>METALIST</tt>, <tt>STUBLIST</tt> and <tt>APILIST</tt> arguments name

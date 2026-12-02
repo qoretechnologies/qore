@@ -450,7 +450,11 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     - a closure keeps its IR, which runs while a debugger is attached also
       when native code created the closure, and native code calls closures
       through the runtime instead of their native bodies directly;
-    - at \c -O0, the calls that a debugger can step into are kept as calls.
+    - at \c -O0, the calls that a debugger can step into are kept as calls;
+    - at every optimization level, the calls of functions and methods that a debugger can step into stay calls: the
+      optimizer does not fold them into the expression that uses their result, replace them with projections of the
+      value that they return, or inline the summary of an object method in their place (as it does in code compiled
+      without \c -g), so that a debugger attached while their caller runs gets their events.
 
     Code compiled without \c -g has none of these costs.  Its functions still
     have the IR that the IR interpreter runs while a debugger is attached

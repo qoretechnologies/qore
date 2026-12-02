@@ -146,6 +146,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
+|`CGROW_QCC_FLAGS`|(none)|extra flags that the aot modes give to `qcc` (separate words), ex: `-g` to measure code compiled with debugging (qore#7697)|
 
 ## Rows
 

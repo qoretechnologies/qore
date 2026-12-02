@@ -98,10 +98,11 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
-    @par JIT Debug Information Is Opt-In
-    The JIT no longer emits DWARF debug information or registers its code for debuggers by default; set
-    \c QORE_JIT_DEBUG_INFO (see @ref jit_debugging) for gdb or lldb to see the JIT functions and their source lines
-    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+    @par Library Modules Set Their Own Parse Options
+    A library module on the process-wide module path sets its own parse options regardless of which %Program loads it first.
+    Calls retain the caller's functional-domain restrictions. If a restricted %Program loads \c HttpServerUtil first,
+    @ref HttpServer::HttpServer "HttpServer" now dispatches stream requests with the process-wide module and still refuses them
+    with a module from a directory the %Program added (see @ref module_parse_option_masks, <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
@@ -480,6 +481,11 @@
     @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6748">issue 6748</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6848">issue 6848</a>).
 
+    @par HttpServer Internal Members Are Private to the Class
+    Subclasses of @ref HttpServer::HttpServer "HttpServer" can no longer access the state and helper methods
+    reserved for the server itself (see @ref sandbox_privileged_class_members,
+    <a href="https://github.com/qoretechnologies/qore/issues/7046">issue 7046</a>).
+
     @par The Socket and Goal of System Poll Operations Are Not Visible to Subclasses
     The \c sock and \c goal members of the poll operations and the file members of \c LoggerAppenderFile are
     \c private:internal, so subclasses use their accessors and \c %y no longer shows them (see
@@ -696,10 +702,10 @@
     @ref Qore::Expression::constructor() "Expression::constructor()").
 
     @par A Locked Program Keeps Its Restrictions
-    @ref Qore::Program::disableParseOptions() "Program::disableParseOptions()", the parse directives that disable
-    options and @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()" can no longer remove the
-    restrictions of a locked child Program, and an independent Program of restricted code takes and locks that code's
-    restrictions; see @ref locked_parse_options.
+    A locked child %Program retains its @ref locked_parse_options "restrictions" across parse directives and calls to
+    @ref Qore::Program::disableParseOptions() "disableParseOptions()" or @ref Qore::Program::replaceParseOptions()
+    "replaceParseOptions()". Restricted code passes its restrictions to independent Programs it creates and to
+    non-library modules it loads, whether from source or compiled (see @ref module_parse_option_masks, issue #8122).
 
     @par Undefined or Invalid Types in cast<>() of NOTHING Are Parse Errors
     A @ref cast "cast<>()" of a literal or constant @ref nothing to an or-nothing type or under
@@ -1199,6 +1205,11 @@
     - \c Qore::CFLAGS keeps reusable compiler options with their quoting, without build-machine prefix maps
     @endparblock
 
+    @par OpenSSL 3.5 Is Required
+    Building %Qore requires OpenSSL 3.5 or later for QUIC and HTTP/3. If CMake finds an older version, set
+    \c OPENSSL_ROOT_DIR to the supported installation (see \c BUILDING,
+    <a href="https://github.com/qoretechnologies/qore/issues/8190">issue 8190</a>).
+
     @par Mime::MimeTypeYaml Is the RFC 9512 Type application/yaml
     @ref Mime::MimeTypeYaml "Mime::MimeTypeYaml" is \c "application/yaml" instead of \c "text/x-yaml"; code that
     sends YAML with it to a %Qore server before 3.0 must send \c "text/x-yaml", and code comparing received media
@@ -1260,11 +1271,10 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
-    @par "%y" Escapes Control Characters in Strings
-    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
-    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
-    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
-    @ref yaml_format_escapes.
+    @par Escaping Control Characters in Formatted Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" escape control characters in strings and
+    chars and quote hash keys that contain them (see @ref yaml_format_escapes,
+    issue #301).
 
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
@@ -1582,6 +1592,12 @@
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
+    @par call_object_method() Selects What a Call in the Calling Code Selects
+    In the code of a class with \c private:internal variants of a method, @ref Qore::call_object_method()
+    "call_object_method()" and its \c _args form call the class's own method on an object of the class or a subclass,
+    selecting those variants as a call in that code does, instead of the public variant of the object's class's method
+    (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
@@ -1593,10 +1609,21 @@
     variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
     @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
 
-    @par Faster JIT Compilation at Low Optimization Levels
-    The JIT generates the machine code at the level of @ref jit_optimization_level "its optimization level", so
-    \c QORE_JIT_OPT_LEVEL=0 compiles about four times faster than before
-    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+    @par JIT Optimization and Debug Information
+    The JIT generates machine code at the @ref jit_optimization_level "selected optimization level", and debugger support
+    is off by default unless you enable @ref jit_debugging "QORE_JIT_DEBUG_INFO" to let gdb and lldb show compiled
+    functions and their source lines (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+
+    @par Password Hashing and Key Derivation
+    @ref password_hashing "Password hashing functions" generate and verify Argon2id, scrypt, bcrypt and PBKDF2
+    hashes in their @ref password_hash_formats "interoperable formats". For raw key bytes, use @ref Qore::argon2id()
+    "argon2id()", @ref Qore::scrypt() "scrypt()" or @ref Qore::pbkdf2() "pbkdf2()" (up to 100,000,000 iterations
+    for PBKDF2, <a href="https://github.com/qoretechnologies/qore/issues/2259">issue 2259</a>).
+
+    @par Timed and Nonblocking Reads from a StreamPipe
+    On the input stream returned by @ref Qore::StreamPipe::getInputStream() "StreamPipe::getInputStream()",
+    @ref Qore::InputStream::readWithTimeout() "readWithTimeout()" accepts a timeout in milliseconds and
+    @ref Qore::InputStream::readNonBlock() "readNonBlock()" returns immediately (issue #8159).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
@@ -1651,6 +1678,12 @@
     Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Waiting in an Asynchronous I/O Callback
+    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
+    @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
+    functional domain and lets the callback wait while only the named thread's flushes skip it
+    (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -1921,11 +1954,11 @@
     compilation with the new @ref qcc_tool "qcc" compiler; standard user modules are installed
     @ref aot_modules "AOT-compiled", and LLVM 16 or later is required; see @ref execution_modes "Execution Modes".
 
-    @par Debug Support of AOT-Compiled Code Is Compiled with qcc -g
-    AOT-compiled code gets the debug support that costs performance (call events for a debugger attached at any time,
-    stepping into calls at -O0) only with @ref aot_debugging "qcc -g", which standard modules get only with
-    \c QORE_QMOD_DEBUGGING; a debugger attached to a Program with code compiled without it gets a warning once
-    (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a>).
+    @par Debugging AOT-Compiled Calls
+    @ref aot_debugging "qcc -g" preserves calls that a debugger can step into at every optimization level and reports
+    their entry and exit even when the debugger attaches while the caller is running. Set \c QORE_QMOD_DEBUGGING to
+    compile standard modules this way. A debugger receives one warning per Program containing AOT code compiled
+    without \c -g (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a> and <a href="https://github.com/qoretechnologies/qore/issues/7697">issue 7697</a>).
 
     @par New Required Libraries and Async Networking Stack
     Building %Qore requires Brotli, Zstd, LZ4, Eigen3, ICU, libprotobuf, Kerberos 5 (GSSAPI), LibYAML and the async
@@ -3220,7 +3253,7 @@
     - @ref qoreguardrailsintro "QoreGuardrails": input/output guardrails for AI chat endpoints
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
     - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types, abstract provider classes and an
-      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context
+      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context (<a href="https://github.com/qoretechnologies/qore/issues/8157">issue 8157</a>)
     - @ref qorellmutilsintro "QoreLlmUtils": pluggable LLM backend abstraction for chat completions
     - @ref qoremediautilsintro "QoreMediaUtils": provider-neutral generative media (image and video)
     - @ref qoremlutilsintro "QoreMLUtils": hyperparameter optimization and model explainability
@@ -3332,6 +3365,20 @@
       read of the member by its name does, instead of giving no value after running the class's member gate on the
       deleted object (@ref deleted_object_member_reads;
       <a href="https://github.com/qoretechnologies/qore/issues/1223">issue 1223</a>)
+
+    - runtime-dispatched calls to overloaded functions and methods now intersect the code flags of all accessible
+      candidate variants (including inherited and overridden variants) at parse time, raising \c DEPRECATED when every
+      such variant is @ref deprecated-functions "deprecated" (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
+    - calls resolved at parse time to an abstract method variant declared @ref deprecated-functions "deprecated" now
+      raise a \c DEPRECATED warning (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
+    - @ref Qore::Reflection::AbstractReflectionFunction::getCodeFlags() "AbstractReflectionFunction::getCodeFlags()" and
+      @ref Qore::Reflection::AbstractReflectionFunction::getCodeFlagList() "getCodeFlagList()" now return the flags
+      common to visible user variants (such as \c CF_DEPRECATED and \c CF_USES_EXTRA_ARGS), and
+      @ref Qore::Reflection::AbstractReflectionFunction::getDomain() "getDomain()" uses the defining Program's parse options (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
+
+
+    - a closure declared with a modifier other than \c synchronized, such as <tt>deprecated sub () {}</tt>, is no longer
+      created as synchronized (@ref closure_modifiers; <a href="https://github.com/qoretechnologies/qore/issues/8202">issue 8202</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
@@ -4916,8 +4963,10 @@
     - strings in UTF-16 converted to wrong numbers, booleans and dates
     - conversions to stateful encodings such as \c "UTF-7" and \c "ISO-2022-JP" lost escape sequences and the final
       reset bytes
-    - strings in multi-byte encodings such as \c "EUC-JP", \c "SHIFT_JIS" and \c "GBK" were handled one byte per
-      character (see @ref known_encodings and @ref qore_3_0_0_compatibility)
+    - multi-byte encodings such as \c "EUC-JP", \c "SHIFT_JIS" and \c "GBK" that were handled one byte per
+      character in 2.2.1 use their character boundaries, including recognized encodings that the system iconv can
+      decode but cannot encode (see @ref known_encodings and @ref qore_3_0_0_compatibility,
+      <a href="https://github.com/qoretechnologies/qore/issues/6812">issue 6812</a>)
     - a default character encoding that is not compatible with ASCII is refused (see @ref default_encoding)
     - encodings created from their name, such as \c "UTF-32", \c "UCS-2LE" and EBCDIC code pages, were handled as
       single-byte ASCII-compatible encodings (see @ref known_encodings)
@@ -5454,6 +5503,10 @@
       @ref weak_assignment_operator "weak reference", is converted to \c softlist or \c softlist<T>; the converted
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
+    - @ref Qore::MDC2() "MDC2()", @ref Qore::MDC2_bin() "MDC2_bin()", @ref Qore::MDC2_hmac() "MDC2_hmac()" and
+      @ref Qore::MD2_bin() "MD2_bin()" can use their digest when it is available, and
+      @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" reports whether OpenSSL was built with MDC2 support
+      (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

@@ -2380,6 +2380,17 @@ bool QoreIRLowering::lowerStatement(const AbstractStatement* stmt, std::string& 
         if (if_lvars && !if_lvars->size()) {
             if_lvars = nullptr;
         }
+        // a condition that is a boolean constant of the parse (ex: if (Option::HAVE_LIBRARY_DEBUGGING)) takes one
+        // branch only, as in the AST interpreter: the other is not lowered, so that its locals, temporaries and values
+        // cost the function nothing, also in the analyses made before the optimizer removes unreachable blocks, such
+        // as the classification of the locals (qore#8129); its locals are not the function's either (see
+        // collectStatementLocals())
+        {
+            const StatementBlock* taken;
+            if (if_stmt->getConstantBranch(taken)) {
+                return !taken || lowerStatementBlock(taken, error);
+            }
+        }
         QoreIRBasicBlock* if_lvar_exception_cleanup_block = nullptr;
         QoreIRBasicBlock* if_saved_exception_target = nullptr;
         if (if_lvars) {

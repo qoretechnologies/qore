@@ -154,7 +154,8 @@ while [ $k -lt "$LAYOUTS" ]; do
         mkdir -p "$CGROW_KEEP" && cp "$O/bench.q" "$CGROW_KEEP/layout-$k.q" || exit 1
     fi
     case $M in
-        aot*) if ! LD_LIBRARY_PATH=$B "$B/qcc" -O"${M#aot}" -o "$O/exe" "$O/bench.q" > "$O/qcc.log" 2>&1; then
+        aot*) # shellcheck disable=SC2086
+              if ! LD_LIBRARY_PATH=$B "$B/qcc" $CGROW_QCC_FLAGS -O"${M#aot}" -o "$O/exe" "$O/bench.q" > "$O/qcc.log" 2>&1; then
                   cat "$O/qcc.log" >&2
                   exit 1
               fi ;;
