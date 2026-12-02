@@ -351,7 +351,8 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    // execute rollback on Datasource before releasing to pool
    pool[idx]->rollback(xsink);
 
-   // grab lock to add to free list and erase thread map entry
+   // grab lock to add to free list and erase thread map entry; re-find tid so a callback during rollback() that
+   // already released this thread's connection cannot cause a double push onto free_list or erase of an invalid iterator
    sl.lock();
    i = tmap.find(tid);
    if (i == tmap.end() || i->second != idx) {
@@ -471,7 +472,7 @@ void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
             return;
         }
     }
-    // only this thread changes its own entry
+    // only this thread (or forkCheckUnlocked() after fork()) changes its own entry
     freeDS(xsink);
 }
 
@@ -491,7 +492,7 @@ void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, Exce
             return;
         }
     }
-    // only this thread changes its own entry
+    // only this thread (or forkCheckUnlocked() after fork()) changes its own entry
     freeDS(xsink);
 }
 

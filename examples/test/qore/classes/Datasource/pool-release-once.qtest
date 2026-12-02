@@ -54,7 +54,7 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         addTestCase("the pool is usable after a recovery", \poolUsableTest());
         addTestCase("smoke: plain vexec recovery when connection cannot reopen (fresh and in-transaction)",
             \vexecRecoveryOpenFailsTest());
-        addTestCase("smoke: pool exhaustion timeout and concurrent lost-connection recovery (max N, N+k threads)",
+        addTestCase("smoke: pool exhaustion timeout and concurrent lost-connection recovery (max 2, 3 contenders)",
             \poolExhaustionTimeoutAndRecoveryTest());
         addTestCase("warning callback releasing connection and throwing does not double-free",
             \warningCallbackReleasesAndThrowsTest());
