@@ -27774,12 +27774,15 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
         return Admission::Miss;
     }
     const UserVariantBase* uvb = v->getUserVariantBase();
-    if (!uvb || !uvb->pgm) {
-        return Admission::Miss;
-    }
-    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
-    const bool native = uvb->hasCachedFunction();
-    if (!native && !uvb->getCachedIR()) {
+    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it; so is
+    // a callee without native code that the runtime's fast call would compile before its body runs: the generic call
+    // path, which made every call through these references before qore#5725, runs the call on the IR tier and
+    // compiles the callee when it returns, so that, for instance, a debugger that attaches while the call runs finds
+    // an IR frame (UserVariantBase::fastCallPromotesBeforeRun()); the IR mode, which compiles nothing, is told inline
+    if (!uvb || !uvb->pgm
+            || (!uvb->hasCachedFunction() && (!uvb->getCachedIR()
+                || (qore_program_private::get(*uvb->pgm)->exec_mode.load(std::memory_order_relaxed) != QEM_IR
+                    && uvb->fastCallPromotesBeforeRun())))) {
         return Admission::Miss;
     }
     // the thread's data is taken once for the checks that read it
@@ -27798,15 +27801,6 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
     // attached; thread entry handlers of the Program must run first, which the generic call path runs
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
             || (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm))) {
-        return Admission::Miss;
-    }
-    // a callee without native code that the runtime's fast call would compile before its body runs is called through
-    // the generic call path, which made every call through these references before qore#5725: it runs the call on the
-    // IR tier and compiles the callee when it returns, so that, for instance, a debugger that attaches while the call
-    // runs finds an IR frame (UserVariantBase::fastCallPromotesBeforeRun()); the IR mode, which compiles nothing, is
-    // told inline from the Program of the variant (the caller's)
-    if (!native && qore_program_private::get(*caller_pgm)->exec_mode.load(std::memory_order_relaxed) != QEM_IR
-            && uvb->fastCallPromotesBeforeRun()) {
         return Admission::Miss;
     }
     // the body has the parse options of its Program: the same rule as for the fast entry of a static method
