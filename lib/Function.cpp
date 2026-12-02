@@ -9755,11 +9755,10 @@ static bool jit_split_candidate(const QoreIRFunction& ir) {
 /** Code that has no Program (\a pgm is nullptr) is not restricted.
 */
 static QORE_INTERN_ALWAYS_INLINE bool qore_program_compiles_native_code(const QoreProgram* pgm) {
-    if (!pgm) {
-        return true;
-    }
-    qore_exec_mode_t mode = pgm->getExecMode();
-    return mode == QEM_JIT || mode == QEM_TIERED;
+    // one comparison on the call path of every fast call (recordFastCallExecution()): JIT and tiered mode are the
+    // modes from QEM_JIT on
+    static_assert(QEM_AST < QEM_JIT && QEM_IR < QEM_JIT && QEM_TIERED > QEM_JIT, "JIT and tiered mode are the last");
+    return !pgm || pgm->getExecMode() >= QEM_JIT;
 }
 
 static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunction& func,
