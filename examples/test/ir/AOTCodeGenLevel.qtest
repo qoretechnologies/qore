@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, its executables and qore --exec-mode=ast in child processes
 # test-platform: macos - the AOT code generation levels of qcc's native object emission and linking of its executables
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
@@ -10,6 +11,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class AOTCodeGenLevelTest
 
@@ -20,9 +23,9 @@
 */
 class AOTCodeGenLevelTest inherits QUnit::Test {
     private {
-        string qore = realpath(ENV.QORE_BIN ?? ENV.QORE_BINARY ?? QORE_ARGV[0]);
+        string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
-        string qcc = ENV.QCC ?? libdir + "/qcc";
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
 
         #! the fixture: loops, floats, strings, exceptions with their locations and a callback
         const Fixture = "%modern
@@ -68,10 +71,14 @@ printf(\"%d\\n\", invoke(\\divide(), 8));
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command and returns its output on stdout followed by that on stderr, apart from the warnings of the
+    #! module loader and the native compilation trace (ExecModeHarness::run_command()), with its exit status
     private string run(string cmd, *reference<int> status) {
         # macOS system shells strip inherited DYLD_* variables: give the library directory explicitly
-        return backquote("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + cmd
-            + " 2>&1", \status);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + cmd, NOTHING, "QORE_JIT_TIMING=1");
+        status = r.rc;
+        return r.out;
     }
 
     private string write(TmpDir dir) {
