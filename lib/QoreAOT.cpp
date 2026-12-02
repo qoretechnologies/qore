@@ -24884,6 +24884,20 @@ static llvm::OptimizationLevel getOptimizationLevel(int opt_level) {
     }
 }
 
+//! Map integer optimization level to the LLVM code generation level of the target machine
+/** Without a level, a target machine generates code at the default level, -O2's, whatever the level of the module's
+    optimization: -O0 then still selected instructions with SelectionDAG and allocated registers with the greedy
+    allocator, the bulk of the compile time of a large module.  -O0 generates code without optimization (fast
+    instruction selection and register allocation).
+
+    The other levels keep the default code generation level that every level had: LLVM's own mapping (-O1 to
+    \c Less, -O3 to \c Aggressive) changes the code of -O1 and -O3 objects (66 of the 125 bench/ fixtures at -O3), and
+    the code of optimized objects is unchanged by design (their performance is measured against it).
+*/
+static llvm::CodeGenOptLevel getCodeGenOptLevel(int opt_level) {
+    return opt_level ? llvm::CodeGenOptLevel::Default : llvm::CodeGenOptLevel::None;
+}
+
 //! Emit an LLVM module to a native object file
 //! AOT compile-time optimization Phase 1: Chrome-trace profiler integration.
 //! When QORE_AOT_TIME_TRACE is set (either to a path or to "1"), LLVM's
@@ -25644,8 +25658,8 @@ DLLLOCAL int qore_aot_dbg_batch_schedule(const std::vector<uint64_t>& estimates,
 // controls symbol visibility, so the locals SplitModule externalizes do not leak into the
 // artifact's exported (dynamic) symbol table.
 static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string& triple,
-        const std::string& out_o, std::string& error, bool debug_opt) {
-    auto makeTM = [&triple]() -> llvm::TargetMachine* {
+        const std::string& out_o, std::string& error, bool debug_opt, llvm::CodeGenOptLevel cg_level) {
+    auto makeTM = [&triple, cg_level]() -> llvm::TargetMachine* {
         std::string terr;
 #if LLVM_VERSION_MAJOR >= 21
         const llvm::Target* t = llvm::TargetRegistry::lookupTarget(llvm::Triple(triple), terr);
@@ -25655,12 +25669,13 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         if (!t) {
             return nullptr;
         }
+        // the code generation level of the whole module's emission (see getCodeGenOptLevel())
 #if LLVM_VERSION_MAJOR >= 21
         return t->createTargetMachine(llvm::Triple(triple), "generic", "",
-            llvm::TargetOptions{}, llvm::Reloc::PIC_);
+            llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #else
         return t->createTargetMachine(triple, "generic", "",
-            llvm::TargetOptions{}, llvm::Reloc::PIC_);
+            llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #endif
     };
 
@@ -26042,8 +26057,9 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         }
     }
     if (debug_opt && all) {
-        fprintf(stderr, "AOT: parallel codegen %zu parts, threads=%u (jobs=%d, jobserver=%s)"
-            " -> %s\n", nparts, nthreads, jobs, js.available() ? "yes" : "no", out_o.c_str());
+        fprintf(stderr, "AOT: parallel codegen %zu parts, threads=%u (jobs=%d, jobserver=%s, code generation level %d)"
+            " -> %s\n", nparts, nthreads, jobs, js.available() ? "yes" : "no", static_cast<int>(cg_level),
+            out_o.c_str());
     }
     return all;
 }
@@ -26084,14 +26100,16 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
         return false;
     }
 
+    // code is generated at the level of the optimization (see getCodeGenOptLevel())
+    const llvm::CodeGenOptLevel cg_level = getCodeGenOptLevel(opt_level);
 #if LLVM_VERSION_MAJOR >= 21
     // LLVM 21+: createTargetMachine expects Triple object
     auto* tm = target->createTargetMachine(t, "generic", "",
-        llvm::TargetOptions{}, llvm::Reloc::PIC_);
+        llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #else
     // LLVM 18-20: createTargetMachine expects StringRef
     auto* tm = target->createTargetMachine(triple, "generic", "",
-        llvm::TargetOptions{}, llvm::Reloc::PIC_);
+        llvm::TargetOptions{}, llvm::Reloc::PIC_, std::nullopt, cg_level);
 #endif
     if (!tm) {
         error = "failed to create target machine for '" + triple + "'";
@@ -26275,7 +26293,8 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     // Emit object file
     bool debug_opt = QORE_ENV_IS_SET("QORE_DEBUG_OPT");
     if (debug_opt) {
-        fprintf(stderr, "AOT: Starting object file emission (code generation)\n");
+        fprintf(stderr, "AOT: Starting object file emission (code generation level %d)\n",
+            static_cast<int>(cg_level));
         fflush(stderr);
     }
 
@@ -26332,7 +26351,7 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
         }
     }
     bool cg_ok = do_split
-        ? codegenModuleSplit(module, aot_jobs, triple, tmp_path, error, debug_opt)
+        ? codegenModuleSplit(module, aot_jobs, triple, tmp_path, error, debug_opt, cg_level)
         : codegenModuleToObject(module, tm, tmp_path, error, debug_opt);
     if (!cg_ok) {
         remove(tmp_path.c_str());
