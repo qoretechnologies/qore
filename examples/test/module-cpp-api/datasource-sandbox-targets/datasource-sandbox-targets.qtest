@@ -55,6 +55,10 @@ nothing sub set_host(Datasource ds, string host) {
     ds.setHostName(host);
 }
 
+nothing sub set_option(Datasource ds, string opt, string val) {
+    ds.setOption(opt, val);
+}
+
 auto sub use_pool(DatasourcePool pool) {
     return pool.select(\"checked\");
 }
@@ -83,6 +87,8 @@ auto sub open_pool(string host) {
         addTestCase("a driver that cannot report its destinations is refused", \testNoTargets());
         addTestCase("a local-only driver checks its files itself", \testLocalOnly());
         addTestCase("the policy is that of the code that chose the connection", \testChooser());
+        addTestCase("the setter of an option that chooses the destination chose the connection",
+            \testDestinationOption());
         addTestCase("each open is checked with the current policy", \testReopen());
         addTestCase("a driver checks an address that its connection reached", \testConnectAddress());
         addTestCase("a driver opens a local path pinned against a concurrent change", \testPinnedPath());
@@ -327,6 +333,44 @@ auto sub open_pool(string host) {
         assertFalse(ds.select("restricted"), "not restricted");
         assertTrue(inlist("LocalOnly", dbi_get_driver_capability_list("dbilocalprobe")));
         assertFalse(inlist("LocalOnly", dbi_get_driver_capability_list("dbitargetprobe")));
+    }
+
+    #! the setter of an option that chooses the destination is code that chose the connection (qore#8343)
+    /** The option "host" of the drivers replaces the host name as the destination.  "dbitargetoptprobe" declares it as
+        its only destination option (DBI_CAP_DESTINATION_OPTIONS, QDBI_OPT_DESTINATION): the sandboxed code that sets
+        it on a datasource that trusted code configured makes the next open checked against its sandbox, and the
+        setter of its other option "other" chooses nothing.  "dbitargetprobe" declares neither: the setter of every
+        option counts (fail-closed)
+    */
+    testDestinationOption() {
+        Program p = sandboxed(denyTestNet());
+        foreach string type in (("dbitargetoptprobe", "dbitargetprobe")) {
+            # the sandboxed code points a datasource that trusted code configured to a denied destination
+            Datasource configured({"type": type, "db": "db", "host": "127.0.0.1"});
+            call(p, "set_option", configured, "host", "203.0.113.1");
+            assertEq("NETWORK-ACCESS-DENIED", call(p, "open_ds", configured), type + ": sandboxed option setter");
+            # trusted code opens it: the sandboxed setter still chose the destination
+            try {
+                configured.open();
+                configured.close();
+                assertTrue(False, type + ": trusted open of the sandboxed choice");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("NETWORK-ACCESS-DENIED", ex.err, type + ": trusted open of the sandboxed choice");
+            }
+        }
+        # an option that chooses nothing, set by the sandboxed code on a trusted datasource to a denied host: the
+        # declaring driver does not count its setter, and opens without a check; the driver that declares nothing
+        # counts it, and the destination is checked against the sandbox
+        Datasource decl({"type": "dbitargetoptprobe", "db": "db", "host": "203.0.113.1"});
+        call(p, "set_option", decl, "other", "x");
+        assertEq(NOTHING, call(p, "open_ds", decl), "declared non-destination option");
+        Datasource undecl({"type": "dbitargetprobe", "db": "db", "host": "203.0.113.1"});
+        call(p, "set_option", undecl, "other", "x");
+        assertEq("NETWORK-ACCESS-DENIED", call(p, "open_ds", undecl), "undeclared driver: every option counts");
+        # trusted code sets the destination option: not checked
+        Datasource trusted({"type": "dbitargetoptprobe", "db": "db", "host": "127.0.0.1"});
+        trusted.setOption("host", "203.0.113.1");
+        assertEq(NOTHING, call(p, "open_ds", trusted), "trusted option setter");
     }
 
     testChooser() {

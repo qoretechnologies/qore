@@ -103,6 +103,29 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
 */
 #define QORE_HAVE_DBI_SENSITIVE_DBNAME 1
 
+//! declares that the driver declares the options that choose the connection target with @ref QDBI_OPT_DESTINATION
+/** The open-time sandbox checks of a datasource judge the code that chose its connection: its creators, the setters of
+    its connection values and the setters of the options that choose the connection target (qore#8343).  A driver that
+    declares this capability marks every such option of its own with @ref QDBI_OPT_DESTINATION (an option that names a
+    data source, a connection string, a URL, a server, a TNS alias or a file), and the setters of its other options are
+    not counted.  For a driver that does not declare it (a driver built for an older %Qore library, or one not updated
+    yet), the setter of every option counts (fail-closed), as does the setter of an option that the driver does not
+    declare (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU).
+
+    A driver that can be built with an older %Qore library declares it only if @ref QORE_HAVE_DBI_DESTINATION_OPTIONS
+    is defined, for example:
+    @code
+static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
+#ifdef QORE_HAVE_DBI_DESTINATION_OPTIONS
+    | DBI_CAP_DESTINATION_OPTIONS
+#endif
+    ;
+    @endcode
+
+    @since %Qore 3.0 (qore#8343)
+*/
+#define DBI_CAP_DESTINATION_OPTIONS      (1 << 24)
+
 //! DBI option flag: the value of the option is sensitive
 /** Given in qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*, int) for an option
     whose value can hold a credential (a password, a key, a passphrase or a token) or a connection string or URL that
@@ -138,6 +161,26 @@ static constexpr int my_caps = DBI_CAP_TRANSACTION_MANAGEMENT
     @since %Qore 3.0 (qore#7070)
 */
 #define QORE_HAVE_DBI_SENSITIVE_OPTIONS 1
+
+//! DBI option flag: the option chooses the connection target
+/** Given in qore_dbi_method_list::registerOption(const char*, const char*, const QoreTypeInfo*, int) by a driver that
+    declares @ref DBI_CAP_DESTINATION_OPTIONS for an option whose value chooses the target of a connection, or part of
+    it: a data source name, a connection string, a URL, a server, a TNS alias or a file (ex: the \c "conn" option of
+    the odbc driver, the \c "url" option of the jdbc driver).  The setter of such an option counts as code that chose
+    the connection in the open-time sandbox checks of a datasource (the network and filesystem policies of the code
+    that chose the connection apply to its destinations), as the setters of the connection values do (qore#8343).
+
+    @since %Qore 3.0 (qore#8343)
+*/
+#define QDBI_OPT_DESTINATION (1 << 1)
+
+//! defined when DBI drivers can declare the options that choose the connection target (@ref QDBI_OPT_DESTINATION and
+//! @ref DBI_CAP_DESTINATION_OPTIONS)
+/** %Qore code tests the parse define of the same name.
+
+    @since %Qore 3.0 (qore#8343)
+*/
+#define QORE_HAVE_DBI_DESTINATION_OPTIONS 1
 
 #define BN_PLACEHOLDER  0
 #define BN_VALUE        1

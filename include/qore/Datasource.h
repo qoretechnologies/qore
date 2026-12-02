@@ -974,8 +974,14 @@ public:
           that the connection is opened with, each recorded when it was set and copied to the values in use when the
           connection is opened (so a value that was set since then judges the next open, not a reconnect with the
           values in use); the last setter of a value replaces the previous one.  The encoding is not one of them
+        - the setters of the options that choose the destination (qore#8343): for a driver that declares
+          @ref DBI_CAP_DESTINATION_OPTIONS, the setters of the options that it registers with
+          @ref QDBI_OPT_DESTINATION; for a driver that does not, the setter of every option (fail-closed); the setter
+          of an option that the driver does not register (such as an option of a driver with
+          @ref DBI_CAP_OPTION_PASSTHRU) counts in both cases
 
-        Add the options that choose the destination with addOptionChooser().
+        A driver that judges an option by a rule of its own can add it with addOptionChooser(); the setters that are
+        entries already are not added again.
 
         Call it as getConnectOptions() is called: from the driver's open function, or while the calling thread holds
         the connection (also for a driver's own reconnect).

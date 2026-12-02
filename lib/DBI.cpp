@@ -83,6 +83,7 @@ struct dbi_cap_hash dbi_cap_list[] =
   { DBI_CAP_HAS_BULK_LOAD,          "HasBulkLoad" },
   { DBI_CAP_LOCAL_ONLY,             "LocalOnly" },
   { DBI_CAP_SENSITIVE_DBNAME,       "SensitiveDbName" },
+  { DBI_CAP_DESTINATION_OPTIONS,    "DestinationOptions" },
 };
 
 #define NUM_DBI_CAPS (sizeof(dbi_cap_list) / sizeof(dbi_cap_hash))
@@ -98,10 +99,11 @@ struct qore_dbi_mlist_private {
         assert(omap.find(name) == omap.end());
         // fail-closed: a flag that this library does not know (of a driver built for a later library) can mean that
         // the value must not be shown, so the option counts as sensitive (qore#7070)
-        if (flags & ~QDBI_OPT_SENSITIVE) {
-            flags = QDBI_OPT_SENSITIVE;
+        // the same holds for whether the option chooses the connection target (qore#8343)
+        if (flags & ~(QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION)) {
+            flags = QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION;
         }
-        omap[name] = DbiOptInfo(desc, type, flags & QDBI_OPT_SENSITIVE, declared);
+        omap[name] = DbiOptInfo(desc, type, flags & (QDBI_OPT_SENSITIVE | QDBI_OPT_DESTINATION), declared);
     }
 
     DLLLOCAL static qore_dbi_mlist_private* get(const qore_dbi_method_list& ml) {

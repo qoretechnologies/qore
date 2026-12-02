@@ -19,6 +19,11 @@
     <tt>select("checked")</tt> returns the checked destinations that the driver was given when the connection was
     opened (\c NOTHING if it was given none), and <tt>select("current")</tt> those that the datasource has now.
 
+    The option \c "host" replaces the host name of the datasource as the destination, and the option \c "other"
+    chooses nothing.  The driver \c "dbitargetoptprobe" is \c "dbitargetprobe" declaring DBI_CAP_DESTINATION_OPTIONS
+    and \c "host" as its only destination option; \c "dbitargetprobe" declares neither, so the setter of every option
+    counts as code that chose the connection (qore#8343).
+
     The driver \c "dbinotargetprobe" is \c "dbitargetprobe" without the destination method: it cannot report the
     destinations of its connections.
 
@@ -116,6 +121,13 @@ int probe_close(Datasource* ds) {
 QoreListNode* probe_get_connect_targets(Datasource* ds, ExceptionSink* xsink) {
     ++probe_target_calls;
     std::string host = ds->getHostName() ? ds->getHostName() : "";
+    // the option "host", if set, replaces the host name (qore#8343): an option that chooses the destination
+    if (const QoreHashNode* opts = ds->getConnectOptions()) {
+        QoreValue v = opts->getKeyValue("host");
+        if (v.getType() == NT_STRING) {
+            host = v.get<const QoreStringNode>()->c_str();
+        }
+    }
     if (host == "raise") {
         xsink->raiseException("DBITARGETPROBE-REFUSED", "the driver refuses the connection");
         return nullptr;
@@ -322,8 +334,22 @@ QoreValue f_reset(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, 
     return QoreValue();
 }
 
+//! accepts every option value; the driver reads its options from the datasource (Datasource::getConnectOptions())
+int probe_opt_set(Datasource* ds, const char* opt, const QoreValue val, ExceptionSink* xsink) {
+    return 0;
+}
+
+QoreValue probe_opt_get(const Datasource* ds, const char* opt) {
+    return QoreValue();
+}
+
 //! registers a driver with the methods that both drivers have
-void probe_register(const char* name, q_dbi_open_t open, bool targets, int caps) {
+/** The options \c "host" (which replaces the host name of the datasource as the destination) and \c "other" (which
+    chooses nothing) are registered for every driver; with \a declare_destinations, the driver declares
+    DBI_CAP_DESTINATION_OPTIONS and \c "host" as its only destination option (qore#8343), otherwise it declares neither
+    and the setter of every option counts as code that chose the connection (fail-closed)
+*/
+void probe_register(const char* name, q_dbi_open_t open, bool targets, int caps, bool declare_destinations = false) {
     qore_dbi_method_list methods;
     methods.add(QDBI_METHOD_OPEN, open);
     methods.add(QDBI_METHOD_CLOSE, probe_close);
@@ -338,6 +364,19 @@ void probe_register(const char* name, q_dbi_open_t open, bool targets, int caps)
         methods.add(QDBI_METHOD_GET_CONNECT_TARGETS, probe_get_connect_targets);
     }
 #endif
+    methods.add(QDBI_METHOD_OPT_SET, probe_opt_set);
+    methods.add(QDBI_METHOD_OPT_GET, probe_opt_get);
+#ifdef QORE_HAVE_DBI_DESTINATION_OPTIONS
+    if (declare_destinations) {
+        methods.registerOption("host", "the destination host, replacing the host name", stringTypeInfo,
+            QDBI_OPT_DESTINATION);
+        caps |= DBI_CAP_DESTINATION_OPTIONS;
+    } else
+#endif
+    {
+        methods.registerOption("host", "the destination host, replacing the host name", stringTypeInfo, 0);
+    }
+    methods.registerOption("other", "an option that chooses nothing", stringTypeInfo, 0);
     DBI.registerDriver(name, methods, caps);
 }
 
@@ -346,6 +385,8 @@ void dbitargetprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     ProbeNs.addBuiltinVariant(nullptr, "targetCalls", f_targetCalls, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "reset", f_reset, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo);
     probe_register("dbitargetprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT);
+    // "dbitargetprobe" declaring its destination options (qore#8343)
+    probe_register("dbitargetoptprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT, true);
     probe_register("dbilocalprobe", probe_local_open, false, DBI_CAP_TRANSACTION_MANAGEMENT
 #ifdef DBI_CAP_LOCAL_ONLY
         | DBI_CAP_LOCAL_ONLY
