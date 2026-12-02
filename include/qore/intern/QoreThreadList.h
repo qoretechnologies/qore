@@ -155,14 +155,12 @@ constexpr unsigned QCR_ALL = QCR_THREAD_CANCEL | QCR_SANDBOX_LIMIT | QCR_SCOPE_C
 struct QoreThreadCreator {
     //! the tenant of the starting code (qore_caller_tenant_id()), or empty
     std::string tenant;
-    //! the Program whose sandbox governs the starting code (the scope of its cancellation requests), or 0
-    qore_program_id_t scope_pgm_id = 0;
 };
 
 //! What the calling code may see of the threads of the process, and act on (qore#6750)
 /** See qore_get_thread_visibility().  A restricted view shows the calling thread, the threads that code of the
     caller's tenant started (QoreThreadCreator), and the threads that run code of the caller's scope Program, whose
-    call stacks are then given only from the outermost frame of that Program inward
+    call stacks are then given with the frames of that Program's code only
 */
 struct QoreThreadVisibility {
     //! false: the calling code sees every thread
@@ -171,15 +169,22 @@ struct QoreThreadVisibility {
     std::string tenant;
     //! the Program whose code a thread must run to be visible, or 0
     qore_program_id_t scope_pgm_id = 0;
+    //! the TIDs of the threads that are in the scope Program (its own record), sorted: the only candidates for the
+    //! rule of the code that a thread runs
+    std::vector<int> scope_tids;
     //! the calling thread's TID
     int own_tid = 0;
 };
 
-//! Returns the creator record of a thread that the calling code starts on its own behalf (qore#6750)
-DLLLOCAL QoreThreadCreator qore_thread_creator();
+//! Sets the creator record of a thread that the calling code starts on its own behalf (qore#6750)
+/** @return 0 for success, -1 if an exception was raised (out of memory)
+*/
+DLLLOCAL int qore_thread_creator(QoreThreadCreator& creator, ExceptionSink* xsink);
 
-//! Returns what the calling code may see of the threads of the process (qore#6750)
-DLLLOCAL QoreThreadVisibility qore_get_thread_visibility();
+//! Sets what the calling code may see of the threads of the process (qore#6750)
+/** @return 0 for success, -1 if an exception was raised (out of memory)
+*/
+DLLLOCAL int qore_get_thread_visibility(QoreThreadVisibility& vis, ExceptionSink* xsink);
 
 // this structure holds all thread data that can be addressed with the qore tid
 class ThreadEntry {
@@ -416,6 +421,13 @@ public:
         int tid = -1;
         AutoLocker al(lck);
 
+#ifdef DEBUG
+        // test hook: the TID that the next thread takes, if it is free (see dbgSetNextTid())
+        if (dbg_next_tid > 0 && dbg_next_tid < MAX_QORE_THREADS && entry[dbg_next_tid].available()) {
+            tid = dbg_next_tid;
+            dbg_next_tid = 0;
+        } else
+#endif
         if (current_tid == MAX_QORE_THREADS) {
             int i = last_tid + 1;
             while (true) {
@@ -573,6 +585,15 @@ public:
         return 0;
     }
 
+#ifdef DEBUG
+    //! Test hook: the next thread takes the given TID if it is free then, so that a test can make a TID be reused
+    //! (qore#6750)
+    DLLLOCAL void dbgSetNextTid(int tid) {
+        AutoLocker al(lck);
+        dbg_next_tid = tid;
+    }
+#endif
+
     DLLLOCAL unsigned getNumThreads() const {
         return num_threads.load(std::memory_order_relaxed);
     }
@@ -629,8 +650,8 @@ public:
 
     //! Returns the call stack from the given location outward
     /** @param stack_location the innermost location
-        @param cut_pgm_id if not 0, only the frames up to the outermost frame of code of the Program with this ID are
-        given, none if no frame is (qore#6750)
+        @param cut_pgm_id if not 0, only the frames of code of the Program with this ID are given, none if no frame is
+        (qore#6750)
     */
     DLLLOCAL QoreListNode* getCallStack(const QoreStackLocation* stack_location,
         qore_program_id_t cut_pgm_id = 0) const;
@@ -927,6 +948,11 @@ protected:
 
     // lock for reading the thread list
     mutable QoreThreadLock lck;
+#ifdef DEBUG
+    //! the TID that the next thread takes (see dbgSetNextTid()); guarded by lck
+    int dbg_next_tid = 0;
+#endif
+
     //! guards join_cond; see joinThread()
     /** cannot be lck: a cancellable wait takes lck (qore_check_cancel()) while it holds the mutex it waits with.
         Lock order: join_lck, then lck.  lck must never be held when join_lck is taken.

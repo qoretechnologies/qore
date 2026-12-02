@@ -1556,7 +1556,8 @@ authenticate();
       time their TID is returned; a thread that serves every caller, such as a worker of a
       @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
     - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
-      for example), whose call stack it gets only from the outermost frame of that code inward.
+      for example), whose call stack it gets with the frames of that code only, without those of the code that
+      called it or that it calls.
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
@@ -1573,8 +1574,9 @@ authenticate();
     Of the async I/O controller it gets only the settings
     (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises
     \c PERMISSION-DENIED), both of which require the \c THREAD_INFO functional domain as well, and
-    \c flushCallbacks() and \c waitForProcessing() wait only for the callbacks and submissions of its own
-    application; it cancels and flushes only the operations and timers of its own application (see
+    \c flushCallbacks(), \c flushCallbacksByOwner() and \c waitForProcessing() wait only for the callbacks and
+    submissions of its own application; it cancels and flushes only the operations and timers of its own application
+    (see
     @ref sandbox_process_wide_registries).  Trusted code sees and acts on everything.
 
     @subsection sandbox_caller_domains Operations That Module Code Performs for Its Caller

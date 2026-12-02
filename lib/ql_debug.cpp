@@ -31634,6 +31634,20 @@ static QoreValue f_dbg_cancel_thread_after_end(const QoreListNode* params, Runti
     the claim once it has published it, and the thread publishes those left before its FINISHED event
     (design/program-thread-lifecycle-events.md)
 */
+//! Debug-only: sets code that thread_join(), get_thread_name() and cancel_thread() run once, between the decision of
+//! the calling code's view of the threads and the action (qore#6750); NOTHING clears it
+static QoreValue f_dbg_thread_visibility_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    qore_dbg_set_thread_visibility_hook(v.getType() == NT_NOTHING ? nullptr : v.get<const ResolvedCallReferenceNode>());
+    return QoreValue();
+}
+
+//! Debug-only: the next thread takes the given TID if it is free then (qore#6750)
+static QoreValue f_dbg_thread_list_next_tid(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    thread_list.dbgSetNextTid(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)));
+    return QoreValue();
+}
+
 static QoreValue f_dbg_get_lifecycle_cancel_claim_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return static_cast<int64>(thread_list.getLifecycleCancelClaimCount(
@@ -42103,6 +42117,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "reason");
     qns.addBuiltinVariant("dbg_get_lifecycle_cancel_claim_count", f_dbg_get_lifecycle_cancel_claim_count,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_thread_visibility_hook", f_dbg_thread_visibility_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_thread_list_next_tid", f_dbg_thread_list_next_tid, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_get_program_thread_cancel_generation_count",
         f_dbg_get_program_thread_cancel_generation_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo, 2,
         QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", bigIntTypeInfo, QORE_PARAM_NO_ARG, "thread_id");

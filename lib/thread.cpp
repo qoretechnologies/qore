@@ -18480,7 +18480,11 @@ QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSin
     }
 
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
-    int tid = get_thread_entry(false, qore_thread_creator());
+    QoreThreadCreator creator;
+    if (qore_thread_creator(creator, xsink)) {
+        return QoreValue();
+    }
+    int tid = get_thread_entry(false, std::move(creator));
     if (tid == -1) {
         xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
         return QoreValue();
@@ -18567,7 +18571,11 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
     }
 
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
-    int tid = get_thread_entry(false, qore_thread_creator());
+    QoreThreadCreator creator;
+    if (qore_thread_creator(creator, xsink)) {
+        return QoreValue();
+    }
+    int tid = get_thread_entry(false, std::move(creator));
     if (tid == -1) {
         xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
         return QoreValue();
@@ -18620,7 +18628,11 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
         return -1;
     }
     // the thread runs for the starting code, whose tenant it belongs to (qore#6750)
-    int tid = get_thread_entry(false, qore_thread_creator());
+    QoreThreadCreator creator;
+    if (qore_thread_creator(creator, xsink)) {
+        return -1;
+    }
+    int tid = get_thread_entry(false, std::move(creator));
     //printd(2, "got %d()\n", tid);
 
     // if can't start thread, then throw exception
@@ -18687,7 +18699,11 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
     // a thread that runs for the starting code belongs to its tenant; one that serves every caller (a worker of a pool
     // or of the async I/O controller, which opts out of the sandbox of the code that starts it) belongs to none
     // (qore#6750)
-    int tid = get_thread_entry(false, (flags & QTF_NO_SANDBOX_INHERIT) ? QoreThreadCreator() : qore_thread_creator());
+    QoreThreadCreator creator;
+    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_thread_creator(creator, xsink)) {
+        return -1;
+    }
+    int tid = get_thread_entry(false, std::move(creator));
 
     if (tid == -1) {
         xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
@@ -18746,7 +18762,11 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
     // a thread that runs for the starting code belongs to its tenant; one that serves every caller (a worker of a pool
     // or of the async I/O controller, which opts out of the sandbox of the code that starts it) belongs to none
     // (qore#6750)
-    int tid = get_thread_entry(false, (flags & QTF_NO_SANDBOX_INHERIT) ? QoreThreadCreator() : qore_thread_creator());
+    QoreThreadCreator creator;
+    if (!(flags & QTF_NO_SANDBOX_INHERIT) && qore_thread_creator(creator, xsink)) {
+        return -1;
+    }
+    int tid = get_thread_entry(false, std::move(creator));
 
     if (tid == -1) {
         xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
@@ -19183,75 +19203,80 @@ void delete_qore_threads() {
 }
 
 // ---- the visibility of threads (qore#6750) ----
-// The behaviour choices of the visibility rule that await the maintainer's decision are each made here only, so that
-// another answer is a change of one constant (see the design note of qore#6750, open questions 1, 5, 6 and 8).
-
-//! Open question 1: library code that acts for code restricted from QDOM_THREAD_INFO that no sandbox governs gives it
-//! the restricted view (true), or every thread as before (false)
-static constexpr bool QORE_THREAD_VIS_THREAD_INFO_RESTRICTED = true;
-//! Open question 5: the calling thread's own call stack is cut below the code of its scope Program as the call stack
-//! of a thread that runs that code is (true), or given whole as before (false)
-static constexpr bool QORE_THREAD_VIS_CUT_OWN_STACK = false;
-//! Open question 6: a thread that code started is visible to every Program of the starting code's tenant (its
-//! isolation domain, or the sandbox itself without one; true), or only to the Program whose sandbox governed the
-//! starting code, the scope of cancel_thread() (false)
-static constexpr bool QORE_THREAD_VIS_BY_TENANT = true;
-//! Open question 8: code that a governed sandbox (one that allows uncontrolled APIs) without an isolation domain
-//! governs gets the restricted view (true), or every thread (false)
-static constexpr bool QORE_THREAD_VIS_GOVERNED_WITHOUT_DOMAIN = true;
+// Sandboxed and restricted code, and library code that acts for code restricted from QDOM_THREAD_INFO, see their own
+// thread, the threads that code of their tenant started (the tenant: the isolation domain of the governing sandbox, or
+// the sandbox itself without one; also governed sandboxes), and the threads that run code of their scope Program
+// (the Program of their cancellation requests), whose call stacks are given with the frames of that Program's code
+// only; their own call stack is given whole.  A cancellation request is honored only in the code of the requesting
+// Program, so a tenant sees, but does not cancel, the threads of its other Programs.
 
 static qore_program_id_t get_cancel_scope_pgm_id();
 
-QoreThreadCreator qore_thread_creator() {
-    QoreThreadCreator rv;
+int qore_thread_creator(QoreThreadCreator& rv, ExceptionSink* xsink) {
     // before the library is initialized, only the embedding application runs
     if (!thread_data.get()) {
-        return rv;
+        return 0;
     }
-    rv.tenant = qore_caller_tenant_id();
-    // the scope Program is compared only when the visibility unit is the Program (open question 6)
-    if (!QORE_THREAD_VIS_BY_TENANT) {
-        rv.scope_pgm_id = get_cancel_scope_pgm_id();
+    try {
+        rv.tenant = qore_caller_tenant_id();
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
     }
-    return rv;
+    return 0;
 }
 
-QoreThreadVisibility qore_get_thread_visibility() {
-    QoreThreadVisibility rv;
+int qore_get_thread_visibility(QoreThreadVisibility& rv, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
     if (!td) {
-        return rv;
+        return 0;
     }
     rv.own_tid = q_gettid();
-    // sandboxed code, also code that a trusted build does for a tenant (its tenant), and restricted code
-    std::string tenant = qore_caller_tenant_id();
-    qore_program_id_t scope = get_cancel_scope_pgm_id();
-    qore_program_id_t restricted_pgm = 0;
-    bool restricted = qore_caller_is_restricted(&restricted_pgm);
-    // sandboxed code that no tenant or scope resolves for gets the restricted view as well (fails closed)
-    if (!tenant.empty() || scope || restricted || qore_caller_is_sandboxed()) {
-        if (!QORE_THREAD_VIS_GOVERNED_WITHOUT_DOMAIN && !restricted && qore_caller_isolation_domain().empty()) {
-            return rv;
+    try {
+        // sandboxed code, also code that a trusted build does for a tenant (its tenant), and restricted code; sandboxed
+        // code that no tenant or scope resolves for gets the restricted view as well (fails closed)
+        std::string tenant = qore_caller_tenant_id();
+        qore_program_id_t scope = get_cancel_scope_pgm_id();
+        qore_program_id_t restricted_pgm = 0;
+        bool restricted = qore_caller_is_restricted(&restricted_pgm);
+        if (!tenant.empty() || scope || restricted || qore_caller_is_sandboxed()) {
+            rv.restricted = true;
+            rv.tenant = std::move(tenant);
+            rv.scope_pgm_id = scope ? scope : restricted_pgm;
+        } else if (qore_caller_restricts_domain(QDOM_THREAD_INFO)) {
+            // library code that acts for code restricted from thread information (the domain that the APIs require)
+            rv.restricted = true;
+            const QoreProgram* pgm = qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td));
+            rv.scope_pgm_id = pgm ? pgm->getProgramId() : 0;
         }
-        rv.restricted = true;
-        rv.tenant = std::move(tenant);
-        rv.scope_pgm_id = scope ? scope : restricted_pgm;
-        return rv;
+        // the threads that are in the scope Program now (its own record, taken under its own lock before the thread
+        // list's): only these are candidates for the rule of the code that a thread runs, whose stacks are walked
+        // under the thread list's lock to confirm it, so the stacks of other threads are never walked for the caller
+        if (rv.restricted && rv.scope_pgm_id) {
+            QoreProgram* pgm = qore_program_private::getReferencedProgram(rv.scope_pgm_id);
+            if (pgm) {
+                // the Program is the caller's own (it is on its stack), so this is never its last reference
+                ExceptionSink deref_xsink;
+                try {
+                    qore_program_private::get(*pgm)->getThreadTids(rv.scope_tids);
+                } catch (...) {
+                    pgm->deref(&deref_xsink);
+                    throw;
+                }
+                pgm->deref(&deref_xsink);
+                std::sort(rv.scope_tids.begin(), rv.scope_tids.end());
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
     }
-    // library code that acts for code restricted from thread information (the domain that the APIs require)
-    if (QORE_THREAD_VIS_THREAD_INFO_RESTRICTED && qore_caller_restricts_domain(QDOM_THREAD_INFO)) {
-        rv.restricted = true;
-        const QoreProgram* pgm = qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td));
-        rv.scope_pgm_id = pgm ? pgm->getProgramId() : 0;
-    }
-    return rv;
+    return 0;
 }
 
 bool QoreThreadList::creatorVisible(const QoreThreadCreator& creator, const QoreThreadVisibility& vis) {
-    return QORE_THREAD_VIS_BY_TENANT
-        ? (!vis.tenant.empty() && creator.tenant == vis.tenant)
-        : (vis.scope_pgm_id && creator.scope_pgm_id == vis.scope_pgm_id);
+    return !vis.tenant.empty() && creator.tenant == vis.tenant;
 }
 
 bool QoreThreadList::visibleLocked(int tid, const QoreThreadVisibility& vis, bool* by_frame) const {
@@ -19265,8 +19290,8 @@ bool QoreThreadList::visibleLocked(int tid, const QoreThreadVisibility& vis, boo
     if (creatorVisible(entry[tid].creator, vis)) {
         return true;
     }
-    // a thread that runs code of the caller's scope Program now
-    if (!vis.scope_pgm_id) {
+    // a thread that runs code of the caller's scope Program now: one that the Program records, confirmed by its stack
+    if (!vis.scope_pgm_id || !std::binary_search(vis.scope_tids.begin(), vis.scope_tids.end(), tid)) {
         return false;
     }
     ThreadData* td = entry[tid].active() ? entry[tid].thread_data : nullptr;
@@ -19279,9 +19304,12 @@ bool QoreThreadList::visibleLocked(int tid, const QoreThreadVisibility& vis, boo
     return true;
 }
 
-QoreListNode* get_thread_list() {
+QoreListNode* get_thread_list(ExceptionSink* xsink) {
     // the visibility of the calling code, taken before the list lock, as it takes the sandbox's own locks
-    QoreThreadVisibility vis = qore_get_thread_visibility();
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return nullptr;
+    }
     ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
     if (!vis.restricted) {
         QoreThreadListIterator i;
@@ -19302,8 +19330,11 @@ QoreListNode* get_thread_list() {
     return l.release();
 }
 
-unsigned qore_get_visible_thread_count() {
-    QoreThreadVisibility vis = qore_get_thread_visibility();
+unsigned qore_get_visible_thread_count(ExceptionSink* xsink) {
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return 0;
+    }
     if (!vis.restricted) {
         return thread_list.getNumThreads();
     }
@@ -19329,7 +19360,8 @@ std::vector<int> QoreThreadList::visibleTids(const QoreThreadVisibility& vis, st
             continue;
         }
         ThreadData* td = entry[tid].active() ? entry[tid].thread_data : nullptr;
-        if (vis.scope_pgm_id && td && td != own_td) {
+        if (vis.scope_pgm_id && td && td != own_td
+                && std::binary_search(vis.scope_tids.begin(), vis.scope_tids.end(), tid)) {
             walk_tids.push_back(tid);
             walk.push_back(td);
         }
@@ -19385,9 +19417,12 @@ std::vector<int> QoreThreadList::visibleTids(const QoreThreadVisibility& vis, st
     return rv;
 }
 
-QoreHashNode* getAllCallStacks() {
+QoreHashNode* getAllCallStacks(ExceptionSink* xsink) {
     // the visibility of the calling code, taken before the list lock, as it takes the sandbox's own locks
-    QoreThreadVisibility vis = qore_get_thread_visibility();
+    QoreThreadVisibility vis;
+    if (qore_get_thread_visibility(vis, xsink)) {
+        return nullptr;
+    }
     return thread_list.getAllCallStacks(vis);
 }
 
@@ -19457,9 +19492,9 @@ QoreHashNode* QoreThreadList::getAllCallStacks(const QoreThreadVisibility& vis) 
             continue;
         }
         // the call stack of a thread that is visible because it runs code of the caller's scope Program is given
-        // from the outermost frame of that code inward, without the frames of the code that called it (qore#6750)
-        qore_program_id_t cut = (by_frame || (td == own_td && vis.restricted && QORE_THREAD_VIS_CUT_OWN_STACK))
-            ? vis.scope_pgm_id : 0;
+        // with the frames of that Program's code only, without those of the code that called it or that it calls
+        // (qore#6750)
+        qore_program_id_t cut = by_frame ? vis.scope_pgm_id : 0;
         ReferenceHolder<QoreListNode> stack(nullptr);
         if (td == own_td) {
             // this thread cannot pop a location while it is in here, so it reads its own stack directly
@@ -19542,24 +19577,15 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
         qore_program_id_t cut_pgm_id) const {
     ReferenceHolder<QoreListNode> stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), nullptr);
 
-    // the number of frames given: with a cut, up to the outermost frame of the code of the Program (qore#6750)
-    size_t keep = static_cast<size_t>(-1);
-    if (cut_pgm_id) {
-        keep = 0;
-        size_t n = 0;
-        for (const QoreStackLocation* w = stack_location; w; w = w->getNext()) {
-            ++n;
+    for (const QoreStackLocation* w = stack_location; w; w = w->getNext()) {
+        // with a cut, only the frames of the code of the Program are given (qore#6750)
+        if (cut_pgm_id) {
             const QoreProgram* pgm = w->getProgram();
-            if (pgm && pgm->getProgramId() == cut_pgm_id) {
-                keep = n;
+            if (!pgm || pgm->getProgramId() != cut_pgm_id) {
+                continue;
             }
         }
-    }
-
-    const QoreStackLocation* w = stack_location;
-    for (size_t n = 0; w && n < keep; ++n) {
         stack->push(getCallStackHash(*w), nullptr);
-        w = w->getNext();
     }
 
     return stack.release();
@@ -21256,6 +21282,42 @@ void qore_request_current_thread_cancel(const char* reason, qore_program_id_t sc
 int qore_cancel_thread(int tid, const char* reason) {
     return thread_list.cancelThread(tid, reason, get_cancel_scope_pgm_id());
 }
+
+#ifdef DEBUG
+static QoreThreadLock dbg_thread_visibility_hook_lck;
+static ResolvedCallReferenceNode* dbg_thread_visibility_hook = nullptr;
+
+void qore_dbg_set_thread_visibility_hook(const ResolvedCallReferenceNode* code) {
+    ResolvedCallReferenceNode* old;
+    {
+        AutoLocker al(dbg_thread_visibility_hook_lck);
+        old = dbg_thread_visibility_hook;
+        dbg_thread_visibility_hook = code ? const_cast<ResolvedCallReferenceNode*>(code) : nullptr;
+        if (dbg_thread_visibility_hook) {
+            dbg_thread_visibility_hook->ref();
+        }
+    }
+    if (old) {
+        ExceptionSink xsink;
+        old->deref(&xsink);
+    }
+}
+
+int qore_dbg_run_thread_visibility_hook(ExceptionSink* xsink) {
+    ResolvedCallReferenceNode* code;
+    {
+        AutoLocker al(dbg_thread_visibility_hook_lck);
+        code = dbg_thread_visibility_hook;
+        dbg_thread_visibility_hook = nullptr;
+    }
+    if (!code) {
+        return 0;
+    }
+    ReferenceHolder<ResolvedCallReferenceNode> holder(code, xsink);
+    code->execValue(nullptr, xsink).discard(xsink);
+    return *xsink ? -1 : 0;
+}
+#endif
 
 int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisibility& vis) {
     return thread_list.cancelThread(tid, reason, get_cancel_scope_pgm_id(), vis.restricted ? &vis : nullptr);

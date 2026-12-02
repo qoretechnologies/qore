@@ -733,9 +733,6 @@ static nothing AsyncIoController::wakeSocket(AbstractPollableIoObjectBase[Abstra
     @since %Qore 3.0
 */
 static nothing AsyncIoController::flushCallbacks() {
-    if (AsyncIoControllerPriv::checkSandboxedWait("AsyncIoController::flushCallbacks()", xsink)) {
-        return QoreValue();
-    }
     QoreObject* obj;
     AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
     if (!ctrl) {
@@ -758,8 +755,9 @@ static nothing AsyncIoController::flushCallbacks() {
     of dispatched to user code.  The mark is cleared before return, so later
     submits by a new object reusing the owner string are unaffected.
 
-    Code that is sandboxed, or acts for sandboxed code, discards only the callbacks of the operations of its own
-    application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run
+    Code that is sandboxed, or acts for sandboxed code, discards and waits for only the callbacks of the operations of
+    its own application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run, and
+    are not waited for
 
     @param owner the owner identifier to wait for
 
@@ -804,9 +802,6 @@ static bool AsyncIoController::waitReady(*timeout timeout_ms) [flags=NAMED_ARGS]
     @since %Qore 3.0
 */
 static bool AsyncIoController::waitForProcessing(*timeout timeout_ms) [flags=NAMED_ARGS] {
-    if (AsyncIoControllerPriv::checkSandboxedWait("AsyncIoController::waitForProcessing()", xsink)) {
-        return false;
-    }
     QoreObject* obj;
     AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
     if (!ctrl) {
@@ -843,7 +838,7 @@ static bool AsyncIoController::running() {
 */
 static int AsyncIoController::getCacheSize() [dom=NETWORK,THREAD_INFO] {
     // the operations of every caller of the process-wide controller: not disclosed to code with a restricted view of
-    // the process (issue #6836, qore#7737, qore#6750); the THREAD_INFO domain is open question 2 of qore#6750
+    // the process (issue #6836, qore#7737, qore#6750); the method requires the THREAD_INFO domain as well (qore#6750)
     if (AsyncIoControllerPriv::callerGetsSettingsOnly()) {
         xsink->raiseException("PERMISSION-DENIED", "code that is sandboxed or acts for sandboxed code cannot read the "
             "number of operations of the global async I/O controller, which counts the operations of every caller in "
@@ -927,7 +922,7 @@ static bool AsyncIoController::getAutostop() {
     @since %Qore 3.0
 */
 static hash<auto> AsyncIoController::getInfo() [dom=NETWORK,THREAD_INFO] {
-    // the THREAD_INFO domain is open question 2 of qore#6750
+    // the method requires the THREAD_INFO domain as well (qore#6750)
     QoreObject* obj;
     AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
     if (!ctrl) {

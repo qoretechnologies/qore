@@ -846,6 +846,17 @@ public:
     */
     DLLLOCAL void waitForAppIdle(qore_program_id_t app_id);
 
+    //! Waits until no callback of an operation of the given owner and application is being processed (qore#6750)
+    /** For flushCallbacksByOwner() called by sandboxed code, which waits only for the callbacks of its own
+        application's operations of the owner (the queued ones are removed by markOwnerShuttingDown(), which the caller
+        calls first, as for waitForOwnerIdle()).  Called on a worker of this dispatcher, it returns at once, as
+        waitForOwnerIdle() does
+
+        @param owner the owner identifier
+        @param app_id the application (see AsyncIoControllerPriv::callerAppId())
+    */
+    DLLLOCAL void waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id);
+
     //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
     static constexpr int DEFAULT_WORKER_CAP = 512;
 
@@ -916,6 +927,9 @@ private:
     std::unordered_map<std::string, int> active_per_owner;     //!< Per-owner in-flight callback count
     //! Per-application count of the callbacks (not continuePoll() calls) that workers process; see waitForAppIdle()
     std::unordered_map<qore_program_id_t, int> active_per_app;
+    //! Per-(owner, application) count of the callbacks that workers process; see waitForOwnerAppIdle()
+    typedef std::map<std::pair<std::string, qore_program_id_t>, int> owner_app_count_map_t;
+    owner_app_count_map_t active_per_owner_app;
     QoreCondition owner_idle_cond;              //!< Signaled when an owner's active count reaches zero
     QoreThreadLock qore_continue_poll_lock;     //!< Serializes Qore-level continuePoll() dispatch
 
@@ -1377,14 +1391,6 @@ public:
         Sandboxed code waits only for the callbacks of the operations of its own application (qore#6750)
     */
     DLLLOCAL void flushCallbacks();
-
-    //! Open question 4: refuses flushCallbacks() and waitForProcessing() to sandboxed code if they are not scoped
-    /** Sandboxed code waits only for its own application's callbacks and submissions (the default answer); the other
-        answer refuses both calls to it with \c PERMISSION-DENIED
-
-        @return 0 if the call may proceed, -1 if an exception was raised
-    */
-    DLLLOCAL static int checkSandboxedWait(const char* api, ExceptionSink* xsink);
 
     //! Returns true if the calling code gets only the settings of the controller, and no information about its
     //! operations or threads (qore#6750)

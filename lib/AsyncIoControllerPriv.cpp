@@ -4061,6 +4061,32 @@ void QoreCallDispatcher::waitForAppIdle(qore_program_id_t app_id) {
     }
 }
 
+void QoreCallDispatcher::waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id) {
+    if (owner.empty()) {
+        return;
+    }
+    // a dispatcher callback worker never blocks here, for the reasons given in waitForOwnerIdle()
+    if (on_callback_worker) {
+        return;
+    }
+    AutoLocker al(m);
+    const auto key = std::make_pair(owner, app_id);
+    while (true) {
+        auto it = active_per_owner_app.find(key);
+        if (it == active_per_owner_app.end() || it->second <= 0) {
+            break;
+        }
+#ifdef DEBUG
+        ++dbg_owner_idle_waiters;
+        dbg_idle_waiter_cond.broadcast();
+#endif
+        owner_idle_cond.wait(m);
+#ifdef DEBUG
+        --dbg_owner_idle_waiters;
+#endif
+    }
+}
+
 void QoreCallDispatcher::workerEntry(ExceptionSink* xsink, void* arg) {
     QoreCallDispatcher* self = static_cast<QoreCallDispatcher*>(arg);
     self->workerLoop(xsink);
@@ -4098,6 +4124,11 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         AsyncWorkItem async_item{nullptr, nullptr, nullptr, nullptr, DT_ABORT, nullptr, std::string()};
         // true if async_item is counted in active_per_app (qore#6750)
         bool app_counted = false;
+        // true if async_item is counted in active_per_owner_app (qore#6750), at owner_app_it, which stays valid while
+        // the item is counted (the entry is erased only when its count reaches 0), so that the item is uncounted
+        // without allocating
+        bool owner_app_counted = false;
+        owner_app_count_map_t::iterator owner_app_it;
 
         {
             AutoLocker al(m);
@@ -4139,6 +4170,16 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         ++active_per_app[async_item.app_pgm_id];
                         app_counted = true;
                     } catch (const std::bad_alloc&) {
+                    }
+                    // the callbacks of an owner of an application, which waitForOwnerAppIdle() waits for
+                    if (!async_item.owner.empty()) {
+                        try {
+                            owner_app_it = active_per_owner_app.emplace(std::make_pair(async_item.owner,
+                                async_item.app_pgm_id), 0).first;
+                            ++owner_app_it->second;
+                            owner_app_counted = true;
+                        } catch (const std::bad_alloc&) {
+                        }
                     }
                 }
             }
@@ -4744,6 +4785,14 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                     active_per_owner.erase(it);
                     owner_idle_cond.broadcast();
                 }
+            }
+            // the count of the owner of the item's application, for the same reason (qore#6750)
+            if (owner_app_counted) {
+                if (--owner_app_it->second <= 0) {
+                    active_per_owner_app.erase(owner_app_it);
+                    owner_idle_cond.broadcast();
+                }
+                owner_app_counted = false;
             }
             async_item.owner.clear();  // make the post-deref decrement a no-op
         }
@@ -5355,19 +5404,15 @@ void AsyncIoControllerPriv::stopThreadPool(ExceptionSink* xsink) {
     }
 }
 
-int AsyncIoControllerPriv::checkSandboxedWait(const char* api, ExceptionSink* xsink) {
-    // Open question 4 (qore#6750): true scopes the waits of sandboxed code to its own application; false refuses them
-    constexpr bool scoped = true;
-    if (scoped || !qore_caller_is_sandboxed()) {
-        return 0;
-    }
-    xsink->raiseException("PERMISSION-DENIED", "%s cannot be called by code that is sandboxed or acts for sandboxed "
-        "code, as it waits for the work of every caller of the process-wide async I/O controller", api);
-    return -1;
-}
-
 bool AsyncIoControllerPriv::callerGetsSettingsOnly() {
-    return qore_get_thread_visibility().restricted;
+    QoreThreadVisibility vis;
+    ExceptionSink xsink;
+    // fails closed: code whose view cannot be determined for lack of memory gets the settings only
+    if (qore_get_thread_visibility(vis, &xsink)) {
+        xsink.clear();
+        return true;
+    }
+    return vis.restricted;
 }
 
 void AsyncIoControllerPriv::flushCallbacks() {
@@ -5428,7 +5473,13 @@ void AsyncIoControllerPriv::flushCallbacksByOwner(const std::string& owner) {
         // the mark so a later unrelated submit reusing the owner string
         // (possible after the caller rebuilds state) is not affected.
         cd->markOwnerShuttingDown(owner, restrict_app);
-        cd->waitForOwnerIdle(owner);
+        // sandboxed code waits only for the callbacks of its own application's operations of the owner, not for those
+        // of other code with the owner, so that the wait tells it nothing about their work (qore#6750)
+        if (restrict_app.restricted) {
+            cd->waitForOwnerAppIdle(owner, restrict_app.app_id);
+        } else {
+            cd->waitForOwnerIdle(owner);
+        }
         cd->clearOwnerShuttingDown(owner, restrict_app);
     }
     ExceptionSink xsink;

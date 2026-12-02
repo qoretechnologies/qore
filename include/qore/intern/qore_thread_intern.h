@@ -6270,11 +6270,11 @@ public:
 DLLLOCAL void init_qore_threads();
 DLLLOCAL QoreNamespace* get_thread_ns(QoreNamespace& qorens);
 DLLLOCAL void delete_qore_threads();
-DLLLOCAL QoreListNode* get_thread_list();
+DLLLOCAL QoreListNode* get_thread_list(ExceptionSink* xsink);
 //! Returns the number of threads that the calling code sees: all for trusted code, those of its own tenant for
 //! sandboxed code (qore#6750)
-DLLLOCAL unsigned qore_get_visible_thread_count();
-DLLLOCAL QoreHashNode* getAllCallStacks();
+DLLLOCAL unsigned qore_get_visible_thread_count(ExceptionSink* xsink);
+DLLLOCAL QoreHashNode* getAllCallStacks(ExceptionSink* xsink);
 DLLLOCAL QoreListNode* qore_get_thread_call_stack();
 
 #if defined(HAVE_PTHREAD_GET_STACKSIZE_NP) || (defined(QORE_HAVE_PTHREAD_GETATTR_NP) && defined(HAVE_PTHREAD_ATTR_GETSTACKSIZE))
@@ -6898,6 +6898,13 @@ DLLLOCAL void q_get_thread_name(QoreString& str);
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
 //! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
+#ifdef DEBUG
+//! Test hook: sets code that the thread functions that act on a TID run once, between the decision of the calling
+//! code's view and the action (qore#6750); nullptr clears it
+DLLLOCAL void qore_dbg_set_thread_visibility_hook(const ResolvedCallReferenceNode* code);
+//! Runs and clears the code of qore_dbg_set_thread_visibility_hook(), if any; returns -1 if it raised an exception
+DLLLOCAL int qore_dbg_run_thread_visibility_hook(ExceptionSink* xsink);
+#endif
 //! as qore_cancel_thread(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisibility& vis);
 #endif

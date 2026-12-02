@@ -42,6 +42,18 @@ nothing sub host_runner(Program p, Queue q, Counter parked, Counter done) {
     p.callFunction("park_in", q, parked);
 }
 
+#! parks in a call that the host's code makes
+nothing sub host_park(Queue q, Counter parked) {
+    parked.dec();
+    q.get();
+}
+
+#! runs tenant code on a thread of the host, which calls back into code of the host that parks
+nothing sub host_runner_via(Program p, Queue q, Counter parked, Counter done) {
+    on_exit done.dec();
+    p.callFunction("park_via", sub () { host_park(q, parked); });
+}
+
 #! the threads of the process and what sandboxed code may see and do of them (qore#6750)
 /** A sandboxed caller sees, and acts on, exactly its own thread, the threads that the code of its own tenant started,
     and threads that run the code of its own Program, the latter with their call stacks cut below the tenant's code;
@@ -144,6 +156,10 @@ nothing sub park_helper(Queue q, Counter parked) {
 nothing sub park_in(Queue q, Counter parked) {
     park_helper(q, parked);
 }
+# calls code that it is given
+nothing sub park_via(code c) {
+    c();
+}
 
 nothing sub submit_wait(string key) {
     EventNotifier n();
@@ -161,6 +177,7 @@ nothing sub submit_gated(Queue started, Counter gate) {
 hash<auto> sub info() { return AsyncIoController::getInfo(); }
 int sub cache_size() { return AsyncIoController::getCacheSize(); }
 nothing sub aio_flush() { AsyncIoController::flushCallbacks(); }
+nothing sub aio_flush_owner(string owner) { AsyncIoController::flushCallbacksByOwner(owner); }
 bool sub wait_processing(timeout t) { return AsyncIoController::waitForProcessing(t); }
 ";
 
@@ -201,6 +218,9 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         addTestCase("library code for a Program restricted from thread information", \libraryTest());
         addTestCase("async I/O controller information", \aioInfoTest());
         addTestCase("async I/O flush and wait", \aioWaitTest());
+        addTestCase("a thread that runs a tenant's code and calls back into the host", \hostCallbackStackTest());
+        addTestCase("a flush of an owner of another tenant's work", \aioFlushOwnerTest());
+        addTestCase("a TID that a thread of the host takes meanwhile", \tidReuseTest());
         set_return_value(main());
     }
 
@@ -462,6 +482,177 @@ list<string> sub stack_tids() { return ThreadVisLib::stack_tids(); }
         assertTrue(call_function("dbg_async_io_wait_io_commands_held", HangGuard), "the I/O threads are held");
         b.callFunction("submit_wait", "tv-processing");
         assertTrue(a.callFunction("wait_processing", HangGuard), "A's wait while B's submission is pending");
+    }
+
+    #! the call stack of a thread that runs the tenant's code, which calls back into code of the host, has the frames of
+    #! the tenant's code only
+    hostCallbackStackTest() {
+        Queue q();
+        Counter parked(1);
+        Counter done(1);
+        int ht = background host_runner_via(a, q, parked, done);
+        on_exit {
+            q.push(1);
+            done.waitForZero(HangGuard);
+            thread_join(ht, HangGuard);
+        }
+        assertEq(0, parked.waitForZero(HangGuard));
+
+        # the host sees the frames of its own code inside and outside the tenant's
+        list<string> host_functions = map $1.function, get_all_thread_call_stacks(){ht};
+        assertTrue(inlist("host_park", host_functions), "host: the host's inner frames");
+        assertTrue(inlist("host_runner_via", host_functions), "host: the host's outer frames");
+
+        # the tenant sees the thread with the frames of its own code only
+        *list<hash<CallStackInfo>> a_stack = a.callFunction("stacks"){ht};
+        assertGt(0, a_stack.size(), "A: the call stack of the thread");
+        int a_id = a.getProgramId();
+        foreach hash<CallStackInfo> frame in (a_stack) {
+            assertEq(a_id, frame.programid, "A: frame " + $# + " (" + frame.function + ")");
+        }
+        assertTrue(inlist("park_via", map $1.function, a_stack), "A: its own frames");
+        assertFalse(inlist("host_park", map $1.function, a_stack), "A: the host's inner frames");
+    }
+
+    #! a flush of an owner by a tenant does not wait for the callbacks of another tenant's operations of the owner
+    aioFlushOwnerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the flush is observed with a test hook of a debug build");
+        }
+        # B's callback of the owner runs and is held
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        Queue started();
+        b.callFunction("submit_gated", started, gate);
+        assertTrue(started.get(HangGuard), "B's callback runs");
+
+        # A's flush of the same owner returns while B's callback is held
+        Queue flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush_owner", "tv-gated");
+                flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                flushed.push(ex.err);
+            }
+        }();
+        auto got;
+        try {
+            got = flushed.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            got = ex.err;
+        }
+        assertEq("flushed", got, "A's flush of the owner while B's callback of the owner is held");
+        gate.dec();
+
+        # A's flush of the owner waits for its own callback of the owner
+        Counter a_gate(1);
+        on_exit if (a_gate.getCount()) {
+            a_gate.dec();
+        }
+        Queue a_started();
+        a.callFunction("submit_gated", a_started, a_gate);
+        assertTrue(a_started.get(HangGuard), "A's callback runs");
+        Queue a_flushed();
+        background sub () {
+            try {
+                a.callFunction("aio_flush_owner", "tv-gated");
+                a_flushed.push("flushed");
+            } catch (hash<ExceptionInfo> ex) {
+                a_flushed.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_async_io_wait_owner_flush_blocked", HangGuard),
+            "A's flush of the owner waits for its own callback");
+        a_gate.dec();
+        assertEq("flushed", a_flushed.get(HangGuard), "A's flush of the owner returns once its callback has run");
+    }
+
+    #! a thread of A ends and a thread of the host takes its TID after A's view is decided and before the action: the
+    #! action does not reach the host's thread
+    tidReuseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the TID is reused with test hooks of a debug build");
+        }
+        # the name of the host's thread
+        hash<auto> r = reuseCycle(auto sub (int tid) { return a.callFunction("tname", tid); });
+        assertEq(r.tid, r.reused, "name: the TID is reused");
+        if (Option::HAVE_THREAD_NAME) {
+            assertEq("tv-reused", r.host_name, "name: the host sees its thread's name");
+        }
+        assertEq(NOTHING, r.result, "name: A does not get the name of the host's thread");
+        assertEq("ok", r.host_result, "name: the host's thread");
+
+        # a join of the host's thread
+        r = reuseCycle(auto sub (int tid) { return a.callFunction("tjoin", tid, HangGuard); });
+        assertEq(r.tid, r.reused, "join: the TID is reused");
+        assertTrue(r.result, "join: A's join returns at once");
+        assertTrue(r.host_running, "join: the host's thread was still running");
+        assertEq("ok", r.host_result, "join: the host's thread");
+
+        # a cancellation request to the host's thread
+        r = reuseCycle(auto sub (int tid) { return a.callFunction("tcancel", tid); });
+        assertEq(r.tid, r.reused, "cancel: the TID is reused");
+        assertFalse(r.result, "cancel: A's request is not delivered");
+        assertEq("ok", r.host_result, "cancel: the host's thread is not canceled");
+    }
+
+    #! runs \a action in A with the TID of a thread of A, which a thread of the host takes meanwhile
+    /** The thread of A ends, and a thread that the host's own thread starts takes its TID, in the test hook that runs
+        between the decision of A's view and the action
+    */
+    private hash<auto> reuseCycle(code action) {
+        int tid = a.callFunction("start_thread");
+        Queue ctl();
+        Queue reply();
+        Queue release();
+        Counter host_done(1);
+        *string host_result;
+        # the host's thread that starts the thread that takes the TID, for no tenant
+        int starter = background sub () {
+            int reuse_tid = ctl.get();
+            call_function("dbg_thread_list_next_tid", reuse_tid);
+            background sub () {
+                on_exit host_done.dec();
+                set_thread_name("tv-reused");
+                reply.push(gettid());
+                try {
+                    release.get();
+                    host_result = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    host_result = ex.err;
+                }
+            }();
+        }();
+        on_exit {
+            if (host_done.getCount()) {
+                release.push(1);
+                host_done.waitForZero(HangGuard);
+            }
+            thread_join(starter, HangGuard);
+        }
+        *int reused;
+        call_function("dbg_thread_visibility_hook", sub () {
+            # A's thread ends and its TID is released
+            a.callFunction("release_thread");
+            a.callFunction("thread_result");
+            thread_join(tid, HangGuard);
+            ctl.push(tid);
+            reused = reply.get(HangGuard);
+        });
+        on_exit call_function("dbg_thread_visibility_hook", NOTHING);
+        hash<auto> rv;
+        rv.tid = tid;
+        rv.result = action(tid);
+        rv.reused = reused;
+        rv.host_name = get_thread_name(tid);
+        rv.host_running = inlist(tid, thread_list());
+        release.push(1);
+        host_done.waitForZero(HangGuard);
+        rv.host_result = host_result;
+        return rv;
     }
 
     #! Returns a tenant: a Program with a sandbox, an isolation domain if given, and governed only if \a governed
