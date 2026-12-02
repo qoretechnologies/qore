@@ -286,13 +286,18 @@ code that the object was handed to uses it as a grant, while library code acting
 lends nothing. `qore_program_restrictions_seen` (no Program ever restricted a domain) and the monotonic per-Program
 kinds of `SyncParseOptions::optionsSeen()` (a domain restriction, a module's Program) make the decision without reading
 the 128-bit options. Such a call sets the call's runtime parse options override (the restrictions of a sandboxed caller)
-before the frame (`CodeEvaluationHelper`), so the frame's snapshot holds it in every mode: the JIT and IR fast method
-paths, which would set it after the Program was entered, are not taken by calls that enter another Program, and would
-only fail closed. Outside a lent method, an object created while a policy barrier is active (also that of a
-system-policy capability, whose code runs for the host that created it) is not lent, so a grant does not outlive itself.
-Calls within a Program never read the flag, and the object's provenance pointer (which the JIT/AOT direct-call guards
-test) is unchanged, so calls of lent and other objects cost what they did; `restoreContext()`, which runs only for a
-switched context, pops the frame. No frame is pushed when the innermost provenance frame (apart from the object's own)
+before the frame (`CodeEvaluationHelper`), so the frame's snapshot holds it in every mode. The JIT and IR fast method
+paths would set it after the Program was entered: the override's new generation would then count the caller's
+restrictions inside the frame, and the method would lend nothing (fail closed). They therefore leave a call that would
+push the frame to the generic path (`qore_object_private::fastMethodCallMayEnterCapability()`: another Program, the
+flag, a Program that had a restriction, and the test of the calling code, made before the entry by the out-of-line
+`qore_lent_method_fast_call_needs_frame()`); a module's method that its first call lowers (qore#5719) is otherwise
+called inline by the IR interpreter and native code from then on. Outside a lent method, an object created while a
+policy barrier is active (also that of a system-policy capability, whose code runs for the host that created it) is not
+lent, so a grant does not outlive itself. Calls within a Program never read the flag, and the object's provenance
+pointer (which the JIT/AOT direct-call guards test) is unchanged, so calls of lent and other objects cost what they did,
+except the calls of lent objects that push a frame, which take the generic path; `restoreContext()`, which runs only
+for a switched context, pops the frame. No frame is pushed when the innermost provenance frame (apart from the object's own)
 is a call reference that restricted code created (`QoreSandboxContext::reference`), so such a reference cannot launder
 its restrictions through a lent object; `std::bad_alloc` leaves the frame out (fail closed). No frame is pushed for a
 call made while the object's destructor runs (the object's status is no longer `OS_OK` once its deletion or the release
