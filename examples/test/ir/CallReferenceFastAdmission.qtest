@@ -30,6 +30,12 @@
     a default argument, a generic class, a class of another Program, a body parsed with other parse options than its
     Program has, a deleted object, a private method, a sandboxed caller of a module's function) must not take it.
 
+    A call through a reference to a callee that has no native code yet, which the fast call would compile before the
+    callee's body runs (the harness's synchronous compilation: with --exec-mode=jit, and with --exec-mode=tiered and
+    its threshold of 1, the first call), takes the generic call path: it runs the call on the IR tier and compiles the
+    callee when it returns, as it made every such call before qore#5725, so that a debugger that attaches while the
+    call runs finds an IR frame; the next call takes the fast path (FirstCall).
+
     CallReferenceFastAdmission/CallRefAdmissionDebugger.q attaches a debugger while loops call a static method and a
     method of an object through references: every call made after it attached must give the debugger the method's
     entry, and none takes the fast path.
@@ -42,6 +48,16 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         string debugger_fixture = dir + "/CallRefAdmissionDebugger.q";
         #! True if the library has the debug functions of the report
         bool can_report;
+
+        #! the cases of the first call of a callee that has no native code yet: they take the fast path, except where
+        #! the call compiles the callee (--exec-mode=jit, and --exec-mode=tiered with the harness's threshold of 1): the
+        #! call then takes the generic call path, which runs it on the IR tier and compiles the callee when it returns
+        #! (as it made every such call before qore#5725)
+        const FirstCall = (
+            "function, untyped, first call",
+            "static method, untyped, first call",
+            "bound method, untyped, first call",
+        );
 
         #! the cases whose calls through the reference take the fast path in the compiled execution modes
         const Admitted = (
@@ -67,7 +83,10 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "bound method, thread entry handler",
             "other Program, module function, typed",
             "other Program, module function, untyped",
-        );
+            "function, untyped, second call",
+            "static method, untyped, second call",
+            "bound method, untyped, second call",
+        ) + FirstCall;
 
         #! the output of CallRefAdmissionDebugger.q
         const DebuggerExpected = "static warm 125250 result 5050 entries after attach 62\n"
@@ -117,9 +136,13 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         assertEq(astOutput(), out, label);
     }
 
-    #! the report expected in a mode that takes the fast path
-    private string expectedReport(string out) {
+    #! the report expected in a mode that takes the fast path; \a compiles_first_call: a mode that compiles a function
+    #! on its first call (see FirstCall)
+    private string expectedReport(string out, bool compiles_first_call = False) {
         hash<string, bool> admitted = map {$1: True}, Admitted;
+        if (compiles_first_call) {
+            admitted -= FirstCall;
+        }
         return (map regex_subst($1, ": .*$", admitted{regex_subst($1, ": .*$", "")} ? ": fast" : ": generic"),
             out.split("\n"), $1 != "").join("\n") + "\n";
     }
@@ -178,8 +201,10 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         string generic = (map regex_subst($1, ": .*$", ": generic"), ast.split("\n"), $1 != "").join("\n") + "\n";
         assertEq(generic, ExecModeHarness::run(command("ast", fixture, "report")), "AST");
         string expected = expectedReport(ast);
-        foreach string mode in (("ir", "jit")) {
-            assertEq(expected, ExecModeHarness::run(command(mode, fixture, "report")), mode);
+        assertEq(expected, ExecModeHarness::run(command("ir", fixture, "report")), "ir");
+        # tiered execution with the harness's threshold of 1 compiles a function on its first call as well
+        foreach string mode in (("jit", "tiered")) {
+            assertEq(expectedReport(ast, True), ExecModeHarness::run(command(mode, fixture, "report")), mode);
         }
         assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture, "report")), "IR tier");
     }

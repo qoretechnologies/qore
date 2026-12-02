@@ -29,6 +29,11 @@ auto sub fu(auto x) {
     return x + 1;
 }
 
+# called only by the cases of a first call through a reference (see below)
+auto sub fu1(auto x) {
+    return x + 1;
+}
+
 auto sub ftype(auto v) {
     return v.fullType();
 }
@@ -94,6 +99,11 @@ class C {
         return x + 1;
     }
 
+    # called only by the cases of a first call through a reference
+    static auto smu1(auto x) {
+        return x + 1;
+    }
+
     static auto stype(auto v) {
         return v.fullType();
     }
@@ -155,6 +165,11 @@ class C {
     }
 
     auto mu(auto x) {
+        return x + 1;
+    }
+
+    # called only by the cases of a first call through a reference
+    auto mu1(auto x) {
         return x + 1;
     }
 
@@ -439,6 +454,24 @@ run_case("static method, exception", "static", string sub () { return throws(\C:
     string sub () { return throws_static(); });
 run_case("bound method, exception", "method", string sub () { return throws(\o.mthrow()); },
     string sub () { return throws_bound(o); });
+
+# the first call of a callee that has no native code yet: with --exec-mode=jit, which compiles a function on its first
+# call, it takes the generic call path, which runs the call on the IR tier and compiles the callee when it returns, as
+# it made every such call before qore#5725 (a debugger that attaches while the call runs finds an IR frame); the
+# second call then takes the fast path, to the native code; the IR mode and the IR tier, which compile nothing, and
+# compiled programs, whose callees have their native code, take the fast path for both calls
+run_case("function, untyped, first call", "function", int sub () { return call1(\fu1(), 1); },
+    int sub () { return fu1(1); });
+run_case("function, untyped, second call", "function", int sub () { return call1(\fu1(), 2); },
+    int sub () { return fu1(2); });
+run_case("static method, untyped, first call", "static", int sub () { return call1(\C::smu1(), 1); },
+    int sub () { return C::smu1(1); });
+run_case("static method, untyped, second call", "static", int sub () { return call1(\C::smu1(), 2); },
+    int sub () { return C::smu1(2); });
+run_case("bound method, untyped, first call", "method", int sub () { return call1(\o.mu1(), 1); },
+    int sub () { return o.mu1(1); });
+run_case("bound method, untyped, second call", "method", int sub () { return call1(\o.mu1(), 2); },
+    int sub () { return o.mu1(2); });
 
 # arguments that need binding: the call takes the generic call path; the same calls of a function, through call1(),
 # take the fast path when the arguments need no binding

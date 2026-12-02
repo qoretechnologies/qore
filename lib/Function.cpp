@@ -10620,6 +10620,30 @@ void UserVariantBase::recordFastCallExecution() const {
     }
 }
 
+bool UserVariantBase::fastCallPromotesBeforeRun() const {
+    // the conditions of recordFastCallExecution(), without counting the call, and of attemptJITCompilation()'s claim
+    // of the compilation: a compilation that was claimed already (queued, running, refused or done) is not started by
+    // the call.  A compilation that the call starts is taken as made before the body runs, as with
+    // QORE_JIT_SYNC_COMPILE, which makes it so; a background compilation may also finish first
+    if (pgm && pgm->getExecMode() == QEM_IR) {
+        return false;
+    }
+    QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
+    if (jit_compile_failed.load(std::memory_order_acquire) || !ir
+            || jit_compile_state.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
+    if (current_tier.load(std::memory_order_acquire) == TIER_JIT
+            && (cached_jit_fn.load(std::memory_order_acquire) || cached_aot_fn)) {
+        return false;
+    }
+    if (ir->osr_jit_requested.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    uint64_t threshold = (pgm && pgm->getExecMode() == QEM_JIT) ? 1 : QoreJIT::getJITThreshold();
+    return exec_count.load(std::memory_order_relaxed) + 1 >= threshold;
+}
+
 //! Reports a call that tiered execution runs on the AST tier, if QORE_IR_TRACE_AST_TIER is set
 /** So that a test that must run code on the IR tier can prove it did (see ExecModeHarness::run_ir_tier() in the
     tests); every path of a user function call that runs its AST body in tiered mode calls this
