@@ -521,7 +521,7 @@ try {
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
     and writing a file at \a path; or a policy governs the calling code, and the file was created by code that no
     policy governed, or in a directory where the policy of the calling code does not allow creating and writing files
-    (the link would make data that other code wrote to the file readable to it at \a path)
+    (the file must have been created where the calling code could have created it)
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
 
@@ -568,8 +568,11 @@ f.chmod(0640);
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT
     before calling this method to avoid this exception
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file
-    to be written (as for @ref Qore::chmod() "chmod()"; an unnamed file was allowed to be written in its directory
-    when it was created)
+    to be written (as for @ref Qore::chmod() "chmod()"); for an unnamed file, a policy governs the calling code, and
+    the file was created by code that no policy governed, or in a directory where the policy of the calling code
+    does not allow creating and writing files (as for File::linkUnnamed()); or a policy governs the calling code, and
+    the file has no name that the policy can be applied to (ex: a standard stream that another file was redirected
+    to)
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
 

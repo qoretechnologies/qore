@@ -699,15 +699,30 @@ int qore_qf_private::chmod(int mode, ExceptionSink* xsink) {
     }
 
     // changing the mode is a write to the file, whatever access it was opened with; the sandbox policy must allow it
-    // as for chmod(); an unnamed file has no name yet, and the policy allowed writing in its directory when it was
-    // created
-    if (!filename.empty()) {
-        // a name that derives from the process's current directory is named relative to it for code that is not
-        // given host directories that it did not give itself (qore#7662)
-        QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
+    // as for chmod()
+    {
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-        if (smh && !smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
-            return -1;
+        if (smh) {
+            if (!filename.empty()) {
+                // a name that derives from the process's current directory is named relative to it for code that is
+                // not given host directories that it did not give itself (qore#7662)
+                QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
+                if (!smh->checkFilesystemAccess(filename.c_str(), QSEC_WRITE, xsink)) {
+                    return -1;
+                }
+            } else if (unnamed) {
+                // an unnamed file has no name yet: its mode may be changed by code that could link it, as the mode
+                // is the one that it gets with its name
+                if (checkUnnamedPolicy(*smh.get(), "change the mode of the unnamed file", xsink)) {
+                    return -1;
+                }
+            } else {
+                // a file without a name that the policy can check (a standard stream, also one that another file
+                // was redirected to) is outside the policy
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot change the mode of the file: it has no "
+                    "name that the security policy can be applied to");
+                return -1;
+            }
         }
     }
 
@@ -902,6 +917,26 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
 #endif
 }
 
+int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* what,
+        ExceptionSink* xsink) const {
+    assert(unnamed);
+    // code that no policy governed created the file: the policy cannot be applied to it
+    if (!unnamed_policy) {
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the file was created by code that no "
+            "filesystem policy governed, so the security policy cannot be applied to it", what);
+        return -1;
+    }
+    ExceptionSink xsink2;
+    if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(smgr, unnamed_dir.c_str(), unnamed_dir.c_str(),
+            QSEC_CREATE | QSEC_WRITE, &xsink2)) {
+        xsink2.clear();
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the security policy does not allow creating "
+            "files in the directory that the file was created in", what);
+        return -1;
+    }
+    return 0;
+}
+
 int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
     if (!*path) {
         xsink->raiseException("FILE-LINK-ERROR", "cannot link the unnamed file: no path given");
@@ -952,20 +987,9 @@ int qore_qf_private::linkUnnamed(const char* path, ExceptionSink* xsink) {
         // unnamed file that code that no policy governed created, or that was created in a directory where the
         // linking code could not have created it, and that was lent to it (opened for writing only, its data cannot
         // be read through the object), is not linked
-        if (!unnamed_policy) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot link the unnamed file to '%s': the file was "
-                "created by code that no filesystem policy governed, so the security policy cannot be applied to it",
-                qore_msg_path(path).c_str());
-            return -1;
-        }
         {
-            ExceptionSink xsink2;
-            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*smh.get(), unnamed_dir.c_str(),
-                    unnamed_dir.c_str(), QSEC_CREATE | QSEC_WRITE, &xsink2)) {
-                xsink2.clear();
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot link the unnamed file to '%s': the "
-                    "security policy does not allow creating files in the directory that the file was created in",
-                    qore_msg_path(path).c_str());
+            QoreStringMaker what("link the unnamed file to '%s'", qore_msg_path(path).c_str());
+            if (checkUnnamedPolicy(*smh.get(), what.c_str(), xsink)) {
                 return -1;
             }
         }

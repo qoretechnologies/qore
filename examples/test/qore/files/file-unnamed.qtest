@@ -16,6 +16,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class FileUnnamedTest
 
@@ -88,6 +89,7 @@ bool sub allowed(string path, int modes) {
         addTestCase("the directories are pinned against a concurrent change", \pinnedTest());
         addTestCase("code restricted from the file system cannot use the methods", \restrictedTest());
         addTestCase("a sandbox cannot link an unnamed file that it did not create", \lentTest());
+        addTestCase("File::chmod() under a policy refuses a file without a name", \chmodNoNameTest());
         set_return_value(main());
     }
 
@@ -547,15 +549,23 @@ bool sub allowed(string path, int modes) {
         Program sandbox(PO_NEW_STYLE);
         sandbox.setSandboxManager(manager);
         sandbox.parse("string sub link(File f, string path) { try { f.linkUnnamed(path); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }\n"
+            "string sub chmod_file(File f, int mode) { try { f.chmod(mode); return \"ok\"; } "
             "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "lent");
         # trusted code writes data to an unnamed file opened for writing only, and lends it: the tenant cannot give
         # the data a name that it can read
         File f();
-        f.openUnnamed(hidden);
+        f.openUnnamed(hidden, 0600);
         f.write("trusted data");
         assertRegex("^FILESYSTEM-ACCESS-DENIED: .*no filesystem policy governed",
             sandbox.callFunction("link", f, tenant + DirSep + "trusted"));
+        # nor change the mode that the file gets when the trusted code links it
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no filesystem policy governed",
+            sandbox.callFunction("chmod_file", f, 06777));
+        f.linkUnnamed(hidden + DirSep + "published");
         f.close();
+        assertEq(0600, hstat(hidden + DirSep + "published").mode & 07777, "the mode is unchanged");
+        unlink(hidden + DirSep + "published");
 
         # another sandbox, whose policy allows creating files in another directory, does the same
         SandboxManager other_manager();
@@ -569,15 +579,56 @@ bool sub allowed(string path, int modes) {
         File of = other_sandbox.callFunction("open", other);
         assertRegex("^FILESYSTEM-ACCESS-DENIED: .*directory that the file was created in",
             sandbox.callFunction("link", of, tenant + DirSep + "other"));
+        int mode = of.hstat().mode & 07777;
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*directory that the file was created in",
+            sandbox.callFunction("chmod_file", of, 06777));
+        assertEq(mode, of.hstat().mode & 07777, "the mode is unchanged");
         assertEq((), listNames(tenant), "nothing is created");
 
         # an unnamed file that the other sandbox created where the tenant may create files too can be linked
         of = other_sandbox.callFunction("open", tenant);
+        assertEq("ok", sandbox.callFunction("chmod_file", of, 0640));
         assertEq("ok", sandbox.callFunction("link", of, tenant + DirSep + "shared"));
+        assertEq(0640, hstat(tenant + DirSep + "shared").mode & 07777);
         assertEq("other data", readFile(tenant + DirSep + "shared"));
         of.close();
         assertEq((), listNames(hidden), "nothing is left in the directory of the unnamed files");
         assertEq((), listNames(other), "nothing is left in the directory of the unnamed files");
+    }
+
+    #! a sandbox cannot change the mode of a file that has no name that its policy can check, such as the file of a
+    #! standard stream that a file of its own was redirected to; run in a child process whose stdout is a file of the
+    #! test, so that the test's own stdout is never changed
+    chmodNoNameTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("File::chmod() is not supported on this platform");
+        }
+        string base = mkbase("chmod-no-name");
+        string allowed = base + DirSep + "allowed";
+        mkdir(allowed);
+        string out = base + DirSep + "stdout";
+        string result = base + DirSep + "result";
+        string fixture = base + DirSep + "fixture.q";
+        writeFile(out, "");
+        chmod(out, 0600);
+        writeFile(fixture, "%new-style\n"
+            "SandboxManager sm();\n"
+            "sm.setFilesystemDefaultPolicy(False);\n"
+            "sm.addFilesystemAllowedPath(ARGV[0], QSEC_ALL);\n"
+            "Program p(PO_NEW_STYLE);\n"
+            "p.setSandboxManager(sm);\n"
+            "p.parse(\"string sub run(string path) { try { File f(); f.open2(path, O_CREAT | O_WRONLY, 0600); "
+            "f.redirect(stdout); f.chmod(0666); return \\\"ok\\\"; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err + \\\": \\\" + ex.desc; } }\", \"tenant\");\n"
+            "File r();\n"
+            "r.open2(ARGV[1], O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "r.write(p.callFunction(\"run\", ARGV[0] + \"/x\"));\n");
+        int rc = system(sprintf("'%s' '%s' '%s' '%s' > '%s'", TestInterpreter::qore_interpreter(), fixture, allowed,
+            result, out));
+        assertEq(0, rc, "the child ran");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*no name that the security policy can be applied to",
+            readFile(result));
+        assertEq(0600, hstat(out).mode & 07777, "the mode of the file of stdout is unchanged");
     }
 
     #! skips the test if unnamed files are not supported here

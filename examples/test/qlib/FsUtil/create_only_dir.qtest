@@ -32,6 +32,8 @@ class CreateOnlyDirTest inherits QUnit::Test {
         string create_only;
         #! the directory where the policy allows only reading
         string read_only;
+        #! the directory where the policy allows creating and writing, but neither reading nor deleting
+        string write_only;
         #! the sources of the copies
         string sources;
         #! a path in the create-only directory that the policy denies
@@ -102,6 +104,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         addTestCase("a policy that refuses the creation leaves nothing", \refusedTest());
         addTestCase("a target that appears while the file is written", \concurrentTargetTest());
         addTestCase("a failure of the writer leaves nothing", \writerFailureTest());
+        addTestCase("a directory where the policy allows creating and writing but not reading", \writeOnlyTest());
         addTestCase("unnamed files not supported", \unsupportedTest());
         addTestCase("the temporary file is used where deleting is allowed", \deleteAllowedTest());
         addTestCase("code restricted from the file system cannot call the functions", \restrictedTest());
@@ -113,9 +116,10 @@ string sub fdp_create_locked(string root, string name, string data) {
         allowed = dir + DirSep + "allowed";
         create_only = dir + DirSep + "create-only";
         read_only = dir + DirSep + "read-only";
+        write_only = dir + DirSep + "write-only";
         sources = dir + DirSep + "sources";
         denied = create_only + DirSep + "denied";
-        map mkdir($1), (allowed, create_only, read_only, sources);
+        map mkdir($1), (allowed, create_only, read_only, write_only, sources);
 
         try {
             File f();
@@ -133,6 +137,7 @@ string sub fdp_create_locked(string root, string name, string data) {
         manager.addFilesystemAllowedPath(allowed, QSEC_ALL);
         manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
         manager.addFilesystemAllowedPath(read_only, QSEC_READ);
+        manager.addFilesystemAllowedPath(write_only, QSEC_WRITE | QSEC_CREATE);
         manager.addFilesystemAllowedPath(sources, QSEC_READ);
         manager.addFilesystemDeniedPath(denied);
         sandbox = new Program(PO_NEW_STYLE);
@@ -148,7 +153,7 @@ string sub fdp_create_locked(string root, string name, string data) {
 
     setUp() {
         # every test starts with empty target directories
-        foreach string d in ((allowed, create_only, read_only)) {
+        foreach string d in ((allowed, create_only, read_only, write_only)) {
             foreach string name in (listNames(d)) {
                 remove_path(d + DirSep + name);
             }
@@ -244,6 +249,49 @@ string sub fdp_create_locked(string root, string name, string data) {
         assertEq("provider data", readFile(create_only + DirSep + "fdp"), "the existing file is kept");
         assertEq("locked data", readFile(create_only + DirSep + "locked"), "the existing file is kept");
         assertEq(("fdp", "locked"), listNames(create_only), "nothing is left");
+    }
+
+    writeOnlyTest() {
+        string path = write_only + DirSep + "upload";
+        string data = strmul("upload ", 20000);
+        string src = sources + DirSep + "write-only-src";
+        writeFile(src, "copied");
+        chmod(src, 0640);
+        string r = sandbox.callFunction("create", path, data);
+        if (!supported) {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", r);
+            assertEq((), listNames(write_only), "nothing is created");
+            return;
+        }
+        # the existence of the target cannot be checked before the file is written: the link checks it
+        assertEq("ok", r);
+        assertEq(data, readFile(path), "the data is complete");
+        assertEq("ok", sandbox.callFunction("create", write_only + DirSep + "exact", "exact", 0640, True));
+        assertEq(0640, hstat(write_only + DirSep + "exact").mode & 0777, "the mode is set exactly");
+        # the exclusive create of FileDataProvider uses create_file_no_replace()
+        assertEq("ok", sandbox.callFunction("fdp_create", write_only + DirSep + "fdp", "provider data"));
+        assertEq("provider data", readFile(write_only + DirSep + "fdp"));
+        # a copy examines its target (a directory, the source itself), which needs read access: it is refused, and
+        # nothing is created
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy_file_nr", src, write_only + DirSep + "copy"));
+        assertEq(("exact", "fdp", "upload"), listNames(write_only), "no temporary file is left");
+
+        # an existing target is never replaced, and nothing is left
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", path, "other"));
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("fdp_create", path, "other"));
+        assertEq(data, readFile(path), "the existing file is kept");
+        list<string> expected = ("exact", "fdp", "upload");
+        if (Option::HAVE_UNIX_FILEMGT) {
+            # a dangling symbolic link cannot be examined without read access: it is an existing entry, which the
+            # link does not replace
+            string link = write_only + DirSep + "dangling";
+            symlink("link-target", link);
+            assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", link, "other"));
+            assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+            assertFalse(exists hlstat(write_only + DirSep + "link-target"), "nothing is created where it leads");
+            expected = ("dangling", "exact", "fdp", "upload");
+        }
+        assertEq(expected, listNames(write_only), "nothing is left");
     }
 
     existingTargetTest() {
