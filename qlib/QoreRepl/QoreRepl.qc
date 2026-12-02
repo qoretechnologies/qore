@@ -1940,7 +1940,9 @@ if (!exists result) {
     #! Changes the current working directory
     private *hash<auto> changeDirectory(string dir) {
         try {
-            chdir(dir);
+            if (chdir(dir)) {
+                throw "REPL-ERROR", sprintf("Cannot change directory to %y: %s", dir, strerror());
+            }
             # the current working directory is external information (qore#7586)
             if (isExternalInfoRestricted()) {
                 return {"value": "Changed directory"};
