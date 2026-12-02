@@ -391,8 +391,19 @@ public:
     DLLLOCAL ProgramThreadActivityPublisher& operator=(const ProgramThreadActivityPublisher&) = delete;
 
     //! records a transition to publish; called with the Program's lock held
+    /** A second transition in the same critical section undoes the first, as transitions alternate, and neither is
+        published: a thread whose fast entry was counted (adopted) and that takes the locked entry leaves the adopted
+        entry and makes the counted one with the lock held (qore_program_private::fastWithdrawIntern()), so the Program
+        is not idle in between for any other thread
+    */
     DLLLOCAL void set(ProgramThreadHub* h, uint64_t g, bool i) {
-        assert(!hub);
+        if (hub) {
+            assert(hub == h);
+            assert(g > gen && i != idle);
+            hub->deref();
+            hub = nullptr;
+            return;
+        }
         h->ref();
         hub = h;
         gen = g;

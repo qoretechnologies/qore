@@ -386,6 +386,27 @@ is loaded; if it is set, the thread takes `plock` (`fastExitSlow()`): an adopted
 (`decFastThreadCount()`), which wakes the waiters, and otherwise the waiters are woken.  A waiter holds `plock` between
 its check of the records and its wait on `pcond`, so the wakeup is not lost.
 
+Two kinds of entries take the fast entry:
+
+- the entries without the Program's context (`enterWithoutContext()`): the use of a lvalue through a reference held by
+  a global variable or a member, the release of a thread's thread_local values, the declaring Program of a member
+  initializer, and the hold of a native call of a closure (`QoreNativeCallProgramPin`);
+- the counted entries with the context (`incThreadCount()`, `enterForNativeCode()`): every call into another Program
+  (a function, a call reference, a closure, a method or a static method, the dynamic method lookup that hands its entry
+  over to the call, `ProgramThreadCountContextHelper::setOtherProgram()`) and the resolution of a reference held by a
+  local or closure-bound variable or a parameter.  Only the count is replaced: the switch to the Program's context, its
+  entry handler, sandbox budgets and isolation refusal, the deferral suspension of restricted code and the #7860 module
+  capability frames are unchanged (`enterSwitched()`).  A parse or commit in progress (`parsing_in_progress`,
+  `commit_entry_restricted`), loaded after the record is published as `fast_closed` is, makes the entry take the
+  locked path, which refuses it as before; this holds for a nested entry as well.  The commit sets
+  `commit_entry_restricted` before it clears `parsing_in_progress`, and the entry loads them in the other order, so it
+  sees one of them.
+
+A call that holds the Program with `QoreNativeCallProgramPin` (qore#8239) holds it with a fast entry of the first kind,
+which lasts for the whole call; its context entry (`ProgramThreadCountContextHelper::setHeld()`, qore#8250) takes no
+count of its own, as before, so the deletion of the Program waits for the pin's record, and while code is parsed in the
+Program the context entry takes the locked path although it is nested on the pin's record, which refuses it.
+
 Fast entries and exits allocate nothing and cannot throw; an entry is left by the destructor of the object that made it
 (`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
 C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
@@ -417,7 +438,8 @@ thread that take it (`dbg_program_locked_entries()`, also those refused) and can
   in `tidmap` and `thread_count` until they are left (`fast_adopted`): a subscription to ACTIVITY events (so its first
   state and the end of the entry are published as for a counted entry) and `Program::cancelThreads()` (so the
   cancellation lasts until the Program is idle).  The owner leaves an adopted entry as a counted one.
-- The readers of the Program's threads include the records: `Program::getThreadList()` (the result is unchanged),
+- The readers of the Program's threads include the records: `Program::getThreadList()` (the same threads; those with a
+  fast entry first, as the order of their entries relative to the counted ones is not recorded),
   `Program::getThreadCount()` (the depth of each record, an adopted record counted once), `Program::waitForThreads()`,
   `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), and the check of a reparse
   with `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
@@ -428,6 +450,12 @@ while ACTIVITY events are taken), the races with the teardown (`dbg_hold_fast_pr
 published its record; the teardown waits for it, and the use completes; an entry after the mark is refused while the
 teardown waits for a thread that entered before), the readers above while a thread is held in a fast entry, and a child
 created with `fork()` that deletes a Program another thread of the parent is in.
+`examples/test/qore/classes/Program/program-fast-entry.qtest` checks the calls (call references, closures, methods,
+static methods, and imported functions and classes called by another Program: no locked entry; the nested call, the
+chain through 9 Programs, a foreign thread, ACTIVITY events and a parse in progress), the same races for a call, the
+re-entry of a thread in the Program while the teardown waits for it (also on the locked path), a thread that deletes
+the Program while in a call into it, the readers while a thread is in a call, `fork()`, threads that call into a
+Program and use its lvalues while it is deleted, and the calls of code compiled by qcc.
 
 ## Where the teardown can wait for ever
 

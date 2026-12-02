@@ -154,7 +154,12 @@ class ReferenceFastEntryTest inherits QUnit::Test {
         Holder h();
         # bound by its first assignment
         h.r = chain[0].callFunction("get_r");
-        assertEq(1, useLoop(h, 1), "the entry into the last Program of the chain takes the locked path");
+        # in a new thread, which has no fast entry of its own yet (this one has: the call of the test method from the
+        # Program of the QUnit module is one)
+        int locked;
+        int tid = background sub () { locked = useLoop(h, 1); }();
+        assertTrue(thread_join(tid, StepTimeout));
+        assertEq(1, locked, "the entry into the last Program of the chain takes the locked path");
         assertEq(0, last.getGlobalVariable("gx"), "the use assigned the lvalue");
         foreach Program p in (chain + last) {
             assertEq(0, p.getThreadCount(), "no entry is left in the Programs");

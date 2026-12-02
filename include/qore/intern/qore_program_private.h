@@ -3631,6 +3631,17 @@ public:
     }
     */
 
+    //! the result of fastEnter()
+    enum FastEntryResult : uint8_t {
+        //! no record was published: the entry takes the locked path
+        FER_LOCKED = 0,
+        //! the thread entered the Program
+        FER_ENTERED = 1,
+        //! the record was published, but new fast entries take the locked path: the entry takes it after
+        //! fastWithdrawIntern() has cleared the record with plock held
+        FER_WITHDRAW = 2,
+    };
+
     //! Returns true if code parsed in the Program refuses the given thread runtime entry; plock must be held
     /** As ProgramThreadCountContextHelper::set() refuses it: the thread that holds the parse lock enters the Program
         without its thread count and is not refused (see incThreadCount() for the others) (qore#6752)
@@ -3658,6 +3669,18 @@ public:
         @return 0 if the thread entered the Program, -1 if not (the Program's teardown has marked it)
     */
     DLLLOCAL int enterForNativeCode(int tid, bool& with_context, ExceptionSink* xsink) {
+        // a fast entry is made only if the thread can enter the Program with its context (see fastEnter())
+        FastEntryResult fast = fastEnter(tid, true);
+        if (fast == FER_ENTERED) {
+            with_context = true;
+            return 0;
+        }
+        return enterForNativeCodeLocked(tid, with_context, xsink, fast);
+    }
+
+    //! the locked path of enterForNativeCode(); out of line, so that the frames of its callers do not grow with it
+    DLLLOCAL QORE_INTERN_NOINLINE int enterForNativeCodeLocked(int tid, bool& with_context, ExceptionSink* xsink,
+            FastEntryResult fast) {
 #ifdef DEBUG
         dbgNoteLockedEntry();
 #endif
@@ -3668,6 +3691,9 @@ public:
 #ifdef DEBUG
             QoreDbgProgramPlockGuard plock_guard;
 #endif
+            if (fast == FER_WITHDRAW) {
+                fastWithdrawIntern(tid, activity);
+            }
             if (moduleClosedIntern()) {
                 // fall through after releasing plock so exception construction never takes a nested Program plock
             } else if (!canEnterIntern(tid)) {
@@ -3777,16 +3803,6 @@ public:
         qore_program_private& pp;
     };
 
-    //! the result of fastEnter()
-    enum FastEntryResult : uint8_t {
-        //! no record was published: the entry takes the locked path
-        FER_LOCKED = 0,
-        //! the thread entered the Program
-        FER_ENTERED = 1,
-        //! the record was published, but new fast entries take the locked path: the entry takes it after
-        //! fastWithdrawIntern() has cleared the record with plock held
-        FER_WITHDRAW = 2,
-    };
 
     //! Enters the Program without its lock, with a record in the thread's data (a fast entry)
     /** The entry is left with decThreadCount(QoreProgram&, int, ExceptionSink*), which clears the record (see
@@ -3891,6 +3907,12 @@ public:
                 return true;
             }
         }
+        return enterWithoutContextLocked(tid, allow_existing_tidmap, allow_closed_promotion, fast);
+    }
+
+    //! the locked path of enterWithoutContext(); out of line, so that the frames of its callers do not grow with it
+    DLLLOCAL QORE_INTERN_NOINLINE bool enterWithoutContextLocked(int tid, bool allow_existing_tidmap,
+            bool allow_closed_promotion, FastEntryResult fast) {
 #ifdef DEBUG
         dbgNoteLockedEntry();
 #endif
@@ -4149,6 +4171,19 @@ public:
         already counted in tidmap (waitForTermination() is already waiting for it); fresh calls leave this false
     */
     DLLLOCAL int incThreadCount(int tid, ExceptionSink* xsink, bool allow_existing_tidmap = false) {
+        // while code is parsed or committed in the Program, which can refuse the entry, the locked path decides (see
+        // fastEnter())
+        FastEntryResult fast = fastEnter(tid, true);
+        if (fast == FER_ENTERED) {
+            return 0;
+        }
+        return incThreadCountLocked(tid, xsink, allow_existing_tidmap, fast);
+    }
+
+    //! the locked path of incThreadCount(int, ExceptionSink*, bool); out of line, so that the frames of its callers do
+    //! not grow with it
+    DLLLOCAL QORE_INTERN_NOINLINE int incThreadCountLocked(int tid, ExceptionSink* xsink, bool allow_existing_tidmap,
+            FastEntryResult fast) {
 #ifdef DEBUG
         dbgNoteLockedEntry();
 #endif
@@ -4160,6 +4195,9 @@ public:
 #ifdef DEBUG
             QoreDbgProgramPlockGuard plock_guard;
 #endif
+            if (fast == FER_WITHDRAW) {
+                fastWithdrawIntern(tid, activity);
+            }
             if (moduleClosedIntern() && (!allow_existing_tidmap || tidmap.find(tid) == tidmap.end())) {
                 // fall through after releasing plock so exception construction never takes a nested Program plock
             } else if (!canEnterIntern(tid)) {
@@ -4197,6 +4235,16 @@ public:
     // throws a QoreStandardException if there is an error
     DLLLOCAL void incThreadCount() {
         int tid = q_gettid();
+        // see incThreadCount(int, ExceptionSink*, bool)
+        FastEntryResult fast = fastEnter(tid, true);
+        if (fast == FER_ENTERED) {
+            return;
+        }
+        incThreadCountLocked(tid, fast);
+    }
+
+    //! the locked path of incThreadCount(); out of line, so that the frames of its callers do not grow with it
+    DLLLOCAL QORE_INTERN_NOINLINE void incThreadCountLocked(int tid, FastEntryResult fast) {
 #ifdef DEBUG
         dbgNoteLockedEntry();
 #endif
@@ -4209,6 +4257,9 @@ public:
 #ifdef DEBUG
             QoreDbgProgramPlockGuard plock_guard;
 #endif
+            if (fast == FER_WITHDRAW) {
+                fastWithdrawIntern(tid, activity);
+            }
             if (moduleClosedIntern()) {
                 // fall through after releasing plock so exception construction never takes a nested Program plock
             } else if (!canEnterIntern(tid)) {
@@ -4373,17 +4424,19 @@ public:
 
     // gets a list of all thread IDs using this Program
     DLLLOCAL void getThreadList(QoreListNode& l) {
-        std::vector<int> fast_tids;
+        // the threads in the Program with a fast entry (see fastEnter()) are listed first: the order of their entries
+        // relative to the counted ones is not recorded, and a thread that calls into the Program, which then reads its
+        // list, is usually in it before the threads that its code starts, as when it was counted first
+        std::vector<int> tids;
         {
             // grab program-level lock
             AutoLocker al(plock);
+            fastEntryTidsIntern(tids);
             for (auto& i : tidmap) {
-                l.push(i.first, nullptr);
+                tids.push_back(i.first);
             }
-            // the threads in the Program with a fast entry (see fastEnter())
-            fastEntryTidsIntern(fast_tids);
         }
-        for (int tid : fast_tids) {
+        for (int tid : tids) {
             l.push(tid, nullptr);
         }
     }
