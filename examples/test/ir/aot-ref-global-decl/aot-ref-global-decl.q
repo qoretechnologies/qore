@@ -102,6 +102,72 @@ namespace NS2 {
     }
 }
 
+sub write_any_ref(reference<auto> r, auto val) {
+    r = val;
+}
+
+our RefReadCounted ns_var;
+
+string sub test_global_slot_order_fwd() {
+    ::ns_var = new RefReadCounted(301);
+    NS1::ns_var = new RefReadCounted(302);
+    NS2::ns_var = new RefReadCounted(303);
+    int r0 = read_int_ref(\::ns_var.v);
+    int r1 = read_int_ref(\NS1::ns_var.v);
+    int r2 = read_int_ref(\NS2::ns_var.v);
+    return sprintf("%d:%d:%d:%d:%d:%d", ::ns_var.v, NS1::ns_var.v, NS2::ns_var.v, r0, r1, r2);
+}
+
+string sub test_global_slot_order_rev() {
+    NS2::ns_var = new RefReadCounted(403);
+    NS1::ns_var = new RefReadCounted(402);
+    ::ns_var = new RefReadCounted(401);
+    int r2 = read_int_ref(\NS2::ns_var.v);
+    int r1 = read_int_ref(\NS1::ns_var.v);
+    int r0 = read_int_ref(\::ns_var.v);
+    return sprintf("%d:%d:%d:%d:%d:%d", NS2::ns_var.v, NS1::ns_var.v, ::ns_var.v, r2, r1, r0);
+}
+
+string sub test_local_vrn_in_func() {
+    # Bare typed local declaration: constructor must NOT run; write mutates original local
+    g_ctor_count = 0;
+    write_ref(\RefReadCounted loc_bare(7), 91);
+    string s1 = sprintf("%d:%s:%d", g_ctor_count, type(loc_bare), loc_bare.v);
+
+    # Selected member on complex hash local declaration
+    write_any_ref(\hash<string, int> loc_hm().a, 42);
+    string s2 = sprintf("%s:%d", loc_hm.fullType(), loc_hm.a);
+
+    # Selected index on complex list local declaration
+    write_any_ref(\list<int> loc_lm()[0], 77);
+    string s3 = sprintf("%s:%d", loc_lm.fullType(), loc_lm[0]);
+
+    # Selected member on object local declaration: constructor does NOT run, write fails with RUNTIME-TYPE-ERROR
+    g_ctor_count = 0;
+    string s4;
+    try {
+        write_any_ref(\RefReadCounted loc_obj_m(7).v, 55);
+        s4 = "no-err";
+    } catch (hash<ExceptionInfo> ex) {
+        s4 = sprintf("%s:%d", ex.err, g_ctor_count);
+    }
+
+    return sprintf("bare=%s|hm=%s|lm=%s|objm=%s", s1, s2, s3, s4);
+}
+
+string sub test_local_vrn_in_closure() {
+    code c = string sub () {
+        g_ctor_count = 0;
+        write_ref(\RefReadCounted cls_bare(7), 92);
+        code capture_bare = int sub () { return cls_bare.v; };
+        write_any_ref(\hash<string, int> cls_hm().a, 84);
+        write_any_ref(\list<int> cls_lm()[0], 85);
+        return sprintf("%d:%d:%s:%d:%s:%d", g_ctor_count, capture_bare(), cls_hm.fullType(), cls_hm.a,
+            cls_lm.fullType(), cls_lm[0]);
+    };
+    return c();
+}
+
 # 1. Issue #8291 exact repro at top level
 g_ctor_count = 0;
 printf("repro=%s\n", read_twice_type(\our RefReadCounted g_decl_obj()));
@@ -167,3 +233,14 @@ try {
 } catch (hash<ExceptionInfo> ex) {
     printf("throw=%s:%s:%s\n", ex.err, ex.desc, type(g_throw));
 }
+
+# 11. Typed local declarations (bare and selected member/index) in function, closure, and top level
+printf("loc-func=%s\n", test_local_vrn_in_func());
+printf("loc-closure=%s\n", test_local_vrn_in_closure());
+write_any_ref(\hash<string, int> top_loc_hm().k, 123);
+write_any_ref(\list<int> top_loc_lm()[0], 456);
+printf("loc-top=%s:%d:%s:%d\n", top_loc_hm.fullType(), top_loc_hm.k, top_loc_lm.fullType(), top_loc_lm[0]);
+
+# 12. Colliding global names in both slot orders (ordinary refs and PARSE_REF)
+printf("order-fwd=%s\n", test_global_slot_order_fwd());
+printf("order-rev=%s\n", test_global_slot_order_rev());

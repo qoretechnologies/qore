@@ -36225,6 +36225,32 @@ static void registerHandlerOuterLocals(const QoreIRFunction& handler,
     }
 }
 
+// Register the global or local/closure slot for any VarRefNewObjectNode at the lvalue root of a
+// ParseReferenceNode so qore_aot_write_parse_ref_lvalue() can encode it by slot index (qore#8291).
+static void registerParseRefLValueRootSlot(const QoreValue& lv_expr, AOTSlotMap& slots) {
+    QoreValue cur = lv_expr;
+    while (cur.hasNode()) {
+        if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+            qore_var_t vtype = vrn->getType();
+            if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var) {
+                slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
+            } else if ((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id) {
+                slots.getLocalSlot(reinterpret_cast<const void*>(vrn->ref.id));
+            }
+            return;
+        }
+        if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(cur.getInternalNode())) {
+            cur = sq->getLeft();
+            continue;
+        }
+        if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(cur.getInternalNode())) {
+            cur = hd->getLeft();
+            continue;
+        }
+        return;
+    }
+}
+
 // Walk a lvalue expression tree and register all inner VarRefNodes in the slot maps.
 // Required so ExprTreeSerializer can serialize subscript lvalue expressions even when the
 // base variable only appears inside a *LValue instruction and not in any LoadLocal/StoreLocal.
@@ -36405,27 +36431,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     recordInvokeExprSlot(bits, inst->opcode, ii->invoke_opcode);
                     if (ii->invoke_opcode == QoreIROpcode::CreateParseRef) {
                         if (auto* prn = dynamic_cast<const ParseReferenceNode*>(ii->expr.getInternalNode())) {
-                            QoreValue cur = prn->getLVExp();
-                            while (cur.hasNode()) {
-                                if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
-                                    if ((vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)
-                                            && vrn->ref.var) {
-                                        slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
-                                    }
-                                    break;
-                                }
-                                if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(
-                                        cur.getInternalNode())) {
-                                    cur = sq->getLeft();
-                                    continue;
-                                }
-                                if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(
-                                        cur.getInternalNode())) {
-                                    cur = hd->getLeft();
-                                    continue;
-                                }
-                                break;
-                            }
+                            registerParseRefLValueRootSlot(prn->getLVExp(), slots);
                         }
                     }
                     if (ii->invoke_opcode == QoreIROpcode::CallDirect) {
@@ -36674,31 +36680,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                                 break;
                             }
                         }
-                        // Register the global slot for any global/thread-local VarRefNewObjectNode at the
-                        // lvalue root so qore_aot_write_parse_ref_lvalue() can encode it by slot index (qore#8291).
-                        {
-                            QoreValue cur = lv_expr;
-                            while (cur.hasNode()) {
-                                if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
-                                    if ((vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)
-                                            && vrn->ref.var) {
-                                        slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
-                                    }
-                                    break;
-                                }
-                                if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(
-                                        cur.getInternalNode())) {
-                                    cur = sq->getLeft();
-                                    continue;
-                                }
-                                if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(
-                                        cur.getInternalNode())) {
-                                    cur = hd->getLeft();
-                                    continue;
-                                }
-                                break;
-                            }
-                        }
+                        registerParseRefLValueRootSlot(lv_expr, slots);
                     }
                     uint64_t bits;
                     memcpy(&bits, &pri->expr, sizeof(bits));

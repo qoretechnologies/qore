@@ -54,7 +54,12 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
             + "tl-write=1:object:66\n"
             + "del=88:1:nothing\n"
             + "rem=154:1:nothing\n"
-            + "throw=CTOR-BOOM:failed:nothing\n";
+            + "throw=CTOR-BOOM:failed:nothing\n"
+            + "loc-func=bare=1:object:91|hm=hash<string, int>:42|lm=list<int>:77|objm=RUNTIME-TYPE-ERROR:0\n"
+            + "loc-closure=1:92:hash<string, int>:84:list<int>:85\n"
+            + "loc-top=hash<string, int>:123:list<int>:456\n"
+            + "order-fwd=301:302:303:301:302:303\n"
+            + "order-rev=403:402:401:403:402:401\n";
     }
 
     private string runMode(string mode) {

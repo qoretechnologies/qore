@@ -409,6 +409,11 @@ public:
         return true;
     }
 
+    DLLLOCAL void setInitExpr(QoreValue expr) {
+        init_expr.discard(nullptr);
+        init_expr = expr;
+    }
+
     DLLLOCAL virtual QoreValue evalCallArg(ExceptionSink* xsink) const override;
 
 protected:

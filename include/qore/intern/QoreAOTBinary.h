@@ -6038,9 +6038,15 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
 
+//! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
+//! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)
+bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,
+        const char* fallback_name, const std::vector<AOTGlobalSlotId>& parent_globals);
+
 //! Write the inner lvalue expression of a ParseReferenceNode, encoding any global/thread-local VarRefNewObjectNode at
-//! the lvalue root as ASSIGN(GLOBAL_VARREF, constructor) using existing AOTExprKind tags so the variable identity is
-//! preserved across AOT serialization without changing the binary format (qore#8291)
+//! the lvalue root as ASSIGN(GLOBAL_VARREF, constructor) and any local/closure VarRefNewObjectNode at the lvalue root
+//! as LOCAL_VARREF using existing AOTExprKind tags so the variable identity is preserved across AOT serialization
+//! without changing the binary format (qore#8291)
 bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,

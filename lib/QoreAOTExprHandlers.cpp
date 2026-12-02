@@ -1663,26 +1663,7 @@ static bool write_expr_global_varref(AOTExprWriteCtx& ctx) {
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
     if (auto* varref = dynamic_cast<const VarRefNode*>(node)) {
         if (varref->getType() == VT_GLOBAL || varref->getType() == VT_THREAD_LOCAL) {
-            Var* global_var = varref->ref.var;
-            if (global_var) {
-                for (size_t i = 0; i < ctx.parent_globals.size(); ++i) {
-                    if (ctx.parent_globals[i].global_var == global_var
-                            || (!ctx.parent_globals[i].global_var
-                                && ctx.parent_globals[i].name == global_var->getName())) {
-                        ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                        ctx.writer.writeStringRef(std::to_string(i).c_str());
-                        return true;
-                    }
-                }
-                const char* name = global_var->getName();
-                if (name && *name) {
-                    std::string ref = "name:";
-                    ref += name;
-                    ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                    ctx.writer.writeStringRef(ref.c_str());
-                    return true;
-                }
-            }
+            return qore_aot_write_global_varref(ctx.writer, varref->ref.var, nullptr, ctx.parent_globals);
         }
     }
     return false;
@@ -3486,9 +3467,15 @@ void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner) {
             if (lhs.hasNode() && lhs.getType() == NT_VARREF) {
                 VarRefNode* vr = lhs.get<VarRefNode>();
                 if ((vr->getType() == VT_GLOBAL || vr->getType() == VT_THREAD_LOCAL) && vr->ref.var) {
-                    QoreValue rhs = assign->swapRight(QoreValue());
-                    QoreValue replacement(new AOTGlobalVarRefInitNode(&loc_builtin,
-                        strdup(vr->ref.var->getName()), vr->ref.var, rhs));
+                    std::unique_ptr<char, decltype(&free)> name_copy(strdup(vr->ref.var->getName()), &free);
+                    if (!name_copy) {
+                        throw std::bad_alloc();
+                    }
+                    AOTGlobalVarRefInitNode* init_node = new AOTGlobalVarRefInitNode(&loc_builtin,
+                        name_copy.get(), vr->ref.var, QoreValue());
+                    name_copy.release();
+                    init_node->setInitExpr(assign->swapRight(QoreValue()));
+                    QoreValue replacement(init_node);
                     QoreValue old_node;
                     if (parent_sq) {
                         old_node = parent_sq->swapLeft(replacement);
