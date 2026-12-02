@@ -2163,7 +2163,9 @@ public:
     //! generic call path runs that call on the IR tier
     /** For the calls through references that only the generic call path made before qore#5725, which keep its tier:
         a debugger that attaches while such a call runs finds an IR frame, whose events it can dismiss, as before.
-        Reads the state without changing it; the caller tests hasCachedFunction() first (false then).
+        Reads the state without changing it; the caller tests hasCachedFunction() first (false then).  True only for
+        the call that would start the compilation (not while it is queued or running, nor once it was refused); a
+        concurrent call can still count the call that reaches the threshold between this test and its own count.
     */
     DLLLOCAL bool fastCallPromotesBeforeRun() const;
 

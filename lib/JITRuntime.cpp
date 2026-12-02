@@ -11081,14 +11081,18 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
     which skips an untyped parameter): the calls through references (qore#5725); a value's type is never the type
     \c auto, so acceptsInputUnchecked() refuses every argument of such a parameter.  The test is made only for an
     argument that acceptsInputUnchecked() refuses, so that the arguments of typed parameters are checked as before
+    @tparam CHECK_TIER (with AUTO_PARAMS) false if the caller itself refused a call that the runtime's fast call would
+    compile the callee for before its body runs (UserVariantBase::fastCallPromotesBeforeRun())
 */
-template <bool AUTO_PARAMS = false>
+template <bool AUTO_PARAMS = false, bool CHECK_TIER = AUTO_PARAMS>
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || nargs != static_cast<int>(sig->numParams())) {
         return false;
     }
+    // (CHECK_TIER) the tier of the callee is tested once, for the first argument of an untyped parameter
+    [[maybe_unused]] bool tier_ok = !CHECK_TIER;
     for (int i = 0; i < nargs; ++i) {
         QoreValue value = fromBits(args[i]);
         if (value.isNothing() || value.needsEval()
@@ -11103,13 +11107,23 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
             // which strip it: q_type_strips_complex_type()); a reference is bound as a reference by the generic call
             // path; NOTHING and a value that needs evaluation are refused as for any parameter
             if constexpr (AUTO_PARAMS) {
-                // a call that the runtime's fast call would compile the callee for before its body runs takes the
-                // generic call path, which made every call of a function with an untyped parameter through a
-                // reference before qore#5725: it runs the call on the IR tier and compiles the callee when it returns
-                // (UserVariantBase::fastCallPromotesBeforeRun())
                 if (sig->getParamTypeInfo(i) == autoTypeInfo && !value.isNothing() && !value.needsEval()
-                        && value.getType() != NT_REFERENCE
-                        && (uvb->hasCachedFunction() || !uvb->fastCallPromotesBeforeRun())) {
+                        && value.getType() != NT_REFERENCE) {
+                    if (!tier_ok) {
+                        // a call that the runtime's fast call would compile the callee for before its body runs takes
+                        // the generic call path, which made every call of a function with an untyped parameter
+                        // through a reference before qore#5725: it runs the call on the IR tier and compiles the
+                        // callee when it returns (UserVariantBase::fastCallPromotesBeforeRun()); the IR mode, which
+                        // compiles nothing, is told inline (the admission of the call checked the variant's Program)
+                        assert(uvb->pgm);
+                        if (!uvb->hasCachedFunction()
+                                && qore_program_private::get(*uvb->pgm)->exec_mode.load(std::memory_order_relaxed)
+                                    != QEM_IR
+                                && uvb->fastCallPromotesBeforeRun()) {
+                            return false;
+                        }
+                        tier_ok = true;
+                    }
                     continue;
                 }
             }
@@ -27760,13 +27774,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
         return Admission::Miss;
     }
     const UserVariantBase* uvb = v->getUserVariantBase();
-    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it; so is
-    // a callee that the runtime's fast call would compile before its body runs: the generic call path, which made every
-    // call through these references before qore#5725, runs the call on the IR tier and compiles the callee when it
-    // returns, so that, for instance, a debugger that attaches while the call runs finds an IR frame
-    // (UserVariantBase::fastCallPromotesBeforeRun())
-    if (!uvb || !uvb->pgm
-            || (!uvb->hasCachedFunction() && (!uvb->getCachedIR() || uvb->fastCallPromotesBeforeRun()))) {
+    if (!uvb || !uvb->pgm) {
+        return Admission::Miss;
+    }
+    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
+    const bool native = uvb->hasCachedFunction();
+    if (!native && !uvb->getCachedIR()) {
         return Admission::Miss;
     }
     // the thread's data is taken once for the checks that read it
@@ -27787,6 +27800,15 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
             || (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm))) {
         return Admission::Miss;
     }
+    // a callee without native code that the runtime's fast call would compile before its body runs is called through
+    // the generic call path, which made every call through these references before qore#5725: it runs the call on the
+    // IR tier and compiles the callee when it returns, so that, for instance, a debugger that attaches while the call
+    // runs finds an IR frame (UserVariantBase::fastCallPromotesBeforeRun()); the IR mode, which compiles nothing, is
+    // told inline from the Program of the variant (the caller's)
+    if (!native && qore_program_private::get(*caller_pgm)->exec_mode.load(std::memory_order_relaxed) != QEM_IR
+            && uvb->fastCallPromotesBeforeRun()) {
+        return Admission::Miss;
+    }
     // the body has the parse options of its Program: the same rule as for the fast entry of a static method
     // (isStaticMethodFastEntryBodyEligible(), qore#5697)
     {
@@ -27795,8 +27817,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
             return Admission::Miss;
         }
     }
-    // the arguments need no binding, with the guards of the calls through references to functions
-    if (!closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink)) {
+    // the arguments need no binding, with the guards of the calls through references to functions (the tier of the
+    // callee was tested above)
+    if (!closureDirectArgsNeedNoBinding<true, false>(uvb, args, nargs, xsink)) {
         return Admission::Miss;
     }
     // the generic call refuses a reference that code that may not control threads created, if the expression of the

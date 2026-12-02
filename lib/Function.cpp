@@ -10358,12 +10358,16 @@ void UserVariantBase::recordFastCallExecution() const {
 }
 
 bool UserVariantBase::fastCallPromotesBeforeRun() const {
-    // the conditions of recordFastCallExecution(), without counting the call
+    // the conditions of recordFastCallExecution(), without counting the call, and of attemptJITCompilation()'s claim
+    // of the compilation: a compilation that was claimed already (queued, running, refused or done) is not started by
+    // the call.  A compilation that the call starts is taken as made before the body runs, as with
+    // QORE_JIT_SYNC_COMPILE, which makes it so; a background compilation may also finish first
     if (pgm && pgm->getExecMode() == QEM_IR) {
         return false;
     }
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
-    if (jit_compile_failed.load(std::memory_order_acquire) || !ir) {
+    if (jit_compile_failed.load(std::memory_order_acquire) || !ir
+            || jit_compile_state.load(std::memory_order_acquire) != 0) {
         return false;
     }
     if (current_tier.load(std::memory_order_acquire) == TIER_JIT
