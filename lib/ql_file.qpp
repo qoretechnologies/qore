@@ -355,8 +355,10 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
 }
 #endif
 
-// renames a path, optionally without replacing the target (qore#8069); rename() and rename_no_replace() make the
-// same checks of the sandbox filesystem policy, so that neither gives restricted code more reach than the other
+// renames a path, optionally without replacing the target (qore#8069); both need delete access to the source, which
+// the rename removes, and create access to the target; a rename that can replace the target also needs delete access
+// to it, while a no-replace rename never deletes or replaces the target, so it needs no delete access to it
+// (qore#8211)
 static void q_rename_path(const char* fname, const QoreStringNode* source_path, const QoreStringNode* target_path,
       bool no_replace, ExceptionSink* xsink) {
    if (source_path->empty()) {
@@ -376,13 +378,14 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
 
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   // the access needed to the target: create, and delete only if the rename can replace an existing target
+   int target_mode = no_replace ? QSEC_CREATE : (QSEC_CREATE | QSEC_DELETE);
    if (smh) {
       // Need delete access to source
       if (!smh->checkFilesystemAccess(source_path->c_str(), QSEC_DELETE, xsink)) {
          return;
       }
-      // Need create and delete access to destination (delete because rename can overwrite existing files)
-      if (!smh->checkFilesystemAccess(target_path->c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
+      if (!smh->checkFilesystemAccess(target_path->c_str(), target_mode, xsink)) {
          return;
       }
    }
@@ -393,7 +396,7 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    if (smh) {
       QoreSandboxPinnedPath spin, tpin;
       if (q_sandbox_pin_path(*smh.get(), source_path->c_str(), QSEC_DELETE, true, spin, xsink)
-            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), QSEC_CREATE | QSEC_DELETE, true, tpin, xsink)) {
+            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), target_mode, true, tpin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
                source_path->getBuffer(), target_path->getBuffer());
@@ -1015,9 +1018,11 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
     target name exists for the file system.  The result is the same on every platform.
     @ref Qore::rename() "rename()" still makes such a change
 
-    The function is subject to the same @ref Qore::SandboxManager "sandbox" filesystem policy checks as
-    @ref Qore::rename() "rename()": it needs delete access to the source and create and delete access to the target,
-    and the entries are renamed in the directories that the policy checked
+    The function is subject to the @ref Qore::SandboxManager "sandbox" filesystem policy: it needs delete access to
+    the source, which it removes, and create access to the target, and the entries are renamed in the directories
+    that the policy checked.  Unlike @ref Qore::rename() "rename()", which also needs delete access to the target as
+    it can replace an existing target, it needs no delete access to the target, as it never deletes or replaces it:
+    a policy that allows only creating files in a directory allows renaming a file into it with this function
 
     @param source_path the path to rename
     @param target_path the new path, which must not exist
