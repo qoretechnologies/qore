@@ -137,7 +137,10 @@ was destroyed.
 
 - **Global variables.**  A write of a watched variable (`Var::getLValueFlagged()`, `Var::removeIntern()`) calls
   `qore_data_watch_note_write()`, which records the variable in a `thread_local` set of the writing thread (eight
-  entries, then an overflow flag that makes the thread compare all the watches of global variables).  It runs while
+  entries with the Program whose code wrote them, then a mark of overflow for that Program, which makes the thread
+  compare all the watches of global variables and members of the Program at its next event of the Program; the marks
+  of the other Programs, and their entries, are kept until their own events; with more than eight Programs marked,
+  the set has overflowed for all of them until the next event of any of them).  It runs while
   the variable's lock is held: it never allocates, never fails and never calls the debugger.  At the thread's next
   event, `QoreDataWatchRegistry::check()` takes the set and compares only the watches of those variables.  So the
   thread that made the change stops, not another thread that happens to step first.  A read through an lvalue (an
@@ -179,7 +182,12 @@ was destroyed.
   noted, while the thread runs the code of its Program, also for a record that is made after the store, which reads
   nothing of the Program then (the lvalue can have left the Program of a reference that it was reached through, which
   can be deleted then); a Program that adds its first such watch between the test and the store gets the record when
-  the thread records its writes again at its next event.  Each registry keeps the last sequence number it processed
+  the thread records its writes again at its next event of the writing Program, if the thread has one (it does not
+  when it ends first, the debugger is detached, or the Program's watches are removed or disabled first; then the change
+  is seen only with a later write).  A write that the set cannot hold is recorded with the writer's Program whether or
+  not another Program watches, as it is not recorded again.  A record stores the address of its Program, compared
+  only: a record of a deleted Program whose address a new Program got is taken by that Program as its own, and left to
+  a thread that never compares it.  Each registry keeps the last sequence number it processed
   (`foreign_seen`); an event of
   any debugged thread of the Program compares the watches of the anchors recorded by other Programs' code or with no
   Program (all watches of global variables and members if more records than the ring keeps were missed), and reports
