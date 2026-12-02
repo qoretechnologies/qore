@@ -22531,7 +22531,6 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectImpl(const QoreValue& expr, std::s
     that a Phi of the header is given, directly or through other Phis of the body, is not returned
     @param roots the values that the Phis derive from: the element, and the values that the loop derived from it
     (a fused pipeline's map stage values); a root is not returned
-    @param excluded values that are not returned, or nullptr
     @param phi_blocks if not nullptr, receives the block of each Phi returned
 
     @return the Phis of the QoreValue kind of the body's blocks that a root or another such Phi is given, in the order
@@ -22539,7 +22538,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectImpl(const QoreValue& expr, std::s
 */
 static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFunction& func,
         const QoreIRBasicBlock* body_block, size_t first_body_block, const QoreIRBasicBlock* header_block,
-        const std::vector<QoreIRValue>& roots, const std::unordered_set<uint32_t>* excluded = nullptr,
+        const std::vector<QoreIRValue>& roots,
         std::unordered_map<uint32_t, const QoreIRBasicBlock*>* phi_blocks = nullptr) {
     std::vector<std::vector<QoreIRValue>> result(roots.size());
     std::vector<const QoreIRPhiInstruction*> phis;
@@ -22670,7 +22669,7 @@ static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFu
     }
     for (size_t i = 0; i < phis.size(); ++i) {
         uint32_t id = phis[i]->result.id;
-        if (!found[i] || carried.count(id) || (excluded && excluded->count(id))
+        if (!found[i] || carried.count(id)
                 || std::any_of(roots.begin(), roots.end(), [id](const QoreIRValue& r) { return r.id == id; })) {
             continue;
         }
@@ -22691,17 +22690,15 @@ static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFu
     @param first_body_block the index of the first block that the lowering of the body created
     @param header_block the loop's header (see qore_ir_element_phis())
     @param next the loop's IteratorNext instruction
-    @param excluded values that are not released, or nullptr
 */
 static void qore_ir_release_element_phis(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
-        size_t first_body_block, const QoreIRBasicBlock* header_block, QoreIRIteratorNextInstruction* next,
-        const std::unordered_set<uint32_t>* excluded = nullptr) {
+        size_t first_body_block, const QoreIRBasicBlock* header_block, QoreIRIteratorNextInstruction* next) {
     std::vector<QoreIRValue> roots;
     roots.reserve(next->release_values.size() + 1);
     roots.push_back(next->result);
     roots.insert(roots.end(), next->release_values.begin(), next->release_values.end());
     std::vector<std::vector<QoreIRValue>> phis = qore_ir_element_phis(func, body_block, first_body_block,
-        header_block, roots, excluded);
+        header_block, roots);
     if (std::all_of(phis.begin(), phis.end(), [](const std::vector<QoreIRValue>& v) { return v.empty(); })) {
         return;
     }
@@ -22735,7 +22732,7 @@ static std::vector<QoreIRValue> qore_ir_stage_input_phis(const QoreIRFunction& f
         QoreIRValue input, QoreIRValue stage_result) {
     std::unordered_map<uint32_t, const QoreIRBasicBlock*> phi_blocks;
     std::vector<QoreIRValue> phis = std::move(qore_ir_element_phis(func, body_block, first_body_block, nullptr,
-        {input}, nullptr, &phi_blocks).front());
+        {input}, &phi_blocks).front());
     if (phis.empty()) {
         return phis;
     }
@@ -27444,16 +27441,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }
     }
     // a Phi of the stages or of the root that holds the element or a stage's value is released with the value, once
-    // the header's Phis have their incoming values (a fold's accumulator, which the loop carries to the next element,
-    // is not released); the values of a fold's last map stages, which the fold gets, are released when the pipeline
-    // ends (see fold_last_values) (qore#8048)
-    {
-        std::unordered_set<uint32_t> fold_values;
-        for (const QoreIRValue& v : fold_last_values) {
-            fold_values.insert(v.id);
-        }
-        qore_ir_release_element_phis(*builder.getFunction(), body_block, body_block_count, header_block, next_inst,
-            &fold_values);
+    // the header's Phis have their incoming values (qore#8048); not for a fold, whose Phis that give the element are
+    // released with its accumulator's (qore#8050 on an exception), and which the AST interpreter releases after the
+    // accumulator that its next value replaces, which a Phi of the expression can hold (qore#8258).  A Phi of a map
+    // stage is released with the stage's input (see release_stage_input) for a fold too
+    if (!root_accumulator) {
+        qore_ir_release_element_phis(*builder.getFunction(), body_block, body_block_count, header_block, next_inst);
     }
 
     // the blocks that the stages created (a ternary, a short-circuit operator, a nested pipeline) come before the
