@@ -18669,7 +18669,12 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     }
     // the error stays: code generated again from the map (ex: without outlining) finds the slots assigned then
     if (!slots.codegen_error.empty()) {
-        error = ok || error.empty() ? slots.codegen_error : error + "; " + slots.codegen_error;
+        // the error of a failed lowering can already hold it (ex: a nested lowering's)
+        if (ok || error.empty()) {
+            error = slots.codegen_error;
+        } else if (error.find(slots.codegen_error) == std::string::npos) {
+            error += "; " + slots.codegen_error;
+        }
         return false;
     }
     return ok;

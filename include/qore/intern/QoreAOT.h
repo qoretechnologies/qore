@@ -718,11 +718,6 @@ struct AOTSlotMap {
         return rv;
     }
 
-    //! Returns true while native code is generated from the map
-    bool inCodegen() const {
-        return codegen_depth > 0;
-    }
-
     //! Returns a description of the slots assigned while native code was generated, for a compile error
     DLLLOCAL static std::string describeCodegenAllocations(const std::vector<CodegenAllocation>& allocations);
 
