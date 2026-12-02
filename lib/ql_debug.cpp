@@ -130,6 +130,7 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QC_HTTPClient.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QorePasswordHash.h"
 
@@ -21972,8 +21973,30 @@ public:
         onClosedHook();
     }
 
+    DLLLOCAL void markReady() {
+        onConnectionReady();
+    }
+
+    //! Sets the error that the connection reports, as a connection that closed with an error does
+    DLLLOCAL void setErrorInfo(const char* new_err, const char* new_desc) {
+        err = new_err;
+        desc = new_desc;
+    }
+
+    DLLLOCAL QoreHashNode* getReferencedErrorInfo() override {
+        if (err.empty()) {
+            return nullptr;
+        }
+        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        h->setKeyValue("err", new QoreStringNode(err), nullptr);
+        h->setKeyValue("desc", new QoreStringNode(desc), nullptr);
+        return h;
+    }
+
 private:
     std::atomic<int>* destroyed;
+    std::string err;
+    std::string desc;
 };
 
 //! A manager whose new connections have sent their close notification before they are pooled, as a connection
@@ -21999,8 +22022,8 @@ public:
     }
 
     DLLLOCAL HttpClientConnectionBase* swap(HttpClientConnectionBase* neg, HttpClientConnectionBase* concrete,
-            ExceptionSink* xsink) {
-        return qore_http_manager_ops(this).swapNegotiatedConnection(neg, concrete, false, xsink);
+            ExceptionSink* xsink, bool reserve_stream = false) {
+        return qore_http_manager_ops(this).swapNegotiatedConnection(neg, concrete, reserve_stream, xsink);
     }
 
     DLLLOCAL void addPooled(HttpClientConnectionBase* conn, const std::string& key) {
@@ -22064,6 +22087,9 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
     concrete->setManager(*mgr);
     concrete->fireCloseHook();
+    // the swap hands over the stream reservation that the caller's acquire took on the transitional connection
+    // (qore#7309)
+    UT_ASSERT(c, neg->tryReserveStream(), "the caller's stream of the transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv(mgr->swap(*neg, concrete, &xsink), &xsink);
     UT_ASSERT(c, !xsink, "the swap raises nothing");
     UT_ASSERT(c, *rv == concrete, "the caller gets the concrete connection");
@@ -22081,6 +22107,7 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     mgr->addPooled(*neg2, "unit-test.invalid:80");
     UtNotifiedConnection* concrete2 = new UtNotifiedConnection();
     concrete2->setManager(*mgr);
+    UT_ASSERT(c, neg2->tryReserveStream(), "the caller's stream of the second transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv2(mgr->swap(*neg2, concrete2, &xsink), &xsink);
     UT_ASSERT(c, *rv2 == concrete2, "the caller gets the pooled concrete connection");
     UT_ASSERT_EQ(c, 2, rv2->reference_count(), "the pool and the caller hold the concrete connection");
@@ -22093,6 +22120,78 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     mgr->closeAll(&xsink);
     UT_ASSERT(c, !xsink, "the manager closes the pooled connection");
     xsink.clear();
+}
+
+// The swap of an ALPN negotiation that reserves the caller's stream of the concrete connection fails if the
+// concrete connection accepts no request, closed (its close notification has run) or draining (GOAWAY right after
+// SETTINGS): the caller keeps its reservation of the transitional connection, which it releases as for any failed
+// hand-over, and gets no connection that it would treat as reserved (qore#7309: the swap ignored the refusal, and
+// the caller released a reservation that was never taken)
+static void ut_manager_swap_reservation_refused(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    ReferenceHolder<UtNotifiedBeforePoolManager> mgr(new UtNotifiedBeforePoolManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink && mgr, "the manager constructs");
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    // 0: draining, 1: closed, 2: closed with an error, which the caller gets (as a request on it would have)
+    for (int closed = 0; closed < 3; ++closed) {
+        std::string l(closed == 2 ? "a concrete connection closed with an error"
+            : (closed ? "a closed concrete connection" : "a draining concrete connection"));
+        std::atomic<int> concrete_destroyed{0};
+        ReferenceHolder<UtNotifiedConnection> neg(new UtNotifiedConnection(), &xsink);
+        mgr->addPooled(*neg, "unit-test.invalid:80");
+        UT_ASSERT(c, neg->tryReserveStream(), (l + ": the caller's stream of the transitional connection is reserved")
+            .c_str());
+        UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
+        concrete->setManager(*mgr);
+        if (closed == 2) {
+            // the connection's close notification has run, as for one that closed with a TLS error after the
+            // negotiation: the transitional entry is evicted, and the concrete connection is not pooled
+            concrete->setErrorInfo("UT-PEER-RESET", "the peer reset the connection");
+            concrete->setClosed();
+            concrete->fireCloseHook();
+        } else if (closed) {
+            concrete->setClosed();
+        } else {
+            // pooled in the transitional connection's place, but it accepts no request
+            concrete->markReady();
+            concrete->setDraining();
+        }
+        ReferenceHolder<HttpClientConnectionBase> rv(mgr->swap(*neg, concrete, &xsink, true), &xsink);
+        UT_ASSERT(c, !rv, (l + ": the hand-over fails").c_str());
+        UT_ASSERT(c, xsink.isException(), (l + ": the caller gets an error").c_str());
+        if (xsink.isException()) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            const char* expected = closed == 2 ? "UT-PEER-RESET" : "HTTPCLIENT-STATE-ERROR";
+            UT_ASSERT(c, !strcmp(err->c_str(), expected),
+                (l + ": the error: expected " + expected + ", got " + err->c_str()).c_str());
+            if (closed == 2) {
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(desc->c_str(), "the peer reset the connection"),
+                    (l + ": the description is the connection's: " + desc->c_str()).c_str());
+            }
+        }
+        xsink.clear();
+        if (rv) {
+            UT_ASSERT_EQ(c, 0, rv->getPendingStreamCount(), (l + ": the concrete connection has no reservation")
+                .c_str());
+            rv = nullptr;
+        }
+        UT_ASSERT_EQ(c, 1, neg->getPendingStreamCount(),
+            (l + ": the caller keeps its reservation of the transitional connection").c_str());
+        // the caller releases its reservation, as for a failed hand-over
+        if (neg->getPendingStreamCount()) {
+            neg->releaseStreamReservation();
+        }
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        UT_ASSERT_EQ(c, 0, mgr->getPoolSize(), (l + ": no connection is left in the pool").c_str());
+        UT_ASSERT_EQ(c, 1, concrete_destroyed.load(), (l + ": the concrete connection is released").c_str());
+    }
 }
 
 // A connection that is still connecting when its creator pools it can fail on the I/O thread meanwhile: its close
@@ -22971,6 +23070,104 @@ static void ut_manager_streaming_abandon_releases_connection(UnitTestCounters& c
         server.thr.join();
     }
     UT_ASSERT(c, closed_by_client.load(), "the server sees the client close the connection");
+}
+
+//! An HTTP/1.1 connection that the manager may reserve two streams of
+/** The second stream models a request that reserved a stream of a multiplexed connection concurrently and has not
+    submitted it yet; the requests of the tests are submitted on the real HTTP/1.1 connection, one at a time.
+*/
+class DLLLOCAL UtTwoStreamH1Connection : public Http1ClientConnection {
+public:
+    DLLLOCAL UtTwoStreamH1Connection(int port, ExceptionSink* xsink, HttpClientConnectionManagerBase* mgr)
+        : Http1ClientConnection("127.0.0.1", port, false, xsink, mgr) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return 2;
+    }
+};
+
+// The code that takes a stream reservation releases it once, after the submit (qore#7309): requestStreaming()
+// released the reservation of its request twice, as the connection's submit released it too, and so released the
+// reservation of another request of the connection, whose stream could then be reserved by a third request.
+// request() released it once, in the submit; both must leave the reservation of the other request.
+static void ut_manager_request_keeps_concurrent_reservation(UnitTestCounters& c) {
+    for (int streaming = 0; streaming < 2; ++streaming) {
+        std::string l(streaming ? "requestStreaming()" : "request()");
+        ExceptionSink xsink;
+        UtCountingH1Server server;
+        if (server.start() != 0) {
+            UT_ASSERT(c, false, "test server bind/listen failed");
+            return;
+        }
+        server.serveOneResponse();
+
+        HttpClientConnectionManagerBase::Options opts;
+        opts.connect_timeout_ms = 5000;
+        opts.request_timeout_ms = 5000;
+        ReferenceHolder<UtCloseQueueManager> mgr(new UtCloseQueueManager(opts, &xsink), &xsink);
+        ReferenceHolder<UtTwoStreamH1Connection> conn(new UtTwoStreamH1Connection(server.port, &xsink, *mgr),
+            &xsink);
+        UT_ASSERT(c, !xsink, (l + ": the fixtures construct").c_str());
+        if (xsink || !mgr || !conn) {
+            xsink.clear();
+            if (conn) {
+                conn->setManager(nullptr);
+            }
+            server.wakeUnused();
+            return;
+        }
+        bool ready = conn->waitForReadyOrError(5000, &xsink);
+        UT_ASSERT(c, ready && !xsink, (l + ": the connection is ready").c_str());
+        if (!ready || xsink) {
+            xsink.clear();
+            conn->setManager(nullptr);
+            conn->closeConnection(&xsink);
+            xsink.clear();
+            server.wakeUnused();
+            return;
+        }
+        mgr->addPooledForOrigin(*conn, "127.0.0.1", server.port, false);
+
+        // the reservation of another request of the connection, which it has not submitted yet
+        UT_ASSERT(c, conn->tryReserveStream(), (l + ": the other request reserves a stream").c_str());
+        UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), (l + ": one reservation").c_str());
+
+        if (streaming) {
+            QoreChannel* channel_raw = nullptr;
+            int64_t stream_id = mgr->requestStreaming("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, channel_raw, &xsink);
+            ReferenceHolder<QoreChannel> channel(channel_raw, &xsink);
+            UT_ASSERT(c, !xsink && stream_id >= 0 && channel_raw, (l + ": the request is submitted").c_str());
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+            if (channel_raw) {
+                UT_ASSERT_EQ(c, (int64)200, ut_read_streaming_status(channel_raw, &xsink),
+                    (l + ": the request is answered").c_str());
+                channel_raw->close();
+            }
+        } else {
+            ReferenceHolder<QoreHashNode> resp(mgr->request("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, 5000, &xsink, nullptr), &xsink);
+            UT_ASSERT(c, !xsink && resp, (l + ": the request is answered").c_str());
+            if (resp) {
+                UT_ASSERT_EQ(c, (int64)200, resp->getKeyValue("status_code").getAsBigInt(),
+                    (l + ": the response status").c_str());
+            }
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+        }
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, server.accepted.load(), (l + ": the request was served on the pooled connection").c_str());
+
+        // the other request gives up its reservation
+        conn->releaseStreamReservation();
+        UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), (l + ": no reservation is left").c_str());
+        server.wakeUnused();
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        conn->setManager(nullptr);
+    }
 }
 
 // the calls of the hook of ut_manager_new_connection_closed_before_reservation()
@@ -34116,6 +34313,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_streaming_repeats_on_closed_reused_connection(c);
     ut_manager_streaming_repeat_limits(c);
     ut_manager_streaming_abandon_releases_connection(c);
+    ut_manager_request_keeps_concurrent_reservation(c);
     ut_manager_new_connection_closed_before_reservation(c);
     ut_manager_closed_new_connection_detached(c);
     ut_manager_evicted_closed_connection_detached(c);
@@ -34126,6 +34324,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_pool_key_refused_after_close_notification(c);
     ut_manager_new_connection_notified_after_reservation(c);
     ut_manager_swap_concrete_notified(c);
+    ut_manager_swap_reservation_refused(c);
     ut_manager_abandon_multiplexed_keeps_connection(c);
     ut_manager_abandon_completed_request_is_a_no_op(c);
     ut_manager_abandon_runs_while_cancelled(c);
@@ -40385,6 +40584,43 @@ static QoreValue f_dbg_poll_op_release_last_off_thread(const QoreListNode* param
     return rv.release();
 }
 
+//! reserves, reads or releases a stream of a connection of an HTTPClient's connection manager (qore#7309)
+/** @param hc the HTTPClient
+    @param action 1: reserves a stream of a connection to the client's target, as another request of its connection
+    manager does (a pooled connection, or a new one that is not ready yet), and holds it; 0: reads the reservations
+    of the held connection; -1: releases the held reservation
+
+    @return the reservations of the held connection after the action, or -1 if none is held
+
+    @throw DBG-ARGUMENT-ERROR a stream is held already
+*/
+static QoreValue f_dbg_http_client_stream_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<QoreHttpClientObject> hc(get_param_value(params, 0).get<const QoreObject>(), CID_HTTPCLIENT,
+        xsink);
+    if (!hc) {
+        return QoreValue();
+    }
+    return qore_http_client_object_ops(*hc).dbgStreamHold(get_param_value(params, 1).getAsBigInt(), xsink);
+}
+
+//! reads (0) or releases (-1) the stream held by dbg_http_client_stream_hold(), also after its client was deleted
+/** @param action 0: reads the reservations of the held connection; -1: releases the held reservation
+
+    @return the reservations of the held connection after the action, or -1 if none is held
+
+    @throw DBG-ARGUMENT-ERROR a stream is reserved only with a client
+*/
+static QoreValue f_dbg_http_client_stream_hold_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 action = get_param_value(params, 0).getAsBigInt();
+    if (action > 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stream_hold(): a stream is reserved only with "
+            "the HTTPClient argument");
+        return QoreValue();
+    }
+    return qore_http_client_object_ops::dbgStreamHoldImpl(nullptr, action, xsink);
+}
+
 //! disarms the points armed by dbg_http_hold_at() that were not reached
 static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
@@ -43884,6 +44120,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http_hold_clear", f_dbg_http_hold_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_HTTPCLIENT->getTypeInfo(), QORE_PARAM_NO_ARG, "hc", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "action");
+    qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "action");
     qns.addBuiltinVariant("dbg_async_action_locks_held", f_dbg_async_action_locks_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_poll_op_release_program", f_dbg_poll_op_release_program, QCF_NO_FLAGS,

@@ -116,7 +116,11 @@ int HttpClientConnectionBase::getMaxConcurrentStreams() [flags=RET_VALUE_ONLY] {
 }
 
 //! Atomically checks capacity and reserves a stream slot
-/** @return True if a slot was reserved, False if at capacity
+/** The code that takes a reservation owns it and releases it exactly once with releaseStreamReservation(): after the
+    submit of its request returns, whether the submit succeeded or failed, or when it abandons the request without
+    submitting it; no submit releases a reservation (qore#7309)
+
+    @return True if a slot was reserved, False if at capacity
 */
 bool HttpClientConnectionBase::tryReserveStream() {
     return priv->tryReserveStream();
@@ -127,9 +131,10 @@ bool HttpClientConnectionBase::tryReserveStream() {
     active streams of \a op and the reservations reach it.  The active streams are read under the reservation lock,
     which a release of a reservation takes: a submit counts its active stream before it releases its reservation, so
     two requests cannot reserve the last stream of a connection; the draining and closed states are checked after the
-    count, so a connection whose last response ends it is not reserved.  The reservation is released with
-    releaseStreamReservation(); the idle timeout of the connection's operation does not close a connection with a
-    reservation.
+    count, so a connection whose last response ends it is not reserved.  The reservation is released once with
+    releaseStreamReservation() by the code that took it, after the submit of its request returns (on success or
+    failure) or when it abandons the request (qore#7309); the idle timeout of the connection's operation does not
+    close a connection with a reservation.
 
     @param op the poll operation of the connection: an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation
     @param max_streams the most streams of the connection; 0: no limit
@@ -175,10 +180,13 @@ nothing HttpClientConnectionBase::setIdleCloseHold(bool hold) [flags=NAMED_ARGS]
 }
 
 //! Releases a previously-reserved stream slot
-/** Decrements the pending stream count.
+/** Decrements the pending stream count.  Each reservation is released exactly once, by the code that took it, after
+    the submit of its request returns (on success or failure) or when it abandons the request; a release made
+    without a reservation would release the reservation of another request of the connection (qore#7309).  The count
+    does not go below 0: a call made when no stream is reserved has no effect.
 */
 nothing HttpClientConnectionBase::releaseStreamReservation() {
-    priv->releaseStreamReservation();
+    qore_http_client_connection_base_ops(priv).tryReleaseStreamReservation();
 }
 
 //! Returns the current pending (reserved-but-not-yet-submitted) count
