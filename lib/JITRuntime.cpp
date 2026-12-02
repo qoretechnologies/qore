@@ -15260,6 +15260,26 @@ DLLLOCAL bool qore_dbg_jit_force_deopt_enabled() {
 #endif
 #endif
 #ifdef DEBUG
+//! counts a call that the runtime dispatched to the native entry of a method's body in this thread (debug builds only,
+//! for tests: #5578 step 5a-4); defined in the main unit of the JIT runtime, and used by its copies in the units of the
+//! calls that give their arguments (JITRuntimeGivenArgs.cpp, JITRuntimeTakeOver.cpp) as well
+DLLLOCAL void qore_rt_dbg_count_aot_native_method_entry();
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+//! the number of calls that the runtime dispatched to the native entry of a method's body in this thread
+static thread_local int64 aot_native_method_entry_count = 0;
+
+DLLLOCAL void qore_rt_dbg_count_aot_native_method_entry() {
+    ++aot_native_method_entry_count;
+}
+
+//! returns the number of calls that the runtime dispatched to the native entry of a method's body in this thread
+//! (dbg_get_aot_native_method_entry_count()); for the tests that check that the native entries ran
+int64 qore_rt_dbg_aot_native_method_entry_count() {
+    return aot_native_method_entry_count;
+}
+#endif
+#endif
+#ifdef DEBUG
 //! returns the top entry of the runtime local variable stack of the current thread in its current Program, or nullptr
 //! if the stack is empty: the same entry before and after a call means that the call left the stack at the same depth
 [[maybe_unused]] static const LocalVarValue* qore_rt_debug_lvstack_top() {
@@ -26260,7 +26280,8 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     // a method of one int parameter returning int whose normal body published its native entry (#5578 step 5a-4) is
     // called through that entry with the int argument: no parameter is bound, as its body uses neither self nor argv;
     // the call keeps the frame and the return check of the normal body's call
-    if (QoreAOTContext* aot_ctx = (nargs == 1 && num_params == 1 && !use_specialized_ir && uvb->hasCachedAOT())
+    if (QoreAOTContext* aot_ctx = (nargs == 1 && num_params == 1 && !use_specialized_ir && uvb->hasCachedAOT()
+                && uvb->hasCachedFunction())
             ? uvb->getCachedAOTContext() : nullptr) {
         QoreAOTContext::NativeIntUnaryMethodEntry entry
             = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
@@ -26269,6 +26290,9 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
                 && sig->getParamTypeInfo(0) == bigIntTypeInfo && sig->getReturnTypeInfo() == bigIntTypeInfo
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
             int64 value = arg.getAsBigInt();
+#ifdef DEBUG
+            qore_rt_dbg_count_aot_native_method_entry();
+#endif
             if constexpr (CONSUME) {
                 // the argument is an int: its slot holds no reference, but it is cleared as the call consumes it
                 if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {

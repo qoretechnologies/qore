@@ -15294,11 +15294,11 @@ const QoreProgramLocation* qore_ir_get_body_location(const QoreIRFunction& func)
 /** A method is a candidate if it is a public, non-static, non-abstract method of a class without type parameters,
     with a fast entry that takes one native int (or float) argument, the same type as its declared parameter and
     return type, and a pure body summary (a scalar leaf, or an int or float expression), and if the variant that a
-    call with an argument of that type selects is the method itself.  The candidates are grouped by name and type;
-    a group of more than 8 is not used, so that the comparison of their classes stays linear.  Each candidate gets the
-    public strict subclasses' candidates of its group as its overrides (BatchCalleeInfo::scalar_overrides), at most 3
-    (a method with more gets none); the code generator checks each again (context independence is only known after
-    the body summaries).
+    call with an argument of that type selects is the method itself.  Each candidate gets the candidates of the same
+    name and type of its public strict subclasses as its overrides (BatchCalleeInfo::scalar_overrides), at most 3 (a
+    method with more gets none); they are found from each candidate's ancestors, so the candidates of a name in
+    unrelated classes do not change each other's overrides.  The code generator checks each again (context
+    independence is only known after the body summaries).
 
     @return false if cancelled
 */
@@ -15306,11 +15306,8 @@ static bool collectAOTScalarOverrides(
         const std::vector<std::pair<const AbstractQoreFunctionVariant*, const QoreIRFunction*>>& functions,
         std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& callees) {
     using Variant = const AbstractQoreFunctionVariant*;
-    struct Bucket {
-        std::vector<Variant> variants;
-        bool overflow = false;
-    };
-    std::unordered_map<std::string, Bucket> buckets;
+    // the candidates by name and type, and by the ID of their class
+    std::unordered_map<std::string, std::unordered_map<qore_classid_t, Variant>> families;
     size_t count = 0;
     for (const auto& [variant, func] : functions) {
         if (++count % 10 == 0 && qore_check_cancel(nullptr, "AOT scalar override indexing")) {
@@ -15353,42 +15350,66 @@ static bool collectAOTScalarOverrides(
             xsink.clear();
             continue;
         }
-        Bucket& bucket = buckets[method->getNameStr() + (floating ? "\nfloat" : "\nint")];
-        if (!bucket.overflow) {
-            if (bucket.variants.size() == 8) {
-                bucket.variants.clear();
-                bucket.overflow = true;
-            } else {
-                bucket.variants.push_back(variant);
-            }
-        }
+        auto& family = families[method->getNameStr() + (floating ? "\nfloat" : "\nint")];
+        family.emplace(variant->getClass()->getID(), variant);
     }
-    for (auto& [key, bucket] : buckets) {
-        if (++count % 100 == 0 && qore_check_cancel(nullptr, "AOT scalar override families")) {
-            return false;
+    // each candidate is an override of the candidates of its family in its ancestors: the ancestors are walked once
+    // each (a diamond reaches a class through more than one path)
+    std::unordered_set<Variant> bases;
+    std::vector<const QoreClass*> pending;
+    std::unordered_set<qore_classid_t> visited;
+    for (const auto& [key, family] : families) {
+        if (family.size() < 2) {
+            continue;
         }
-        // a deterministic order of the branches
-        std::sort(bucket.variants.begin(), bucket.variants.end(), [](Variant a, Variant b) {
-            return a->getClass()->getNamespacePath(true) < b->getClass()->getNamespacePath(true);
-        });
-        for (Variant base : bucket.variants) {
-            std::vector<Variant>& alternatives = callees.at(base).scalar_overrides;
-            for (Variant child : bucket.variants) {
+        for (const auto& [child_id, child] : family) {
+            const QoreClass* child_class = child->getClass();
+            pending.assign(1, child_class);
+            visited.clear();
+            visited.insert(child_class->getID());
+            while (!pending.empty()) {
                 if (++count % 10 == 0 && qore_check_cancel(nullptr, "AOT scalar override hierarchy")) {
                     return false;
                 }
-                if (base == child || base->getClass()->getID() == child->getClass()->getID()) {
+                const QoreClass* cls = pending.back();
+                pending.pop_back();
+                const BCList* bcl = qore_class_private::getBaseClassList(*cls);
+                if (!bcl) {
                     continue;
                 }
-                ClassAccess access = Public;
-                if (child->getClass()->inHierarchyStrict(*base->getClass(), access) && access == Public) {
-                    alternatives.push_back(child);
+                for (const BCNode* node : *bcl) {
+                    const QoreClass* parent = node->sclass;
+                    if (!parent || !visited.insert(parent->getID()).second) {
+                        continue;
+                    }
+                    pending.push_back(parent);
+                    auto found = family.find(parent->getID());
+                    if (found == family.end()) {
+                        continue;
+                    }
+                    Variant base = found->second;
+                    ClassAccess access = Public;
+                    if (child_class->inHierarchyStrict(*base->getClass(), access) && access == Public) {
+                        callees.at(base).scalar_overrides.push_back(child);
+                        bases.insert(base);
+                    }
                 }
             }
-            if (alternatives.size() > 3) {
-                alternatives.clear();
-            }
         }
+    }
+    for (Variant base : bases) {
+        if (++count % 100 == 0 && qore_check_cancel(nullptr, "AOT scalar override families")) {
+            return false;
+        }
+        std::vector<Variant>& alternatives = callees.at(base).scalar_overrides;
+        if (alternatives.size() > 3) {
+            alternatives.clear();
+            continue;
+        }
+        // a deterministic order of the branches
+        std::sort(alternatives.begin(), alternatives.end(), [](Variant a, Variant b) {
+            return a->getClass()->getNamespacePath(true) < b->getClass()->getNamespacePath(true);
+        });
     }
     return true;
 }

@@ -15387,7 +15387,7 @@ void QoreIRToLLVM::emitNativeMethodBinding(llvm::Module& module, llvm::Function*
     bind_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
     // in the block before the entry of the code (locals_entry), which is split at its branch to the entry: the code of
     // the entry block is lowered later into that block
-    if (!locals_entry || !locals_entry->getTerminator()) {
+    if (!locals_entry || !qoreGetTerminator(locals_entry)) {
         return;
     }
     llvm::BasicBlock* cont_bb = locals_entry->splitBasicBlock(locals_entry->getTerminator(),
