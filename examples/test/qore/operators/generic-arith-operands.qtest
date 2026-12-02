@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT code generation of the generic arithmetic and bitwise opcodes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class GenericArithOperandsTest
+
+#! the generic arithmetic and bitwise operators give the result of the AST operators in every mode (qore#8275)
+/** The IR interpreter evaluates the generic opcodes (AddAny, SubAny, MulAny, AndAny, OrAny, XorAny: +, -, *, &, | and
+    ^ on operands whose types are not known, or that may both be NOTHING) for two operands that are inline ints, inline
+    floats or NOTHING without building an AST operator node, and with the node for every other operand.
+
+    \c generic-arith-operands/operands.q prints the results of the operators for every pair of operands of every type
+    (ints in and out of the inline range, int overflow, NOTHING, signed zeros, NaN, infinities, a float stored as a
+    node, numbers, strings, bools, dates, containers, an object, a char): every mode must print the AST output.
+
+    \c generic-arith-operands/counters.q prints in IR mode how the IR interpreter evaluated each operation (debug
+    counters of the library): each operation is one evaluation of a generic opcode, without the node exactly when both
+    operands are inline ints, inline floats or NOTHING.
+*/
+class GenericArithOperandsTest inherits QUnit::Test {
+    public {
+        #! the operands of values.qc whose values are stored inline as ints or floats, or NOTHING
+        const FastOperands = {
+            "0": True, "1": True, "-1": True, "7": True, "-7": True, "INT48_MAX": True, "INT48_MIN": True,
+            "3037000500": True, "-3037000500": True, "NOTHING": True, "0.0": True, "-0.0": True, "1.5": True,
+            "-2.25": True, "1e300": True, "-1e300": True, "nan": True, "inf": True, "-inf": True, "2^63f": True,
+        };
+
+        #! the operands of values.qc
+        const Operands = (
+            "0", "1", "-1", "7", "-7", "INT48_MAX", "INT48_MIN", "INT48_MAX+1", "INT48_MIN-1", "3037000500",
+            "-3037000500", "INT64_MAX", "INT64_MIN", "NOTHING", "0.0", "-0.0", "1.5", "-2.25", "1e300", "-1e300",
+            "nan", "-nan", "inf", "-inf", "2^63f", "-3e307", "1.5n", "\"3\"", "\"abc\"", "True", "False", "date",
+            "1D", "list", "hash", "binary", "NULL", "object", "char",
+        );
+
+        const Ops = ("+", "-", "*", "&", "|", "^");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/generic-arith-operands";
+    }
+
+    constructor() : QUnit::Test("generic arithmetic operands", "1.0", \ARGV) {
+        addTestCase("the AST interpreter prints the expected results", \astTest());
+        addTestCase("the results of the AST operators in every mode", \modesTest());
+        addTestCase("the IR tier of tiered execution gives the results of the AST operators", \irTierTest());
+        addTestCase("expected results of selected operations", \selectedResultsTest());
+        addTestCase("the IR interpreter evaluates the inline operands without an operator node", \countersTest());
+        set_return_value(main());
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/operands.expected");
+    }
+
+    private string command(string mode, string script) {
+        return sprintf("%s -b --enable-debug --exec-mode=%s %s/%s", qore_bin, mode, dir, script);
+    }
+
+    astTest() {
+        assertEq(expected(), ExecModeHarness::run_stdout(command("ast", "operands.q")));
+    }
+
+    modesTest() {
+        string exp = expected();
+        # the AST output of this build and platform as well as the expected output
+        string ast = ExecModeHarness::run_stdout(command("ast", "operands.q"));
+        foreach string mode in (("ir", "jit", "tiered")) {
+            string out = ExecModeHarness::run_stdout(command(mode, "operands.q"));
+            assertEq(ast, out, mode + " vs ast");
+            assertEq(exp, out, mode);
+        }
+    }
+
+    irTierTest() {
+        assertEq(expected(), ExecModeHarness::run_ir_tier(command("tiered", "operands.q")));
+    }
+
+    #! checks the lines of the expected output for the cases that the fast path computes, so that the expected output
+    #! itself is checked against the semantics of the operators
+    selectedResultsTest() {
+        hash<string, string> res;
+        foreach string line in (expected().split("\n")) {
+            *list<*string> m = (line =~ x/^(.*): (.*)$/);
+            if (m) {
+                res{m[0]} = m[1];
+            }
+        }
+        hash<string, string> checks = {
+            # NOTHING with NOTHING
+            "+ NOTHING NOTHING": "nothing null",
+            "- NOTHING NOTHING": "nothing null",
+            "* NOTHING NOTHING": "nothing null",
+            "& NOTHING NOTHING": "integer 0",
+            "| NOTHING NOTHING": "integer 0",
+            "^ NOTHING NOTHING": "integer 0",
+            # an int with NOTHING: NOTHING is 0, and x - NOTHING is x
+            "+ 7 NOTHING": "integer 7",
+            "+ NOTHING 7": "integer 7",
+            "- 7 NOTHING": "integer 7",
+            "- NOTHING 7": "integer -7",
+            "* 7 NOTHING": "integer 0",
+            "* NOTHING 7": "integer 0",
+            "& 7 NOTHING": "integer 0",
+            "| NOTHING 7": "integer 7",
+            "^ 7 NOTHING": "integer 7",
+            # a float with NOTHING: NOTHING is 0.0, but x - NOTHING is x itself
+            "+ -0.0 NOTHING": "float 0.0",
+            "+ NOTHING -0.0": "float 0.0",
+            "- -0.0 NOTHING": "float -0.0",
+            "- NOTHING 1.5": "float -1.5",
+            "- NOTHING 0.0": "float 0.0",
+            "* NOTHING -2.25": "float -0.0",
+            "* NOTHING inf": "float nan",
+            "& 1.5 NOTHING": "integer 0",
+            "| 2^63f NOTHING": "integer 9223372036854775807",
+            "^ nan 7": "integer 7",
+            # ints and floats
+            "+ 7 1.5": "float 8.5",
+            "- 1.5 7": "float -5.5",
+            "* -7 -2.25": "float 15.75",
+            "& 7 -2.25": "integer 6",
+            "| 7 -1": "integer -1",
+            "^ 7 -7": "integer -2",
+            # inline ints: results out of the inline range and int64 overflow (wrapping)
+            "+ INT48_MAX 1": "integer 140737488355328",
+            "- INT48_MIN 1": "integer -140737488355329",
+            "* INT48_MAX INT48_MAX": "integer -281474976710655",
+            "* 3037000500 3037000500": "integer -9223372036709301616",
+            "* -3037000500 3037000500": "integer 9223372036709301616",
+            # int64 overflow of the operator node
+            "+ INT64_MAX 1": "integer -9223372036854775808",
+            "- INT64_MIN 1": "integer 9223372036854775807",
+            "* INT64_MIN -1": "integer -9223372036854775808",
+            # other operand types
+            "+ \"3\" 7": "string \"37\"",
+            "* \"3\" 7": "integer 21",
+            "+ 1.5n NOTHING": "number 1.5",
+        };
+        foreach hash<auto> c in (checks.pairIterator()) {
+            assertEq(c.value, res{c.key}, c.key);
+        }
+    }
+
+    countersTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the counters of the IR interpreter are only registered in a library-debug build");
+        }
+        string out = ExecModeHarness::run_stdout(command("ir", "counters.q"));
+        hash<string, string> res;
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/^(.*): ([0-9]+ [0-9]+)$/);
+            if (m) {
+                res{m[0]} = m[1];
+            }
+        }
+        int fast = 0;
+        int node = 0;
+        foreach string op in (Ops) {
+            foreach string l in (Operands) {
+                foreach string r in (Operands) {
+                    string label = sprintf("%s %s %s", op, l, r);
+                    # every operation is one evaluation of a generic opcode
+                    string exp = (FastOperands{l} && FastOperands{r}) ? "1 0" : "0 1";
+                    assertEq(exp, res{label}, label);
+                    if (exp == "1 0") {
+                        ++fast;
+                    } else {
+                        ++node;
+                    }
+                }
+            }
+        }
+        # both paths are tested for every operator
+        assertEq(6 * 20 * 20, fast);
+        assertEq(6 * (39 * 39 - 20 * 20), node);
+
+        # operands of or-nothing types
+        foreach string label in (("*int + null null", "*int + null 4", "*int + 3 null", "*float * null null",
+                "*float * null -2.0", "*float * 1.5 null")) {
+            assertEq("1 0", res{label}, label);
+        }
+    }
+}
