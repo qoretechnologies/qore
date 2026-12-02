@@ -12244,45 +12244,6 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
 
 std::atomic<bool> qore_host_attestation_used{false};
 
-// INTEGRATION POINT (qore#8256 fix-up) ---------------------------------------------------------------------------
-// The two functions and the struct below are fail-closed STUBS of the helper that the #8256 fix-up adds, with exactly
-// its shape (declared there in qore_thread_intern.h):
-//   bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx);
-//   struct QoreThreadOriginFacts { bool untrusted_context; QoreParseOptions caller_restrictions; bool under_barrier; };
-//   void qore_get_thread_origin_facts(QoreThreadOriginFacts&);
-// Wiring it is a drop-in: delete the stubs and drop the "_stub"/"Stub" suffixes at their uses in
-// qore_walk_call_chain().  Until then the stubs refuse more than the helper will (host code in a system-policy context
-// continued on another thread, for example), never less.
-
-//! STUB of QoreThreadOriginFacts (qore#8256 fix-up)
-struct QoreThreadOriginFactsStub {
-    //! the thread's inherited or continued sandbox context is untrusted
-    bool untrusted_context = true;
-    //! the restrictions of the code that started the thread or submitted its work
-    QoreParseOptions caller_restrictions;
-    //! the inherited state was captured under the current barrier
-    bool under_barrier = true;
-};
-
-//! STUB of qore_sandbox_context_is_untrusted() (qore#8256 fix-up): every context counts as untrusted (fails closed)
-static bool qore_sandbox_context_is_untrusted_stub(const QoreSandboxContext* ctx) {
-    (void)ctx;
-    return true;
-}
-
-//! STUB of qore_get_thread_origin_facts() (qore#8256 fix-up): any inherited or continued sandbox context counts as
-//! untrusted, and any active module initialization barrier as a barrier (fails closed)
-static void qore_get_thread_origin_facts_stub(QoreThreadOriginFactsStub& facts) {
-    ThreadData* td = thread_data.get();
-    facts = QoreThreadOriginFactsStub();
-    if (!td) {
-        return;
-    }
-    facts.untrusted_context = td->sandbox_context || td->inherited_sandbox_context;
-    facts.caller_restrictions = td->thread_caller_restrictions;
-    facts.under_barrier = !td->module_init_barriers.empty();
-}
-// END OF INTEGRATION POINT --------------------------------------------------------------------------------------
 
 //! returns true if the code of a Program is library module code: neutral for the attestation's walk
 static bool qore_attestation_pgm_is_library(const QoreProgram* pgm) {
@@ -12412,16 +12373,24 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
     // every provenance frame on the thread: the closures, call references and objects called with a recorded origin
     for (const QoreSandboxProvenanceHelper* p = td->sandbox_provenance; p; p = p->getPrevious()) {
         const QoreSandboxContext* ctx = p->getContext();
-        if (ctx && (ctx->attest_untrusted || qore_sandbox_context_is_untrusted_stub(ctx))) {
+        if (ctx && (ctx->attest_untrusted || qore_sandbox_context_is_untrusted(ctx))) {
             w.fail(QAR_TAINTED_PROVENANCE, true);
             return;
+        }
+        // a reference that another Program created: a frame of that Program (0 if it no longer exists)
+        if (ctx && ctx->attest_creator_id) {
+            w.mask &= qore_program_private::getAttestationMaskById(ctx->attest_creator_id);
+        }
+        // and one created on a thread whose origin was not clean for every attestation of its code
+        if (ctx) {
+            w.mask &= ctx->attest_origin_mask;
         }
     }
     // the thread's inherited state: the facts of the helper shared with qore_get_immediate_caller(), applied
     // unconditionally (no library code exemption at any frame); a barrier fails closed
     {
-        QoreThreadOriginFactsStub facts;
-        qore_get_thread_origin_facts_stub(facts);
+        QoreThreadOriginFacts facts;
+        qore_get_thread_origin_facts(facts);
         if (facts.under_barrier) {
             w.fail(QAR_BARRIER, false);
             return;
@@ -12485,6 +12454,11 @@ void qore_set_thread_worker_root() {
     if (td) {
         td->chain_origin = QoreChainOrigin::workerRoot();
     }
+}
+
+QoreChainOrigin qore_thread_chain_origin() {
+    ThreadData* td = thread_data.get();
+    return td ? td->chain_origin : QoreChainOrigin();
 }
 
 bool qore_thread_chain_origin_not_clean() {
@@ -13557,6 +13531,8 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     // the chain origin and the attestation tag go with the work (qore#8257)
     chain_origin = src->chain_origin;
     attest_untrusted = src->attest_untrusted;
+    attest_creator_id = src->attest_creator_id;
+    attest_origin_mask = src->attest_origin_mask;
     // copied first, as they can throw std::bad_alloc; the references below are taken only after that
     program_ids = src->program_ids;
     budgets = src->budgets;

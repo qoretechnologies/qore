@@ -83,15 +83,27 @@ void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref
 static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenceNode* ref,
         const QoreProgram* code_pgm);
 
-//! tags a call reference or closure for the host attestation's walk (qore#8257); see QoreSandboxContext::attest_untrusted
-[[gnu::noinline, gnu::cold]] static void qore_tag_call_reference_attest_untrusted(const ResolvedCallReferenceNode* ref) {
+//! tags a call reference or closure for the host attestation's walk (qore#8257); see
+//! QoreSandboxContext::attest_untrusted
+/** @param ref the reference
+    @param creator_id 0: untrusted code created it (or code on a thread that is not clean); else the ID of the Program
+    whose code created it (see QoreSandboxContext::attest_creator_id)
+*/
+[[gnu::noinline, gnu::cold]] static void qore_tag_call_reference_attest_untrusted(const ResolvedCallReferenceNode* ref,
+        qore_program_id_t creator_id = 0, uint64_t origin_mask = ~static_cast<uint64_t>(0)) {
     auto& registry = call_reference_provenance_registry();
     // the context that the reference's construction recorded, if any: only the constructing thread adds or changes it
     if (call_reference_provenance_count.load(std::memory_order_relaxed)) {
         std::unique_lock<std::shared_mutex> lock(registry.mutex);
         auto i = registry.contexts.find(ref);
         if (i != registry.contexts.end()) {
-            i->second->attest_untrusted = true;
+            if (creator_id) {
+                i->second->attest_creator_id = creator_id;
+            } else if (~origin_mask) {
+                i->second->attest_origin_mask &= origin_mask;
+            } else {
+                i->second->attest_untrusted = true;
+            }
             return;
         }
     }
@@ -99,7 +111,13 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
     std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false, false,
         QoreSandboxContext::ModuleCleanupFlagsOnly::Flags));
     context->reference = true;
-    context->attest_untrusted = true;
+    if (creator_id) {
+        context->attest_creator_id = creator_id;
+    } else if (~origin_mask) {
+        context->attest_origin_mask = origin_mask;
+    } else {
+        context->attest_untrusted = true;
+    }
     std::unique_lock<std::shared_mutex> lock(registry.mutex);
     registry.contexts.emplace(ref, context.get());
     context.release();
@@ -118,6 +136,31 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
             && code_pgm && !qore_program_is_module_inline(code_pgm) && !qore_program_code_is_untrusted(code_pgm)
             && (qore_calling_code_is_untrusted() || qore_thread_chain_origin_not_clean())) {
         qore_tag_call_reference_attest_untrusted(ref);
+        return;
+    }
+    // and a reference that the code of another Program that is not a module's creates to it records that Program, if
+    // it is not in every allowed set that the code's Program is in (identity: an unrestricted Program outside the
+    // allowed set of an attestation); the masks are 0 until an attestation exists, so this costs one comparison of
+    // Programs for a reference to the creating code's own Program, and two loads otherwise
+    // (and a reference or closure created on a thread whose origin is clean, but not for every attestation of the
+    // code: a thread that such a Program started records that origin)
+    if (code_pgm && !qore_program_is_module_inline(code_pgm)) {
+        const uint64_t code_mask = qore_program_private::get(*const_cast<QoreProgram*>(code_pgm))
+            ->attestation_mask.load(std::memory_order_acquire);
+        if (!code_mask) {
+            return;
+        }
+        const QoreProgram* creator = getProgram();
+        if (creator && creator != code_pgm && !qore_program_is_module_inline(creator)
+                && (qore_program_private::get(*const_cast<QoreProgram*>(creator))
+                    ->attestation_mask.load(std::memory_order_acquire) & code_mask) != code_mask) {
+            qore_tag_call_reference_attest_untrusted(ref, creator->getProgramId());
+            return;
+        }
+        const QoreChainOrigin origin = qore_thread_chain_origin();
+        if (origin.isClean() && (origin.mask & code_mask) != code_mask) {
+            qore_tag_call_reference_attest_untrusted(ref, 0, origin.mask);
+        }
     }
 }
 

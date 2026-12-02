@@ -3694,7 +3694,7 @@ static bool SandboxManager::isImmediateCallerModule(string module) [flags=RET_VA
     return *info.module_name == str->c_str();
 }
 
-//! Creates the host's attestation, which host services use to tell whether an operation originates in an authorized host context
+//! Creates the attestation of the host, which its services use to tell that an operation runs for the host
 /** The calling code's %Program is the attestation's owner; it and the Programs in @p also_trusted form its allowed
     set, which cannot be changed.  See @ref Qore::HostAttestation "HostAttestation" for the semantics.
 

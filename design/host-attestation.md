@@ -65,6 +65,14 @@ having existed in the process (`qore_program_restrictions_seen`, `qore_sandboxed
 share its node; the bindings of `SandboxManager::bindCall()` and the capabilities keep the tag of the callback or of a
 binding that they unwrap.  `HostAttestation::untrusted()` returns a binding with the tag.
 
+For identity, a reference to the code of a Program that is in an allowed set records, besides, the Program whose code
+created it when that Program is not in every allowed set that the code's Program is in
+(`QoreSandboxContext::attest_creator_id`, whose current mask the walk looks up by ID; 0 once it is deleted), and the
+origin mask of the creating thread when that mask lacks bits of the code's Program's mask
+(`QoreSandboxContext::attest_origin_mask`): a reference that an unrestricted Program outside the allowed set created to
+the host's code, or a host closure created on a thread that such a Program started, is not attested when the host calls
+it.  The masks are 0 until an attestation exists, so before that this costs a load and a branch per creation.
+
 ## Foreign-language code
 
 The language modules (python, jni, v8) push a `QoreExternalStackLocation` when their code calls Qore code; the

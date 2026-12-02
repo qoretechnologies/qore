@@ -35,6 +35,9 @@
 #include <atomic>
 #include <cstdint>
 
+#include "qore/common.h"
+#include "qore/QoreSandboxManager.h"
+
 class ThreadData;
 
 //! The states of the origin of a call chain (qore#8257); see QoreChainOrigin
@@ -151,6 +154,9 @@ DLLLOCAL void qore_set_thread_worker_root();
 /** Used to tag the call references and closures that host code creates on such a thread
 */
 DLLLOCAL bool qore_thread_chain_origin_not_clean();
+
+//! returns the current thread's root origin, narrowed by the captures applied (qore#8257)
+DLLLOCAL QoreChainOrigin qore_thread_chain_origin();
 
 //! counts a stack location of an external module on the current thread's stack (qore#8257)
 DLLLOCAL void qore_thread_external_frame_enter();
