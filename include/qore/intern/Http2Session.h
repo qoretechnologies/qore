@@ -1678,7 +1678,8 @@ private:
     DLLLOCAL void resetBoundBody(int32_t stream_id);
     //! Removes the bodies whose END_STREAM frame has been written to the socket; called under m (qore#7653)
     DLLLOCAL void updateBoundBodiesWritten();
-    //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under m
+    //! Sets has_active_input_streams_ for the pumped and the bounded bodies and for a pending deferred_bound_error,
+    //! so that the connection's operation processes its bodies and so raises that error; called under m (qore#7280)
     DLLLOCAL void updateActiveInputStreams();
     //! Ends a body that a bound ended (qore#7653)
     /** A body whose END_STREAM frame has not been serialized has its stream reset and its buffered data released; it
@@ -1767,7 +1768,13 @@ public:
         bool& verdict);
 
     //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
-    /** A connection with a body waiting for its client is checked without a socket event (qore#7280)
+    /** A connection with a body waiting for its client is checked without a socket event (qore#7280).  While a
+        deferred_bound_error is pending, 0 is returned, so that the connection's operation raises it at its next poll.
+
+        A connection operation that polls already when the error is recorded (as when HttpServer runs a streaming poll
+        operation on a handler thread while the connection's reader operation is registered) is not woken for it: it
+        raises the error at its next pass, which the timeout that it got from here before brings at most one check
+        interval of the minimum rate later, or at the next socket event if that is sooner.
     */
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
 

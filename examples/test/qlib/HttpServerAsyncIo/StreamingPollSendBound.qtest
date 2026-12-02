@@ -445,7 +445,9 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
                     }
                     *hash<SocketPollInfo> info = h2op.continuePoll();
                     if (info && !h2op.goalReached()) {
-                        Socket::poll((info,), 100ms);
+                        # the operation runs again on its socket's events or its timer hint; the deadline is only a
+                        # hang guard
+                        Socket::poll((info,), max(1, (deadline - clock_get_monotonic_us()) / 1000));
                     }
                 }
                 s.setHttp2InputStreamSendBound(MinRate, RateWindow);
@@ -514,7 +516,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             }
             *hash<SocketPollInfo> info = op.continuePoll();
             if (info && !op.goalReached()) {
-                Socket::poll((info,), 100ms);
+                # the operation runs again on its socket's events or its timer hint; the deadline is only a hang guard
+                Socket::poll((info,), max(1, (deadline - clock_get_monotonic_us()) / 1000));
             }
         }
     }
