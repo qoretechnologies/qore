@@ -6933,12 +6933,61 @@ bool qore_class_private::isOrHasBuiltinAncestor() const {
     if (state >= 0) {
         return state;
     }
+    // an iterative walk, so that the depth of the hierarchy does not use the thread's stack (qore#8299); the classes
+    // whose whole hierarchy has been walked are kept, as none of them has a builtin ancestor if the walk finds none
     bool rv = false;
     if (scl) {
+        HierarchyWalkStack<const qore_class_private*> stack;
+        std::vector<const qore_class_private*> walked;
+        // only a class reached through two paths can be seen twice, which takes a class with two base classes
+        std::unordered_set<const qore_class_private*> seen;
+        bool multi = scl->size() > 1;
         for (const BCNode* node : *scl) {
-            if (node->sclass && qore_class_private::get(*node->sclass)->isOrHasBuiltinAncestor()) {
+            if (node->sclass) {
+                stack.push(qore_class_private::get(*node->sclass));
+            }
+        }
+        while (!stack.empty()) {
+            const qore_class_private* c = stack.back();
+            stack.pop();
+            // not counted as a step of the walks that QORE_CLASS_HIERARCHY_WALK_STEP() measures (the constructor
+            // walks, see diamond-hierarchy-steps.qtest): this walk runs once per committed class, and expands each
+            // class once
+            if (c->sys) {
                 rv = true;
                 break;
+            }
+            signed char c_state = c->builtin_ancestor_state.load(std::memory_order_relaxed);
+            if (c_state > 0) {
+                rv = true;
+                break;
+            }
+            if (!c_state) {
+                // known: none in its hierarchy
+                continue;
+            }
+            if (multi && !seen.insert(c).second) {
+                continue;
+            }
+            walked.push_back(c);
+            if (c->scl) {
+                if (!multi && c->scl->size() > 1) {
+                    multi = true;
+                    seen.insert(walked.begin(), walked.end());
+                }
+                for (const BCNode* node : *c->scl) {
+                    if (node->sclass) {
+                        stack.push(qore_class_private::get(*node->sclass));
+                    }
+                }
+            }
+        }
+        // a committed class's hierarchy no longer changes: no committed class walked has a builtin ancestor
+        if (!rv) {
+            for (const qore_class_private* c : walked) {
+                if (c->committed) {
+                    c->builtin_ancestor_state.store(0, std::memory_order_relaxed);
+                }
             }
         }
     }
