@@ -8754,14 +8754,16 @@ void QoreModuleManager::delUser() {
     // module code entered without it leave it first, so that the teardown below waits for every thread in it (see
     // qore_stop_module_uncounted_entries())
     qore_stop_module_uncounted_entries();
-    // and no other thread can enter module code from now on; those that are in it are waited for below
-    qore_close_module_programs();
 
     // a foreign thread runs module code that nothing will end: the modules are left as they are (see
-    // qore_cleanup() and qore_program_private::leaveForeignThreads())
+    // qore_cleanup() and qore_program_private::leaveForeignThreads()); check before closing module Programs so
+    // an already-entered foreign thread can still promote its uncounted entry via takeModuleThreadCount()
     if (qore_foreign_threads_in_module_code.load(std::memory_order_acquire)) {
         return;
     }
+
+    // and no other thread can enter module code from now on; those that are in it are waited for below
+    qore_close_module_programs();
 
 #ifdef HAVE_SIGNAL_HANDLING
     // the signal handlers that module code set belong to the module's Program; the signal thread runs until the end of

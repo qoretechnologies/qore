@@ -179,6 +179,11 @@ DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference
 typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
 
+//! called right before a thread takes a counted entry into another Program (ProgramThreadCountContextHelper::
+//! setOtherProgram() before pp->incThreadCount(), and QoreNativeCallProgramPin::pinOther() before
+//! pp->enterWithoutContext()); called with no lock held; set by dbg_hold_program_entry_before_count() (qore#8252)
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_before_count_hook;
+
 //! called by the fast paths of native code that call a closure when they read the signature of the closure's code
 //! (closureDirectArgsNeedNoBinding() in JITRuntime.cpp), with the Program of the code; set by dbg_hold_program_entry()
 typedef void (*qore_dbg_program_code_read_hook_t)(const QoreProgram* pgm);

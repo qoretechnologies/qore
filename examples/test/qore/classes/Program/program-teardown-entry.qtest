@@ -72,6 +72,9 @@ public namespace ClosureModule {
                 "deleted", mode), \callWhileFunctionProgramDeleted(), ("--exec-mode=" + mode,));
             addTestCase(sprintf("%s: a call of a closure of a module from another Program while the module "
                 "cleanup runs", mode), \callModuleClosureDuringCleanup(), ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: module cleanup closing between uncounted stop and counted entry refuses "
+                "the entry atomically (qore#8252)", mode), \callModuleClosureClosesBeforeCount(),
+                ("--exec-mode=" + mode,));
             foreach string kind in (keys ClosureKinds) {
                 addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
                     "is deleted", mode, kind), \callWhileClosureProgramDeleted(), ("--exec-mode=" + mode, kind));
@@ -517,6 +520,67 @@ printf(\"before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=%y stopped
         assertRegex("before=6 held=True early=False waiting=True continued=True rv=6 err=null stopped=True",
             r.output, sprintf("the call held the module's Program before it read anything of the closure's code, "
             "and the module cleanup waited for it: %s", r.output));
+    }
+
+    #! module cleanup closing after uncounted entries stop but before counted entry is refused atomically (qore#8252)
+    /** Holds the entering thread right before the counted entry (ProgramThreadCountContextHelper::setOtherProgram()
+        in ast/ir and QoreNativeCallProgramPin::pinOther() in jit/tiered), closes module Programs and completes
+        waitForTermination() on the module's Program while it is held, and then lets it continue.  Because the closed
+        check and counted entry are atomic under the Program's lock, the call is refused with PROGRAM-ERROR instead of
+        entering the closed Program after waitForTermination() has already proceeded.
+    */
+    callModuleClosureClosesBeforeCount(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_scalar();
+int sub run(code c, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += c(i);
+    }
+    return t;
+}
+int before;
+for (int i = 0; i < 5; ++i) {
+    before = run(c, 3);
+}
+# stop uncounted entries first so the next call takes the counted entry path
+call_function(\"dbg_stop_module_uncounted_entries_async\");
+bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+call_function(\"dbg_hold_program_entry_before_count\", c);
+*int rv;
+*string err;
+*string desc;
+Counter done(1);
+background sub () {
+    try {
+        rv = run(c, 3);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+        desc = ex.desc;
+    }
+    done.dec();
+}();
+bool held = call_function(\"dbg_wait_program_entry_held\", " + StepTimeout + ");
+*bool closed;
+if (held) {
+    closed = call_function(\"dbg_close_module_programs_and_wait\", c);
+}
+bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
+done.waitForZero();
+printf(\"before=%y stopped=%y held=%y closed=%y continued=%y rv=%y err=%y closed_desc=%y\\n\", before, stopped,
+    held, closed, continued, rv, err, desc =~ /cannot be entered by another thread while the modules are deleted/);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("before=6 stopped=True held=True closed=True continued=True rv=null err=\"PROGRAM-ERROR\" "
+            "closed_desc=True", r.output, sprintf("the counted entry saw module Programs closed atomically under "
+            "plock and refused with PROGRAM-ERROR: %s", r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID

@@ -587,6 +587,13 @@ DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const
 */
 DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
 
+//! Returns true if module cleanup has closed module-lifetime Programs to the current thread (qore#8252)
+DLLLOCAL bool qore_module_programs_closed_current();
+//! Records a module-entry refusal on the current thread and raises PROGRAM-ERROR on \a xsink if non-null (qore#8252)
+DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
+//! Returns the description of the module-programs-closed PROGRAM-ERROR (qore#8252)
+DLLLOCAL const char* qore_module_programs_closed_desc();
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
@@ -3413,6 +3420,11 @@ public:
         // grab program-level lock
         AutoLocker al(plock);
 
+        if (__builtin_expect(module_lifetime.load(std::memory_order_acquire)
+                && qore_module_programs_closed_current(), 0)) {
+            qore_raise_module_programs_closed_current(xsink);
+            return -1;
+        }
         if (ptid) {
             xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore no "
                 "new threads can be started in it");
@@ -3592,6 +3604,10 @@ public:
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
+        if (moduleClosedForEntryIntern(tid)) {
+            qore_raise_module_programs_closed_current(xsink);
+            return -1;
+        }
         if (!canEnterIntern(tid)) {
             if (xsink) {
                 xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
@@ -3630,7 +3646,7 @@ public:
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
-        if (!canEnterIntern(tid) || !parseRefusesEntryIntern(tid)) {
+        if (!canEnterIntern(tid) || moduleClosedForEntryIntern(tid) || !parseRefusesEntryIntern(tid)) {
             return false;
         }
         countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
@@ -3665,7 +3681,7 @@ public:
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
-        if (!canEnterIntern(tid)) {
+        if (!canEnterIntern(tid) || moduleClosedForEntryIntern(tid)) {
             return false;
         }
         countThreadEntryIntern(tid, tid == q_gettid() && q_thread_is_foreign());
@@ -3688,6 +3704,16 @@ public:
     DLLLOCAL bool foreignEntryRefusedIntern(int tid) const {
         return foreign_teardown_tid && tid != foreign_teardown_tid && ptid != tid && tid == q_gettid()
             && q_thread_is_foreign() && tidmap.find(tid) == tidmap.end();
+    }
+
+    //! Returns true if this is a module-lifetime Program closed for new entries by another thread (qore#8252)
+    /** Called with plock held.  A thread already counted in tidmap is allowed to re-enter (nested calls,
+        destructors, or lvalue references via QoreReferenceProgramHelper) because waitForTermination() is
+        already waiting for it to leave.
+    */
+    DLLLOCAL bool moduleClosedForEntryIntern(int tid) const {
+        return __builtin_expect(module_lifetime.load(std::memory_order_acquire)
+            && qore_module_programs_closed_current() && tidmap.find(tid) == tidmap.end(), 0);
     }
 
     //! see canEnterIntern()
@@ -3816,6 +3842,10 @@ public:
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         AutoLocker al(plock);
+        if (moduleClosedForEntryIntern(tid)) {
+            qore_raise_module_programs_closed_current(xsink);
+            return -1;
+        }
         // a foreign thread is refused once the teardown at the end of the process has begun, as by canEnterIntern()
         if (ptid || foreignEntryRefusedIntern(tid)) {
             xsink->raiseException("PROGRAM-ERROR", "the Program has already been deleted; its code cannot be "
@@ -3892,6 +3922,10 @@ public:
         // grab program-level lock
         AutoLocker al(plock);
 
+        if (moduleClosedForEntryIntern(tid)) {
+            qore_raise_module_programs_closed_current(xsink);
+            return -1;
+        }
         if (!canEnterIntern(tid)) {
             if (xsink) {
                 xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
@@ -3930,6 +3964,10 @@ public:
         // grab program-level lock
         AutoLocker al(plock);
 
+        if (moduleClosedForEntryIntern(tid)) {
+            qore_raise_module_programs_closed_current(nullptr);
+            throw QoreStandardException("PROGRAM-ERROR", "%s", qore_module_programs_closed_desc());
+        }
         if (!canEnterIntern(tid)) {
             throw QoreStandardException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
                 "therefore cannot be accessed at runtime");
@@ -4374,7 +4412,8 @@ public:
     */
     DLLLOCAL bool tryHoldForCompile() {
         AutoLocker al(plock);
-        if (ptid) {
+        if (ptid || __builtin_expect(module_lifetime.load(std::memory_order_acquire)
+                && qore_module_programs_closed_current(), 0)) {
             return false;
         }
         ++compile_holds;
