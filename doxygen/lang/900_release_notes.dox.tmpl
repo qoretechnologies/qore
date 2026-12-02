@@ -4811,9 +4811,6 @@
     - a breakpoint set with a file name other than the one the file was parsed with, such as an absolute path, found
       no statement (see @ref debugging_breakpoints;
       <a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)
-    - AOT-compiled code compiled with <tt>qcc -g</tt> that is already running when a debugger attaches, a function
-      or the top-level code, steps its statements and stops at breakpoints (@ref debugging_limitations;
-      <a href="https://github.com/qoretechnologies/qore/issues/5567">issue 5567</a>)
     - fixed messages formatted with mismatched arguments: a <tt>%%s</tt> in the error text of a failed WebSocket
       upgrade or of a value thrown by native code crashed the process, as did
       @ref Qore::Program::importFunction() "Program::importFunction()" with an empty new name, and some errors showed
