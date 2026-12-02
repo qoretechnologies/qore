@@ -2555,8 +2555,13 @@ auto Program::callStaticMethodArgs(
     return q_call_static_method_args(p, class_name, method_name, arguments, xsink);
 }
 
-//! Checks if a user function exists in the program object
-/** @param function_name The name of the function to check
+//! Checks if a function exists in the program object
+/** The name is resolved as callFunction() and callFunctionArgs() resolve it, with the lexical policy of the calling
+    code: an unqualified name, a name with a namespace path (ex: \c "MyNs::my_func", or \c "Qore::abs" for a builtin
+    function), and the name under which a function was imported (see importFunction()) exist exactly when those
+    methods can call them.
+
+    @param function_name The name of the function to check
 
     @return @ref True if the function exists, @ref False if not
 
@@ -2570,6 +2575,9 @@ if (pgm.existsFunction("my_func"))
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @since %Qore 3.0 a name with a namespace path is resolved as the call methods resolve it; it was looked up as a
+    whole and not found
  */
 bool Program::existsFunction(string function_name) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5840,7 +5848,30 @@ static QoreValue q_program_call_lexical(QoreObject* self, AbstractPrivateData* p
     }
 }
 
+// Program::existsFunction() with the lexical policy of the calling code, as the call methods resolve the name
+// (qore#8293)
+static QoreValue q_program_exists_function_lexical(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = static_cast<QoreProgram*>(private_data);
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(pgm, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the argument can be held in inline short string storage, which has no QoreStringNode
+    QoreStringNodeValueHelper name(get_hard_value_param(args, 0));
+    // the name is looked up as a C string, which would be cut at a NUL character and name something else
+    if (q_check_no_nul((*name)->c_str(), (*name)->size())) {
+        return false;
+    }
+    TempEncodingHelper tmp(*name, QCS_DEFAULT, xsink);
+    if (!tmp) {
+        return false;
+    }
+    return qore_program_private::get(*pgm)->existsFunction(tmp->c_str(), qore_get_native_semantic_policy());
+}
+
 static QoreValue Program_callFunction_VsVV(QoreObject*, QoreProgram*, const QoreListNode*, RuntimeConfig&, ExceptionSink*);
+static QoreValue Program_existsFunction_Vs(QoreObject*, QoreProgram*, const QoreListNode*, RuntimeConfig&, ExceptionSink*);
 static QoreValue Program_callFunctionArgs_VsC15_softlist_auto_(QoreObject*, QoreProgram*, const QoreListNode*, RuntimeConfig&, ExceptionSink*);
 static QoreValue Program_callStaticMethod_VsVsVV(QoreObject*, QoreProgram*, const QoreListNode*, RuntimeConfig&, ExceptionSink*);
 static QoreValue Program_callStaticMethodArgs_VsVsC15_softlist_auto_(QoreObject*, QoreProgram*, const QoreListNode*, RuntimeConfig&, ExceptionSink*);
@@ -5851,6 +5882,7 @@ q_method_t qore_get_lexical_program_method(q_method_t method) {
         {reinterpret_cast<q_method_t>(Program_callFunctionArgs_VsC15_softlist_auto_), q_program_call_lexical<true>},
         {reinterpret_cast<q_method_t>(Program_callStaticMethod_VsVsVV), q_program_call_lexical<false, true>},
         {reinterpret_cast<q_method_t>(Program_callStaticMethodArgs_VsVsC15_softlist_auto_), q_program_call_lexical<true, true>},
+        {reinterpret_cast<q_method_t>(Program_existsFunction_Vs), q_program_exists_function_lexical},
     };
     for (const auto& entry : forwarding) {
         if (entry.first == method) return entry.second;
