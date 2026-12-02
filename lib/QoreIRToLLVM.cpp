@@ -881,6 +881,16 @@ static const QoreTypeInfo* qore_ir_value_input_type(
     return source_type;
 }
 
+//! Returns the class of the receiver of a method call that the code knows, or nullptr
+/** The type of the receiver's value that its assignment enforces (qore_ir_value_input_type(): the declared class of a
+    local or a parameter, which the facts of the value record only as an object), so that a call on a typed local or
+    parameter takes the fast entry of the method of its class behind the guard of the receiver's exact class
+    (#5578 step 5a-1; from the performance branch, 8bb5f132ab)
+*/
+static const QoreClass* qore_ir_value_receiver_class(const QoreIRFunction* func, QoreIRValue value) {
+    return func ? QoreTypeInfo::getUniqueReturnClass(qore_ir_value_input_type(*func, value)) : nullptr;
+}
+
 static bool qore_ir_value_has_input_identical_type(
         const QoreIRFunction& func, QoreIRValue value,
         const QoreTypeInfo* target_type) {
@@ -16184,6 +16194,103 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
     fast_bb = builder->GetInsertBlock();
 
     builder->SetInsertPoint(fallback_bb);
+    // a receiver of exactly the class of one of the method's overrides that this compilation selected
+    // (BatchCalleeInfo::scalar_overrides) calls the override's body inline behind a guard of its own, which the
+    // ordinary call of the slot follows (#5578 step 5a-1); the override slots are assigned by the code generation
+    // only, so the code of a per-file object imports none (qore_aot_compiling_per_file_object())
+    struct ScalarOverrideResult {
+        llvm::BasicBlock* block;
+        llvm::Value* value;
+    };
+    std::vector<ScalarOverrideResult> scalar_overrides;
+    if (object_base && require_exact_object_class && nargs == 1 && aot_slots && batch_callees && !take_over
+            && !cross_module && !ref_fast_variant && !callee_info.scalar_overrides.empty()
+            && callee_info.scalar_overrides.size() <= 3 && !qore_aot_compiling_per_file_object()
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT")) {
+        struct ScalarOverride {
+            const AbstractQoreFunctionVariant* variant;
+            const BatchCalleeInfo* info;
+            llvm::Function* fn;
+        };
+        std::vector<ScalarOverride> overrides;
+        for (const AbstractQoreFunctionVariant* variant : callee_info.scalar_overrides) {
+            auto found = findBatchCallee(variant);
+            if (found == batch_callees->end()) {
+                continue;
+            }
+            const BatchCalleeInfo& info = found->second;
+            // the body runs without the context of the receiver, as the context-independent fast entries do
+            if (!info.approach_b_eligible || !info.implicit_self_method || !info.context_independent_fast_entry
+                    || info.generic_specialized_fast_entry || info.cross_module
+                    || info.return_kind != callee_info.return_kind || info.num_params != 1
+                    || info.param_kinds != callee_info.param_kinds) {
+                continue;
+            }
+            if (llvm::Function* override_fn = module.getFunction(info.fast_name)) {
+                overrides.push_back({variant, &info, override_fn});
+            }
+        }
+        if (!overrides.empty()) {
+            // weak: a runtime without the guard takes the ordinary call
+            auto guard = module.getOrInsertFunction("qore_rt_object_has_exact_aot_override_v1",
+                llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i32_type, i64_type}, false));
+            auto* guard_fn = llvm::cast<llvm::Function>(guard.getCallee());
+            guard_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+            llvm::BasicBlock* overrides_bb = llvm::BasicBlock::Create(ctx, "scalar_override_guard", llvm_func);
+            llvm::BasicBlock* overrides_done_bb = llvm::BasicBlock::Create(ctx, "scalar_override_done", llvm_func);
+            builder->CreateCondBr(builder->CreateIsNotNull(guard_fn), overrides_bb, overrides_done_bb);
+            builder->SetInsertPoint(overrides_bb);
+            for (const ScalarOverride& o : overrides) {
+                const auto* method_variant = static_cast<const MethodVariantBase*>(o.variant);
+                int32_t override_slot = const_cast<AOTSlotMap*>(aot_slots)->getAdditionalMethodSlot(
+                    {o.variant->getClass(), method_variant->method(), o.variant, nullptr, false});
+                llvm::Value* matches = builder->CreateCall(guard,
+                    {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
+                     llvm::ConstantInt::get(i32_type, override_slot), object_base});
+                matches = builder->CreateICmpNE(matches, llvm::ConstantInt::get(i32_type, 0));
+                // a debugger attached to code compiled with qcc -g sees the override's call: its check is made at
+                // every call, as for the ordinary call (qore#7676)
+                if (aot_debugger_checks == AOTDebuggerChecks::All) {
+                    matches = builder->CreateAnd(matches, qore_llvm_emit_no_debugger_attached(*builder, module));
+                }
+                // an argument that can be NOTHING takes the ordinary call, which binds it
+                if (fastEntryArgumentNeedsNothingGuard(*o.info, 0, raw_arg_ids[0])) {
+                    llvm::Value* boxed = boxed_args[0] ? boxed_args[0] : boxValue(raw_args[0], raw_arg_ids[0]);
+                    matches = builder->CreateAnd(matches, builder->CreateICmpNE(boxed,
+                        llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
+                }
+                llvm::BasicBlock* body_bb = llvm::BasicBlock::Create(ctx, "scalar_override", llvm_func);
+                llvm::BasicBlock* next_bb = llvm::BasicBlock::Create(ctx, "scalar_override_miss", llvm_func);
+                builder->CreateCondBr(matches, body_bb, next_bb);
+                builder->SetInsertPoint(body_bb);
+                std::vector<llvm::Value*> override_args{
+                    getFastEntryCallArgument(*o.info, 0, raw_args, raw_arg_ids, boxed_args, module),
+                    aot_ctx_arg, xsink_arg};
+                AotInlineCallFrame override_frame = emitPushAotInlineCallFrame(override_slot, *o.info, inst, module,
+                    llvm_func);
+                bool override_nothrow = false;
+                llvm::Value* value = emitAOTImportedSummary(*o.info, override_args, aot_ctx_arg, module, o.fn,
+                    &override_nothrow);
+                if (!value) {
+                    override_frame.useCallerStatement(module);
+                    value = builder->CreateCall(o.fn, override_args);
+                }
+                // the frame is kept also for a body that raises no exception: the ordinary call of an override
+                // publishes its frame, which the call stack readers of other threads see
+                endAotInlineCallFrame(override_frame, true, module, releases_given_slots ? arg_cleanups : nullptr,
+                    nargs, override_nothrow);
+                if (box_native_result) {
+                    value = boxNative(value);
+                    assert(value);
+                }
+                scalar_overrides.push_back({builder->GetInsertBlock(), value});
+                builder->CreateBr(merge_bb);
+                builder->SetInsertPoint(next_bb);
+            }
+            builder->CreateBr(overrides_done_bb);
+            builder->SetInsertPoint(overrides_done_bb);
+        }
+    }
     for (int i = 0; i < nargs; ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr,
@@ -16269,11 +16376,15 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
     }
 
     builder->SetInsertPoint(merge_bb);
-    llvm::PHINode* result = builder->CreatePHI(fast_result->getType(), ref_error_bb ? 3 : 2, "aot_batch_result");
+    llvm::PHINode* result = builder->CreatePHI(fast_result->getType(),
+        (ref_error_bb ? 3 : 2) + static_cast<unsigned>(scalar_overrides.size()), "aot_batch_result");
     result->addIncoming(fast_result, fast_bb);
     result->addIncoming(fallback_result, fallback_bb);
     if (ref_error_bb) {
         result->addIncoming(llvm::Constant::getNullValue(fast_result->getType()), ref_error_bb);
+    }
+    for (const ScalarOverrideResult& o : scalar_overrides) {
+        result->addIncoming(o.value, o.block);
     }
     (void)inst;
     return result;
@@ -33585,7 +33696,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && qore_ir_generic_fast_entry_matches(
                         it->second, direct_inst->expr);
                 if (object_target_non_overridable && base_facts
-                        && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info)
+                        && qore_ir_value_receiver_class(current_ir_func, inst->operands[0])
                             == direct_inst->qc
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
@@ -33662,11 +33773,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !QoreTypeInfo::parseAcceptsReturns(
                             return_type, NT_NOTHING);
                 }
+                // the summary runs without a check of the receiver when the code runs (its validity, provenance and
+                // the sandbox rule), so it is taken only for a receiver whose value's facts give its class, not for
+                // a typed local or parameter (qore_ir_value_receiver_class()), which can hold a deleted object
                 if (base_facts
                         && base_facts->assigned_state == QoreIRAssignedState::Assigned
                         && base_facts->never_nothing
-                        && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info)
-                            == direct_inst->qc
+                        && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info) == direct_inst->qc
                         && object_target_non_overridable
                         && it != batch_callees->end()
                         && (!it->second.generic_specialized_fast_entry
@@ -33698,7 +33811,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const bool guarded_method = object_take_over && it->second.guarded_method_entry;
                 const bool known_receiver = base_facts
                     && base_facts->assigned_state == QoreIRAssignedState::Assigned && base_facts->never_nothing
-                    && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info) == direct_inst->qc;
+                    && qore_ir_value_receiver_class(current_ir_func, inst->operands[0]) == direct_inst->qc;
                 if ((guarded_method || known_receiver) && it != batch_callees->end()
                         && (!it->second.generic_specialized_fast_entry
                             || generic_specialization_matches)
@@ -34592,7 +34705,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && qore_ir_generic_fast_entry_matches(
                         it->second, invoke_inst->expr);
                 if (object_target_non_overridable && base_facts
-                        && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info)
+                        && qore_ir_value_receiver_class(current_ir_func, inst->operands[0])
                             == invoke_inst->qc
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
@@ -34674,7 +34787,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const bool guarded_method = object_take_over && it->second.guarded_method_entry;
                 const bool known_receiver = base_facts
                     && base_facts->assigned_state == QoreIRAssignedState::Assigned && base_facts->never_nothing
-                    && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info) == invoke_inst->qc;
+                    && qore_ir_value_receiver_class(current_ir_func, inst->operands[0]) == invoke_inst->qc;
                 if ((guarded_method || known_receiver) && it != batch_callees->end()
                         && (!it->second.generic_specialized_fast_entry
                             || generic_specialization_matches)
