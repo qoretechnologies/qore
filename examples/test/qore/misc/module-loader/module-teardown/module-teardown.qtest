@@ -82,10 +82,16 @@ class ModuleTeardownTest inherits QUnit::Test {
             \testLateAotModuleLoad());
         addTestCase("a destructor loads a two-level module chain during teardown",
             \testLateTwoLevelLoad());
+        addTestCase("a destructor loads a module whose destructor loads another module during teardown",
+            \testLateTwoLevelDestructorLoad());
         addTestCase("a destructor loads a module with a not-yet-loaded provider during teardown",
             \testLateFreshProvider());
+        addTestCase("a destructor loads a module whose source provider was already unloaded in delUser()",
+            \testLateEarlyDeletedProvider());
         addTestCase("a destructor reloading an already-deleted module is refused deterministically",
             \testLateCyclicReloadRefused());
+        addTestCase("ping-pong destructors reloading each other terminate deterministically",
+            \testLatePingPongRefused());
         set_return_value(main());
     }
 
@@ -262,6 +268,123 @@ class ModuleTeardownTest inherits QUnit::Test {
             assertEq("main done\ncycle refused: LOAD-MODULE-ERROR\ncycle loader destroyed\n", r.out,
                 kind + " cyclic late reload is refused cleanly without looping");
         }
+    }
+
+    #! True two-level destructor chain: AOT loader destructor loads TdZzzD1, whose destructor loads TdZzzD2
+    #! (which requires AOT TdBbbKeep and holds a TdBbbKeepObj constant).
+    testLateTwoLevelDestructorLoad() {
+        string src_dir = tmp.path + DirSep + "late-2dtor-src";
+        string run_dir = tmp.path + DirSep + "late-2dtor-run";
+        mkdir(src_dir, 0700);
+        mkdir(run_dir, 0700);
+        ModuleTeardownTest::copyFile(get_script_dir() + "TdBbbKeep.qm", src_dir + DirSep + "TdBbbKeep.qm");
+        ModuleTeardownTest::writeFixture(src_dir + DirSep + "TdAaaLoaderD1.qm",
+            "%modern\n%requires TdBbbKeep\nmodule TdAaaLoaderD1 { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdAaaLoaderD1Tracker { destructor() { load_module(\"TdZzzD1\"); printf(\"loader d1 destroyed\\n\"); } }\n"
+            "public const TdAaaLoaderD1Value = new TdAaaLoaderD1Tracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdZzzD1.qm",
+            "%modern\n%requires TdBbbKeep\nmodule TdZzzD1 { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdZzzD1Tracker { destructor() { load_module(\"TdZzzD2\"); printf(\"d1 destroyed\\n\"); } }\n"
+            "public const TdZzzD1Value = new TdZzzD1Tracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdZzzD2.qm",
+            "%modern\n%requires TdBbbKeep\nmodule TdZzzD2 { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdZzzD2Tracker { destructor() { printf(\"d2 destroyed\\n\"); } }\n"
+            "public const TdZzzD2KeepObj = new TdBbbKeepObj();\n"
+            "public const TdZzzD2Value = new TdZzzD2Tracker();\n");
+        string script = run_dir + DirSep + "main.q";
+        ModuleTeardownTest::writeFixture(script, "%modern\n%requires TdAaaLoaderD1\nprintf(\"main done\\n\");\n");
+        foreach string mod in (("TdBbbKeep", "TdAaaLoaderD1")) {
+            compileFixtureModule(src_dir, src_dir + DirSep + mod + ".qm", run_dir + DirSep + mod + ".qmod");
+        }
+        hash<TeardownRunResult> r = runCommand(run_dir, sprintf("%s -b %s%s",
+            ModuleTeardownTest::shellQuote(qore_bin),
+            exec_mode ? "--exec-mode=" + exec_mode + " " : "",
+            ModuleTeardownTest::shellQuote(script)), ());
+        assertEq(0, r.rc, "two-level destructor late load exit status: " + r.err);
+        assertEq("", r.err, "two-level destructor late load stderr");
+        assertEq("main done\nloader d1 destroyed\nd1 destroyed\nkeep obj destroyed\nd2 destroyed\nkeep destroyed\n",
+            r.out, "two-level destructor-loaded modules are deleted before their AOT provider");
+    }
+
+    #! Early-deleted source provider: main requires AOT TdAaaLoaderEarly and source TdCccEarly (unused by any AOT
+    #! module, so delUser() deletes TdCccEarly first). In cleanup(), TdAaaLoaderEarly's destructor loads TdZzzEarlyUser,
+    #! which %requires TdCccEarly. The single teardown reload succeeds and TdZzzEarlyUser is deleted before TdCccEarly.
+    testLateEarlyDeletedProvider() {
+        string src_dir = tmp.path + DirSep + "late-early-src";
+        string run_dir = tmp.path + DirSep + "late-early-run";
+        mkdir(src_dir, 0700);
+        mkdir(run_dir, 0700);
+        ModuleTeardownTest::writeFixture(src_dir + DirSep + "TdAaaLoaderEarly.qm",
+            "%modern\nmodule TdAaaLoaderEarly { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "class TdAaaLoaderEarlyTracker { destructor() { load_module(\"TdZzzEarlyUser\"); "
+            "printf(\"loader early destroyed\\n\"); } }\n"
+            "public const TdAaaLoaderEarlyValue = new TdAaaLoaderEarlyTracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdCccEarly.qm",
+            "%modern\nmodule TdCccEarly { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public class TdCccEarlyObj { destructor() { printf(\"early obj destroyed\\n\"); } }\n"
+            "class TdCccEarlyTracker { destructor() { printf(\"early provider destroyed\\n\"); } }\n"
+            "public const TdCccEarlyValue = new TdCccEarlyTracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdZzzEarlyUser.qm",
+            "%modern\n%requires TdCccEarly\nmodule TdZzzEarlyUser { version = \"1.0\"; desc = \"t\"; "
+            "author = \"t\"; license = \"MIT\"; }\n"
+            "class TdZzzEarlyUserTracker { destructor() { printf(\"early user destroyed\\n\"); } }\n"
+            "public const TdZzzEarlyObj = new TdCccEarlyObj();\n"
+            "public const TdZzzEarlyUserValue = new TdZzzEarlyUserTracker();\n");
+        string script = run_dir + DirSep + "main.q";
+        ModuleTeardownTest::writeFixture(script,
+            "%modern\n%requires TdAaaLoaderEarly\n%requires TdCccEarly\nprintf(\"main done\\n\");\n");
+        compileFixtureModule(src_dir, src_dir + DirSep + "TdAaaLoaderEarly.qm",
+            run_dir + DirSep + "TdAaaLoaderEarly.qmod");
+        hash<TeardownRunResult> r = runCommand(run_dir, sprintf("%s -b %s%s",
+            ModuleTeardownTest::shellQuote(qore_bin),
+            exec_mode ? "--exec-mode=" + exec_mode + " " : "",
+            ModuleTeardownTest::shellQuote(script)), ());
+        assertEq(0, r.rc, "early-deleted provider exit status: " + r.err);
+        assertEq("", r.err, "early-deleted provider stderr");
+        assertEq("main done\nearly provider destroyed\nloader early destroyed\nearly obj destroyed\n"
+            "early user destroyed\nearly provider destroyed\n", r.out,
+            "early-deleted source provider can be reloaded once and outlives its late dependent");
+    }
+
+    #! Ping-pong late load: TdPingA's destructor loads TdPingB and TdPingB's destructor loads TdPingA.
+    #! The per-name reload budget terminates the ping-pong deterministically with LOAD-MODULE-ERROR.
+    testLatePingPongRefused() {
+        string run_dir = tmp.path + DirSep + "late-pingpong-run";
+        mkdir(run_dir, 0700);
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdPingA.qm",
+            "%modern\nmodule TdPingA { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "class TdPingATracker {\n"
+            "    destructor() {\n"
+            "        try { load_module(\"TdPingB\"); } catch (hash<ExceptionInfo> ex) {\n"
+            "            printf(\"pingA refused: %s\\n\", ex.err);\n"
+            "        }\n"
+            "        printf(\"pingA destroyed\\n\");\n"
+            "    }\n"
+            "}\n"
+            "public const TdPingAValue = new TdPingATracker();\n");
+        ModuleTeardownTest::writeFixture(run_dir + DirSep + "TdPingB.qm",
+            "%modern\nmodule TdPingB { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "class TdPingBTracker {\n"
+            "    destructor() {\n"
+            "        try { load_module(\"TdPingA\"); } catch (hash<ExceptionInfo> ex) {\n"
+            "            printf(\"pingB refused: %s\\n\", ex.err);\n"
+            "        }\n"
+            "        printf(\"pingB destroyed\\n\");\n"
+            "    }\n"
+            "}\n"
+            "public const TdPingBValue = new TdPingBTracker();\n");
+        string script = run_dir + DirSep + "main.q";
+        ModuleTeardownTest::writeFixture(script, "%modern\n%requires TdPingA\nprintf(\"main done\\n\");\n");
+        hash<TeardownRunResult> r = runCommand(run_dir, sprintf("%s -b %s%s",
+            ModuleTeardownTest::shellQuote(qore_bin),
+            exec_mode ? "--exec-mode=" + exec_mode + " " : "",
+            ModuleTeardownTest::shellQuote(script)), ());
+        assertEq(0, r.rc, "ping-pong late load exit status: " + r.err);
+        assertEq("", r.err, "ping-pong late load stderr");
+        assertRegex("pingB refused: LOAD-MODULE-ERROR", r.out, "ping-pong terminates with LOAD-MODULE-ERROR");
     }
 
     #! returns the code of a test case; each case has its own copy of the arguments

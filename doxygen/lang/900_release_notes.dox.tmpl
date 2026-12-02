@@ -93,6 +93,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
+    Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
+    before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
+    module name a second time with \c LOAD-MODULE-ERROR (see @ref module_teardown_loading;
+    <a href="https://github.com/qoretechnologies/qore/issues/5578">issue 5578</a>).
+
     @par A Backslash at the End of a Line Continues a String
     A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
