@@ -3950,7 +3950,11 @@ public:
     }
 
     //! see incThreadCount(ExceptionSink*); \a tid is the current thread's TID
-    DLLLOCAL int incThreadCount(int tid, ExceptionSink* xsink) {
+    /** @param allow_existing_tidmap if true (only for RuntimeReferenceHelperBase resolving a reference under an
+        existing tidmap hold, qore#8252), permits re-entry after module Programs are closed when this thread is
+        already counted in tidmap (waitForTermination() is already waiting for it); fresh calls leave this false
+    */
+    DLLLOCAL int incThreadCount(int tid, ExceptionSink* xsink, bool allow_existing_tidmap = false) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
         {
@@ -3959,7 +3963,7 @@ public:
 #ifdef DEBUG
             QoreDbgProgramPlockGuard plock_guard;
 #endif
-            if (moduleClosedIntern()) {
+            if (moduleClosedIntern() && (!allow_existing_tidmap || tidmap.find(tid) == tidmap.end())) {
                 // fall through after releasing plock so exception construction never takes a nested Program plock
             } else if (!canEnterIntern(tid)) {
                 if (xsink) {

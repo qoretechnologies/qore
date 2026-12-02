@@ -5541,6 +5541,9 @@ struct QoreReferenceProgramEntry {
 
 class ProgramThreadCountContextHelper {
 public:
+    //! Tag for RuntimeReferenceHelperBase resolving a reference whose Program may already be held in tidmap (qore#8252)
+    struct ReferenceReentry {};
+
     DLLLOCAL ProgramThreadCountContextHelper() = default;
     //! Enters the Program (see set())
     /** Always inlined: the calls that enter a Program on every call (a method call of the IR interpreter, for
@@ -5550,6 +5553,10 @@ public:
     DLLLOCAL __attribute__((always_inline)) ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm,
             bool runtime) {
         set(xsink, pgm, runtime);
+    }
+    //! Enters the Program for reference resolution, permitting re-entry under an existing tidmap hold (qore#8252)
+    DLLLOCAL ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, ReferenceReentry) {
+        setForReference(xsink, pgm, runtime);
     }
     //! Enters the Program with setHeld() if \a held, otherwise with set(); always inlined, as the constructor above
     DLLLOCAL __attribute__((always_inline)) ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm,
@@ -5576,6 +5583,9 @@ public:
     */
     DLLLOCAL void set(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
 
+    //! enters the Program for reference resolution, permitting re-entry when the thread is already in tidmap (qore#8252)
+    DLLLOCAL void setForReference(ExceptionSink* xsink, QoreProgram* pgm, bool runtime);
+
     //! enters the Program at run time as set() does, for a call that holds the Program already
     /** The caller holds the Program for the whole call with QoreNativeCallProgramPin::pin() (QoreNativeCallProgramPin::
         held()): the thread is counted in it (or entered it without the count as a module's Program), so the entry
@@ -5596,7 +5606,8 @@ public:
     /** For the C++ API (QoreExternalProgramContextHelper): the exception propagates once the thread is as it was
         (issue #6198); the helper's destructor then finds nothing to undo.
     */
-    DLLLOCAL void setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false);
+    DLLLOCAL void setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false,
+            bool allow_existing_tidmap = false);
 
     //! Returns the data of the thread in the Program of the given frame and the index of the frame there
     /** @param frame the frame, counted from the caller of the builtin function that looks it up; set to its index
@@ -5762,7 +5773,8 @@ protected:
 
 private:
     //! the part of set() after the check for a call within the current Program
-    DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false);
+    DLLLOCAL void setSlow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held = false,
+            bool allow_existing_tidmap = false);
     //! marks the context entered for a method of a lent object (qore#7052)
     DLLLOCAL void markCapability(const QoreObject* obj);
 
@@ -5812,7 +5824,8 @@ private:
     DLLLOCAL QORE_INTERN_NOINLINE void finishExitWork();
 
     //! switches the thread's context to a Program that is not its current one; see set()
-    DLLLOCAL void setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held);
+    DLLLOCAL void setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held,
+            bool allow_existing_tidmap = false);
 
     //! Starts the call budgets of the sandbox managers of the Program entered (see setOtherProgram())
     /** Out of line, so that the entry into a Program that has no manager, almost every one, keeps no locals whose
@@ -6347,7 +6360,8 @@ DLLLOCAL void qore_thread_program_teardown_leave();
 class RuntimeReferenceHelperBase {
 public:
     DLLLOCAL RuntimeReferenceHelperBase(const lvalue_ref& r, ExceptionSink* n_xsink)
-            : ref(&r), pch(n_xsink, r.pgm, true), osh(r.self, r.cls) {
+            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}),
+              osh(r.self, r.cls) {
         // the reference's Program is allocated while the reference exists (see lvalue_ref::pgm); a Program that is
         // being deleted refuses the entry with PROGRAM-ERROR.  Read from the helper, which is cheaper than the
         // exception sink: a reference to a lvalue of the current Program costs only this test

@@ -8479,9 +8479,9 @@ void ProgramThreadCountContextHelper::takeModuleThreadCount(QoreReferenceProgram
 }
 
 QORE_INTERN_ALWAYS_INLINE void ProgramThreadCountContextHelper::setSlow(ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime, bool held) {
+        bool runtime, bool held, bool allow_existing_tidmap) {
     try {
-        setRethrow(xsink, pgm, runtime, held);
+        setRethrow(xsink, pgm, runtime, held, allow_existing_tidmap);
     } catch (std::exception& e) {
         // the entry left the thread as it was; the code that enters the Program gets a Qore exception instead, which
         // it can catch (issue #6255), as for a Qore exception of the entry handler; an exception already in xsink
@@ -8526,6 +8526,23 @@ void ProgramThreadCountContextHelper::set(ExceptionSink* xsink, QoreProgram* pgm
         }
     }
     setSlow(xsink, pgm, runtime);
+}
+
+void ProgramThreadCountContextHelper::setForReference(ExceptionSink* xsink, QoreProgram* pgm, bool runtime) {
+    if (!pgm) {
+        return;
+    }
+    {
+        ThreadData* td = thread_data.get();
+        if (thread_program_entry_is_noop(td, pgm)) {
+            assert(td->tlpd->pgm == pgm);
+            assert(!old_pgm);
+            assert(!entry_frame.isActive());
+            ctx_td = td;
+            return;
+        }
+    }
+    setSlow(xsink, pgm, runtime, false, true);
 }
 
 //! returns true if a call of a method of a lent object from the given Program needs a capability frame (qore#7052)
@@ -8717,7 +8734,8 @@ void ProgramThreadCountContextHelper::setHeld(ExceptionSink* xsink, QoreProgram*
     setSlow(xsink, pgm, true, true);
 }
 
-void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held) {
+void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, bool held,
+        bool allow_existing_tidmap) {
     if (!pgm) {
         return;
     }
@@ -8759,7 +8777,7 @@ void ProgramThreadCountContextHelper::setRethrow(ExceptionSink* xsink, QoreProgr
         }
         return;
     }
-    setOtherProgram(td, xsink, pgm, runtime, held);
+    setOtherProgram(td, xsink, pgm, runtime, held, allow_existing_tidmap);
     // the entry, the entry handler or the thread initialization code raised an exception
     if (*xsink) {
         failed = true;
@@ -8784,7 +8802,7 @@ QORE_INTERN_NOINLINE void ProgramThreadCountContextHelper::enterSandboxBudgets(T
 }
 
 void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionSink* xsink, QoreProgram* pgm,
-        bool runtime, bool held) {
+        bool runtime, bool held, bool allow_existing_tidmap) {
     old_pgm = td->current_pgm;
     old_tlpd = td->tlpd;
     old_frameCount = old_tlpd ? old_tlpd->lvstack.getFrameCount() : -1;
@@ -8851,7 +8869,7 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             // try to increment thread count; incThreadCount() atomically checks whether module cleanup has closed
             // module-lifetime Programs under plock before counting the thread (qore#8252)
             // a refused entry (the Program is closed, deleted or parsed) runs none of the Program's code
-            if (pp->incThreadCount(td->tid, xsink)) {
+            if (pp->incThreadCount(td->tid, xsink, allow_existing_tidmap)) {
                 printd(5, "ProgramThreadCountContextHelper::set() failed\n");
                 failed = true;
                 return;

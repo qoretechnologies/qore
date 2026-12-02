@@ -62,6 +62,9 @@ public namespace ClosureModule {
     public auto sub call_callback(code cb) {
         return cb();
     }
+    public reference<int> sub get_held_ref() {
+        return \\held_var;
+    }
 }
 ";
 
@@ -633,18 +636,27 @@ bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTime
 
 Queue entered();
 Queue closed_sig();
+*int before_close;
 *int ref_val;
+*string ref_err;
 *string fresh_err;
 *string fresh_desc;
 Counter done(1);
-reference<int> mref = \\ClosureModule::held_var;
+# module-owned reference (lvalue_ref::pgm == ClosureModule)
+reference<int> mref = ClosureModule::get_held_ref();
 background sub () {
+    on_exit done.dec();
     ClosureModule::call_callback(sub () {
         # this thread is now counted in ClosureModule's tidmap
+        before_close = mref;
         entered.push(True);
         closed_sig.get(" + StepTimeout + ");
-        # existing tidmap hold: metadata/lvalue reference access (enterWithoutContext) still succeeds
-        ref_val = mref;
+        # existing tidmap hold: resolving a module-owned reference still succeeds after close
+        try {
+            ref_val = mref;
+        } catch (hash<ExceptionInfo> ex) {
+            ref_err = ex.err;
+        }
         # fresh call into the closed module Program must be refused even though tid is in tidmap
         try {
             run_one(c);
@@ -653,7 +665,6 @@ background sub () {
             fresh_desc = ex.desc;
         }
     });
-    done.dec();
 }();
 bool worker_in = entered.get(" + StepTimeout + ");
 # close module Programs on the main thread without blocking in waitForTermination() yet (100% deterministic)
@@ -663,14 +674,15 @@ closed_sig.push(True);
 bool waited = call_function(\"dbg_close_module_programs_and_wait\", c, True);
 done.waitForZero();
 int calls_after = ClosureModule::get_call_count();
-printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y ref_val=%y fresh_err=%y closed_desc=%y calls_same=%y\\n\",
-    stopped, worker_in, closed_now, waited, ref_val, fresh_err,
+printf(\"stopped=%y worker_in=%y closed_now=%y waited=%y before_close=%y ref_val=%y ref_err=%y fresh_err=%y closed_desc=%y calls_same=%y\\n\",
+    stopped, worker_in, closed_now, waited, before_close, ref_val, ref_err, fresh_err,
     fresh_desc =~ /cannot be entered by another thread while the modules are deleted/, calls_after == calls_before);
 ", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
-        assertRegex("stopped=True worker_in=True closed_now=True waited=True ref_val=42 fresh_err=\"PROGRAM-ERROR\" "
-            "closed_desc=True calls_same=True", r.output, sprintf("existing tidmap hold allowed reference access "
-            "while fresh call was refused: %s", r.output));
+        assertRegex("stopped=True worker_in=True closed_now=True waited=True before_close=42 ref_val=42 ref_err=null "
+            "fresh_err=\"PROGRAM-ERROR\" closed_desc=True calls_same=True", r.output,
+            sprintf("existing tidmap hold allowed module-owned reference access while fresh call was refused: %s",
+                r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID
