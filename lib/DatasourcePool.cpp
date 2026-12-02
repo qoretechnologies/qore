@@ -1066,6 +1066,18 @@ void DatasourcePool::dbgAddNextWait(int64 us) {
     AutoLocker al((QoreThreadLock*)this);
     dbg_next_wait_us = us;
 }
+
+void DatasourcePool::dbgGetStorage(unsigned& capacity, unsigned& connections) const {
+    AutoLocker al((QoreThreadLock*)const_cast<DatasourcePool*>(this));
+    // the arrays are allocated for the maximum when the pool is created
+    capacity = max;
+    connections = cmax;
+}
+
+void DatasourcePool::dbgFailNextStorageGrowth() {
+    AutoLocker al((QoreThreadLock*)this);
+    dbg_fail_storage_growth = true;
+}
 #endif
 
 void DatasourcePool::clearMutationObserver(ExceptionSink* xsink) {

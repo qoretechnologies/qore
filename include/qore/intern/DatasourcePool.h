@@ -203,6 +203,9 @@ protected:
     QoreCondition dbg_waiter_cond;
     //! microseconds added to the measured time of the next wait for a free connection; see dbgAddNextWait()
     int64 dbg_next_wait_us = 0;
+    //! if true, the next growth of the storage of the connections fails with std::bad_alloc; see
+    //! dbgFailNextStorageGrowth()
+    bool dbg_fail_storage_growth = false;
 #endif
 
     int64 tl_timeout_ms,
@@ -444,6 +447,13 @@ public:
     /** The time is added once, by the next thread that ends a wait, and then reset
     */
     DLLLOCAL void dbgAddNextWait(int64 us);
+
+    //! returns the number of connections that the storage of the pool has room for and the number it created; see
+    //! lib/ql_debug.cpp
+    DLLLOCAL void dbgGetStorage(unsigned& capacity, unsigned& connections) const;
+
+    //! makes the next growth of the storage of the connections fail with std::bad_alloc; see lib/ql_debug.cpp
+    DLLLOCAL void dbgFailNextStorageGrowth();
 #endif
 
     // functions supporting DatasourceStatementHelper

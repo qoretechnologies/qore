@@ -30422,6 +30422,45 @@ static QoreValue f_dbg_dsp_add_next_wait(const QoreListNode* params, RuntimeConf
 }
 #endif
 
+#ifdef DEBUG
+//! returns the storage of the connections of a DatasourcePool (qore#8328)
+/** For the tests of the memory that a pool allocates for its connections, which must grow with the connections that
+    it creates and not be sized by its maximum
+
+    @param pool the DatasourcePool
+
+    @return a hash with the keys \c capacity (the number of connections that the storage has room for) and
+    \c connections (the number of connections that the pool created)
+ */
+static QoreValue f_dbg_dsp_storage_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink),
+        xsink);
+    if (!dsp) {
+        return QoreValue();
+    }
+    unsigned capacity, connections;
+    dsp->dbgGetStorage(capacity, connections);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("capacity", static_cast<int64>(capacity), xsink);
+    h->setKeyValue("connections", static_cast<int64>(connections), xsink);
+    return h.release();
+}
+
+//! makes the next growth of the storage of the connections of a DatasourcePool fail with std::bad_alloc (qore#8328)
+/** @param pool the DatasourcePool
+ */
+static QoreValue f_dbg_dsp_fail_storage_growth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<DatasourcePool> dsp(o->getReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink),
+        xsink);
+    if (dsp) {
+        dsp->dbgFailNextStorageGrowth();
+    }
+    return QoreValue();
+}
+#endif
+
 // --- code flag oracle (debug builds only) ---
 
 /* The functions below exist so that the parser's code-flag diagnostics can be tested against every
@@ -42771,6 +42810,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "us");
+    qns.addBuiltinVariant("dbg_dsp_storage_info", f_dbg_dsp_storage_info,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool");
+    qns.addBuiltinVariant("dbg_dsp_fail_storage_growth", f_dbg_dsp_fail_storage_growth,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool");
     qns.addBuiltinVariant("dbg_dsp_wait_for_waiters", f_dbg_dsp_wait_for_waiters,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 3,
         QC_DATASOURCEPOOL->getTypeInfo(), QORE_PARAM_NO_ARG, "pool",
