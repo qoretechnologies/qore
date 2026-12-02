@@ -835,6 +835,16 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func = nullptr);
 
+//! Decides the compile cost budget for functions of the given sizes, in LLVM instructions (qore#8296)
+/** The decision of the JIT for a module whose defined functions have these sizes (see
+    QoreJIT::getMaxJITLLVMInstructions()): returns true if they may be compiled natively with \a budget (0: no limit)
+    at \a opt_level; \a effective is set to their effective size (the smallest size of one function whose cost is at
+    least theirs) and \a in_range to true, or \a in_range to false if no budget admits them.  For the tests
+    (dbg_jit_budget_check())
+*/
+DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
+    uint64_t& effective, bool& in_range);
+
 class QoreJIT {
 public:
     enum class DeoptPolicy {

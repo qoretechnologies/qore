@@ -159,11 +159,22 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
     private static *int skippedSize(list<string> trace, string func) {
         foreach string line in (trace) {
             *list<*string> m = line.regexExtract("^\\[JIT\\] skipped native compilation of '" + func
-                + "@[^']*' \\(LLVM budget exceeded; ([0-9]+) LLVM instructions");
+                + "@[^']*' \\(LLVM budget exceeded; (?:at least )?([0-9]+) LLVM instructions");
             if (m) {
                 return m[0].toInt();
             }
         }
+    }
+
+    #! true if the skipped compilation of \a func reports a lower bound of its size ("at least"; qore#8296)
+    private static bool skippedLowerBound(list<string> trace, string func) {
+        foreach string line in (trace) {
+            if (line.regex("^\\[JIT\\] skipped native compilation of '" + func
+                    + "@[^']*' \\(LLVM budget exceeded; at least ")) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! the sizes of \a func in its first reference lowering trace line (reference, as lowered), or NOTHING
@@ -257,6 +268,8 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
             return;
         }
         assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again over the budget");
+        # code without reductions is the reference code: its size is exact (qore#8296)
+        assertFalse(skippedLowerBound(r.trace, "f"), "the size is exact");
         r = runWith(path, size - 1);
         assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again under its size");
         assertEq(size, skippedSize(r.trace, "f"), "skipped under its size");
@@ -290,6 +303,10 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
         hash<ExecModeHarness::ModeRunResult> r = runWith(path, 1);
         *int size = skippedSize(r.trace, "f");
         assertTrue(exists size, "the reduced size is reported: " + r.trace.join("\n"));
+        # the code as lowered decides the budget: its size is reported as a lower bound of the reference size
+        # (qore#8296)
+        assertTrue(skippedLowerBound(r.trace, "f"), "the reduced size is reported as a lower bound: "
+            + r.trace.join("\n"));
         assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again over the budget");
         r = runWith(path);
         assertEq(0, referenceLowerings(r.trace, "f"), "not lowered again with the default budget");

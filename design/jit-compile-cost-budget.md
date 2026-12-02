@@ -64,8 +64,15 @@ of CPU on a release build:
 - **Where the level is read:** the optimization level is read in the lowering phase, before the budget module is
   chosen (`getEffectiveJITOptLevel()`), as the budget depends on it.
 - **Reported size:** a skipped compile is reported (`QORE_JIT_TIMING`) with the effective size of the module: the
-  smallest size of one function whose cost is at least the module's (`qore_jit_effective_size()`). A cap at that size
-  compiles the module, and one under it does not.
+  smallest size of one function whose cost is at least the module's (`qore_jit_effective_size()`).
+  - When it is exact, a budget at that size compiles the module and one under it does not.
+  - When the module as lowered, with reductions of its size, already decides the rejection (see below), the reported
+    size is that of the reduced code and is marked as a lower bound (`at least N`). The code of the size reference
+    mode, which a budget is compared with, is at least that large; a budget at `N` may still keep it on the IR tier.
+    The exact size is reported when the code is lowered again in the size reference mode (`size reference lowering`).
+  - A cost that no budget admits is reported as `more than 9223372036854775807`.
+- **Arithmetic:** the costs are 128-bit integers (`qore_jit_cost_t`). They are exact for every budget and size up to
+  `INT64_MAX`, the largest budget accepted, and sums saturate. The inverse is a bounded binary search.
 
 ## The size the cost is measured on
 
