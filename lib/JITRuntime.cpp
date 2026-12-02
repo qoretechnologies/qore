@@ -24546,8 +24546,9 @@ static bool qore_rt_aot_override_target_in_context(QoreAOTContext* ctx, const Qo
     return (!owner || owner == pgm) && !holder.sourceDeleted();
 }
 
-//! Returns the call target of an override that AOT code calls inline if it is admitted, otherwise nullptr
-static const QoreAOTCallTarget* qore_rt_get_aot_override_target(QoreAOTContext* ctx, int32_t base_slot,
+//! Returns the call target of an override that AOT code calls inline if its call targets admit it (without the check
+//! of its Program, qore_rt_aot_override_target_in_context()), otherwise nullptr
+static const QoreAOTCallTarget* qore_rt_get_aot_override_target_unchecked(QoreAOTContext* ctx, int32_t base_slot,
         int32_t target_slot) {
     if (!ctx || !ctx->call_targets || base_slot < 0 || base_slot >= ctx->num_exprs || target_slot < 0
             || target_slot >= ctx->num_exprs) {
@@ -24558,10 +24559,17 @@ static const QoreAOTCallTarget* qore_rt_get_aot_override_target(QoreAOTContext* 
     // the call of a receiver of a copy of the base class with its ID keeps the variant resolved at parse time, so the
     // receiver must not select an override of the same ID
     if (!base.qc || !base.variant || !target.qc || !target.method || !target.variant || target.is_pseudo
-            || base.qc->getID() == target.qc->getID() || !qore_rt_aot_override_target_in_context(ctx, target)) {
+            || base.qc->getID() == target.qc->getID()) {
         return nullptr;
     }
     return &target;
+}
+
+//! Returns the call target of an override that AOT code calls inline if it is admitted, otherwise nullptr
+static const QoreAOTCallTarget* qore_rt_get_aot_override_target(QoreAOTContext* ctx, int32_t base_slot,
+        int32_t target_slot) {
+    const QoreAOTCallTarget* target = qore_rt_get_aot_override_target_unchecked(ctx, base_slot, target_slot);
+    return target && qore_rt_aot_override_target_in_context(ctx, *target) ? target : nullptr;
 }
 
 //! Returns the class of the receiver if a call can enter it, it has no sandbox provenance and is of the context's
@@ -24585,8 +24593,11 @@ static const QoreClass* qore_rt_aot_override_receiver_class(QoreAOTContext* ctx,
 // documented in JITRuntime.h
 extern "C" DLLEXPORT int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot,
         int32_t target_slot, uint64_t value) {
-    const QoreAOTCallTarget* target = qore_rt_get_aot_override_target(ctx, base_slot, target_slot);
-    return target && qore_rt_aot_override_receiver_class(ctx, value) == target->qc;
+    // the receiver's class first: the check of the override's Program is made only for a receiver of its class, as
+    // a call checks the overrides one after the other until one matches
+    const QoreAOTCallTarget* target = qore_rt_get_aot_override_target_unchecked(ctx, base_slot, target_slot);
+    return target && qore_rt_aot_override_receiver_class(ctx, value) == target->qc
+        && qore_rt_aot_override_target_in_context(ctx, *target);
 }
 
 // documented in JITRuntime.h
