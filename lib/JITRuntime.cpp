@@ -11103,8 +11103,13 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
             // which strip it: q_type_strips_complex_type()); a reference is bound as a reference by the generic call
             // path; NOTHING and a value that needs evaluation are refused as for any parameter
             if constexpr (AUTO_PARAMS) {
+                // a call that the runtime's fast call would compile the callee for before its body runs takes the
+                // generic call path, which made every call of a function with an untyped parameter through a
+                // reference before qore#5725: it runs the call on the IR tier and compiles the callee when it returns
+                // (UserVariantBase::fastCallPromotesBeforeRun())
                 if (sig->getParamTypeInfo(i) == autoTypeInfo && !value.isNothing() && !value.needsEval()
-                        && value.getType() != NT_REFERENCE) {
+                        && value.getType() != NT_REFERENCE
+                        && (uvb->hasCachedFunction() || !uvb->fastCallPromotesBeforeRun())) {
                     continue;
                 }
             }
@@ -27755,8 +27760,13 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
         return Admission::Miss;
     }
     const UserVariantBase* uvb = v->getUserVariantBase();
-    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
-    if (!uvb || !uvb->pgm || (!uvb->hasCachedFunction() && !uvb->getCachedIR())) {
+    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it; so is
+    // a callee that the runtime's fast call would compile before its body runs: the generic call path, which made every
+    // call through these references before qore#5725, runs the call on the IR tier and compiles the callee when it
+    // returns, so that, for instance, a debugger that attaches while the call runs finds an IR frame
+    // (UserVariantBase::fastCallPromotesBeforeRun())
+    if (!uvb || !uvb->pgm
+            || (!uvb->hasCachedFunction() && (!uvb->getCachedIR() || uvb->fastCallPromotesBeforeRun()))) {
         return Admission::Miss;
     }
     // the thread's data is taken once for the checks that read it
