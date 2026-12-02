@@ -12,7 +12,8 @@
 /** The headers of an extended CONNECT request are sent as those of every other request: a value that is not a
     string is sent as a string, the elements of a list as repeated headers, and an empty value is not sent; an int or
     bool header was silently dropped.  The headers that a local server receives are printed as "name=result" lines;
-    the server parses repeated headers into a list.
+    the server parses repeated headers into a list.  The errors that the server logs are printed as well
+    ("server-errors"), so that an error response or a handler that fails gives its cause (qore#8231).
 */
 
 #! the headers given to every request
@@ -45,6 +46,33 @@ class Recorder inherits AbstractHttpSocketHandler {
     }
 }
 
+#! collects the messages that the server logs
+class ErrorCollector inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            lck.lock();
+            on_exit lck.unlock();
+            messages += params;
+        }
+    }
+
+    #! returns the messages logged so far; a handler thread can still log
+    string get() {
+        lck.lock();
+        on_exit lck.unlock();
+        return messages.join(" | ");
+    }
+}
+
 #! describes the test headers received
 string sub describe(*hash<auto> hdr) {
     if (!hdr) {
@@ -67,7 +95,10 @@ string sub tryc(code c) {
     }
 }
 
+# the server's errors (ex: of a handler) are printed with the results
 Logger logger("connect-header-values", LoggerLevel::getLevelError());
+ErrorCollector errors();
+logger.addAppender(errors);
 HttpServer server(<HttpServerOptionInfo>{"logger": logger});
 on_exit delete server;
 Recorder recorder();
@@ -98,16 +129,28 @@ results."h2-connect" = tryc(string sub () {
     client.acceptAllCertificates(True);
     client.connect();
     hash<auto> resp = client.sendHttp2Connect("/rec", Headers + {"X-Client": "h2"}, "header-test");
+    # the client ends its side of the tunnel and reads it to its end, which the server's handler sends, before it
+    # closes the connection: otherwise the handler's end can find the session closed (qore#8231)
+    client.sendHttp2StreamData(resp.stream_id, NOTHING, True);
+    while (!client.isHttp2StreamClosed(resp.stream_id)) {
+        client.readHttp2StreamData(resp.stream_id);
+    }
     return string(resp.status_code);
 });
 results."h3-connect" = tryc(string sub () {
     HTTPClient client({"url": sprintf("https://127.0.0.1:%d", h3_port), "http3_mode": "required", "timeout": -1,
         "ssl_verify_cert": False});
     hash<auto> resp = client.sendHttp3Connect("/rec", Headers + {"X-Client": "h3"}, "header-test");
+    # the client reads the tunnel to its end, which the server's handler sends, before it closes the connection
+    # (qore#8231)
+    while (!client.isHttp3StreamClosed(resp.stream_id)) {
+        client.readHttp3StreamData(resp.stream_id);
+    }
     return string(resp.status_code);
 });
 results."h2-headers" = describe(recorder.seen.h2);
 results."h3-headers" = describe(recorder.seen.h3);
+results."server-errors" = errors.get();
 
 foreach hash<auto> i in (results.pairIterator()) {
     printf("%s=%s\n", i.key, i.value);
