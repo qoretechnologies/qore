@@ -6282,6 +6282,11 @@ public:
 
     //! the part of getSourceProgramForCall() for a source Program that is neither current nor has module lifetime
     DLLLOCAL QORE_INTERN_NOINLINE QoreProgram* getSourceProgramForCallSlow(bool& referenced, bool* deleted) const {
+        // If dynamic method lookup already holds a source-Program reference and entered it for this call (qore#8207),
+        // reuse that holder (which lives on the caller's stack above CodeEvaluationHelper) instead of re-locking.
+        if (QoreProgram* pending = qore_get_pending_source_program(spgm.load())) {
+            return pending;
+        }
         QoreProgram* p;
         {
             // see getReferencedSourceProgram()
@@ -6522,8 +6527,24 @@ public:
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
 
+    //! Fast check for whether getMethodForEval() may need a cross-Program QoreMethodDispatchEntry hand-over (qore#8207)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntry(const QoreProgram* obj_pgm,
+            const QoreProgram* explicit_pgm_ctx = nullptr) const {
+        const QoreProgram* cur = getProgram();
+        if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
+            return true;
+        }
+        const QoreProgram* s = spgm.load(std::memory_order_relaxed);
+        if (s && s != cur) {
+            return true;
+        }
+        return obj_pgm && obj_pgm != cur;
+    }
+
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
-        const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+        const qore_class_private* class_ctx, ExceptionSink* xsink,
+        struct QoreMethodDispatchEntry* dispatch_entry = nullptr,
+        QoreProgram* explicit_pgm_ctx = nullptr) const;
 
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
@@ -8063,6 +8084,16 @@ public:
         return xsink;
     }
 
+    //! releases any held reference and resets the holder so it may be reused
+    DLLLOCAL void reset() {
+        if (referenced) {
+            release();
+            referenced = false;
+        }
+        pgm = nullptr;
+        deleted = false;
+    }
+
 private:
     QoreProgram* pgm = nullptr;
     ExceptionSink* xsink;
@@ -8074,6 +8105,25 @@ private:
 
     //! releases the reference taken to the Program
     DLLLOCAL QORE_INTERN_NOINLINE void release();
+};
+
+//! Pairs QoreSourceProgramHolder and QoreProgramLookupEntry in the required destruction order
+//! (leave the Program before releasing the source Program reference) for dynamic method dispatch (qore#8207)
+struct QoreMethodDispatchEntry {
+    QoreSourceProgramHolder source_pgm_holder;
+    QoreProgramLookupEntry pgm_entry;
+
+    DLLLOCAL QoreMethodDispatchEntry(ExceptionSink* xsink)
+        : source_pgm_holder(xsink), pgm_entry(xsink) {
+    }
+
+    QoreMethodDispatchEntry(const QoreMethodDispatchEntry&) = delete;
+    QoreMethodDispatchEntry& operator=(const QoreMethodDispatchEntry&) = delete;
+
+    DLLLOCAL void release() {
+        pgm_entry.release();
+        source_pgm_holder.reset();
+    }
 };
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call

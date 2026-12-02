@@ -1134,6 +1134,9 @@ public:
     // current program context helper
     ProgramThreadCountContextHelper* current_pgm_ctx = nullptr;
 
+    //! active dynamic method lookup Program entry awaiting adoption by ProgramThreadCountContextHelper (qore#8207)
+    QoreProgramLookupEntry* pending_program_entry = nullptr;
+
     //! the caller of work that runs on the thread for other code: a thread or a task that code submitted (qore#6852)
     /** Set by QoreCallerProgramScope where the work starts, with the program context helper current then; the walk of
         qore_find_caller_program() ends there with the caller that was captured when the work was submitted
@@ -7688,7 +7691,11 @@ void ProgramThreadCountContextHelper::releaseThreadCount(ThreadData* td, QorePro
         thread_count_incremented = false;
         qore_program_private::decThreadCount(*pgm, td->tid, xsink);
     } else if (module_uncounted) {
+        module_uncounted = false;
         qore_module_uncounted_exit(td);
+#ifdef DEBUG
+        qore_program_private::get(*pgm)->dbgNoteExit();
+#endif
     }
 }
 
@@ -7954,16 +7961,29 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // incThreadCount() is invalid while parsing_in_progress is set.
     const bool skip_thread_count = pp->parsingLocked(td->tid);
     if (!skip_thread_count) {
-        // the Program of a module is deleted only by the module manager's cleanup, which stops these entries first:
-        // a call into module code then needs neither the Program's lock nor its thread count, so concurrent calls do
-        // not contend for them (see qore_stop_module_uncounted_entries())
-        // the checks of incThreadCount() do not apply: the Program is not being torn down while these entries are
-        // allowed, and a module's Program is not parsed again once the module is registered
-        if (runtime && pp->module_lifetime.load(std::memory_order_acquire) && qore_module_uncounted_entry(td)) {
+        if (runtime && td->pending_program_entry && td->pending_program_entry->adopt(pgm, count_pgm, count_tid,
+                thread_count_incremented, module_uncounted)) {
+            // Adopted the Program entry already acquired during method lookup (qore#8207).
+            // If it was a non-uncounted entry into a module Program whose cleanup closed module Programs since
+            // lookup, release the adopted thread count and refuse entry as below.
+            if (!module_uncounted && pp->module_lifetime.load(std::memory_order_acquire)
+                    && qore_module_programs_closed(td)) {
+                releaseThreadCount(td, pgm);
+                qore_raise_module_programs_closed(td, xsink);
+                failed = true;
+                return;
+            }
+        } else if (runtime && pp->module_lifetime.load(std::memory_order_acquire) && qore_module_uncounted_entry(td)) {
+            // the Program of a module is deleted only by the module manager's cleanup, which stops these entries first:
+            // a call into module code then needs neither the Program's lock nor its thread count, so concurrent calls do
+            // not contend for them (see qore_stop_module_uncounted_entries())
+            // the checks of incThreadCount() do not apply: the Program is not being torn down while these entries are
+            // allowed, and a module's Program is not parsed again once the module is registered
             module_uncounted = true;
             count_pgm = pgm;
             count_tid = td->tid;
 #ifdef DEBUG
+            pp->dbgNoteEntry();
             // a test can hold the thread here, once it is in the Program, before any of its code runs
             if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
                 hook(pgm);
@@ -7999,6 +8019,9 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // set up thread stacks; an exception (std::bad_alloc) restores the thread and releases the thread count before it
     // propagates from the constructor, whose destructor does not run (issue #6198)
     restore = true;
+#ifdef DEBUG
+    pp->dbgNoteContextSwitch();
+#endif
     set_thread_current_pgm(td, pgm);
     bool first_entry = false;
     try {
@@ -13999,6 +14022,9 @@ ProgramRuntimeParseCommitContextHelper::ProgramRuntimeParseCommitContextHelper(E
         // set up thread stacks; an exception (std::bad_alloc) restores the thread and unlocks the Program before it
         // propagates from the constructor, whose destructor does not run (issue #6198)
         restore = true;
+#ifdef DEBUG
+        qore_program_private::get(*pgm)->dbgNoteContextSwitch();
+#endif
         old_pgm = td->current_pgm;
         old_tlpd = td->tlpd;
         set_thread_current_pgm(td, pgm);
@@ -14222,6 +14248,9 @@ ProgramRuntimeParseAccessHelper::ProgramRuntimeParseAccessHelper(ExceptionSink* 
         }
 
         restore = true;
+#ifdef DEBUG
+        qore_program_private::get(*pgm)->dbgNoteContextSwitch();
+#endif
         old_pgm = td->current_pgm;
         old_tlpd = td->tlpd;
         // the thread's local data is switched with the current Program; the thread count taken above keeps the
@@ -14245,6 +14274,140 @@ ProgramRuntimeParseAccessHelper::~ProgramRuntimeParseAccessHelper() {
         sync_runtime_config_program(td);
     }
     qore_program_private::decThreadCount(*count_pgm, td->tid, xsink);
+}
+
+int QoreProgramLookupEntry::enter(QoreProgram* pgm, QoreProgram* held_source_pgm, bool* isolation_refused) {
+    assert(!entered_pgm);
+    assert(!active);
+    assert(!isolation_refused || !*isolation_refused);
+    if (!pgm) {
+        return 0;
+    }
+    ThreadData* cur_td = thread_data.get();
+    if (pgm == cur_td->current_pgm) {
+        return 0;
+    }
+    // the Program of another tenant is not accessed in a trusted build that a tenant called (qore#6536); a lookup
+    // that decides the refusal itself enters it without context, so that the entry is never handed off (qore#8174)
+    bool refused = false;
+    if (qore_sandbox_check_program_isolation(pgm, isolation_refused ? nullptr : xsink, "accessing a Program")) {
+        if (!isolation_refused) {
+            return -1;
+        }
+        *isolation_refused = refused = true;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    // A module's Program stays allocated until module cleanup stops uncounted entries, and is never re-parsed once
+    // registered (see ProgramThreadCountContextHelper::setOtherProgram()); avoid plock/thread_count on lookup too.
+    // A refused Program is entered as below, with its thread count and without context.
+    if (!refused && pp->module_lifetime.load(std::memory_order_acquire) && !pp->parsingLocked(cur_td->tid)
+            && qore_module_uncounted_entry(cur_td)) {
+        td = cur_td;
+        entered_pgm = pgm;
+        source_pgm = (held_source_pgm == pgm) ? held_source_pgm : nullptr;
+        entered_tid = cur_td->tid;
+        module_uncounted = true;
+        with_context = true;
+#ifdef DEBUG
+        pp->dbgNoteEntry();
+#endif
+        return 0;
+    }
+    bool ctx = true;
+    // a reader enters a Program that code parsed in it refuses the thread without its context (qore#6752)
+    if (pp->enterForNativeCode(cur_td->tid, ctx, xsink)) {
+        return -1;
+    }
+    td = cur_td;
+    entered_pgm = pgm;
+    source_pgm = (held_source_pgm == pgm) ? held_source_pgm : nullptr;
+    entered_tid = cur_td->tid;
+    module_uncounted = false;
+    // Do not hand off an entry when this thread holds the parse lock (setOtherProgram skips thread_count for it)
+    // or when the Program refused runtime entry (qore#6752: the subsequent call must still refuse entry), nor an
+    // entry that the isolation of the thread's trusted build refuses (qore#8174: the call must not adopt it)
+    with_context = ctx && !refused && !pp->parsingLocked(cur_td->tid);
+    return 0;
+}
+
+void QoreProgramLookupEntry::activate() {
+    assert(!active);
+    if (!entered_pgm || !with_context) {
+        return;
+    }
+    assert(td);
+    prev = td->pending_program_entry;
+    td->pending_program_entry = this;
+    active = true;
+}
+
+void QoreProgramLookupEntry::release() {
+    if (active) {
+        assert(td && td->pending_program_entry == this);
+        td->pending_program_entry = prev;
+        prev = nullptr;
+        active = false;
+    }
+    if (entered_pgm) {
+        QoreProgram* pgm = entered_pgm;
+        entered_pgm = nullptr;
+        source_pgm = nullptr;
+        with_context = false;
+        if (module_uncounted) {
+            module_uncounted = false;
+            qore_module_uncounted_exit(td);
+#ifdef DEBUG
+            qore_program_private::get(*pgm)->dbgNoteExit();
+#endif
+        } else {
+            qore_program_private::decThreadCount(*pgm, entered_tid, xsink);
+        }
+    }
+}
+
+bool QoreProgramLookupEntry::adopt(QoreProgram* pgm, QoreProgram*& out_count_pgm, int& out_count_tid,
+        bool& out_thread_count_incremented, bool& out_module_uncounted) {
+    if (!entered_pgm || !with_context || entered_pgm != pgm) {
+        return false;
+    }
+    if (active) {
+        assert(td && td->pending_program_entry == this);
+        td->pending_program_entry = prev;
+        prev = nullptr;
+        active = false;
+    }
+    out_count_pgm = entered_pgm;
+    out_count_tid = entered_tid;
+    out_module_uncounted = module_uncounted;
+    out_thread_count_incremented = !module_uncounted;
+    entered_pgm = nullptr;
+    source_pgm = nullptr;
+    module_uncounted = false;
+    with_context = false;
+    return true;
+}
+
+bool qore_has_pending_program_entry() {
+    return thread_data.get()->pending_program_entry != nullptr;
+}
+
+void qore_release_pending_program_entry() {
+    ThreadData* td = thread_data.get();
+    if (td->pending_program_entry) {
+        td->pending_program_entry->release();
+    }
+}
+
+QoreProgram* qore_get_pending_source_program(const QoreProgram* spgm) {
+    if (!spgm) {
+        return nullptr;
+    }
+    ThreadData* td = thread_data.get();
+    QoreProgramLookupEntry* entry = td->pending_program_entry;
+    if (entry && entry->getHeldSourceProgram() == spgm) {
+        return entry->getHeldSourceProgram();
+    }
+    return nullptr;
 }
 
 bool QoreNativeDestructorProgramEntry::runWithoutContext(QoreProgram* p, ExceptionSink* xsink) {

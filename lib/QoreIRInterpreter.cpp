@@ -8284,13 +8284,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     }
 
     bool needs_class_ctx = inherited_receiver;
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
-        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
+        dispatch_entry.emplace(xsink);
+        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
+            &*dispatch_entry);
         if (xsink && *xsink) {
             result = QoreValue();
             return true;

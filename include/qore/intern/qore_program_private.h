@@ -1360,6 +1360,35 @@ public:
             hook(site, pp, tid);
         }
     }
+
+    //! counts runtime entries, exits, and context switches into this Program for regression tests (qore#8207)
+    std::atomic<int64_t> dbg_entry_count{0};
+    std::atomic<int64_t> dbg_exit_count{0};
+    std::atomic<int64_t> dbg_context_switch_count{0};
+
+    DLLLOCAL void dbgNoteEntry() {
+        dbg_entry_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void dbgNoteExit() {
+        dbg_exit_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void dbgNoteContextSwitch() {
+        dbg_context_switch_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetEntryCount() const {
+        return dbg_entry_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetExitCount() const {
+        return dbg_exit_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetContextSwitchCount() const {
+        return dbg_context_switch_count.load(std::memory_order_relaxed);
+    }
 #endif
 
     struct PluginFallbackSiteInfo {
@@ -3365,6 +3394,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3381,6 +3413,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         if (thread_waiting) {
             pcond.broadcast();
         }
@@ -3542,6 +3577,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3571,6 +3609,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3604,6 +3645,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3755,6 +3799,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3840,6 +3887,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3866,6 +3916,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
     }
 
     //! Decrements the thread count of the given thread
@@ -3913,6 +3966,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         // Wake individual-thread waiters as well as whole-Program waiters.
         if (thread_waiting) {
             pcond.broadcast();
