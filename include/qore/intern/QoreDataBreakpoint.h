@@ -84,11 +84,11 @@ public:
         return count.load(std::memory_order_relaxed) || shared_count.load(std::memory_order_relaxed);
     }
 
-    //! returns true if the registry has a watch of a global variable or a member, ended or not; loaded with acquire
-    //! ordering before the process-wide count of such registries (see the record of writes for other Programs in
-    //! design/debugger-data-breakpoints.md)
-    DLLLOCAL bool anchorWatching() const {
-        return anchor_watching.load(std::memory_order_acquire);
+    //! returns the state of the registry's watches of global variables and members: bit 0 is set while it has one,
+    //! ended or not, and the other bits count the changes of bit 0 (see the record of writes for other Programs in
+    //! design/debugger-data-breakpoints.md); a sequentially consistent load
+    DLLLOCAL uint64_t anchorState() const {
+        return anchor_state.load(std::memory_order_seq_cst);
     }
 
     //! counts a watch of a global variable or member; the lock of the watched flags must be held
@@ -177,9 +177,11 @@ private:
     //! the number of watches of global variables and members, ended or not; changed under the lock of the watched
     //! flags (see refAnchorWatch())
     unsigned anchor_watch_count = 0;
-    //! true while \a anchor_watch_count is not 0; set after the registry is counted in the process-wide count of
-    //! registries with such watches, and cleared before it is uncounted
-    std::atomic<bool> anchor_watching{false};
+    //! bit 0: \a anchor_watch_count is not 0, set after the registry is counted in the process-wide count of
+    //! registries with such watches, and cleared before it is uncounted; the other bits: the number of changes of
+    //! bit 0, so that a reader tells whether it changed between two loads (see anchorState()); changed under the lock
+    //! of the watched flags
+    std::atomic<uint64_t> anchor_state{0};
 
     //! counts a watch that becomes enabled and in scope; \a m must be held
     DLLLOCAL void activate(Watch& w);

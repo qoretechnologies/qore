@@ -9,6 +9,7 @@ class Holder {
     public {
         int x = 0;
         hash<auto> h = {};
+        auto t;
     }
 
     inc() {
@@ -24,6 +25,10 @@ class Holder {
 
     addKey(string k) {
         h{k} = 1;
+    }
+
+    dropT() {
+        remove self.t;
     }
 
     private {
@@ -49,12 +54,11 @@ class Top {
     }
 }
 
-#! sets dtor_done in its destructor, after the destructor's first statement
+#! counts the statements of its destructor that ran in dtor_step
 class Dtor {
     destructor() {
-        int d = 1;
-        dtor_done = True;
-        d++;
+        dtor_step = 1;
+        dtor_step = 2;
     }
 }
 
@@ -67,7 +71,7 @@ class Box {
 our Holder gc;
 our Top gt;
 our Box gbox;
-our bool dtor_done;
+our int dtor_step;
 our int gi = 0;
 our list<auto> gbig;
 our hash<auto> gsmall = {"a": 1, "b": 2, "c": 3};
@@ -355,19 +359,27 @@ sub other_debugged_program() {
 sub local_watch_writer() {
     Program p4(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
     p4.importGlobalVariable("gi");
-    p4.parse("sub step() { int n = 1; n++; }", "debugged");
+    p4.parse("our object go; sub set(object o) { go = o; } sub step() { int n = 1; n++; }", "debugged");
+    gc = new Holder();
+    gc.t = 1;
+    p4.callFunction("set", gc);
     dbg.addProgram(p4.getProgram());
     on_exit dbg.removeProgram(p4.getProgram());
     int id = dbg.addDataBreakpoint(p4.getProgram(), <DataBreakpointTarget>{"var": "gi"});
+    int idx = dbg.addDataBreakpoint(p4.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("x",)});
+    int idt = dbg.addDataBreakpoint(p4.getProgram(), <DataBreakpointTarget>{"var": "go", "path": ("t",)});
     int lv = 1;
     code f = sub () { lv++; };
     int lid = watch_local("lv");
     gi = 21;
+    # a member written through an lvalue, and one removed in a method
+    gc.x = 31;
+    gc.dropT();
     p4.callFunction("step");
     show("a program that watches only a local variable");
     dbg.removeDataBreakpoint(pgm, lid);
     remove f;
-    dbg.removeDataBreakpoint(p4.getProgram(), id);
+    map dbg.removeDataBreakpoint(p4.getProgram(), $1), (id, idx, idt);
 }
 
 #! the write of a watched member stops the thread at the first event of the destructor of the value that it replaced
@@ -375,8 +387,9 @@ sub replaced_value_destructor() {
     gbox = new Box();
     gbox.a = new Dtor();
     int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "gbox", "path": ("a",)});
-    dtor_done = False;
-    dbg.extra = string sub () { return dtor_done ? " after the destructor" : " in the destructor"; };
+    dtor_step = 0;
+    # the number of the statements of the destructor that ran: 0 for a stop at its first statement
+    dbg.extra = string sub () { return sprintf(" (destructor statements run: %d)", dtor_step); };
     gbox.a = 1;
     int n = 1;
     n++;

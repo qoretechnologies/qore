@@ -221,6 +221,8 @@ DLLLOCAL void qore_data_watch_note_write(const Var* var);
 */
 DLLLOCAL void qore_data_watch_note_object_write(const QoreObject* obj);
 
+class QoreDataWatchRegistry;
+
 //! the record of a write of a member of a watched object for the other Programs, made after the value is stored
 //! (qore#5565; see qore_data_watch_note_object_write_pre())
 struct DataWatchPendingNote {
@@ -229,8 +231,8 @@ struct DataWatchPendingNote {
     //! the Program at whose debugger events the writer compares the watches of the object, compared by address only,
     //! or nullptr for a writer that cannot be stopped
     const QoreProgram* pgm = nullptr;
-    //! true if the registry of \a pgm had a watch of a global variable or member when the write was noted
-    bool own_counted = false;
+    //! the registry of the data breakpoints of \a pgm
+    const QoreDataWatchRegistry* reg = nullptr;
 };
 
 //! notes the write of a member of a watched object for the writing thread, before the value is stored (qore#5565)

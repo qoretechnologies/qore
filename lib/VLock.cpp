@@ -231,7 +231,8 @@ void qore_auto_vlock_ops::addMemberNotificationImpl(AutoVLock* b, QoreObject* ob
 
 void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const DataWatchPendingNote& note) {
     // with no memory for the record, it is made now, before the value is stored: a comparison that it starts can then
-    // find the old value, and the change is then reported with a later record of the object
+    // find the old value; the change is then reported with a later record of the object, which the writing thread
+    // makes at its next event if it has events of a Program with watches, and otherwise only a later write makes
     try {
         if (!b->priv) {
             b->priv = new qore_avl_private;

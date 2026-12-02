@@ -154,8 +154,11 @@ was destroyed.
   starts finds the new value, as the note of a global variable runs under the variable's lock, which `Var::eval()`
   waits for: an lvalue's write registers it in its `AutoVLock`, whose destructor makes it after the lock is released
   (`qore_data_watch_publish_object_write()`), after the release of the replaced values; a merge does the same with its
-  lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns; and
-  `setValueIntern()`, a refused write and the deletion of the object note the write and make the record at once.  A
+  lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns, and
+  `setValueIntern()` after its store; a refused write and the deletion of the object note the write and make the
+  record at once.  With no memory to keep the record in the `AutoVLock`, it is made at once, before the store: a
+  comparison that it starts can find the old value, and the change is reported with the record that the writing thread
+  makes at its next event (see below), or, for a writer that cannot be stopped, only with a later write.  A
   write whose gate test ran before the watch set the bit, and that stores the value after the snapshot was taken, is
   not noted: its change is found at the next write of the object or with the next comparison of the watch for another
   reason (the gate is not tested again under the object's lock, which would cost every member write).
@@ -168,10 +171,12 @@ was destroyed.
   again at its next event (which compares the set), so that the other Programs also compare the value of the later
   writes that the set did not record; it does so only while a registry other than its own has watches of global
   variables or members (`dw_others_watch()`: the process-wide count `dw_watching_registries` and the registry's own
-  flag, `QoreDataWatchRegistry::anchor_watching`, counted with the watched flags; the count is raised before the flag
-  is set and lowered after it is cleared, and the flag is loaded first, so the count seen includes the registry whenever
-  its flag is seen set), so that the writes of the Program that a debugger debugs alone add no records, which could
-  make the ring overflow.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
+  state, `QoreDataWatchRegistry::anchor_state`, a flag and a generation that counts its changes, both changed with the
+  watched flags; the count is raised before the flag is set and lowered after it is cleared, and the state is loaded
+  before and after the count, so the registry is left out of the count only when both loads give the same state with
+  the flag set; otherwise the record is made, which no other Program may need), so that the writes of the Program that
+  a debugger debugs alone add no records, which could make the ring overflow.  A record whose making is deferred until
+  after the store is tested when it is made, with the registry of the writer's Program, whose code runs the write.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
   any debugged thread of the Program compares the watches of the anchors recorded by other Programs' code or with no
   Program (all watches of global variables and members if more records than the ring keeps were missed), and reports
   their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits whose `foreign` is

@@ -2367,7 +2367,8 @@ QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key,
             declared);
     }
     // the record of the removal of a member of an object that a data breakpoint watches for the other Programs is
-    // made when this function returns, after the member is removed and the object's lock is released (qore#5565)
+    // made when this function returns, after the member is removed and the object's lock is released (qore#5565); a
+    // member held in external storage, whose accessors run code before then, cannot be watched
     struct DataWatchPublishAfter {
         DataWatchPendingNote note;
         ~DataWatchPublishAfter() {
@@ -3488,9 +3489,13 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
             raiseProcessConstantWrite(key, xsink);
             return;
         }
-        // the C++ API writes the member: the write is noted for the data breakpoints after the value is stored
+        // the C++ API writes the member: the write is noted for the writing thread before the store, whose release
+        // of the replaced value can run code with events, and recorded for the other Programs after it
+        DataWatchPendingNote note = qore_data_watch_note_object_write_pre(obj);
         setValueStoreIntern(class_ctx, key, val, xsink);
-        qore_data_watch_note_object_write(obj);
+        if (note.obj) {
+            qore_data_watch_publish_object_write(note);
+        }
         return;
     }
     setValueStoreIntern(class_ctx, key, val, xsink);

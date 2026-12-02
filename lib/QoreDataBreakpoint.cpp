@@ -185,18 +185,23 @@ DataWatchForeignSlot dw_foreign_ring[DW_FOREIGN_RING];
 //! the sequence number of the last record of a foreign writer; the registries compare it with the last one they
 //! processed at each event (one relaxed load)
 std::atomic<uint64_t> dw_foreign_seq{0};
-//! the number of registries with a watch of a global variable or a member (QoreDataWatchRegistry::anchor_watching):
+//! the number of registries with a watch of a global variable or a member (QoreDataWatchRegistry::anchor_state):
 //! when no registry but the writer's own has one, a write of a watched anchor made at the events of a Program with
 //! watches is recorded for no other Program (see dw_others_watch()); incremented before and decremented after the
-//! registry's own flag
+//! registry's own state changes
 std::atomic<unsigned> dw_watching_registries{0};
 
-//! returns true if a registry other than the one whose flag is given has a watch of a global variable or a member
-/** @param own_counted the registry's QoreDataWatchRegistry::anchor_watching, loaded before this call (acquire): a
-    registry whose flag is seen set is in the count that this function loads
+//! returns true if a registry other than \a own may have a watch of a global variable or a member
+/** The registry's state is loaded before and after the count (all sequentially consistent): when both loads give the
+    same state with the flag set, no change of the registry's watching came between them, and as the count is raised
+    before the flag is set and lowered after it is cleared, the count includes the registry; otherwise the registry is
+    not left out of the count, which can only make a record that no other Program needs
 */
-bool dw_others_watch(bool own_counted) {
-    return dw_watching_registries.load(std::memory_order_acquire) > (own_counted ? 1u : 0u);
+bool dw_others_watch(const QoreDataWatchRegistry& own) {
+    uint64_t s1 = own.anchorState();
+    unsigned c = dw_watching_registries.load(std::memory_order_seq_cst);
+    uint64_t s2 = own.anchorState();
+    return c > ((s1 == s2 && (s1 & 1)) ? 1u : 0u);
 }
 
 //! records a write for the Programs whose debugger events the writer does not have
@@ -220,7 +225,8 @@ void dw_note_foreign(const void* anchor, const QoreProgram* pgm) {
 struct DataWatchNote {
     const void* anchor = nullptr;
     const QoreProgram* pgm = nullptr;
-    bool own_counted = false;
+    //! the registry of \a pgm
+    const QoreDataWatchRegistry* reg = nullptr;
 };
 
 //! notes the write of a watched anchor (a Var or a QoreObject) for the current thread; returns the record for the
@@ -230,23 +236,26 @@ DataWatchNote dw_note_pre(const void* anchor) {
     // a thread with no debugger event of its Program, or at the events of a Program with no watch, which compare
     // nothing, cannot be stopped: a foreign writer for every Program (decision 3)
     if (!tlpd || !tlpd->dbgIsAttached() || !qore_program_private::get(*tlpd->pgm)->data_watches.active()) {
-        return {anchor, nullptr, false};
+        return {anchor, nullptr, nullptr};
     }
     // the thread compares the watches of its Program at its next event; the write is a foreign write for the other
     // Programs that watch the anchor
     if (data_watch_writes.add(anchor, tlpd->pgm)) {
-        return {anchor, tlpd->pgm, qore_program_private::get(*tlpd->pgm)->data_watches.anchorWatching()};
+        return {anchor, tlpd->pgm, &qore_program_private::get(*tlpd->pgm)->data_watches};
     }
     return {};
 }
 
 //! makes the record of dw_note_pre() for the other Programs: always for a writer that cannot be stopped, and for a
 //! thread at the events of a Program with watches only if another Program has watches of global variables or members
+/** The registry of the record's Program is alive: the thread runs the code of the Program, which made the write (the
+    lvalue whose lock makes a deferred record is released in the code of that Program)
+*/
 void dw_publish(const DataWatchNote& n) {
     if (!n.anchor) {
         return;
     }
-    if (!n.pgm || dw_others_watch(n.own_counted)) {
+    if (!n.pgm || dw_others_watch(*n.reg)) {
         dw_note_foreign(n.anchor, n.pgm);
     }
 }
@@ -651,11 +660,11 @@ DataWatchPendingNote qore_data_watch_note_object_write_pre(const QoreObject* obj
     if (!n.anchor) {
         return {};
     }
-    return {obj, n.pgm, n.own_counted};
+    return {obj, n.pgm, n.reg};
 }
 
 void qore_data_watch_publish_object_write(const DataWatchPendingNote& note) {
-    dw_publish({note.obj, note.pgm, note.own_counted});
+    dw_publish({note.obj, note.pgm, note.reg});
 #ifdef DEBUG
     data_watch_note_gate();
 #endif
@@ -663,17 +672,20 @@ void qore_data_watch_publish_object_write(const DataWatchPendingNote& note) {
 
 void QoreDataWatchRegistry::refAnchorWatch() {
     if (++anchor_watch_count == 1) {
-        // the total first: a thread that sees the flag set sees the registry in the total (see dw_others_watch())
-        dw_watching_registries.fetch_add(1, std::memory_order_acq_rel);
-        anchor_watching.store(true, std::memory_order_release);
+        // the count first, then the state with the flag set and a new generation (see dw_others_watch())
+        dw_watching_registries.fetch_add(1, std::memory_order_seq_cst);
+        uint64_t s = anchor_state.load(std::memory_order_relaxed);
+        anchor_state.store((((s >> 1) + 1) << 1) | 1, std::memory_order_seq_cst);
     }
 }
 
 void QoreDataWatchRegistry::unrefAnchorWatch() {
     assert(anchor_watch_count);
     if (!--anchor_watch_count) {
-        anchor_watching.store(false, std::memory_order_release);
-        dw_watching_registries.fetch_sub(1, std::memory_order_acq_rel);
+        // the state with the flag cleared and a new generation first, then the count
+        uint64_t s = anchor_state.load(std::memory_order_relaxed);
+        anchor_state.store(((s >> 1) + 1) << 1, std::memory_order_seq_cst);
+        dw_watching_registries.fetch_sub(1, std::memory_order_seq_cst);
     }
 }
 
@@ -1759,7 +1771,7 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
     // write that the thread made at the events of another Program is kept for the next event of that Program, unless
     // the set has overflowed (every watch of a global variable or member of this Program was compared then); a write
     // of an anchor that no watch watches any more is dropped
-    bool others = dw_others_watch(anchorWatching());
+    bool others = dw_others_watch(*this);
     for (unsigned wi = 0; wi < writes.n; ++wi) {
         bool own = writes.pgms[wi] == pgm;
         if ((own && !others) || (!own && writes.overflow) || !dw_anchor_watched(writes.anchors[wi])) {
