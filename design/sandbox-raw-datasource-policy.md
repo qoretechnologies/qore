@@ -2,32 +2,42 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 
-Status: **design for review** (David chose option (a) of qore#8320 on 2026-12-02).
+Status: **design v2 for review** (David chose option (a) of qore#8320 on 2026-12-02; v1 reviewed by spinster/qore,
+CHANGES REQUESTED, findings 1-8 addressed below).
 
 ## Need
 
 Qorus drops `PO_NO_NETWORK | PO_NO_DATABASE` from its sandbox parse options (qorus#1519), so that sandboxed interfaces
 can import the qlib modules that use those domains (a prerequisite of qore#8287).  Qorus keeps its contract (#856):
 sandboxed code may **use** the datasources and pools that its host or group provides, but may **not** connect to a
-target of its own (a DSN, a connection string, an option hash, or a setter that changes the target of a datasource it
-was given).  Today the only Qore-side guard for that is the caller's `PO_NO_DATABASE`
+target of its own (a DSN, a connection string, an option hash, a setter or an option that changes the target of a
+datasource it was given).  Today the only Qore-side guard is the caller's `PO_NO_DATABASE`
 (`SandboxManager::isCallerRestricted(DOM_DATABASE)` in SqlUtil, DbDataProvider and ConnectionProvider), which the
 parse-option change removes.  Qorus needs a guard that does not depend on the parse options, and a constant to detect
 it, so that #1519 is enabled only on an SDK that has it.
 
+Qore 3.0 is the first version with `SandboxManager` (no released version has it), so the defaults below need no
+compatibility note beyond the 3.0 sandbox docs.
+
 ## What exists already
 
-A datasource records **the code that chose its connection** (qore#6142, #7910, `qore_ds_option_setter`,
-`include/qore/intern/qore_ds_private.h`): its creators (`qore_ds_make_creators()`, merged on copy and kept by the
-connections that a pool creates, `qore_ds_private::createPoolConnection()`), and the setter of each connection value
-(`ManagedDatasource::setPending*()`, `Datasource::setOption()` for destination options).  Each record holds a
-reference to the policy manager of the sandbox that governed that code when it chose, read **live** (it fails closed).
-`Datasource::open()` → `checkConnectTargets()` already walks these choosers (`getInUseConnectChoosers()`) and applies
-their network and filesystem policies to the destinations that the driver reports (`NETWORK-ACCESS-DENIED`).
+A datasource records **the code that chose its connection** (qore#6142, #7910): `qore_ds_option_setter` records
+(`include/qore/intern/qore_ds_private.h`) for its creators (`qore_ds_make_creators()`) and for the setter of each
+connection value (`ManagedDatasource::setPending*()`, `param_setter[QDCP_*]`), each holding the policy manager of the
+sandbox that governed that code (read live; fail closed).  `Datasource::open()` (`lib/Datasource.cpp`) →
+`checkConnectTargets()` walks them (`getConnectChoosersIntern()`) and applies their network and filesystem policies to
+the destinations the driver reports.  Every core open goes through `Datasource::open()` (the only driver open call is
+`qore_dbi_private::init()`); a pool's connections are opened with the pool's records
+(`DatasourceConfig::get()`/`createPoolConnection()`), and copies keep the value setters (`getCopySnapshot()`).
 
-So the creator rule that #8320 asks for ("objects created by trusted code and passed in are judged by their creator")
-is already how a datasource judges its connection: what is missing is a policy that refuses **any** target chosen by
-code whose sandbox denies raw datasources, whatever the destination.
+Gaps found by the review, which this design closes:
+- option setters are not choosers (the core records them but cannot tell which options choose the target; only
+  module-jni adds its own with `addOptionChooser()`); this is also a gap of the existing network/filesystem check,
+  filed as **qore#8343**, which this work fixes in the core;
+- a copy merges the copier into the creators and drops the creators equivalent to it
+  (`qore_ds_merge_creators()`), so copiers cannot be told from creators;
+- `DatasourceCreatorSnapshot::newDatasource()` overrides only the domains of its records: the policy manager recorded
+  is the running code's.
 
 ## Design
 
@@ -35,122 +45,160 @@ code whose sandbox denies raw datasources, whatever the destination.
 
 `SandboxManager` (`lib/QC_SandboxManager.qpp`, `QoreSandboxManager` in `include/qore/QoreSandboxManager.h`):
 
-- `nothing setRawDatasourcePolicy(bool allow)`: whether the code that the sandbox governs may choose the target of a
-  datasource connection (construct a `Datasource` or `DatasourcePool` from a driver and parameters, a connection string
-  or an option hash; change its target with `setUserName()`, `setPassword()`, `setDBName()`, `setHostName()`,
-  `setPort()` or a destination option of `setOption()`; deserialize one).  Allowing goes through
-  `qore_sandbox_manager_check_change()` (as for the other policies, only the creator of the manager or trusted code
-  may relax it); denying is always allowed.  Like `setUncontrolledApiPolicy()`, the setter takes a
-  `QoreRestrictionChangeHelper`, as it changes whether code counts as restricted.
-- `bool getRawDatasourcePolicy()`: the policy; for a composition, true only if every member allows it.
-- `static bool isRawDatasourceCreationAllowed()`: whether the calling code (every sandbox that governs it, as
-  `isUncontrolledApiAllowed()` resolves them, including the sandbox of the objects whose methods are on the call
-  stack) may choose a datasource target; for the early checks of qlib code (below).
-- `SandboxConfigInfo.raw_datasource_policy`, `getConfiguration()` and `copy()` carry it.
-- The C++ state is a `std::atomic<bool>` beside `uncontrolled_api_allowed` in `qore_fs_security_private` (no ABI change
-  of the public class), with `getRawDatasourcePolicy()`/`setRawDatasourcePolicy()` on `QoreSandboxManager`.
+- `nothing setRawDatasourcePolicy(bool allow)`: whether the code that the sandbox governs may choose the connection
+  target of a datasource (construct a `Datasource` or `DatasourcePool` from a driver and parameters, a connection string
+  or an option hash; deserialize one; change its target with a value setter or a destination option).  Allowing goes
+  through `qore_sandbox_manager_check_change()`; denying is always allowed; the setter takes a
+  `QoreRestrictionChangeHelper` like `setUncontrolledApiPolicy()`.
+- `bool getRawDatasourcePolicy()`: the **effective** policy: true if the manager allows raw datasources **or** allows
+  uncontrolled APIs (which reach any database through JDBC or Python, so a raw denial would be incoherent there:
+  review finding 5).  For a composition, true only if every member's effective policy is true and there is at least one
+  member (as `getUncontrolledApiPolicy()`).  `getConfiguration()` reports the stored setting
+  (`raw_datasource_policy`) and the effective one is documented.
+- `static bool isRawDatasourceCreationAllowed()`: whether the calling code may choose a datasource target: every
+  sandbox that governs it (as `isUncontrolledApiAllowed()` resolves them, including the sandbox of the objects whose
+  methods are on the call stack) has an effective allow, **and** the calling code is not restricted by
+  `PO_NO_DATABASE` (open question 5 of v1, agreed).
+- `SandboxConfigInfo.raw_datasource_policy`, `getConfiguration()` and `copy()` carry the setting.
+- C++: a `std::atomic<bool>` beside `uncontrolled_api_allowed` in `qore_fs_security_private` (no ABI change), with
+  `getRawDatasourcePolicy()`/`setRawDatasourcePolicy()` on `QoreSandboxManager`.
 
-**Default: deny** (proposed), as for the filesystem, network and uncontrolled-API policies of a new manager: a database
-driver connects through its own client library, which the sandbox's network policy sees only through the destinations
-that the driver reports, so a raw target is I/O that a sandbox should grant explicitly.  A host whose sandboxed code
-creates its own datasources calls `setRawDatasourcePolicy(True)`.  This is a compatibility change for such hosts (see
-"Open questions").
+**Default: deny** (agreed), as for the filesystem, network and uncontrolled-API policies of a new manager.  Managers
+that Qore builds internally set it explicitly: the confinement manager of `callWithFilesystemRoot()` (which sets only
+the uncontrolled policy today) allows raw datasources, so trusted code inside a confinement keeps them (finding 5).
+`restricts()`, `trustsUncontrolledApis()` and the trusted-sandbox examples are unchanged: a manager that allows
+uncontrolled APIs allows raw datasources effectively, and one that denies them is already restricted.
 
-### Enforcement: at open, by the choosers (one choke point)
+### The choosers that the raw check counts
 
-In `Datasource::open()`, with the existing chooser walk of `checkConnectTargets()` (and before the driver is called):
-if the policy manager of **any** chooser of the values in use denies raw datasources, the open raises
-`SANDBOX-ACCESS-ERROR` ("the connection target of the datasource was chosen by code whose sandbox does not allow
-raw datasource connections (SandboxManager::setRawDatasourcePolicy())"), naming which chooser (creator or the setter of
-which value).  This one check covers every constructor (C++ and Qore), the string, hash and driver forms, the DSN in a
-driver argument, deserialization (the deserializing code is the creator), the setters, `setPendingConnectionValues()`,
-`DatasourceCreatorSnapshot::newDatasource()` (it records the snapshot's creator) and the connections a pool grows
-(the pool's choosers, never the thread that grows it).  Because the records are read live, a policy denied after the
-datasource was created applies at its next open.
+At open, the raw check judges **who chose the target in use**:
 
-A datasource that trusted code created and lends to sandboxed code opens: its choosers are trusted.  The sandboxed
-code can use it (queries, transactions, `copy()`), but a setter that changes its target makes the sandboxed code a
-chooser of that value, and the next open is refused.
+1. the creators (unchanged records, see "Copies");
+2. the setters of the connection values (`param_setter[QDCP_*]`, as today);
+3. **the setters of destination options** (new, qore#8343): a DBI driver declares the options that choose the target
+   with a new option flag `QDBI_OPT_DESTINATION` in its option table (module-odbc `conn`, module-jni `url`, any driver
+   option that names a DSN, TNS alias, file or URL); `qore_ds_private::setOption()` keeps recording the setter of every
+   option, and the chooser walk adds the setters of the options in use that the driver declares as destinations.  For a
+   driver that declares **no** destination option (an older ABI, or a driver not updated yet), the setter of **every**
+   option in use is counted (fail closed).  The network/filesystem check uses the same walk, which fixes qore#8343.
 
-### Copies
+The **copiers** are kept apart and are not counted by the raw check (below).
 
-`copy()` (and the C++ copy constructors) merge the copier into the creators today.  A copy does not choose a target: it
-repeats the original's.  For this policy only, the choosers that a copy adds are not counted: a chooser record gets a
-`copied` flag (set for the copier added by `qore_ds_private` copy construction), which the raw-datasource check skips
-and the network/filesystem destination check keeps counting as before.  So sandboxed code may copy a datasource it was
-lent (the qlib code below does that for helper connections).
+### Enforcement: at open (one choke point)
 
-### qlib
+In `Datasource::open()`, with the chooser walk of `checkConnectTargets()` and before the driver is called: if the
+effective raw policy of the recorded manager of **any** counted chooser denies, or a counted chooser's recorded
+`caller_domains` include DATABASE (so that the boundary agrees with `isRawDatasourceCreationAllowed()` for hosts that
+keep `PO_NO_DATABASE`), the open raises **`DATASOURCE-ACCESS-DENIED`** (open question 4: a new code in the
+`*-ACCESS-DENIED` family that callers already classify; `SANDBOX-ACCESS-ERROR` stays for sandbox API misuse).  The
+message names the chooser ("the creator", "the setter of the user name", "the setter of option 'conn'") and never the
+target or credentials.
 
-- Re-creations of a lent datasource from its configuration (`new DatasourcePool(ds.getConfigHash())`,
-  `new Datasource(ds.getConfigHash())`) make the calling code the creator of a new raw target and would be refused when
-  library code does it for sandboxed code.  They become `copy()` where the type matches, or keep the source's
-  choosers: `SqlUtil.qm` `sqlutil_get_connection_ds()` (~8718), `SqlUtil/AbstractTable.qc` `exec_ds` (~12980),
-  `MysqlSqlUtil.qm` (~1556 `seqds`, ~1659 view probe).  (A new C++ API to create a pool from a datasource with its
-  choosers, `DatasourcePool::fromDatasource()`-style, if a pool must be built from a lent `Datasource`.)
-- Early, clearer errors where qlib already refuses a `PO_NO_DATABASE` caller, by adding
-  `!SandboxManager::isRawDatasourceCreationAllowed()` to the condition: `SqlUtil.qm` `check_caller_database()` (~8643,
-  used by `sqlutil_get_ds()` and the string/hash `getDatabase()`/`getTable()`), `DbDataProviderBase.qc`
-  `getDatasource(string)` (~308, the DSN case only; names that the host's lookup resolves stay allowed),
-  `DatasourceConnection.qc` `checkCreator()` (~309), `AbstractConnection.qc` `getCreatorRestrictions()` (~2410, the
-  DATABASE bit of a connection whose domains include it), `DataProvider.qc` (~2521) and `DatasourceProvider.qm`
-  `get_ds_string()` (~194) when the string returned is a raw DSN rather than a name the host resolved.  These are for
-  the error text and for refusing before any work: the open-time check is the boundary.
+This covers every constructor (C++ and Qore, string, hash and driver forms, a DSN in the driver argument),
+deserialization (the deserializing code is the creator), the value setters, destination options,
+`setPendingConnectionValues()` and the connections a pool grows.  Because the managers are read live, a policy denied
+after creation applies at the next `open()`.
+
+DBI rule (documented, finding 7): a driver connects only from its open function (and its own reconnect of an open
+connection, which reuses the values and targets already checked); it must not connect from an option setter on an open
+connection.  No current driver does; the DBI docs say so.
+
+### Copies: a separate `copiers` list
+
+`copy()`, the C++ copy constructors and `DatasourceConfig`'s copy no longer merge the copier into the creators: the
+creators are copied **unchanged**, and the copier is appended to a separate `copiers` list (with its own records).  The
+network/filesystem check counts creators, copiers, value setters and destination-option setters (as today, plus
+qore#8343); the raw check counts all of them **except the copiers**.  A copy repeats its original's target, chosen by
+the original's choosers, so sandboxed code may copy a datasource it was lent; and a target that sandboxed code chose
+itself stays its own after a copy (create, copy, open is refused: the original creator record is kept; finding 2).
+
+### Creator snapshots
+
+`DatasourceCreatorSnapshot` (used by `DatasourceConnection` for every connection of a lent `db://` connection, by
+`pingImpl()` and `AbstractConnection::get()`/`getLentTargetSource()`) captures its creator's **record** (the policy
+manager and domains of the code that created the snapshot) when it is created, not only its domains.  A datasource made
+by `newDatasource()` records the snapshot's creator as its creator **for the raw policy**, so a lent connection that
+trusted code created opens for sandboxed code (finding 3).  The network/filesystem check keeps recording the running
+code's manager for that creator as today (the borrower's network policy still applies to the destinations), so the
+record carries both: the raw-policy manager (the snapshot creator's) and the destination-policy manager (the running
+code's).
+
+### Datasources from a lent datasource or pool
+
+The qlib sites that build a helper connection from a datasource or pool they were given cannot use `copy()`, which keeps
+the type (finding 4): `SqlUtil.qm` `sqlutil_get_connection_ds()` (a pool from a Datasource), `SqlUtil/AbstractTable.qc`
+`exec_ds`, `MysqlSqlUtil.qm` `seqds` and the view probe (a Datasource from an AbstractDatasource that may be a pool).
+New API: `AbstractDatasource::newDatasource()` and `AbstractDatasource::newPool(int min, int max)`: a new `Datasource` or
+`DatasourcePool` with the source's connection values and options, and its creators, value setters and destination-option
+setters, with the caller added to `copiers`.  The four sites use it instead of `getConfigHash()`.
+
+Sites that create a **host-chosen** target in sandboxed context (finding 4), decided explicitly:
+- `sqlutil_new_ds()` fed by the host's credential resolver (`SqlUtil.qm`): the resolver is registered by trusted code;
+  registration takes a `DatasourceCreatorSnapshot`, and the datasources made from the resolver's result are created
+  with it (`newDatasource()`), so the host is their creator for the raw policy.
+- `DataProvider.qc` (~2521) with a caller-scoped provider module (`DatasourceProvider.qm`): the same, with the snapshot
+  taken when the provider module is registered by trusted code; a raw DSN that the sandboxed code passes as a "name"
+  stays refused, as it is created under the caller.
+
+Sites that take a target chosen by the sandboxed code are refused, as intended: `AbstractDatabase::getDatabase(string|
+hash)`, `AbstractTable::getTable(string|hash)`, `DbDataProviderBase::getDatasource(string)` (the DSN case).  Their early
+checks (`check_caller_database()`, `DbDataProviderBase.qc`, `DatasourceConnection::checkCreator()`,
+`AbstractConnection::getCreatorRestrictions()` for the DATABASE bit) add `!SandboxManager::isRawDatasourceCreationAllowed()`
+for an early, clearer error; the open-time check is the boundary.
 
 ### Driver modules and other routes to a database
 
-- The DBI drivers (pgsql, mysql, oracle, sqlite3, odbc, freetds, the jni module's JDBC driver) connect only when a
-  `Datasource` opens (`Datasource::open()` → the driver's open function): they are covered by the open-time check, and
-  a binary module that creates a datasource through the C++ API (`Datasource`/`ManagedDatasource` constructors)
-  records its calling code as the creator as Qore code does.
-- Code that reaches a database without a `Datasource` (JDBC called directly from Java code through the jni module,
-  Python database APIs through the python module) is an uncontrolled API: refused by the sandbox's uncontrolled-API
-  policy (`setUncontrolledApiPolicy()`, deny by default), which this policy does not replace.
-- The REST/HTTP clients of database services (cloud SQL APIs) are network I/O, governed by the network policy.
+- The DBI drivers connect only when a `Datasource` opens: covered by the open check, including their destination
+  options once declared (module-odbc and module-jni declare `conn` and `url`: module PRs; until then, fail closed counts
+  every option setter).  A binary module that creates a datasource through the C++ API records its calling code as the
+  creator.
+- Code that reaches a database without a `Datasource` (JDBC from Java code, Python database APIs) is an uncontrolled
+  API: refused by the uncontrolled-API policy, and a manager that allows uncontrolled APIs allows raw datasources
+  effectively (above).
+- REST/HTTP database services are network I/O, governed by the network policy.
 
-### Composition and interaction with other policies
+### Composition and interaction
 
-- When several sandboxes govern the code that chose a target (stacked sandboxes, a composed manager, the sandbox of an
-  object on the call stack), each chooser's recorded policy manager is resolved as for the network check, and the
-  target is refused if any of them denies raw datasources (AND), as for the other policies.
-- The policy is independent of the network policy: a target that the raw-datasource policy allows (a trusted creator,
-  or a sandbox that allows raw datasources) is still checked against the network policy of its choosers by
-  `checkConnectTargets()`.
-- qore#8287 phase 1: with `PO_NO_DATABASE` removed from the Qorus sandbox options (qorus#1519), the import check of
-  #8287 no longer refuses database modules (SqlUtil, DbDataProvider, ...) to sandboxed interfaces; this policy is the
-  runtime boundary that keeps such code from connecting to targets of its own.  Code that still has `PO_NO_DATABASE` is
-  refused raw datasources as before (the DATABASE-domain variants and caller checks stay), and
-  `isRawDatasourceCreationAllowed()` is false for it (open question 5).
+- Several governing sandboxes: each counted chooser's managers are resolved as for the network check; the open is
+  refused if any denies (AND), mirroring `getUncontrolledApiPolicy()` (an empty composition denies).
+- Independent of the network policy: an allowed target is still checked against the destination policies.
+- qore#8287 phase 1: once `PO_NO_DATABASE` leaves the Qorus sandbox options, the #8287 import check no longer refuses
+  database modules to sandboxed interfaces; this policy is the runtime boundary.
+
+### Liveness and trust (documented, finding 6)
+
+A record made with no policy manager (code under `callWithSystemPolicy()`, threads without Qore thread data, code that
+ran before `Program::setSandboxManager()`) is trusted for good, and a record keeps the manager it captured if the host
+later replaces a Program's manager, as for the network rule: the docs tell hosts to attach the sandbox before any code
+of the Program runs, and that a system-policy barrier deliberately lends trust.
+`Datasource::setPendingConnectionValues()` (C++) merges the source's choosers without recording the C++ caller
+(documented, finding 8).
 
 ### Feature detection
 
-- `Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`lib/qc_option.qpp`, as `HAVE_SANDBOX_CALL_GOVERNED_COMPOSED`): Qore
-  code tests the constant or the parse define `HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`%ifdef`), which Option constants
-  define automatically.  (winnah's Qorus draft uses the placeholder `QORE_HAVE_SANDBOX_RAW_DATASOURCE_POLICY`; the
-  Qorus side should test `HAVE_SANDBOX_RAW_DATASOURCE_POLICY`.)
-- `_QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY` in `include/qore/QoreSandboxManager.h` for C++ modules.
+- `Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`lib/qc_option.qpp`) and the parse define of the same name; Qorus tests
+  `HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (winnah's draft uses the placeholder `QORE_HAVE_SANDBOX_RAW_DATASOURCE_POLICY`).
+- `_QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY` and `QDBI_OPT_DESTINATION` (with `_QORE_HAS_DBI_OPT_DESTINATION`) for C++
+  modules.
 
 ### Docs and tests
 
-- `doxygen/lang/222_sandboxing.dox.tmpl` (`sandbox_datasource_connect_choosers` section: the new policy and the copy
-  rule), the setter's reference docs, a `_new_features` release note.
-- Tests (modelled on `module-cpp-api/datasource-connect-chooser/datasource-connect-chooser.qtest`,
-  `qore/security/sandbox-uncontrolled-api-refusal.qtest`, `classes/SandboxManager/untrusted-changes.qtest`):
-  sandboxed code constructing a Datasource/DatasourcePool from a string, hash and driver form is refused at open;
-  deserialization; a lent trusted datasource opens and its `copy()` opens; a setter on a lent datasource makes the next
-  open fail; pool growth under the policy; a policy denied after creation; composition (one member denies);
-  `setRawDatasourcePolicy(True)` refused to governed code; `getConfiguration()`/`copy()`; the qlib paths (SqlUtil
-  `getDatabase(string)`, DbDataProvider DSN, the getConfigHash re-creations converted to copies) with the sqlite3
-  driver where available; all four execution modes and a qcc executable for the Qore-level checks.
+- `doxygen/lang/222_sandboxing.dox.tmpl` (`sandbox_datasource_connect_choosers`: the policy, copies, snapshots,
+  destination options, liveness), the reference docs of the setter, the new `AbstractDatasource` methods, the DBI
+  driver docs (`QDBI_OPT_DESTINATION`, the connect rule).  No release note (3.0-only sandbox).
+- Tests (fail-first where the behaviour exists today, negative cases throughout): sandboxed construction from string,
+  hash and driver forms refused at open; deserialization; a lent trusted datasource and pool open, and their copies;
+  create-copy-open by sandboxed code refused; a value setter or a destination option on a lent datasource makes the next
+  open fail (with a test driver that declares a destination option, and one that declares none: fail closed); pool
+  growth; a policy denied after creation; composition; confinement; `setUncontrolledApiPolicy(True)` implies raw;
+  `setRawDatasourcePolicy(True)` refused to governed code; `PO_NO_DATABASE` refused at open; `DatasourceConnection`
+  lent `db://` connection opens for sandboxed code; the qlib sites (credential resolver, `newDatasource()`/`newPool()`
+  users) with sqlite3 where available; allow-all/no-sandbox unchanged; security dir x4, valgrind, R45.
 
-## Open questions for review
+## Plan
 
-1. **Default deny** (proposed) vs default allow (no compatibility change; Qorus sets deny).  Deny matches the other
-   sandbox policies and is the safe default; it changes behaviour for hosts whose sandboxed code builds its own
-   datasources today without `PO_NO_DATABASE`.
-2. **Copies not counted** (proposed) for this policy only, via a `copied` flag on the chooser record.
-3. The encoding setters (`setDBCharset()`, `setDBEncoding()`) and non-destination options are not choosers today; they
-   do not change the target and stay outside the policy.
-4. Error code `SANDBOX-ACCESS-ERROR` (the code of the other policy refusals) vs a new one.
-5. Whether `isRawDatasourceCreationAllowed()` should also be false for a caller restricted by `PO_NO_DATABASE`
-   (proposed: yes, so qlib needs one condition).
+1. qore#8343 core part (destination-option flag and walk; network/filesystem check) and the `copiers` split, with
+   tests: the base of everything else.
+2. The policy, the open check, snapshots, `AbstractDatasource::newDatasource()/newPool()`, the qlib sites, constants,
+   docs, tests.
+3. module-odbc and module-jni declare their destination options (module PRs; until merged, fail closed applies).
