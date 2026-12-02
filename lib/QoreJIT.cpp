@@ -2383,6 +2383,8 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
             // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
             QoreIRToLLVM lowering(lctx);
             lowering.setSizeReferenceMode(reference);
+            // debug information only with QORE_JIT_DEBUG_INFO set, as for the coordinator (qore#8142, qore#8323)
+            lowering.setEmitDebugInfo(emit_debug_info);
             if (!lowering.lowerFunction(*helper, lmodule, lerror)) {
                 return false;
             }

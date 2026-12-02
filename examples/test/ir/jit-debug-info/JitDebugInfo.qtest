@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires ../../TestInterpreter.qm
 %requires ../../ExecModeHarness.qm
 
@@ -17,12 +18,23 @@
     default, as it costs compile time and memory and only a debugger attached to the process uses it; setting
     QORE_JIT_DEBUG_INFO to a value other than 0 turns it on.  The code generation level follows QORE_JIT_OPT_LEVEL
     (none at 0, less at 1), and the code computes the same result at every level (qore#8142).
+
+    Every compile path follows the setting: the modules of a single function, of a function split into bounded
+    functions (whose helpers emitted debug information whatever the setting, qore#8323) and of a batch have debug
+    information (a \c !dbg attachment on each function that they define) only with QORE_JIT_DEBUG_INFO set; the
+    modules are dumped with QORE_DUMP_LLVM_IR.
 */
 class JitDebugInfoTest inherits QUnit::Test {
     private {
         string qore_bin;
         string env;
         string script;
+        TmpDir dir("qore-jit-debug-info-");
+    }
+
+    public {
+        #! the split threshold of JITLLVMBudget.qtest, under the size of the split fixture's function
+        const SplitMinInsts = 3000;
     }
 
     constructor() : QUnit::Test("JIT debug info and code generation levels", "1.0", \ARGV) {
@@ -34,6 +46,7 @@ class JitDebugInfoTest inherits QUnit::Test {
 
         addTestCase("debug information is off by default", \debugInfoTest());
         addTestCase("the same result at every optimization level", \levelTest());
+        addTestCase("every compile path follows QORE_JIT_DEBUG_INFO", \pathTest());
         set_return_value(main());
     }
 
@@ -76,6 +89,125 @@ class JitDebugInfoTest inherits QUnit::Test {
                 list<string> lines = run(sprintf("QORE_JIT_OPT_LEVEL=%d QORE_JIT_DEBUG_INFO=%s", level, debug));
                 assertEq("result: 319", lines[0], sprintf("level %d debug info %s", level, debug));
             }
+        }
+    }
+
+    #! the split fixture: a function with try blocks that the split outlines (the fixture of JITLLVMBudget.qtest),
+    #! called three times
+    private static string splitCode() {
+        list<string> l = ("%modern", "string log;", "class D {", "    private { string n; }",
+            "    constructor(string n) { self.n = n; }", "    destructor() { log += \"~\" + n; }",
+            "    string get() { return n; }", "}",
+            "int sub may_throw(int i) { if (i < 0) { throw \"NEG\", \"negative\"; } return i + 1; }",
+            "string sub big(int n) {", "    auto r = 0;", "    *D keep;");
+        for (int i = 0; i < 10; ++i) {
+            l += sprintf("    auto l%d = 0;", i);
+            l += "    try {";
+            l += sprintf("        r += may_throw(n - %d);", i % 7 == 3 ? 1000 : 0);
+            l += sprintf("        keep = new D(\"t%d\");", i);
+            l += "    } catch (hash<ExceptionInfo> ex) {";
+            l += sprintf("        l%d = r + %d;", i, i);
+            l += "    }";
+        }
+        for (int i = 0; i < 300; ++i) {
+            l += sprintf("    l%d += may_throw(r + %d) + (\"x\" + string(r)).size();", i % 10, i);
+        }
+        l += ("    return sprintf(\"%d:%s %s\", r, keep.get(), log);", "}", "for (int c = 0; c < 3; ++c) {",
+            "    log = \"\";", "    printf(\"rv%d:%s\\n\", c, big(c));", "}");
+        return l.join("\n") + "\n";
+    }
+
+    #! the batch fixture: a function that calls a small function, compiled with it as a batch
+    private static string batchCode() {
+        list<string> l = ("%modern", "int sub g(int v) { return v + 1; }", "int sub big(int x) {",
+            "    int t = 0;", "    for (int i = 0; i < 3; ++i) {", "        t += g(x) + i;", "    }",
+            "    return t;", "}", "printf(\"%d\\n\", big(1));", "printf(\"%d\\n\", big(2));");
+        return l.join("\n") + "\n";
+    }
+
+    private string writeFixture(string name, string code) {
+        string path = dir.path + "/" + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    #! returns the function definitions of each module dumped with \a header (the text after "=== LLVM IR ")
+    private static list<list<string>> modules(list<string> lines, string header) {
+        list<list<string>> rv = ();
+        *list<string> cur;
+        foreach string line in (lines) {
+            if (line.equalPartial("=== LLVM IR " + header)) {
+                cur = ();
+            } else if (line == "=== END LLVM IR ===") {
+                if (exists cur) {
+                    rv += (cur,);
+                }
+                remove cur;
+            } else if (exists cur && line.equalPartial("define ")) {
+                cur += line;
+            }
+        }
+        return rv;
+    }
+
+    #! checks the debug information of the modules that the runs of a fixture dump in an execution mode
+    /** @param name the fixture's name, for the messages
+        @param path the fixture
+        @param mode the execution mode
+        @param header the header of the dumps of the modules checked (the text after "=== LLVM IR ")
+        @param functions the patterns of the functions that each module checked defines, at least one each
+        @param extra_env the environment of the runs in addition to the test's
+        @param split True if the function is split
+    */
+    private checkPath(string name, string path, string mode, string header, list<string> functions,
+            string extra_env, bool split) {
+        string expected = trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path)));
+        foreach string debug in (("-u QORE_JIT_DEBUG_INFO", "QORE_JIT_DEBUG_INFO=0", "QORE_JIT_DEBUG_INFO=1")) {
+            bool on = debug == "QORE_JIT_DEBUG_INFO=1";
+            string ctx = sprintf("%s %s %s", name, mode, debug);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env %s %s %s %s "
+                "--exec-mode=%s %s", debug, env, extra_env, qore_bin, mode, path), NOTHING,
+                ExecModeHarness::TraceEnv + " QORE_DUMP_LLVM_IR=1");
+            assertEq(0, r.rc, ctx + ": exit code: " + r.trace.join("\n"));
+            assertEq(expected, trim(r.stdout), ctx + ": result");
+            assertEq(split ? 1 : 0, (select r.trace, $1.equalPartial("[JIT] split '")).size(),
+                ctx + ": split: " + r.trace.join("\n"));
+            list<string> lines = r.stderr.split("\n");
+            list<list<string>> mods = JitDebugInfoTest::modules(lines, header);
+            assertGt(0, mods.size(), ctx + ": the module is dumped: " + r.trace.join("\n"));
+            foreach list<string> defs in (mods) {
+                foreach string rx in (functions) {
+                    assertGt(0, (select defs, regex($1, rx)).size(), ctx + ": the module defines " + rx + ": "
+                        + defs.join("\n"));
+                }
+                list<string> with_dbg = select defs, $1 =~ / !dbg !/;
+                if (on) {
+                    assertEq(defs.size(), with_dbg.size(), ctx + ": each function has debug information: "
+                        + defs.join("\n"));
+                } else {
+                    assertEq((), with_dbg, ctx + ": no function has debug information");
+                }
+            }
+            if (!on) {
+                # in no module of the run, not only in those checked
+                assertEq((), (select lines, $1 =~ / !dbg !|DISubprogram\(|DICompileUnit\(/),
+                    ctx + ": no debug information in any module");
+            }
+        }
+    }
+
+    pathTest() {
+        string split_path = writeFixture("split", splitCode());
+        string batch_path = writeFixture("batch", batchCode());
+        foreach string mode in (("jit", "tiered")) {
+            checkPath("single", script, mode, "for f@", ("^define .* @\"f@[^\"]+\"\\(",), "", False);
+            checkPath("split", split_path, mode, "for big@", ("^define .* @\"big@[^\"]+_outline_[0-9]+\"\\(",
+                "^define .* @\"big@[0-9]+_[0-9]+\"\\("), "QORE_JIT_SPLIT_MIN_INSTS=" + SplitMinInsts, True);
+            checkPath("batch", batch_path, mode, "(batch) for big@", ("^define .* @\"g@[^\"]+\"\\(",
+                "^define .* @\"big@[^\"]+\"\\("), "", False);
         }
     }
 }
