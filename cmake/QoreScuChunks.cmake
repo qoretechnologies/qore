@@ -211,7 +211,8 @@ endfunction ()
 # wrapper: recursion-frame-budget.qtest gave the same bytes per level for every recursion with both builds (debug,
 # gcc 15.2, develop 13d4150b7d), so the budgets that are calibrated for the single wrapper apply to the split build.
 # A source with a function on that path that is not listed here makes the split build's frames differ from the single
-# wrapper's: add it here.
+# wrapper's: add it here.  lib/QoreIRInterpreter.cpp is not in the wrapper at all: it is compiled on its own with
+# -fsemantic-interposition (qore#7936, see design/libqore-symbol-binding.md).
 set(QORE_SCU_CALL_PATH_FILES
     AbstractQoreNode.cpp AbstractStatement.cpp Function.cpp FunctionCallNode.cpp JITRuntime.cpp QoreAOT.cpp
     QoreAOTBinary.cpp QoreAOTExprNodeRegistry.cpp QoreAOTExprRegistry.cpp QoreAOTExprSlotRegistry.cpp
