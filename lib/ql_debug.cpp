@@ -35142,6 +35142,14 @@ static QoreValue f_dbg_class_hierarchy_walk_steps(const QoreListNode* params, Ru
     return qore_class_hierarchy_walk_steps.load(std::memory_order_relaxed);
 }
 
+//! returns the number of calls of the fast call paths that bound parameters on the thread's local variable stack
+/** In all threads, since the library was loaded (debug builds count; others return 0): a test takes the difference over
+    its calls to show whether a call of compiled code took the fast entry, which binds none (qore#8015)
+*/
+static QoreValue f_dbg_aot_stack_bound_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_aot_stack_bound_calls.load(std::memory_order_relaxed);
+}
+
 //! returns the number of live sets of private:internal owners of inherited methods
 static QoreValue f_dbg_live_internal_owner_sets(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_live_internal_owner_sets.load(std::memory_order_relaxed);
@@ -42730,6 +42738,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_lvalue_scan_count", f_dbg_get_lvalue_scan_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_generic_parent_check_steps", f_dbg_generic_parent_check_steps, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_aot_stack_bound_calls", f_dbg_aot_stack_bound_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_live_internal_owner_sets", f_dbg_live_internal_owner_sets, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);

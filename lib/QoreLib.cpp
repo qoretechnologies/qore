@@ -6063,6 +6063,8 @@ static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
 //! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
 static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
+std::atomic<int64> qore_aot_stack_bound_calls{0};
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
