@@ -8,7 +8,7 @@
           "message": "Il set di caratteri da utilizzare per la connessione (ad esempio utf8)"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Set di caratteri"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Il percorso del file JAR del driver JDBC"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "Classpath JDBC"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Numero massimo di connessioni nel pool"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Dimensione massima del pool"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Numero minimo di connessioni nel pool"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Dimensione minima del pool"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWlu.short_desc": {

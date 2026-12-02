@@ -24,7 +24,7 @@
           "message": "La clé d'API Chargebee utilisée comme nom d'utilisateur pour l'authentification HTTP Basic.\n\n**Pour obtenir votre clé d'API :**\n1. Connectez-vous à votre site Chargebee\n2. Allez dans Paramètres > Configurer Chargebee > Clés API (sous API et webhooks)\n3. Copiez une clé existante ou créez-en une nouvelle\n\n**Remarque :** Utilisez les clés de site de test pour le développement et les clés de site en production."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Nom de votre site Chargebee. Il s'agit du sous-domaine de votre URL Chargebee.\n\nPar exemple, si votre URL Chargebee est https://acme-test.chargebee.com, votre nom de site est « acme-test »."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Nom du site"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

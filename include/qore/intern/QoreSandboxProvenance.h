@@ -424,6 +424,9 @@ DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const 
 //! Returns the tenant (qore_sandbox_tenant_id()) of the sandbox that governs the calling code, or an empty string
 DLLLOCAL std::string qore_caller_tenant_id();
 
+//! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
+//! qore_get_call_reference_provenance() would return them; takes no reference
+DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

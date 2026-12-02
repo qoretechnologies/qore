@@ -16,7 +16,7 @@
           "message": "Bearer 토큰 인증에 사용되는 Bitly API 액세스 토큰입니다.\n\n**액세스 토큰을 얻으려면:**\n1. Bitly 계정에 로그인합니다\n2. **설정** > **개발자 설정** > **API**로 이동합니다\n3. 새 액세스 토큰을 생성합니다\n\n제한: 동시 연결 5건, 플랜에 따라 시간당 및 월별 제한이 있습니다"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "API 액세스 토큰"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

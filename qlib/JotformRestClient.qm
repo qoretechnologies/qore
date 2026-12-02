@@ -246,7 +246,7 @@ public class JotformRestConnection inherits RestClient::RestConnection {
                     "default_value": JotformRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "JotForm API key for authentication",
                     "type": "string",
                     "desc": "The JotForm API key for authentication.\n\n"
@@ -259,7 +259,7 @@ public class JotformRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api_domain": <ConnectionOptionInfo>{
-                    "display_name": "API Domain",
+                    "display_name": "API domain",
                     "short_desc": "JotForm API domain/region",
                     "type": "string",
                     "desc": "Select the JotForm API domain based on your account location or compliance requirements:\n\n"

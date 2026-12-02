@@ -234,7 +234,7 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
                     "default_value": EasyPostRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "EasyPost API key for HTTP Basic Auth",
                     "type": "string",
                     "desc": "Your EasyPost API key. Test keys are prefixed `EZTK...` and only return mocked "

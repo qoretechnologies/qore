@@ -1338,19 +1338,24 @@ int size = get_stack_size();
 
     @return the current thread's stack size in bytes
 
-    @note for TID 1 (the initial thread) on Linux and macOS, this returns the stack size limit of the process
-    (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit, even if less of the stack is mapped
-    so far, as the initial thread's stack is extended automatically up to that limit; it is less if the stack cannot
-    grow that far (a mapping lies below it, or the system reports a smaller stack); once a runtime that enforces
-    the initial thread's stack size, such as a JVM, has been started, this returns the stack size that the runtime
-    lets the thread use
+    @note for TID 1 (the initial thread) on Linux and macOS, if it is the process's main thread, this returns the
+    stack size limit of the process (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit,
+    even if less of the stack is mapped so far, as the main thread's stack is extended automatically up to that
+    limit; it is less if the stack cannot grow that far (a mapping lies below it, less the kernel's stack guard gap,
+    or the system reports a smaller stack); where the kernel's command line, which sets the stack guard gap, cannot
+    be read, the room above a mapping below the stack is a bounded estimate (the gap is assumed to be the larger of
+    the kernel's default gap and an eighth of the distance to the mapping); on Linux without \c /proc, the size is an
+    estimate: the size limit, bounded by a mapping found below the stack; a stack size limit of 0 leaves the thread's
+    code no stack; if a program initialized the library in another thread, this returns the size of that thread's
+    stack; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
+    returns the stack size that the runtime lets the thread use
 
-    @note the arguments, the environment and the auxiliary vector of the process are at the top of the initial
+    @note the arguments, the environment and the auxiliary vector of the process are at the top of the main
     thread's stack and count against its size limit, so the initial thread's stack limit, at which
     \c STACK-LIMIT-EXCEEDED is raised, lies the stack size (less the stack guard) below the top of the stack: a large
-    environment leaves less stack to the thread's code (on Linux and macOS; elsewhere, where the top of the stack
-    cannot be determined, the stack limit leaves room for the largest arguments and environment that the system
-    accepts, \c ARG_MAX)
+    environment leaves less stack to the thread's code; the stack limit is derived only from bounds of the stack
+    that the library could verify: where they cannot be verified, or where the stack has already reached its size
+    limit when the library is initialized, this returns 0, and the thread's code fails with a stack error
 
     @since %Qore 0.9.0
  */

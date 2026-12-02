@@ -428,7 +428,7 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
                     "default_value": BigCommerceRestClientBase::DefaultPingPath,
                 }),
                 "store_hash": <ConnectionOptionInfo>{
-                    "display_name": "Store Hash",
+                    "display_name": "Store hash",
                     "short_desc": "BigCommerce store hash",
                     "type": "string",
                     "desc": "The store hash identifying your BigCommerce store. "

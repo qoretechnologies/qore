@@ -1,9 +1,12 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
 
-# The cases of the InlineHandlerFlowLoop-<n>.qtest tests (see addPartCase()): the execution modes, and qcc executables
-# compiled with -O0 and with -O3; together they run about 1,000 child processes one after another, which took more
-# than the time limit of run_tests.sh under the load of a parallel run in one test (qore#7254)
+# The cases of the InlineHandlerFlowLoop-<n>.qtest tests (see addPartCase()): the execution modes (parts 1 and 4: half
+# of the functions each; parts 5 and 6: half of the debugger requests that abandon a return each), and qcc executables
+# compiled with -O0 (part 2) and with -O3 (part 3); together they run about 1,000 child processes one after another,
+# which took more than the time limit of run_tests.sh under the load of a parallel run in one test (qore#7254).  Nearly
+# all the time of the execution modes is the native compilation in each JIT and tiered child, which was 70-140 s of
+# CPU in a debug build in one part, and exceeded the limit under load again (qore#8137)
 
 #! a handler declared in the body of a handler that runs inline at an exit of a loop compiles with qcc (qore#6905)
 /** The debug IR of a qcc executable has the paths of a debugger's break, continue and return requests at the step
@@ -315,8 +318,14 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
                 tags{tag[0]} = i + 1;
             }
         }
-        # each part runs about a third of the child processes, which run one after another (qore#7254)
-        addPartCase(1, "the handlers run alike in every execution mode", \testModes());
+        # each part runs a sixth to a third of the child processes, which run one after another (qore#7254,
+        # qore#8137)
+        addPartCase(1, "the handlers run alike in every execution mode (first half)", \testModes(), (0, 2));
+        addPartCase(4, "the handlers run alike in every execution mode (second half)", \testModes(), (1, 2));
+        addPartCase(5, "a debugger's request gives the same result in every execution mode (first half)",
+            \testRequestModes(), (0, 2));
+        addPartCase(6, "a debugger's request gives the same result in every execution mode (second half)",
+            \testRequestModes(), (1, 2));
         addPartCase(2, "qcc -O0 compiles the handlers, which run as with the AST interpreter", \testQcc(), 0);
         addPartCase(3, "qcc -O3 compiles the handlers, which run as with the AST interpreter", \testQcc(), 3);
         set_return_value(main());
@@ -329,9 +338,13 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
         }
     }
 
-    testModes() {
+    #! runs the functions whose index in Functions is \a share modulo \a shares in every execution mode
+    testModes(int share, int shares) {
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
         foreach string f in (Functions) {
+            if ($# % shares != share) {
+                continue;
+            }
             string expected = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=ast %s %s", env, qore_bin, script,
                 f));
             assertRegex("^RESULT:", expected, f + ": AST");
@@ -348,15 +361,23 @@ class InlineHandlerFlowLoopBase inherits QUnit::Test {
             assertEq(expected, ExecModeHarness::run_ir_tier(sprintf("%s %s -b --exec-mode=tiered %s %s", env,
                 qore_bin, script, f)), f + ": IR tier");
         }
-        # A source program with a debugger attached must give the same specific result in each execution mode.
-        foreach list<auto> r in (Requests) {
-            if (AbandonedResults.hasKey(r[0])) {
-                string args = requestArgs(r);
-                foreach string mode in (ExecModeHarness::ExecModes) {
-                    string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s %s", env, qore_bin,
-                        mode, script, args));
-                    assertEq(AbandonedResults{r[0]}, out.split(" STEPS:")[0], sprintf("%s: %s", args, mode));
-                }
+    }
+
+    #! runs the requests that abandon a return (the requests in a function of AbandonedResults) whose index among
+    #! them is \a share modulo \a shares in every execution mode
+    /** A source program with a debugger attached must give the same specific result in each execution mode.
+    */
+    testRequestModes(int share, int shares) {
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        foreach list<auto> r in (select Requests, AbandonedResults.hasKey($1[0])) {
+            if ($# % shares != share) {
+                continue;
+            }
+            string args = requestArgs(r);
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s %s", env, qore_bin, mode,
+                    script, args));
+                assertEq(AbandonedResults{r[0]}, out.split(" STEPS:")[0], sprintf("%s: %s", args, mode));
             }
         }
     }

@@ -109,6 +109,24 @@ int sub many(R a0, R a1, R a2, R a3, R a4, R a5, R a6, R a7, R a8, R a9, R a10, 
     return a0.v + a16.v;
 }
 
+#! makes a call of 17 arguments matched at run time while it is destroyed: while the larger spare argument list of the
+#! thread is taken by the call that releases it
+class NestedMany inherits R {
+    constructor(string name) : R(name) {
+    }
+
+    destructor() {
+        list<R> l = map new R(sprintf("%s-%d", name, $1)), xrange(17);
+        log += sprintf("%s: nested many %d", name, many(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9],
+            l[10], l[11], l[12], l[13], l[14], l[15], l[16]));
+    }
+}
+
+# returns an object as *R: a call that it gives an argument to is matched at run time
+*R sub make_nested_many(string name) {
+    return new NestedMany(name);
+}
+
 sub run() {
     # temporaries read from a list: each is released when its call returns
     {
@@ -244,11 +262,19 @@ sub run() {
     }
     log += "after recursion";
 
-    # more arguments than a spare list holds
+    # more arguments than a small spare list holds: the calls after the first reuse the thread's larger spare list
     {
         list<R> l = map new R(sprintf("m%d", $1)), xrange(17);
-        printf("many: %d\n", many(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9], l[10], l[11], l[12],
-            l[13], l[14], l[15], l[16]));
+        int t = 0;
+        for (int i = 0; i < 3; ++i) {
+            t += many(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9], l[10], l[11], l[12], l[13], l[14],
+                l[15], l[16]);
+        }
+        printf("many: %d\n", t);
+        # the argument list of the call holds the only reference to the first argument, whose destructor makes a call
+        # of as many arguments while the list is released
+        printf("many nested: %d\n", many(make_nested_many("nm"), l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8],
+            l[9], l[10], l[11], l[12], l[13], l[14], l[15], l[16]));
     }
     log += "after many";
 }

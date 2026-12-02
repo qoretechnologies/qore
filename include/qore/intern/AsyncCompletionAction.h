@@ -201,19 +201,14 @@ private:
             return;
         }
         if (frame_state) {
-            Queue* q = frame_state->getMsgQueue();
-            if (q) {
-                ReferenceHolder<QoreHashNode> err_hash(new QoreHashNode(autoTypeInfo), xsink);
-                err_hash->setKeyValue("err", new QoreStringNode(err), xsink);
-                err_hash->setKeyValue("desc", new QoreStringNode(desc), xsink);
-                if (!arg_holder->isNothing()) {
-                    err_hash->setKeyValue("arg", arg_holder.release(), xsink);
-                }
-                q->pushAndTakeRef(err_hash.release());
-                q->pushAndTakeRef(QoreValue());  // NOTHING sentinel
-            }
+            pushFrameStateErrorLocked(err, desc, arg_holder.release(), xsink);
             return;
         }
+        // the error is kept for a parser installed after the stream has ended (installSseState(),
+        // installFrameState()), which reports it instead of the end of the stream (issue #8101)
+        error_err = err;
+        error_desc = desc;
+        errored = true;
         // Push error as a hash so the receiver can distinguish errors from data
         ReferenceHolder<QoreHashNode> err_hash(new QoreHashNode(autoTypeInfo), xsink);
         err_hash->setKeyValue("err", new QoreStringNode(err), xsink);
@@ -230,6 +225,26 @@ private:
         }
         channel->close();
         notify();
+    }
+
+    //! Pushes an error hash and then the NOTHING sentinel to the frame state's queue; called with mtx held
+    /** @param arg the exception argument, given under the \c "arg" key if any; the reference is taken
+    */
+    DLLLOCAL void pushFrameStateErrorLocked(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink) {
+        ValueHolder arg_holder(arg, xsink);
+        assert(frame_state);
+        Queue* q = frame_state->getMsgQueue();
+        if (!q) {
+            return;
+        }
+        ReferenceHolder<QoreHashNode> err_hash(new QoreHashNode(autoTypeInfo), xsink);
+        err_hash->setKeyValue("err", new QoreStringNode(err), xsink);
+        err_hash->setKeyValue("desc", new QoreStringNode(desc), xsink);
+        if (!arg_holder->isNothing()) {
+            err_hash->setKeyValue("arg", arg_holder.release(), xsink);
+        }
+        q->pushAndTakeRef(err_hash.release());
+        q->pushAndTakeRef(QoreValue());  // NOTHING sentinel
     }
 
 public:
@@ -341,8 +356,12 @@ public:
         // The stream can already have ended before the swap (complete() ran
         // while the channel path was still active, so it closed the channel
         // instead of pushing the decoder's sentinel).  Deliver the sentinel
-        // now, or the consumer waits for a close that never arrives.
-        if (completed) {
+        // now, or the consumer waits for a close that never arrives; a stream
+        // that failed gets its error first, as it would have after the swap
+        // (issue #8101)
+        if (errored) {
+            pushFrameStateErrorLocked(error_err.c_str(), error_desc.c_str(), QoreValue(), xsink);
+        } else if (completed) {
             frame_state->pushCloseSentinel();
         }
     }
@@ -402,6 +421,10 @@ private:
     //! grants the flow-control credit of the data delivered through the channel; see setConsumeHook()
     std::shared_ptr<QoreConsumeHook> consume_hook;
     bool completed = false;
+    //! true if the stream failed before a parser was installed; its error is kept in error_err and error_desc
+    bool errored = false;
+    //! the error code and description of a stream that failed before a parser was installed (see errored)
+    std::string error_err, error_desc;
     bool sse_install_eligible = false;
     bool byte_stream = false;
 
@@ -667,11 +690,16 @@ public:
     //! The maximum size of an event in bytes (128 MiB)
     static constexpr int64 MaxEventSize = 128 * 1024 * 1024;
 
-    //! Pushes NOTHING sentinel to the Queue (stream complete)
+    //! Pushes NOTHING sentinel to the Queue (stream complete), unless the stream has already ended with an error
     DLLLOCAL void complete(ExceptionSink* xsink) override {
         AsyncActionLocker lg(mtx);
         // the data of an event that the stream did not end makes no item
         creditPendingLocked();
+        // the stream ends once: an error ended it with its own sentinel, as EventStreamAction does
+        if (ended) {
+            return;
+        }
+        ended = true;
         if (queue) {
             queue->pushAndTakeRef(QoreValue());
             notify();
@@ -695,11 +723,15 @@ public:
         return true;
     }
 
-    //! Pushes an error hash to the Queue
+    //! Pushes an error hash and the NOTHING sentinel to the Queue, unless the stream has already ended
     DLLLOCAL void executeError(const char* err, const char* desc,
             ExceptionSink* xsink) override {
         AsyncActionLocker lg(mtx);
         creditPendingLocked();
+        if (ended) {
+            return;
+        }
+        ended = true;
         if (queue) {
             ReferenceHolder<QoreHashNode> err_hash(new QoreHashNode(autoTypeInfo), xsink);
             err_hash->setKeyValue("err", new QoreStringNode(err), xsink);
@@ -751,6 +783,9 @@ private:
     //! splits the stream into events: line endings are normalized and a leading byte order mark is dropped
     SseEventFramer framer;
     bool too_large = false; //!< true once an event exceeded MaxEventSize; the rest of the stream is discarded
+    //! true once the sentinel has been pushed (by complete(), executeError(), or an event that is too large): the
+    //! stream ends once, so a consumer reads nothing after the sentinel
+    bool ended = false;
     //! reports the data that the events were made from, if the stream's credit is granted as they are taken
     std::shared_ptr<QueueItemConsumeHook> item_hook;
     //! the hook of the stream, which the data is reported to
@@ -1013,7 +1048,11 @@ inline void ChannelAction::installQueueStateIntern(T* new_action, QoreValue init
         }
     }
     sse_state = action.release();
-    if (completed) {
+    // a stream that failed before the parser was installed ends with its error, not as a complete stream (issue
+    // #8101): the error hash taken from the channel above has no body, so it gave the parser nothing
+    if (errored) {
+        sse_state->executeError(error_err.c_str(), error_desc.c_str(), xsink);
+    } else if (completed) {
         sse_state->complete(xsink);
     }
 }

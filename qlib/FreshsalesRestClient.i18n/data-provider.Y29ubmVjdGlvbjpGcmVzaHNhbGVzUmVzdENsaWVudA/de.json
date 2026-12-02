@@ -16,7 +16,7 @@
           "message": "Der Freshsales-API-Schlüssel zur Token-Authentifizierung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Freshsales-Konto an\n2. Klicken Sie auf Ihr Profilbild in der rechten oberen Ecke\n3. Gehen Sie zu **Einstellungen** > **API-Einstellungen**\n4. Kopieren Sie Ihren API-Schlüssel\n\nGeschwindigkeitsbegrenzung: 1.000 API-Anfragen pro Stunde pro Konto"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Die Domain Ihres Freshsales-Kontos.\n\nSie können entweder angeben:\n- Nur die Subdomain (z. B. `mycompany`)\n- Die vollständige Domain (z. B. `mycompany-org.myfreshworks.com`)\n- Eine vollständige URL (z. B. `https://mycompany-org.myfreshworks.com/crm/sales`)\n\nDie Subdomain oder Domain wird automatisch extrahiert"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.display_name": {
-          "source": "Freshsales Domain",
+          "source": "Freshsales domain",
           "message": "Freshsales-Domain"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.short_desc": {

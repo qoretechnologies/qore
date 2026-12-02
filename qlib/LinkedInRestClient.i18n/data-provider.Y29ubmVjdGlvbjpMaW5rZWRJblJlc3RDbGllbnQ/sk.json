@@ -16,7 +16,7 @@
           "message": "Verzia rozhrania LinkedIn v tvare `YYYYMM`, odosielaná v hlavičke `LinkedIn-Version` pri každom požiadavke s verziou. LinkedIn nikdy nepoužíva najnovšiu verziu predvolene: chýbajúca alebo zastaraná verzia je chyba, a každá verzia je podporovaná iba obmedzený čas, preto ju je potrebné pravidelne aktualizovať.\n\nPoznámka: Marketingové rozhrania LinkedIn a rozhrania API pre portabilitu dát stránok (DMA) majú **samostatné** série verzii; hodnota z jednej série nie je platná v druhej."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Verzia rozhrania LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Verzia rozhrania LinkedIn v tvare `YYYYMM`, odosielaná v hlavičke `LinkedIn-Version` pri každom požiadavke s verziou. LinkedIn nikdy nepoužíva najnovšiu verziu predvolene: chýbajúca alebo zastaraná verzia je chyba, a každá verzia je podporovaná iba obmedzený čas, preto ju je potrebné pravidelne aktualizovať.\n\nPoznámka: Marketingové rozhrania LinkedIn a rozhrania API pre portabilitu dát stránok (DMA) majú **samostatné** série verzii; hodnota z jednej série nie je platná v druhej."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Verzia rozhrania LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

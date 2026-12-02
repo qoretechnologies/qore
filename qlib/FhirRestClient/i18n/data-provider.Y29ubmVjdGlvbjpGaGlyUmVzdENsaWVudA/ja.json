@@ -16,7 +16,7 @@
           "message": "`True` の場合、リクエストのContent-Typeヘッダーにcharsetパラメータが追加されません"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.display_name": {
-          "source": "No Charset in Content-Type?",
+          "source": "No charset in Content-Type?",
           "message": "Content-Typeに文字セットがありませんか？"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.short_desc": {

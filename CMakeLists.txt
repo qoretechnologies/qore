@@ -3233,6 +3233,11 @@ add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
 target_include_directories(qore-asn1-time-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(qore-asn1-time-test PRIVATE libqore ${OPENSSL_LIBRARIES})
+# the thread cleanup list changed while foreign threads end (qore#8090)
+add_executable(qore-thread-cleanup-list-test examples/test/qore/threads/thread_cleanup_list.cpp)
+target_include_directories(qore-thread-cleanup-list-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-thread-cleanup-list-test PRIVATE libqore Threads::Threads)
 add_executable(qore-native-thread-cleanup-test
     examples/test/qore/classes/ThreadPool/native_thread_cleanup.cpp)
 target_include_directories(qore-native-thread-cleanup-test PRIVATE

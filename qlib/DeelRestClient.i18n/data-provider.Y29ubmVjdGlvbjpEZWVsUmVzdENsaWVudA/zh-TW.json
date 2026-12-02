@@ -32,7 +32,7 @@
           "message": "用於驗證的 Deel API 存取金鑰。\n\n請於 **開發者中心** 的 https://app.deel.com/developer-center 產生金鑰\n\n支援 **個人金鑰**（與使用者帳戶關聯）與 **組織金鑰**（服務層級存取）"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 金鑰"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "若 `True`，API 呼叫將指向 Deel 沙盒環境 (`https://api-sandbox.demo.deel.com/rest/v2`) 以進行安全測試。\n\n若 `False`（預設），API 呼叫將指向生產環境 (`https://api.letsdeel.com/rest/v2`)。\n\n**注意：** 沙盒與生產環境使用不同的 API 金鑰。使用此選項時，請於開發者中心產生沙盒金鑰。"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "使用沙盒"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

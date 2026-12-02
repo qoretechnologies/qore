@@ -1533,6 +1533,11 @@ private:
     The managers of Programs entered inside the barrier still win, so a callback re-entering
     sandboxed code, and the module code it calls, remains sandboxed.
 
+    The confinements of the calls on the thread (SandboxManager::callWithFilesystemRoot(), qore#7821) are combined with
+    the result; the policy of the code fails closed before they are (qore_sandbox_policy_fail_closed(), issue #6942),
+    as a confinement restricts only the file system.  A result of nullptr for the code of a Program that a policy
+    governs fails closed in QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy).
+
     @since Qore 3.0
 */
 DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref();
@@ -1543,6 +1548,11 @@ DLLLOCAL bool qore_program_has_policy_sandbox(QoreProgram* pgm);
 
 //! returns the current Program of the thread, or nullptr, also on a thread without thread data (a native thread)
 DLLLOCAL QoreProgram* qore_thread_current_program_if_any();
+
+#ifdef DEBUG
+//! makes the policy lookups of the thread find no policy (debug hooks, issues #6913, #6942); returns the old value
+DLLLOCAL bool qore_sandbox_dbg_set_drop_policy(bool drop);
+#endif
 
 //! returns the Program of the code that calls the library: the nearest Program on the call stack that is not a
 //! module's (the code of a module acts for its caller), or nullptr if there is none
@@ -1616,9 +1626,37 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     combining them: it allocates nothing and returns as soon as one of them refuses uncontrolled APIs.  It runs on
     every call of an uncontrolled API by code that a sandbox governs (qore#5741).
 
+    @param policy resolve the policy managers (true) or the governing ones (false)
+    @param found if not nullptr, set to true if any manager was visited, so that the caller can tell a policy that
+    allows uncontrolled APIs from one that cannot be resolved (issue #6942)
+
     @since Qore 3.0
 */
-DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy);
+DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+
+//! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
+/** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
+    initialization), the policy of the code that a new walk resolves (a manager set since the first walk), or a
+    manager that denies every access if it resolves none, and nullptr for any other code (issues #6913, #6942); used
+    where the policy is resolved without QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy) (a capture of the
+    sandbox, the creator policy of a new Program, the policy recorded by a datasource setter)
+
+    @return a referenced manager, or nullptr
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm);
+
+//! Returns the policy manager of the code (referenced), without the confinements of the thread, or nullptr
+/** The walk of qore_find_thread_sandbox_policy_manager_ref() before the confinements of the calls on the thread
+    (SandboxManager::callWithFilesystemRoot()) are combined with its result
+*/
+DLLLOCAL QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref();
+
+#ifdef DEBUG
+//! Returns \a sm, or nullptr with its reference released while a debug hook drops the policy of the thread
+/** (dbg_sandbox_drop_policy(), issues #6913, #6942)
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_dbg_filter_policy(QoreSandboxManager* sm);
+#endif
 
 //! Returns true if \a sm, or a composition that it is a member of, governs the code running on the current thread
 /** The governing sandboxes are resolved as for QoreSandboxManagerHelper::All (see qore_caller_tenant_isolated());
@@ -3344,6 +3382,10 @@ DLLLOCAL bool qore_receiver_caller_is_restricted(const QoreObject* receiver);
 */
 DLLLOCAL bool qore_caller_restricts_lent_domain();
 
+//! Returns true if the given parse options restrict a functional domain that the host lends with an object (file
+//! system, network or external information; qore#7052, qore#8007)
+DLLLOCAL bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po);
+
 //! As qore_receiver_caller_is_restricted(), for any sandboxed code (qore_caller_is_sandboxed()), as the owner rule of
 //! the non-public members of objects (qore#7033) decides; fails closed
 DLLLOCAL bool qore_receiver_caller_is_sandboxed(const QoreObject* receiver);
@@ -4857,17 +4899,33 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
-//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
-/** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
-    that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the
-    code that it calls.  The caller releases it with thread_release_call_args() when the call has returned.
+//! the largest storage (in entries) of the argument list of a call with many arguments that a thread keeps for reuse
+/** A thread keeps one such list (thread_take_call_args()), whose storage takes up to 256 * sizeof(QoreValue) = 2 KB.
+    A call of n arguments reuses it when its storage is more than n entries, which a call of n arguments grows a new list
+    to (n + max(n / 4, LIST_PAD) entries): the list of a call of up to 205 arguments is kept, so a call of up to 205
+    arguments allocates no argument list once one has run, and a call of more allocates its list unless an earlier
+    call left a larger list (qore#8056).  A call that reuses the list is charged to the sandbox for all of its storage, which an
+    idle list is not charged for (see qore_list_private::prepareReuse()).
 */
-DLLLOCAL QoreListNode* thread_take_call_args();
+#define QORE_THREAD_CALL_ARGS_LARGE_MAX 256
+
+//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
+/** For a call of up to LIST_PAD arguments, the list is one of the thread's spare implicit argument lists if it has
+    one (see thread_pop_implicit_args()); for a call of more, it is the thread's larger spare list of arguments if it
+    has one; so that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit
+    arguments of the code that it calls.  The caller reserves storage for \a nargs values, and releases the list with
+    thread_release_call_args() when the call has returned.
+
+    @param nargs the number of arguments of the call
+*/
+DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
 
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds
     alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being
-    freed; a list that code kept stays that code's, with its values (qore#8056).
+    freed: as one of the spare implicit argument lists if it has the storage of LIST_PAD + 1 values, or as the larger
+    spare list of arguments if it has storage for up to QORE_THREAD_CALL_ARGS_LARGE_MAX; a list that code kept stays
+    that code's, with its values, and a larger list is freed (qore#8056).
 */
 DLLLOCAL void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink);
 

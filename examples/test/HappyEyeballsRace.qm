@@ -1,0 +1,257 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HappyEyeballsRace.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module HappyEyeballsRace {
+    version = "1.0";
+    desc = "test helper: connects that race two address families (qore#7054)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+#! Test helper: a host name that resolves to ::1, then 127.0.0.1, and IPv6 targets that never answer
+/** On macOS, \c "localhost" resolves to \c ::1 and \c 127.0.0.1, so every connect to it races the two address
+    families (RFC 8305): the IPv6 attempt is made first, the IPv4 attempt starts after the stagger if the IPv6 one is
+    still in progress, and the attempt that does not win is given up in progress.  This helper makes the same race
+    run on every platform, without root and without a namespace (qore#7054):
+    - a name of the test's own resolves to both addresses, through a hosts file of the test's own (the c-ares debug
+      hook \c dbg_cares_set_hosts_file());
+    - a port of \c ::1 that never answers a connection request, made in the way of the platform (see
+      makeSilentPort()), so the IPv6 attempt stays in progress; the server of the test listens on \c 127.0.0.1 with
+      the same port, and the IPv4 attempt wins.
+
+    What the race relies on is checked, not assumed, and without timing: checkRace() makes one real race before the
+    cases, which must be won by IPv4 after racing, else the test fails naming the platform and the address that won;
+    and the debug counters of the happy-eyeballs attempts (\c dbg_happy_eyeballs_counters()) that the tests assert show
+    that each IPv6 attempt was still in progress when the IPv4 attempt started and when it was given up.  Only where
+    the race cannot be made at all (a release build, no IPv6 loopback address, or a platform other than Linux and
+    macOS) does @ref skipReason() give a reason for the test to skip.
+
+    The hosts file and the counters are process-wide: an object restores the previous hosts file when it is closed
+    or destroyed, so a test case that fails cannot leave its name to later cases.
+*/
+public class HappyEyeballsRace {
+    public {
+        #! the name of the test's own, which resolves to ::1, then 127.0.0.1
+        const Host = "qore-he-race.test";
+
+        #! the bound of the connect that fills the accept queue of a silent port; only reached if it is not answered
+        const FillTimeout = 60s;
+    }
+
+    private:internal {
+        #! the hosts file
+        string hosts_path;
+        #! the hosts file before this object set its own
+        string prev_hosts;
+        #! True while this object's hosts file is set
+        bool hosts_set;
+        #! the sockets of the silent ports: the listeners and the connections that fill their queues
+        list<Socket> silent = ();
+    }
+
+    #! Returns the reason that the race cannot be made in this process, or @ref nothing if it can
+    /** A reason is given for a release build of the library (no debug hooks), for an environment without an IPv6
+        loopback address, and for a platform without a silent-port mechanism; on Linux and macOS with a debug build and
+        an IPv6 loopback address, the race is made, and a race that does not hold fails the test (see checkRace())
+    */
+    static *string skipReason() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return "the library is not a debug build: the race uses its debug hooks";
+        }
+        if (!supportedPlatform()) {
+            return sprintf("no silent-port mechanism is known for %s: the race needs a loopback port that drops "
+                "connection requests (on Linux a listener with a full backlog-0 queue, on macOS a bound socket that "
+                "does not listen)", PlatformOS);
+        }
+        try {
+            Socket s();
+            s.bindINET("::1", 0, False, AF_INET6);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("no IPv6 loopback address in this environment (%s: %s)", ex.err, ex.desc);
+        }
+        return NOTHING;
+    }
+
+    #! Sets the hosts file that gives @ref Host both addresses, and resets the attempt counters
+    /** @param tmpdir the directory of the hosts file
+    */
+    constructor(string tmpdir) {
+%ifdef QoreDebug
+        hosts_path = sprintf("%s/qore-he-race-hosts-%d", tmpdir, getpid());
+        File f();
+        f.open2(hosts_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("::1 %s\n127.0.0.1 %s\n", Host, Host));
+        f.close();
+        prev_hosts = call_function("dbg_cares_set_hosts_file", hosts_path);
+        hosts_set = True;
+        resetCounters();
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
+    }
+
+    #! Closes the silent ports and restores the previous hosts file
+    destructor() {
+        close();
+    }
+
+    #! Closes the silent ports and restores the previous hosts file; may be called more than once
+    close() {
+        foreach Socket s in (remove silent) {
+            try {
+                s.close();
+            } catch () {
+            }
+        }
+        silent = ();
+%ifdef QoreDebug
+        if (hosts_set) {
+            hosts_set = False;
+            call_function("dbg_cares_set_hosts_file", prev_hosts);
+            try {
+                unlink(hosts_path);
+            } catch () {
+            }
+        }
+%endif
+    }
+
+    #! Makes a port of the given loopback address that does not answer a connection request
+    /** The mechanism depends on the platform, as the systems answer connection requests differently:
+        - Linux: the port listens with a backlog of 0, which queues one connection, and one connection fills the
+          queue; the system then drops the requests that it cannot queue;
+        - macOS: the port is bound and does not listen; macOS drops a connection request to such a port instead of
+          refusing it (a backlog of 0 would not do there: XNU's \c solisten() replaces a backlog of 0 or less with
+          \c somaxconn, so the queue takes many connections).
+
+        Whether the port really does not answer is not probed here: checkRace() makes one real race to it, and the
+        tests assert the attempt counters of their own connects.
+
+        @param address \c "::1" or \c "127.0.0.1"
+        @param port the port, or 0 for a port that the system chooses
+
+        @return the port, or @ref nothing if the address and port cannot be bound (the port is in use)
+
+        @throw HAPPY-EYEBALLS-RACE-ERROR no mechanism is known for this platform (see supportedPlatform())
+    */
+    *int makeSilentPort(string address, int port = 0) {
+        if (!supportedPlatform()) {
+            throw "HAPPY-EYEBALLS-RACE-ERROR", sprintf("no silent-port mechanism is known for %s", PlatformOS);
+        }
+        int family = address == "::1" ? AF_INET6 : AF_INET;
+        string target_host = family == AF_INET6 ? "[::1]" : address;
+        list<Socket> socks = ();
+        on_error {
+            closeAll(socks);
+        }
+        Socket l();
+        push socks, l;
+        try {
+            l.bindINET(address, port, False, family);
+        } catch (hash<ExceptionInfo> ex) {
+            closeAll(socks);
+            return NOTHING;
+        }
+        int p = l.getSocketInfo().port;
+        if (PlatformOS == "Linux") {
+            if (l.listen(0)) {
+                closeAll(socks);
+                throw "HAPPY-EYEBALLS-RACE-ERROR", sprintf("cannot listen on %s:%d: %s", target_host, p, strerror());
+            }
+            # the connection that fills the accept queue; the system completes it, as the queue has room for it
+            Socket fill();
+            push socks, fill;
+            fill.connect(sprintf("%s:%d", target_host, p), FillTimeout);
+        }
+        silent += socks;
+        return p;
+    }
+
+    #! Makes one race to @ref Host on the given port and returns @ref nothing if the IPv4 attempt won after racing
+    /** The test's server must listen on \c 127.0.0.1 on the port, and the port of \c ::1 must be silent (see
+        makeSilentPort()).  A Socket connects to the name with the attempt counters reset: the IPv6 attempt must stay
+        in progress, the IPv4 attempt must start while it is in progress and win.  The counters are reset again
+        afterwards.
+
+        @param port the port
+
+        @return @ref nothing if the race was won by IPv4 after racing, otherwise a description of what happened,
+        naming the platform and the address that won, for the failure of the test
+    */
+    *string checkRace(int port) {
+        resetCounters();
+        on_exit resetCounters();
+        Socket s();
+        try {
+            s.connect(sprintf("%s:%d", Host, port), FillTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("on %s, the race to %s:%d did not connect: %s: %s", PlatformOS, Host, port, ex.err,
+                ex.desc);
+        }
+        on_exit s.close();
+        hash<auto> peer = s.getPeerInfo();
+        hash<auto> c = getCounters();
+        if (peer.family != AF_INET || c.started_while_racing.inet != 1 || c.lost_in_progress.inet6 != 1) {
+            return sprintf("on %s, the race to %s:%d was won by %s (%s), not by 127.0.0.1 after the IPv6 attempt was "
+                "held in progress: the IPv6 port is not silent on this platform (attempt counters: %y)", PlatformOS,
+                Host, port, peer.address, peer.familystr ?? peer.family, c);
+        }
+        return NOTHING;
+    }
+
+    #! Returns @ref True if a silent port can be made on this platform (Linux and macOS)
+    static bool supportedPlatform() {
+        return PlatformOS == "Linux" || PlatformOS == "Darwin";
+    }
+
+    #! closes the given sockets
+    private:internal static closeAll(list<Socket> socks) {
+        foreach Socket s in (socks) {
+            try {
+                s.close();
+            } catch () {
+            }
+        }
+    }
+
+    #! Resets the attempt counters
+    static resetCounters() {
+%ifdef QoreDebug
+        call_function("dbg_happy_eyeballs_counters_reset");
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
+    }
+
+    #! Returns the attempt counters (see the debug function dbg_happy_eyeballs_counters())
+    static hash<auto> getCounters() {
+%ifdef QoreDebug
+        return call_function("dbg_happy_eyeballs_counters");
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
+    }
+}

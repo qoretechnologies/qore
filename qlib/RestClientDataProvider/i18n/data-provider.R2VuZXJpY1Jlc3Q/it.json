@@ -184,7 +184,7 @@
           "message": "Eventuali intestazioni da includere nella richiesta"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Autenticazione Negotiate Kerberos?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Abilita l'autenticazione HTTP Negotiate Kerberos/SPNEGO per i client REST che la supportano; i percorsi HTTPClient non elaborati rifiutano questa opzione con HTTP-NEGOTIATE-AUTH-ERROR"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
+          "source": "Kerberos service principal",
           "message": "Principal di servizio Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Il principal di servizio Kerberos da utilizzare per l'autenticazione HTTP Negotiate; se omesso, i client REST deducono un nome di servizio HTTP basato sull'host dall'URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Keytab client Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Keytab client da utilizzare per l'autenticazione HTTP Negotiate Kerberos/SPNEGO"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Cache credenziali Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Se True, invia il token Negotiate iniziale prima di ricevere una richiesta di autenticazione 401"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Modalità di delega Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Delega direttamente la credenziale dell'iniziatore dove supportato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "Presumi codifica caratteri"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Presume la codifica specificata se il server non invia un valore `charset`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Timeout connessione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Il timeout di connessione da utilizzare in millisecondi (valore predefinito: 45 secondi)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "Disabilitare i ping automatici?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Disabilita i ping automatici; utile per connessioni con limiti di frequenza o a consumo"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "Codifica caratteri URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Un insieme di caratteri aggiuntivi da sottoporre a percent-encoding negli URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "Inoltro errori"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Se `True`, i codici di stato HTTP che indicano errori non genereranno un'eccezione `HTTP-CLIENT-RECEIVE-ERROR`; tali risposte verranno invece inoltrate al chiamante come qualsiasi altra risposta"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Metodo ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19tZXRob2Q.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Il metodo HTTP da utilizzare per un ping avanzato; questo e `ping_path` devono essere impostati per effettuare una richiesta HTTP come parte dell'operazione di ping con polling dei socket; deve essere un nome di metodo HTTP valido"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Percorso ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19wYXRo.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Il percorso URI da utilizzare per un ping avanzato; questo e `ping_method` devono essere impostati per effettuare una richiesta HTTP come parte dell'operazione di ping con polling dei socket. Se il valore per questa opzione inizia con un carattere `/`, sostituisce qualsiasi percorso di connessione per il client REST, altrimenti il valore viene aggiunto al percorso di connessione per il client REST."
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Intestazioni ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Eventuali intestazioni HTTP da inviare durante l'esecuzione di un'operazione di ping avanzata; ignorato se uno tra `ping_method` e `ping_path` non è impostato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Corpo ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19ib2R5.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Qualsiasi corpo del messaggio da inviare durante l'esecuzione di un'operazione di ping avanzata; ignorato se `ping_method` o `ping_path` non sono impostati o se `ping_method` è `GET`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Versione HTTP"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Richiede HTTP/3 (QUIC), genera errore se non disponibile (TLS richiesto)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "Reindirizzamenti massimi"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Imposta il numero massimo di reindirizzamenti HTTP da supportare in una singola richiesta"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "Dimensione massima del corpo della risposta"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -444,7 +444,7 @@
           "message": "La password per l'autenticazione; utilizzata solo se nell'URL non è impostato alcun nome utente o password e se viene utilizzata anche l'opzione `username`; è in conflitto con l'opzione `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "URL precodificati"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Se `true`, si presuppone che tutti i percorsi URI negli URL siano già [codificati in percentuale](https://en.wikipedia.org/wiki/Percent-encoding); se questo flag è impostato e vengono inviati caratteri non codificati in un URL con una nuova richiesta, viene generata un'eccezione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "Proxy HTTP"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "L'URL del proxy HTTP da utilizzare"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "Passthrough reindirizzamento"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Se `True`, le risposte di reindirizzamento verranno passate al chiamante anziché essere elaborate"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Timeout di I/O"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Il nome utente per l'autenticazione; utilizzato solo se non è impostato alcun nome utente o password nell'URL; è in conflitto con l'opzione `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YWxsb3dfYW55X3Jlc3BvbnNl.display_name": {
-          "source": "Allow Any Response?",
+          "source": "Allow any response?",
           "message": "Consenti qualsiasi risposta?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YWxsb3dfYW55X3Jlc3BvbnNl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "non usa alcuna codifica dei contenuti"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2F1dGg.display_name": {
-          "source": "Custom Token Refresh Auth Method",
+          "source": "Custom token refresh auth method",
           "message": "Metodo autenticazione aggiornamento token personalizzato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2F1dGg.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Includi il nome utente e la password nel corpo del messaggio; non può essere utilizzato con `custom_token_method` = `GET`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.display_name": {
-          "source": "Custom Token Refresh Location",
+          "source": "Custom token refresh location",
           "message": "Posizione aggiornamento token personalizzato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Prendi il token dal corpo della risposta senza alcuna deserializzazione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.display_name": {
-          "source": "Custom Token Refresh Method",
+          "source": "Custom token refresh method",
           "message": "Metodo aggiornamento token personalizzato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Metodo HTTP `PUT`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX3BhdGg.display_name": {
-          "source": "Custom Token Refresh URI Path",
+          "source": "Custom token refresh URI path",
           "message": "Percorso URI aggiornamento token personalizzato"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX3BhdGg.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Imposta il percorso URI per la richiesta per le azioni personalizzate di aggiornamento del token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializzazione dati"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGF0YQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "usa solo la serializzazione YAML"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF90b2tlbl91cmw.display_name": {
-          "source": "OAuth2 Alternate Token URL",
+          "source": "OAuth2 alternate token URL",
           "message": "URL token alternativo OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF90b2tlbl91cmw.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Un URL alternativo per il token che verrà utilizzato per incapsulare la chiamata per ottenere il token; se impostato, ha la precedenza su `oauth2_token_url`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.display_name": {
-          "source": "OAuth2 Alternate URL Substitution Info",
+          "source": "OAuth2 alternate URL substitution info",
           "message": "Info sostituzione URL alternativo OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Informazioni opzionali di sostituzione dell'URL per le richieste di token al server alternativo"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FwcA.display_name": {
-          "source": "OAuth2 Application",
+          "source": "OAuth2 application",
           "message": "Applicazione OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FwcA.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Questo è un suggerimento per i programmi esterni che elaborano richieste OAuth2 verso la configurazione esterna per la configurazione OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfYXJncw.display_name": {
-          "source": "OAuth2 Authorization Args",
+          "source": "OAuth2 authorization args",
           "message": "Argomenti autorizzazione OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfYXJncw.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Argomenti opzionali per le richieste di autenticazione per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso. Fornire chiavi e valori non codificati; durante la generazione dell’URL di consenso, le chiavi e i valori vengono codificati per l’URL una sola volta, inclusi gli elenchi di autorizzazioni"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfdXJs.display_name": {
-          "source": "OAuth2 Auth URL",
+          "source": "OAuth2 auth URL",
           "message": "URL autorizzazione OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfdXJs.short_desc": {
@@ -756,7 +756,7 @@
           "message": "L'URL di autorizzazione OAuth2 per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.display_name": {
-          "source": "OAuth2 Auto Refresh",
+          "source": "OAuth2 auto refresh",
           "message": "Rinnovo automatico OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Indica se i token OAuth2 devono essere rinnovati automaticamente"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9pZA.display_name": {
-          "source": "OAuth2 Client ID",
+          "source": "OAuth2 client ID",
           "message": "ID client OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9pZA.short_desc": {
@@ -780,7 +780,7 @@
           "message": "L'ID client OAuth2; ignorato per gli accessi se l'opzione `token` è impostata (ma eventualmente utilizzato durante il rinnovo dei token)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "OAuth2 Client Secret",
+          "source": "OAuth2 client secret",
           "message": "Segreto client OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Imposta il segreto client OAuth2; ignorato per gli accessi se l'opzione `token` è impostata (ma eventualmente utilizzato durante il rinnovo dei token)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2dyYW50X3R5cGU.display_name": {
-          "source": "OAuth2 Grant Type",
+          "source": "OAuth2 grant type",
           "message": "Grant type OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2dyYW50X3R5cGU.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Il code challenge verrà inviato come digest SHA-256 con codifica URL quando viene utilizzato PKCE"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3VybA.display_name": {
-          "source": "OAuth2 Redirect URL",
+          "source": "OAuth2 redirect URL",
           "message": "URL di reindirizzamento OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3VybA.short_desc": {
@@ -860,7 +860,7 @@
           "message": "L'URL di reindirizzamento OAuth2 per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso; il valore speciale `auto` (predefinito) è destinato a essere interpretato dai server che implementano la gestione del client authorization code OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.display_name": {
-          "source": "OAuth2 Refresh Token",
+          "source": "OAuth2 refresh token",
           "message": "Refresh token OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.short_desc": {
@@ -872,7 +872,7 @@
           "message": "Imposta il refresh token OAuth2, se presente (integra l'opzione `token`)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3Blcw.display_name": {
-          "source": "OAuth2 Scopes",
+          "source": "OAuth2 scopes",
           "message": "Ambiti OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3Blcw.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Elenco di stringhe di ambito OAuth2 da richiedere; ignorato se l'opzione `token` è impostata"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.display_name": {
-          "source": "OAuth2 Scope Separator",
+          "source": "OAuth2 scope separator",
           "message": "Separatore degli ambiti OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Un carattere separatore per gli scope OAuth2 negli argomenti dell'URI"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2FyZ3M.display_name": {
-          "source": "OAuth2 Token Refresh Args",
+          "source": "OAuth2 token refresh args",
           "message": "Argomenti di rinnovo token OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2FyZ3M.short_desc": {
@@ -908,7 +908,7 @@
           "message": "Argomenti aggiuntivi opzionali per le richieste di rinnovo del token; se questa opzione è impostata insieme a `oauth2_alt_token_url`, il valore `oauth2_token_url` verrà aggiunto anche a questa quando la richiesta viene effettuata all'`oauth2_alt_token_url`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.display_name": {
-          "source": "OAuth2 Token Auth Client Secret Only?",
+          "source": "OAuth2 token auth client secret only?",
           "message": "Autenticazione token OAuth2 solo con segreto client?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.short_desc": {
@@ -920,7 +920,7 @@
           "message": "Usa l'autorizzazione di base solo con il segreto client quando si effettuano richieste di token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.display_name": {
-          "source": "OAuth2 Token Expiry Date",
+          "source": "OAuth2 token expiry date",
           "message": "Data di scadenza token OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.short_desc": {
@@ -932,7 +932,7 @@
           "message": "La data di scadenza del token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.display_name": {
-          "source": "OAuth2 Token Lifetime Hint in Minutes",
+          "source": "OAuth2 token lifetime hint in minutes",
           "message": "Suggerimento durata token OAuth2 in minuti"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.short_desc": {
@@ -944,7 +944,7 @@
           "message": "Il numero previsto di minuti per cui un token rimarrà valido prima di dover essere rinnovato. Questa opzione viene utilizzata solo quando la connessione dispone di un token di rinnovo e il server non indica la durata del token nelle risposte del token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VybA.display_name": {
-          "source": "OAuth2 Token URL",
+          "source": "OAuth2 token URL",
           "message": "URL token OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VybA.short_desc": {
@@ -956,7 +956,7 @@
           "message": "L'URL del token per i flussi OAuth2; ignorato per i login se l'opzione `token` è impostata"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 Token Use Basic Auth?",
+          "source": "OAuth2 token use Basic auth?",
           "message": "Usa autorizzazione di base per token OAuth2?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -968,7 +968,7 @@
           "message": "Usa l'autorizzazione di base con ID client e segreto client quando si effettuano richieste di token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.display_name": {
-          "source": "OAuth2 Redirect Passthrough State?",
+          "source": "OAuth2 redirect passthrough state?",
           "message": "Inoltro state di reindirizzamento OAuth2?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "In base alle specifiche OAuth2 (RFC 6749), il parametro state deve essere restituito dal server di autorizzazione. Alcuni provider (come Trello) non inoltrano il parametro state. Impostare su False per incorporare lo state in redirect_uri come soluzione alternativa per i provider non conformi. Valore predefinito: True (comportamento conforme alle specifiche)."
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.display_name": {
-          "source": "REST Body Auth Error Check",
+          "source": "REST body auth error check",
           "message": "Controllo errori autenticazione corpo REST"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.short_desc": {
@@ -992,7 +992,7 @@
           "message": "Un hash per verificare tutti i corpi deserializzati dal server per il controllo di errori di autenticazione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9lbmNvZGluZw.display_name": {
-          "source": "Send Compression",
+          "source": "Send compression",
           "message": "Compressione invio"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9lbmNvZGluZw.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "non usa alcuna codifica dei contenuti"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token di autorizzazione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW4.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "Eventuale token di autorizzazione da utilizzare per la connessione; verrà passato come `Authorization: Bearer ...` (supponendo che `token_type` sia `Bearer`) nelle intestazioni di richiesta; questa opzione non può essere utilizzata con le opzioni di nome utente e password o informazioni di autenticazione nell'URL; se questa opzione è impostata, la maggior parte delle opzioni OAuth2 viene ignorata per i login"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.display_name": {
-          "source": "API Key Header",
+          "source": "API key header",
           "message": "Intestazione chiave API"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Il nome dell'intestazione HTTP in cui `token` verrà inviato come chiave API; questa opzione non è compatibile con le opzioni OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Tipo di token di autorizzazione"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fdHlwZQ.short_desc": {

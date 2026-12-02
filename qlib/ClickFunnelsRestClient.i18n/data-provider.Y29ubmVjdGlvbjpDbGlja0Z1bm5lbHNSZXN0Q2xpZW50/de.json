@@ -32,7 +32,7 @@
           "message": "Der ClickFunnels API-Bearertoken zur Authentifizierung. Generieren Sie diesen Token in ClickFunnels unter **Teams Liste > Ihr Team > Team-Einstellungen > Entwickler-Portal**"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Der ClickFunnels-Team-Unterdomäne, der zur Erstellung der API-URL verwendet wird. Zum Beispiel, wenn Ihre ClickFunnels-URL `https://myteam.myclickfunnels.com` lautet, ist der Teamwert `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "Team-Unterdomäne"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

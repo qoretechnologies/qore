@@ -88,7 +88,7 @@
           "message": "Встановлює профіль API відповідно до використовуваного API Google; цей параметр встановить параметри REST, якщо вони ще не встановлені (`oauth2_scopes`, `ping_body`, `ping_headers`, і `ping_method`); дійсні значення:\n- `none`: параметри не встановлені (за замовчуванням)\n- `calendar`: встановити параметри для API Google Calendar"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Профіль API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
