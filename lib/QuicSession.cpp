@@ -2712,6 +2712,9 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
             break;  // a dropped connection processes no further packets (see dropped_)
         }
         last_rx_ts_ = nowLocked();
+        // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
+        // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
+        QoreOpenSSLErrorClearer err_clearer;
         int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
                                        packets[i].data, packets[i].len, last_rx_ts_);
         if (rv != 0) {

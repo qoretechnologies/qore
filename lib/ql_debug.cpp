@@ -62,6 +62,7 @@
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
@@ -41965,6 +41966,11 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
         ? std::numeric_limits<int64>::max() : size);
 }
 
+//! Debug-only: peeks at the head of the current thread's OpenSSL error queue (0 if empty; qore#8271)
+static QoreValue f_dbg_ssl_peek_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(ERR_peek_error());
+}
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
@@ -43324,6 +43330,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_add_runtime_static_var_class", f_dbg_add_runtime_static_var_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "value");
+    qns.addBuiltinVariant("dbg_ssl_peek_error", f_dbg_ssl_peek_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
 }
 
 #undef QDOM_DEBUG_HOOK

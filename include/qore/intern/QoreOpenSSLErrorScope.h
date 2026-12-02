@@ -42,6 +42,10 @@
     error pushed inside the scope (across early returns, retry paths, or C++ exceptions).
 
     Use for OpenSSL call sites that do not read or report error strings from the OpenSSL error queue.
+
+    @note A nested @c ERR_clear_error() (or @ref QoreOpenSSLErrorClearer) inside this scope wipes the
+    mark along with all earlier errors on the queue, so the enclosing @c ERR_pop_to_mark() has no
+    mark to pop back to and cannot preserve pre-existing errors across a nested clear.
 */
 class QoreOpenSSLErrorScope {
 public:
@@ -65,11 +69,15 @@ public:
 class QoreOpenSSLErrorClearer {
 public:
     DLLLOCAL QoreOpenSSLErrorClearer() {
-        ERR_clear_error();
+        if (ERR_peek_error()) {
+            ERR_clear_error();
+        }
     }
 
     DLLLOCAL ~QoreOpenSSLErrorClearer() {
-        ERR_clear_error();
+        if (ERR_peek_error()) {
+            ERR_clear_error();
+        }
     }
 
     QoreOpenSSLErrorClearer(const QoreOpenSSLErrorClearer&) = delete;

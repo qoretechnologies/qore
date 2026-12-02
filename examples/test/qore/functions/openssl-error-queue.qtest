@@ -1,19 +1,15 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: parent - runs in-process OpenSSL error-queue checks and also spawns a child without the legacy provider
 # test-platform: macos - OpenSSL error queue isolation across crypto and TLS wrappers
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
-%no-child-restrictions
 %disable-warning return-value-ignored
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-%requires FsUtil
-%requires ../../TestInterpreter.qm
-%requires ../../ExecModeHarness.qm
+%requires ../../TestCertificates.qm
 
 %exec-class OpenSSLErrorQueueTest
 
@@ -26,21 +22,31 @@ public class OpenSSLErrorQueueTest inherits QUnit::Test {
 
     constructor() : Test("OpenSSLErrorQueueTest", "1.0") {
         addTestCase("repeated DER cert and key errors drain the full OpenSSL queue", \repeatedDerErrorsTest());
-        addTestCase("failed digest, HMAC, cipher, KDF, and PEM calls do not pollute later OpenSSL errors",
+        addTestCase("failed digest, HMAC, cipher, KDF, and PEM calls leave OpenSSL queue empty",
             \cryptoAndPemErrorIsolationTest());
         addTestCase("valid PEM cert with trailing whitespace and cipher key-length fallback leave clean queue",
             \successPathErrorIsolationTest());
-        addTestCase("failed legacy MD4 digest without legacy provider does not pollute later OpenSSL errors",
-            \missingLegacyProviderDigestTest());
+        addTestCase("MD4 and failed EVP_MD_fetch leave OpenSSL queue empty",
+            \legacyDigestAndFetchTest());
+        addTestCase("failed TLS socket handshake leaves OpenSSL queue empty",
+            \tlsSocketErrorIsolationTest());
         set_return_value(main());
+    }
+
+    private assertQueueEmpty(string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, call_function("dbg_ssl_peek_error"), label + " (ERR_peek_error() == 0)");
+        }
     }
 
     private ensureBaselines() {
         if (!exists baseline_cert_err) {
             baseline_cert_err = getCertError();
+            assertQueueEmpty("after baseline SSLCertificate DER error");
         }
         if (!exists baseline_key_err) {
             baseline_key_err = getKeyError();
+            assertQueueEmpty("after baseline SSLPrivateKey DER error");
         }
     }
 
@@ -67,14 +73,19 @@ public class OpenSSLErrorQueueTest inherits QUnit::Test {
     }
 
     private assertCleanQueue(string label) {
+        # Direct check first: catches any leaked OpenSSL error even though SSLCertificate/SSLPrivateKey
+        # also clear the queue on entry (qore#8271)
+        assertQueueEmpty(label);
         ensureBaselines();
         assertEq(baseline_cert_err, getCertError(), label + " (SSLCertificate DER error)");
+        assertQueueEmpty(label + " after SSLCertificate DER error");
         assertEq(baseline_key_err, getKeyError(), label + " (SSLPrivateKey DER error)");
+        assertQueueEmpty(label + " after SSLPrivateKey DER error");
     }
 
     repeatedDerErrorsTest() {
         # d2i_X509 and d2i_AutoPrivateKey push multiple ASN.1 errors onto the queue;
-        # every consecutive call must report the same initial error, not leftovers from the previous call.
+        # every consecutive call must drain the full queue and report the same initial error.
         ensureBaselines();
         assertTrue(baseline_cert_err.size() > 0, "baseline cert error is non-empty");
         assertTrue(baseline_key_err.size() > 0, "baseline key error is non-empty");
@@ -167,54 +178,63 @@ public class OpenSSLErrorQueueTest inherits QUnit::Test {
         assertCleanQueue("after encrypt() with oversized key fallback retry");
     }
 
-    missingLegacyProviderDigestTest() {
-        # Exact qore#8271 scenario: failed MD4("x") without OpenSSL legacy provider must not pollute
-        # a subsequent SSLCertificate(binary("not a certificate")) error.
-        TmpDir empty_mod("qore-8271-empty-ossl-");
-        string qore_bin = TestInterpreter::qore_interpreter();
-        string mode_arg;
-        switch (new Program(PO_MODERN).getExecMode()) {
-            case EM_AST: mode_arg = "--exec-mode=ast"; break;
-            case EM_IR: mode_arg = "--exec-mode=ir"; break;
-            case EM_JIT: mode_arg = "--exec-mode=jit"; break;
-            default: mode_arg = "--exec-mode=tiered"; break;
+    legacyDigestAndFetchTest() {
+        # Exercise MD4() directly (whether the legacy provider is loaded or not) plus an explicit
+        # EVP_MD_fetch failure, verifying ERR_peek_error() == 0 immediately after each call.
+        try {
+            string h = MD4("x");
+            assertEq(32, h.size(), "MD4 digest succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MD4-DIGEST-ERROR", ex.err);
         }
-        string env = sprintf("OPENSSL_MODULES=%y", empty_mod.path);
-        hash<ExecModeHarness::ModeRunResult> probe = ExecModeHarness::run_command(
-            sprintf("%s -b %s -e 'exit(0);'", qore_bin, mode_arg), True, env);
-        if (probe.rc != 0) {
-            testSkip("interpreter requires OpenSSL legacy provider at startup (pre-#8222 debug assert)");
-        }
+        assertCleanQueue("after MD4()");
 
-        string script = empty_mod.path + "/check.q";
-        {
-            File f();
-            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(
-                "%modern\n"
-                "string sub cert_err() {\n"
-                "    try { new SSLCertificate(binary(\"not a certificate\")); }\n"
-                "    catch (hash<ExceptionInfo> ex) { return ex.desc; }\n"
-                "    return \"\";\n"
-                "}\n"
-                "string base = cert_err();\n"
-                "string md4_err = \"\";\n"
-                "try { MD4(\"x\"); } catch (hash<ExceptionInfo> ex) { md4_err = ex.err; }\n"
-                "string after = cert_err();\n"
-                "if (md4_err != \"MD4-DIGEST-ERROR\") {\n"
-                "    printf(\"FAIL: expected MD4-DIGEST-ERROR, got %y\\n\", md4_err);\n"
-                "    exit(1);\n"
-                "}\n"
-                "if (after != base) {\n"
-                "    printf(\"FAIL: cert error polluted: expected %y, got %y\\n\", base, after);\n"
-                "    exit(1);\n"
-                "}\n"
-                "printf(\"OK\\n\");\n"
-            );
+        assertThrows("DIGEST-ERROR", sub() { digest("md4-unavailable-8271", "x"); });
+        assertCleanQueue("after digest(md4-unavailable-8271)");
+    }
+
+    tlsSocketErrorIsolationTest() {
+        # Local TLS server with self-signed cert; client connects with SSL_VERIFY_PEER and no trusted CA,
+        # forcing a TLS handshake verification failure on the client (and peer alert on the server).
+        Socket srv();
+        srv.setCertificate(CertPem);
+        srv.setPrivateKey(KeyPem);
+        srv.bind("127.0.0.1:0", True);
+        srv.listen();
+        int port = srv.getSocketInfo().port;
+
+        Counter done(1);
+        int srv_err_peek = -1;
+        background sub () {
+            on_exit done.dec();
+            try {
+                *Socket acc = srv.accept(30s);
+                if (acc) {
+                    try {
+                        acc.upgradeServerToSSL(30s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # expected: client rejects untrusted self-signed cert
+                    }
+                    acc.close();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                srv_err_peek = call_function("dbg_ssl_peek_error");
+            }
+        }();
+
+        Socket cli();
+        cli.setSslVerifyMode(SSL_VERIFY_PEER);
+        cli.connect(sprintf("127.0.0.1:%d", port), 30s);
+        assertThrows("SOCKET-SSL-ERROR", sub() { cli.upgradeClientToSSL(30s); });
+        cli.close();
+        assertCleanQueue("after failed TLS client handshake (SSL_VERIFY_PEER)");
+
+        assertEq(0, done.waitForZero(30s), "TLS server thread exited cleanly");
+        srv.close();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, srv_err_peek, "TLS server thread left OpenSSL error queue empty");
         }
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
-            sprintf("%s -b %s %y", qore_bin, mode_arg, script), True, env);
-        assertEq(0, r.rc, "child process without legacy provider: " + r.out);
-        assertEq("OK\n", r.stdout, "MD4 failure did not pollute subsequent SSLCertificate error");
     }
 }
