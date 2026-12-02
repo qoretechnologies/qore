@@ -435,6 +435,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! checked (see dbgSetAttemptFailedHook(); qore#7475)
         static *code<nothing(hash<ExceptionInfo>, *int)> dbg_attempt_failed_hook;
 
+        #! The test hook called at the entry of acquireStreamUntil(), before the acquisition deadline is
+        #! checked (see dbgSetBeforeAcquireHook(); qore#8309)
+        static *code<nothing(string, *int)> dbg_before_acquire_hook;
+
         #! The code called once when the first request is submitted on a connection (see setFirstConnectionCallback())
         *code<nothing()> first_connection_callback;
 
@@ -1099,6 +1103,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired
     */
     private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline) {
+        # test hook (a debug build of the library only): before the acquisition deadline is checked (qore#8309)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_acquire_hook) {
+            callBeforeAcquireHook(url, deadline);
+        }
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
@@ -1285,6 +1293,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         bool h3_close_retried = False;
         # the connection error of the last attempt that was retried, which a timeout of the request then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientStreamHandle retried_stream;
         # the request_timeout option bounds the start of the request as a whole (#6429): the acquisition of each
         # attempt's connection and the wait for it to become ready share one deadline, and no attempt starts once it
         # has passed; an acquisition that it ends raises HTTPCLIENT-TIMEOUT, which is final
@@ -1302,8 +1311,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             try {
                 stream = acquireStreamUntil(url, NOTHING, request_deadline);
             } catch (hash<ExceptionInfo> ex) {
-                # an acquisition that the request's deadline ended after a retried attempt gives its error
+                # an acquisition that the request's deadline ended after a retried attempt gives its error; if the
+                # deadline passed before the next wait even started, report it the same way as when the deadline
+                # expired right after the previous attempt failed (qore#8309)
                 if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
+                    if (isAcquireBeforeWaitTimeout(ex)) {
+                        throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
+                    }
                     rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
                         getRetriedTimeoutArg(ex.arg, retried_error);
                 }
@@ -1349,6 +1363,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
+                        retried_stream = stream;
                         continue;
                     }
                     rethrow;
@@ -1360,6 +1375,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ex.err, retries, max_retries);
                     evictDeadConnections(url);
                     retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 # Only retry timeout on reused pooled connections (stale connection) on which the request was
@@ -1378,6 +1394,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     evictDeadConnections(url);
                     # the attempt before was not a connection error
                     remove retried_error;
+                    remove retried_stream;
                     continue;
                 }
                 rethrow;
@@ -1434,6 +1451,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         bool h3_close_retried = False;
         # the connection error of the last attempt that was retried, which a timeout of the request then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientStreamHandle retried_stream;
         # the request_timeout option bounds the submission of the request as a whole (#6429): the acquisition of each
         # attempt's connection and the wait for it to become ready share one deadline, and no attempt starts once it
         # has passed; an acquisition that it ends raises HTTPCLIENT-TIMEOUT, which is final
@@ -1474,6 +1492,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 if ((ex.err == "HTTPCLIENT-TIMEOUT" && (!stream || stream.requestDeadlineExpired()))
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
+                        if (!stream && isAcquireBeforeWaitTimeout(ex)) {
+                            throwExpiredAttemptTimeout(url, retried_stream, opts.request_timeout, retried_error);
+                        }
                         rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
                             getRetriedTimeoutArg(ex.arg, retried_error);
                     }
@@ -1493,6 +1514,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
+                        retried_stream = stream;
                         continue;
                     }
                     rethrow;
@@ -1507,6 +1529,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         # h2c failure on plain HTTP → fall back to h1 for this host
                         handleProtocolFallback(url, ex.err, ex.arg);
                         retried_error = ex;
+                        retried_stream = stream;
                     } else {
                         log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)",
                             ex.err, retries, max_retries);
@@ -2297,6 +2320,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         bool proxy_connect_retried = False;
         # the connection error of the last attempt that was resent, which a timeout of the request then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientStreamHandle retried_stream;
         # The request's timeout bounds the whole request (#6429): the acquisition of each attempt's connection, the
         # wait for it to become ready, the wait for the response, and the decision to send the request again share one
         # deadline; no attempt starts once it has passed.  Without a request timeout there is no deadline (see the
@@ -2338,6 +2362,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if ((stream && stream.requestDeadlineExpired())
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
+                        if (!stream && isAcquireBeforeWaitTimeout(ex)) {
+                            throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
+                        }
                         rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
                             getRetriedTimeoutArg(ex.arg, retried_error);
                     }
@@ -2379,6 +2406,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         evictDeadConnections(url);
                         # the attempt before was not a connection error
                         remove retried_error;
+                        remove retried_stream;
                         continue;
                     }
                     rethrow;
@@ -2395,6 +2423,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if (resendRequest(url, method, stream, ex, \resend)) {
                     if (isConnectionError(ex.err)) {
                         retried_error = ex;
+                        retried_stream = stream;
                     }
                     continue;
                 }
@@ -2715,6 +2744,21 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             "managers", hook);
         dbg_attempt_failed_hook = hook;
     }
+
+    #! Sets the test hook called at the entry of acquireStreamUntil(); a debug build of the library only (qore#8309)
+    /** For tests: the hook is process-wide (called for every manager in the process), so only trusted code with
+        process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the target URL and the acquisition deadline (on the monotonic clock, in
+        microseconds; none if none) in the calling thread before the deadline is checked, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+    */
+    static dbgSetBeforeAcquireHook(*code<nothing(string, *int)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the before-acquire hook of HTTP client connection "
+            "managers", hook);
+        dbg_before_acquire_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -2778,6 +2822,15 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             dbg_attempt_failed_hook(ex, request_deadline);
         } catch (hash<ExceptionInfo> hex) {
             log(LoggerLevel::ERROR, "the attempt-failed test hook raised an exception: %s", get_exception_string(hex));
+        }
+    }
+
+    #! Calls the test hook at the entry of acquireStreamUntil(), if any (a debug build of the library only; qore#8309)
+    private callBeforeAcquireHook(string url, *int deadline) {
+        try {
+            dbg_before_acquire_hook(url, deadline);
+        } catch (hash<ExceptionInfo> hex) {
+            log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s", get_exception_string(hex));
         }
     }
 
@@ -6112,6 +6165,16 @@ printf("%d connection(s) migrated\n", migrated);
         return True;
     }
 
+    #! Reason string used when getAcquireWaitMs() sees an already-expired deadline before starting a wait (qore#8309)
+    private:internal static string getAcquireBeforeWaitReason() {
+        return "the request's time ran out before the wait";
+    }
+
+    #! Returns @ref True if \a ex is an acquisition timeout raised because the deadline passed before waiting (qore#8309)
+    private static bool isAcquireBeforeWaitTimeout(hash<ExceptionInfo> ex) {
+        return ex.err == "HTTPCLIENT-TIMEOUT" && ex.desc.endsWith(": " + getAcquireBeforeWaitReason());
+    }
+
     #! Internal: returns the time left until the deadline of a connection acquisition, in milliseconds
     /** @param deadline the deadline on the monotonic clock in microseconds
         @param key the host:port pool key, for the error message
@@ -6123,7 +6186,7 @@ printf("%d connection(s) migrated\n", migrated);
     private static int getAcquireWaitMs(int deadline, string key) {
         int remaining_us = deadline - clock_get_monotonic_us();
         if (remaining_us <= 0) {
-            throwAcquireTimeout(key, "the request's time ran out before the wait");
+            throwAcquireTimeout(key, getAcquireBeforeWaitReason());
         }
         return ceilMs(remaining_us);
     }
