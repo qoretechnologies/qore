@@ -568,6 +568,27 @@ private:
 static_assert(MAX_QORE_THREADS < 65536, "RObject::scan_awaiting cannot count a wait by every thread");
 
 #ifdef DEBUG
+namespace {
+//! counts a thread in a debug wait on a condition while it exists, also if the wait throws; the lock is held whenever
+//! the count changes
+class DbgWatchHelper {
+public:
+    DbgWatchHelper(unsigned& watchers) : watchers(watchers) {
+        ++watchers;
+    }
+
+    ~DbgWatchHelper() {
+        --watchers;
+    }
+
+    DbgWatchHelper(const DbgWatchHelper&) = delete;
+    DbgWatchHelper& operator=(const DbgWatchHelper&) = delete;
+
+private:
+    unsigned& watchers;
+};
+}
+
 bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid, uint64_t scan, uint64_t self) {
     ScanSlot* own = get_scan_slot(q_gettid());
     assert(own && !own->scan.load(std::memory_order_relaxed));
@@ -616,16 +637,7 @@ bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms) {
     }
     ScanDoneWait& w = scan_done_wait();
     std::unique_lock<std::mutex> l(w.lock);
-    // counted while this waits, also if the wait throws; the lock is held whenever the count changes
-    struct WatchHelper {
-        unsigned& watchers;
-        WatchHelper(unsigned& watchers) : watchers(watchers) {
-            ++watchers;
-        }
-        ~WatchHelper() {
-            --watchers;
-        }
-    } wh(w.dbg_watchers);
+    DbgWatchHelper wh(w.dbg_watchers);
     // a waiter counts itself under the lock and releases it only in the wait on the condition
     return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot, n]() {
         return slot->waiters.load(std::memory_order_seq_cst) >= n;
@@ -1276,23 +1288,39 @@ thread_local RObjectHazardSlot* t_hazard_slot = nullptr;
 
 #ifdef DEBUG
 //! a scan waiting on the condition of the hazard waits, listed for q_dbg_wait_hazard_waiters() while it waits
-/** Listed under the lock of the waits until the wait on the condition has released it, so that a thread that reads
-    the list under the lock sees the scan only once it waits.  The node is on the waiting thread's stack: listing it
-    allocates nothing.
+/** Listed under the lock of the waits before its first wait on the condition, which releases the lock, so that a
+    thread that reads the list under the lock sees the scan only once it waits; unlisted under the lock when the
+    object is destroyed.  The node is on the waiting thread's stack: listing it allocates nothing.
 */
 class DbgHazardWaiter {
 public:
-    DbgHazardWaiter(DbgHazardWaiter*& head, const RObject* obj) : head(head), obj(obj), next(head) {
-        head = this;
+    DbgHazardWaiter(DbgHazardWaiter*& head, const RObject* obj) : head(head), obj(obj) {
     }
 
     ~DbgHazardWaiter() {
+        if (!listed) {
+            return;
+        }
         for (DbgHazardWaiter** p = &head; *p; p = &(*p)->next) {
             if (*p == this) {
                 *p = next;
                 break;
             }
         }
+    }
+
+    DbgHazardWaiter(const DbgHazardWaiter&) = delete;
+    DbgHazardWaiter& operator=(const DbgHazardWaiter&) = delete;
+
+    //! lists the scan once; returns true the first time
+    bool list() {
+        if (listed) {
+            return false;
+        }
+        next = head;
+        head = this;
+        listed = true;
+        return true;
     }
 
     //! returns the number of scans in the list that wait for a release of the object
@@ -1309,7 +1337,8 @@ public:
 private:
     DbgHazardWaiter*& head;
     const RObject* obj;
-    DbgHazardWaiter* next;
+    DbgHazardWaiter* next = nullptr;
+    bool listed = false;
 };
 #endif
 
@@ -1377,7 +1406,9 @@ void hazard_slots_fork_child(int fork_tid) noexcept {
     exist.  The slots are only used by threads that registered a hazard slot (every thread with a TID registers one as
     it starts), so only those below hazard_slot_limit are read.  The forking thread does not wait for a scan while it
     calls fork(), and no thread of the child waits for its scan, so only its waiter count is reset; a scan that it is
-    running goes on in the child.
+    running goes on in the child.  An r-section that a vanished thread's scan held stays held in the copy of its object,
+    which is not usable in the child either way: a scan colliding with it waited forever for the vanished scan, and now
+    finds it complete and starts over at each collision, spinning instead of blocking.
 */
 void scan_slots_fork_child(int fork_tid) noexcept {
     int limit = hazard_slot_limit.load(std::memory_order_relaxed);
@@ -1479,6 +1510,10 @@ void RSetHelper::waitHazards() {
         unsigned gen = slot.gen.load(std::memory_order_acquire);
         HazardWait& w = hazard_wait();
         std::unique_lock<std::mutex> l(w.lock);
+#ifdef DEBUG
+        // unlisted after the loop, with the lock held
+        DbgHazardWaiter dbg_waiter(w.dbg_waiters, reinterpret_cast<RObject*>(o));
+#endif
         while (true) {
             uintptr_t cur = slot.obj.load(std::memory_order_seq_cst);
             if ((cur & ~HAZARD_WAITER) != o || slot.gen.load(std::memory_order_acquire) != gen) {
@@ -1494,10 +1529,10 @@ void RSetHelper::waitHazards() {
             if (RObject::dbg_hazard_wait_t hook = RObject::dbg_hazard_wait.load(std::memory_order_acquire)) {
                 hook(reinterpret_cast<RObject*>(o));
             }
-            // listed under the lock until the wait has released it, so q_dbg_wait_hazard_waiters() sees this scan
-            // only once it waits on the condition; unlisted at the end of the iteration, with the lock held
-            DbgHazardWaiter dbg_waiter(w.dbg_waiters, reinterpret_cast<RObject*>(o));
-            if (w.dbg_watchers) {
+            // listed under the lock before the wait releases it, so q_dbg_wait_hazard_waiters() sees this scan only
+            // once it waits on the condition; the watchers are woken once, so that two waiting scans do not keep
+            // waking each other
+            if (dbg_waiter.list() && w.dbg_watchers) {
                 w.cond.notify_all();
             }
 #endif
@@ -1510,23 +1545,6 @@ void RSetHelper::waitHazards() {
 }
 
 #ifdef DEBUG
-namespace {
-//! counts a thread in a debug wait on a condition while it exists; the lock is held whenever the count changes
-class DbgWatchHelper {
-public:
-    DbgWatchHelper(unsigned& watchers) : watchers(watchers) {
-        ++watchers;
-    }
-
-    ~DbgWatchHelper() {
-        --watchers;
-    }
-
-private:
-    unsigned& watchers;
-};
-}
-
 bool q_dbg_wait_hazard_waiters(const RObject* obj, unsigned n, int timeout_ms) {
     HazardWait& w = hazard_wait();
     std::unique_lock<std::mutex> l(w.lock);
@@ -1555,7 +1573,8 @@ bool q_dbg_wait_scan_release_waiting(int tid, int timeout_ms) {
 }
 
 bool q_dbg_collector_thread_state(int tid, QoreDbgCollectorThreadState& state) {
-    if (tid < 0 || tid >= MAX_QORE_THREADS) {
+    // TID 0 has no scan slot (see get_scan_slot())
+    if (tid <= 0 || tid >= MAX_QORE_THREADS) {
         return false;
     }
     {

@@ -2863,8 +2863,8 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
         "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "hazard_wait",
         "node_watches", "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue",
-        "aot_pending_constants", "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
-        "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
+        "aot_pending_constants", "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers",
+        "dbg_start_hold", "dbg_finish_hold", "dbg_fast_release_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
         "native_call_names", "class_member_add",
         nullptr,
@@ -36436,7 +36436,7 @@ static QoreValue f_dbg_wait_hazard_waiters(const QoreListNode* params, RuntimeCo
 /** @param tid the thread
 
     @return a hash with keys \c scan, \c waiters, \c wait_tid, \c wait_scan, \c release_waiting, \c hazard_published,
-    \c hazard_waiter and \c scan_wait_registered, or nothing if the thread ID has no slots
+    \c hazard_waiter and \c scan_wait_registered, or nothing if the thread ID has no scan slot (TID 0)
 */
 static QoreValue f_dbg_collector_thread_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 tid = get_param_value(params, 0).getAsBigInt();
@@ -36463,6 +36463,8 @@ struct FastReleaseHold {
     std::string cls;
     Counter* held = nullptr;
     Counter* release = nullptr;
+    // taken by every lock-free release while a hold is armed: usable in a child process created with fork()
+    QoreForkStdMutex fork_handler{m, QFLR_LEAF, "dbg_fast_release_hold"};
 };
 
 FastReleaseHold fast_release_hold;
@@ -36472,16 +36474,15 @@ FastReleaseHold fast_release_hold;
 void dbg_hold_fast_release_hook(RObject* o) {
     FastReleaseHold& h = fast_release_hold;
     const char* name = o->getName();
-    ExceptionSink xsink;
-    ReferenceHolder<Counter> held(&xsink);
-    ReferenceHolder<Counter> release(&xsink);
+    Counter* held_c;
+    Counter* release_c;
     {
         std::lock_guard<std::mutex> l(h.m);
         if (!h.held || !name || h.cls != name) {
             return;
         }
-        held = h.held;
-        release = h.release;
+        held_c = h.held;
+        release_c = h.release;
         h.held = nullptr;
         h.release = nullptr;
         // only this hold's hooks are removed
@@ -36490,9 +36491,15 @@ void dbg_hold_fast_release_hook(RObject* o) {
         RObject::dbg_after_fast_real_release_t af = dbg_hold_fast_release_hook;
         RObject::dbg_after_fast_real_release.compare_exchange_strong(af, nullptr);
     }
-    held->dec(&xsink);
-    if (!xsink) {
-        release->waitForZero(&xsink);
+    ExceptionSink xsink;
+    {
+        // the references taken from the hold are released before the sink is checked
+        ReferenceHolder<Counter> held(held_c, &xsink);
+        ReferenceHolder<Counter> release(release_c, &xsink);
+        held->dec(&xsink);
+        if (!xsink) {
+            release->waitForZero(&xsink);
+        }
     }
     // the thread is releasing a reference; a Counter deleted meanwhile is the test's error, not the release's
     if (xsink) {
@@ -36504,7 +36511,8 @@ void dbg_hold_fast_release_hook(RObject* o) {
 
 //! holds the next lock-free release of a reference to an object of the given class
 /** The release is held between its publication in the thread's hazard slot and its clear (RObject::tryFastDeref()),
-    where a scan that commits a set with the object waits for it (RSetHelper::waitHazards()).  The hold is taken once.
+    where a scan that commits a set with the object waits for it (RSetHelper::waitHazards()).  The hold is taken once;
+    the test must make it fire, as it keeps its Counters and stays armed until then.
 
     @param cls the class name of the object
     @param held decremented once the release is held

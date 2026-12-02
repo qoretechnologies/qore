@@ -1754,7 +1754,7 @@ struct QoreDbgCollectorThreadState {
 };
 
 //! debug builds: reads the collector's state of a thread: its scan slot, its hazard slot and its scan wait record
-/** @return false if \a tid has no slots
+/** @return false if \a tid has no scan slot (TID 0, or a TID outside the thread list)
 */
 DLLLOCAL bool q_dbg_collector_thread_state(int tid, QoreDbgCollectorThreadState& state);
 #endif

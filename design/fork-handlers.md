@@ -339,7 +339,8 @@ Besides the locks:
   (`dbg_collector_thread_state()`), and gives the TIDs of those threads to foreign threads of the child
   (`dbg_run_in_foreign_thread()` reuses the last TID given out).  A copied object whose r-section a vanished thread
   holds is still not usable in the child: a scan that collides with it found the vanished thread's scan running and
-  waited forever; with the slot reset, it finds that scan complete and starts over at once, again at each collision.
+  waited forever; with the slot reset, it finds that scan complete and starts over at once, again at each collision,
+  so it spins instead of blocking (the r-section is never released either way).
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
   and wakeup descriptors.

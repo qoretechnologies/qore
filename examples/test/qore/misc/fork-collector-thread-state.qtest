@@ -170,7 +170,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         int s_tid = background closeHazardCycle(go, done);
         # R releases a reference to x with no lock, held between its publication and its clear
         done.inc();
-        int r_tid = background holdRelease(hx, r_held, r_release, done);
+        int r_tid = background holdHxRelease(r_held, r_release, done);
         assertEq(0, r_held.waitForZero(Timeout), "R holds its lock-free release of x");
         go.dec();
         assertTrue(call_function("dbg_wait_hazard_waiters", hx, 1, Timeout), "S waits for R's release");
@@ -218,7 +218,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         }
 
         done.inc();
-        int r_tid = background holdRelease(hx, r_held, r_release, done);
+        int r_tid = background holdHxRelease(r_held, r_release, done);
         assertEq(0, r_held.waitForZero(Timeout), "R holds its lock-free release of x");
         assertTrue(call_function("dbg_collector_thread_state", r_tid).hazard_published, "R's release is published");
 
@@ -311,7 +311,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
 
         # H holds the write lock of Y
         done.inc();
-        background holdLock(graph[1], h_held, h_release, done);
+        background holdGraphLock(1, h_held, h_release, done);
         assertEq(0, h_held.waitForZero(Timeout), "H holds Y's write lock");
         # A cannot take Y's rsection, and waits for its release
         done.inc();
@@ -359,10 +359,19 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         hq.next = hx;
     }
 
-    #! Runs in thread R: releases its reference to x with no lock, held by the hook
-    private static holdRelease(object x, Counter held, Counter release, Counter done) {
+    #! Runs in thread R: releases a reference to the parent's x with no lock, held by the hook
+    /** The thread holds no reference to the object once it has counted itself done (the argument is a temporary of
+        the statement), so the parent's collection of the cycle afterwards is not left to this thread.
+    */
+    private holdHxRelease(Counter held, Counter release, Counter done) {
         on_exit done.dec();
-        holdReleaseIntern(x, held, release);
+        holdReleaseIntern(hx, held, release);
+    }
+
+    #! Runs in a thread of the child: releases a reference to the child's x with no lock, held by the hook
+    private holdCxRelease(Counter held, Counter release, Counter done) {
+        on_exit done.dec();
+        holdReleaseIntern(cx, held, release);
     }
 
     #! Arms the hold; the reference of the argument is released when this returns
@@ -376,10 +385,10 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         call_function("dbg_rset_scan", graph, i, True);
     }
 
-    #! Runs in thread H: holds the write lock of an object
-    private static holdLock(object o, Counter held, Counter release, Counter done) {
+    #! Runs in thread H: holds the write lock of a member of the parent's cycle
+    private holdGraphLock(int i, Counter held, Counter release, Counter done) {
         on_exit done.dec();
-        call_function("dbg_hold_object_lock", o, held, release);
+        call_function("dbg_hold_object_lock", graph[i], held, release);
     }
 
     #! Returns a cycle x -> z -> y -> x held only by a list, so that a scan of a member is not deferred
@@ -453,7 +462,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
                 done.inc();
                 background closeChildCycle(go, done);
                 done.inc();
-                background holdRelease(cx, held, rel, done);
+                background holdCxRelease(held, rel, done);
                 if (held.waitForZero(Timeout)) {
                     return sprintf("round %d: the lock-free release was not held", round);
                 }
