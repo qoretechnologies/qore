@@ -691,11 +691,23 @@ public:
         return checkEndedImpl(b, xsink);
     }
     //! ends a step under the socket's lock: an operation whose step raised an error or was marked ended releases its
-    //! claim, and one that reached its goal releases its claim; returns true if endWithError() marked it ended while
-    //! the step succeeded (qore#8298, qore#8311)
-    DLLLOCAL static bool endStepImpl(SocketPollSocketOperationBase* b, bool error);
-    DLLLOCAL bool endStep(bool error) {
+    //! claim, and one that reached its goal releases its claim, unless an abort is pending, which releases it; returns
+    //! QORE_POLL_STEP_ENDED if the operation was marked ended while the step succeeded and QORE_POLL_STEP_ABORT if an
+    //! abort waits for the step (qore#8298, qore#8311)
+    DLLLOCAL static int endStepImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL int endStep(bool error) {
         return endStepImpl(b, error);
+    }
+    //! takes an abort for the shared abort entry under the socket's lock: returns true if a step runs, which makes
+    //! the abort when it ends; otherwise the caller makes it and then calls finishAbort() (qore#8311)
+    DLLLOCAL static bool requestAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL bool requestAbort() {
+        return requestAbortImpl(b);
+    }
+    //! ends an abort that requestAbort() took: the operation has ended and is not continued again (qore#8311)
+    DLLLOCAL static void finishAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void finishAbort() {
+        finishAbortImpl(b);
     }
     //! ends the operation with an error without using the socket's descriptor: marks it ended and releases its claim
     //! unless a step is currently active (in which case endStep() releases the claim, qore#8298, qore#8311)

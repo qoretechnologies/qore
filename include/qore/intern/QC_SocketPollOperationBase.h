@@ -80,6 +80,18 @@ DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase
 DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
         bool* rejected = nullptr);
 
+//! Aborts a poll operation at the boundary that every caller of abort() from outside the operation uses (the
+//! Qore-language abort(), the asynchronous I/O controller, a DelegatingPollOperation; qore#8311)
+/** For an operation that claims a socket, an abort and a step never overlap: an abort requested while a step runs is
+    made when the step ends (the step's result is then discarded with SOCKET-POLL-OPERATION-ENDED), and no step
+    begins while an abort runs.  The claim is thus handed over only once no step can use the socket any more.  An
+    aborted operation has ended and is not continued again.
+*/
+DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
+
+//! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
+DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
+
 #ifdef DEBUG
 //! the points where a test holds a step of a socket poll operation (qore#8298)
 enum class QoreDbgPollStepHoldPoint : int {
@@ -87,6 +99,8 @@ enum class QoreDbgPollStepHoldPoint : int {
     Admitted = 0,
     //! the asynchronous I/O controller's step of the operation returned (or was refused), before its result is used
     ControllerStepped = 1,
+    //! an admitted step has passed the check of its terminal state and is about to call the operation
+    Checked = 2,
 };
 
 //! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)

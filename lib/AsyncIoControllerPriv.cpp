@@ -10248,7 +10248,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         if (worker_abort && on_async_io_thread) {
                             async_abort = true;
                         } else if (pinfo.spop_base && !pinfo.has_qore_abort) {
-                            pinfo.spop_base->abort(xsink);
+                            // the shared abort entry: it never overlaps a step of another caller (qore#8311)
+                            qore_socket_poll_op_abort(pinfo.spop_base, xsink);
                         } else {
                             callAbort(pinfo.spop_obj, xsink);
                         }
