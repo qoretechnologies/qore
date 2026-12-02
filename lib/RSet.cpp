@@ -573,7 +573,7 @@ namespace {
 //! the count changes
 class DbgWatchHelper {
 public:
-    DbgWatchHelper(unsigned& watchers) : watchers(watchers) {
+    explicit DbgWatchHelper(unsigned& watchers) : watchers(watchers) {
         ++watchers;
     }
 
@@ -1289,8 +1289,9 @@ thread_local RObjectHazardSlot* t_hazard_slot = nullptr;
 #ifdef DEBUG
 //! a scan waiting on the condition of the hazard waits, listed for q_dbg_wait_hazard_waiters() while it waits
 /** Listed under the lock of the waits before its first wait on the condition, which releases the lock, so that a
-    thread that reads the list under the lock sees the scan only once it waits; unlisted under the lock when the
-    object is destroyed.  The node is on the waiting thread's stack: listing it allocates nothing.
+    thread that reads the list under the lock sees the scan only once it waits; unlisted when the node is destroyed,
+    at the end of the wait, with the lock held.  The node is on the waiting thread's stack: listing it allocates
+    nothing.
 */
 class DbgHazardWaiter {
 public:
