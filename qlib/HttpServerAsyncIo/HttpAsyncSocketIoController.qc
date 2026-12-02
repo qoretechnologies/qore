@@ -2895,57 +2895,72 @@ public class HttpAsyncSocketIoController {
     private:internal bool stopAcceptingIntern(string lhash, int registration = 0) {
         *hash<HttpListenerInfo> linfo;
         list<int> retry_timers = ();
-        accept_submit_m.lock();
-        on_exit accept_submit_m.unlock();
+        # the errors of the cancellation and of the close, logged after accept_submit_m is released: the logger runs
+        # the application's code synchronously, which can stop or remove a listener, and a lock that this thread holds
+        # would raise LOCK-ERROR there
+        list<hash<auto>> errors = ();
+        # the claim, the owner-scoped cancellation and the close of the claimed listening socket are serialized with
+        # the submission of accept operations and with the removal of the listener (and so its addition again under the
+        # same hash): they reach only the claimed registration (qore#8199)
         {
-            AutoWriteLock al(m);
-            linfo = listeners{lhash};
-            if (!linfo || stopped_accepting{lhash} || (registration && linfo.registration != registration)) {
-                return False;
+            accept_submit_m.lock();
+            on_exit accept_submit_m.unlock();
+            {
+                AutoWriteLock al(m);
+                linfo = listeners{lhash};
+                if (!linfo || stopped_accepting{lhash} || (registration && linfo.registration != registration)) {
+                    return False;
+                }
+                stopped_accepting{lhash} = True;
+                # the delayed accept operations of the listener and its series of errors end with its stop
+                retry_timers = takeAcceptTimers(lhash);
+                accept_backoff.forget(lhash);
+                # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the
+                # drain of the listener from here on, before the operation can end (qore#7692)
+                *HttpListenerDrainState lds = listener_states{lhash};
+                # an operation that has ended already is not waited for (qore#8016)
+                if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token && !lds.h3_op_ended) {
+                    lds.h3_token = new HttpDrainToken(lds.drain_conns);
+                    ++h3_stop_tokens;
+                }
             }
-            stopped_accepting{lhash} = True;
-            # the delayed accept operations of the listener and its series of errors end with its stop
-            retry_timers = takeAcceptTimers(lhash);
-            accept_backoff.forget(lhash);
-            # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
-            # of the listener from here on, before the operation can end (qore#7692)
-            *HttpListenerDrainState lds = listener_states{lhash};
-            # an operation that has ended already is not waited for (qore#8016)
-            if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token && !lds.h3_op_ended) {
-                lds.h3_token = new HttpDrainToken(lds.drain_conns);
-                ++h3_stop_tokens;
-            }
-        }
-        cancelAcceptTimers(retry_timers);
-        if (linfo.http_version != HttpVersionMode::H3) {
-            # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
-            # above and is not submitted (see submitAcceptOp()); accept_submit_m is held from the claim above
-            try {
-                controller.cancelByOwner(lhash);
-            } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("canceling the accept operations of listener " + lhash, ex);
-            }
-            # a listening socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
-            if (*Socket ls = linfo.listener) {
+            if (linfo.http_version != HttpVersionMode::H3) {
+                # an accept operation that is being replenished is either submitted before the cancel, or sees the flag
+                # set above and is not submitted (see submitAcceptOp())
                 try {
-                    ls.shutdown();
-                    ls.close();
+                    controller.cancelByOwner(lhash);
                 } catch (hash<ExceptionInfo> ex) {
-                    # a socket whose deletion is in progress is closed by it
-                    if (ex.err != "OBJECT-ALREADY-DELETED") {
-                        logShutdownException("closing listening socket " + lhash, ex);
+                    push errors, {"action": "canceling the accept operations of listener " + lhash, "ex": ex};
+                }
+                # a listening socket that was deleted is no value (qore#7760), and needs no close (qore#8017)
+                if (*Socket ls = linfo.listener) {
+                    try {
+                        ls.shutdown();
+                        ls.close();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # a socket whose deletion is in progress is closed by it
+                        if (ex.err != "OBJECT-ALREADY-DELETED") {
+                            push errors, {"action": "closing listening socket " + lhash, "ex": ex};
+                        }
                     }
                 }
             }
-        } else if (*Socket ls = linfo.listener) {
+        }
+        cancelAcceptTimers(retry_timers);
+        if (linfo.http_version == HttpVersionMode::H3) {
             # each session is sent a GOAWAY notice and is closed when its requests end; the operation is woken to start
             # at once
-            try {
-                ls.drainHttpConnection();
-                wakeSocketIfPresent(ls, lhash, "drain");
-            } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("refusing the new sessions of HTTP/3 listener " + lhash, ex);
+            if (*Socket ls = linfo.listener) {
+                try {
+                    ls.drainHttpConnection();
+                    wakeSocketIfPresent(ls, lhash, "drain");
+                } catch (hash<ExceptionInfo> ex) {
+                    push errors, {"action": "refusing the new sessions of HTTP/3 listener " + lhash, "ex": ex};
+                }
             }
+        }
+        foreach hash<auto> e in (errors) {
+            logShutdownException(e.action, e.ex);
         }
         log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
         return True;

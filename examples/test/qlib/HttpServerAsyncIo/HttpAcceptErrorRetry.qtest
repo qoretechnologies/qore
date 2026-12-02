@@ -165,6 +165,34 @@ class ThrowingLogger inherits Logger {
     }
 }
 
+#! A logger that stops the listener again from the message of a listener's stop, in the thread of the stop, as an
+#! application's appender can (qore#8199: the stop logs outside accept_submit_m)
+class ReentrantStopLogger inherits Logger {
+    public {
+        #! the controller and the hash of the listener to stop again; set by the test
+        *HttpAsyncSocketIoController ctrl;
+        *string owner;
+        #! True once the stop called from the logger has returned
+        bool completed;
+        #! the exception that the stop called from the logger raised, if any
+        *hash<ExceptionInfo> error;
+    }
+
+    constructor() : Logger("reentrant", LoggerLevel::LevelDebug) {
+    }
+
+    log(int level, string message, ...) {
+        if (ctrl && owner && !completed && !error && argv[0] =~ /accepts no new connections/) {
+            try {
+                ctrl.stopAccepting(owner);
+                completed = True;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+        }
+    }
+}
+
 #! An HTTP server with a RecordingAcceptController
 class RecordingAcceptServer inherits HttpServer {
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
@@ -195,6 +223,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("an error of a listener that was removed leaves no state", \removedStateTest());
         addTestCase("a delayed accept operation of an earlier registration is not submitted", \reRegisteredTest());
         addTestCase("a failing logger does not keep the accept operation from being submitted", \loggerTest());
+        addTestCase("a logger that stops the listener again from the message of its stop does so without a lock error",
+            \reentrantStopLoggerTest());
         addTestCase("a result of an earlier registration of the listener is not the current listener's",
             \staleResultTest());
         addTestCase("a submission for an earlier registration or a removed listener is refused",
@@ -793,6 +823,23 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         # the submission fails and so does the logging of the failure: the result is still handled to its end
         feedError(ctrl, s.args);
         assertEq(1, ctrl.getBackoffErrors(s.args.owner), "the result was handled");
+    }
+
+    reentrantStopLoggerTest() {
+        ReentrantStopLogger logger();
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        logger.ctrl = ctrl;
+        logger.owner = s.args.owner;
+
+        # the stop logs its message in this thread, and the logger stops the listener again there
+        ctrl.stopAccepting(s.args.owner);
+        assertNothing(logger.error, "the stop called from the logger raises no exception");
+        assertTrue(logger.completed, "the stop called from the logger completes");
+        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener remains stopped");
+        ctrl.removeListener(s.args.listener);
     }
 
     loggerTest() {
