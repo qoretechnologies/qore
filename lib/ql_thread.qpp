@@ -344,8 +344,9 @@ int num = num_threads();
     before the new thread has started running, until it has terminated (see @ref thread_join()); the count is the
     number of TIDs that @ref thread_list() returns when no thread starts or ends between the two calls
 
-    @note a thread whose work has ended is counted until its teardown is complete, which is after any
-    @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+    @note a thread whose work has ended is counted until its %Qore teardown is complete, which is after any
+    @ref on_exit code has run and before the native end of the thread; use @ref thread_join() to wait until a thread
+    is gone (see the teardown order there)
 */
 int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     return thread_list.getNumThreads();
@@ -366,8 +367,11 @@ int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     -# thread-local data and cleanup functions are released
     -# the thread is removed from the list returned by @ref thread_list() and no longer counted by
        @ref num_threads(); this is when @ref thread_join() returns
+    -# the native thread ends: its native thread-local data is destroyed and the library joins the native thread;
+       this step runs no %Qore code, and the end of the process normally waits for it
     .
-    Only this function waits for the last step.
+    Only this function waits for the fourth step; it does not wait for the native end of the thread, which follows;
+    the TID can be given to a new thread from the fourth step on.
 
     @param tid the TID of the thread to wait for, as returned by the @ref background "background" operator
     @param limit the maximum time to wait; an integer is interpreted as milliseconds, a relative date/time value
