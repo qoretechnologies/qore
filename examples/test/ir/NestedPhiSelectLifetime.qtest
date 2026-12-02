@@ -18,7 +18,6 @@
 class NestedPhiSelectLifetimeTest inherits QUnit::Test {
     private {
         string qore_bin = executablePath(TestInterpreter::qore_interpreter());
-        string qcc_bin = executablePath(TestInterpreter::qcc_compiler());
         string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         string probe = get_script_dir() + "/NestedPhiSelectLifetime/probe.q";
         *string ast_out;
@@ -59,6 +58,11 @@ class NestedPhiSelectLifetimeTest inherits QUnit::Test {
     }
 
     compiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string qcc_bin = executablePath(qcc);
         string expected = getAst();
         foreach string level in ("-O0", "-O3") {
             TmpDir dir("qore-nested-phi-select-lifetime-");
