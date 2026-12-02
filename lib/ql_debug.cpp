@@ -35043,6 +35043,102 @@ static QoreValue f_dbg_continue_program_entry(const QoreListNode* params, Runtim
 }
 
 namespace {
+//! the Program object to delete when a dynamic method lookup enters its Program; see qore_dbg_lookup_entry_hook
+struct LookupEntryDelete {
+    std::mutex m;
+    //! the ID of the Program to delete at the entry; 0 if not armed (an ID is never reused, unlike an address)
+    qore_program_id_t pgm_id = 0;
+    //! the referenced Program object to delete; null if not armed
+    QoreObject* obj = nullptr;
+    //! the Program object was deleted at a lookup entry, and the deletion has returned
+    bool deleted = false;
+    //! the exceptions of the deletion, which dbg_take_lookup_entry_delete() raises
+    ExceptionSink xsink;
+};
+
+LookupEntryDelete& lookup_entry_delete() {
+    // not destroyed, as Programs can be entered while static objects are destroyed
+    static LookupEntryDelete* d = new LookupEntryDelete;
+    return *d;
+}
+
+void dbg_lookup_entry_delete_hook(QoreProgram* pgm) {
+    LookupEntryDelete& d = lookup_entry_delete();
+    QoreObject* obj;
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        if (!d.obj || pgm->getProgramId() != d.pgm_id) {
+            return;
+        }
+        // disarmed: the deletion applies to one entry
+        obj = d.obj;
+        d.obj = nullptr;
+        d.pgm_id = 0;
+    }
+    // as "delete" does: the thread is in the Program, so its dereference is deferred until the thread leaves it (see
+    // QoreProgram::waitForTerminationAndDeref()); the lookup gets no exception: they are raised by the take
+    ExceptionSink xsink;
+    obj->doDelete(&xsink);
+    obj->deref(&xsink);
+    std::lock_guard<std::mutex> l(d.m);
+    d.deleted = true;
+    d.xsink.assimilate(xsink);
+}
+}
+
+//! arms the deletion of the given Program object when the next dynamic method lookup enters its Program from another
+//! Program (qore#8207); see qore_dbg_lookup_entry_hook
+/** @throw DBG-ARGUMENT-ERROR a deletion is already armed
+*/
+static QoreValue f_dbg_delete_program_at_lookup_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = HARD_QORE_VALUE_OBJECT(params, 0);
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    LookupEntryDelete& d = lookup_entry_delete();
+    std::lock_guard<std::mutex> l(d.m);
+    if (d.obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program deletion at a lookup entry is already armed");
+        return QoreValue();
+    }
+    obj->ref();
+    d.obj = obj;
+    d.pgm_id = pgm->getProgramId();
+    d.deleted = false;
+    qore_dbg_lookup_entry_hook.store(dbg_lookup_entry_delete_hook);
+    return QoreValue();
+}
+
+//! disarms the deletion armed by dbg_delete_program_at_lookup_entry(); returns True if a lookup entry deleted the
+//! Program object
+/** Raises the exceptions of the deletion, if any
+*/
+static QoreValue f_dbg_take_lookup_entry_delete(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    LookupEntryDelete& d = lookup_entry_delete();
+    QoreObject* obj;
+    bool deleted;
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        obj = d.obj;
+        d.obj = nullptr;
+        d.pgm_id = 0;
+        deleted = d.deleted;
+        d.deleted = false;
+        xsink->assimilate(d.xsink);
+        // a hook that runs now finds nothing armed; the function stays valid
+        qore_dbg_lookup_entry_hook.store(nullptr);
+    }
+    if (obj) {
+        obj->deref(xsink);
+    }
+    return deleted;
+}
+
+namespace {
 //! holds the thread that calls the code of a class from another Program after it has taken the class's Program
 /** See qore_class_private::dbg_source_program_taken (the code of a class, or of a function: see
     QoreSourceProgramHolder::setVariant()); the thread holds a reference to the Program, which can be
@@ -43678,6 +43774,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_program_entry_held", f_dbg_wait_program_entry_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_delete_program_at_lookup_entry", f_dbg_delete_program_at_lookup_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_take_lookup_entry_delete", f_dbg_take_lookup_entry_delete, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_continue_program_entry", f_dbg_continue_program_entry, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_signal_handler_set", f_dbg_signal_handler_set, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
