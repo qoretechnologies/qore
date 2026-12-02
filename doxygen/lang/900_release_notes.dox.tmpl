@@ -1302,6 +1302,8 @@
       threads at once (see "Data of a Module in a Program" in the module development guide)
     - a value returned by builtin code together with an exception is released, so API callers receive no value
       with an exception (see \c q_func_t)
+    - the three-argument @ref q_get_data(const QoreValue&,const char*&,size_t&) "q_get_data()" overload
+      is deprecated in favor of the overload that takes caller-owned string storage
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
       reference, and the Program is destroyed once nothing depends on it, instead of at once, so a Program must first
