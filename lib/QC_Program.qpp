@@ -5202,7 +5202,7 @@ list<hash<auto>> Program::findFunctionVariants(string function_name) [flags=NAME
 list<int> l = pgm.getThreadList();
     @endcode
 
-    @return a list of thread IDs active in this Program
+    @return a list of thread IDs active in this Program, in no specified order
 
     @note the %Program of a user module does not list the threads that run its code for calls from other Programs;
     those threads are listed by the Programs that called it (see @ref user_module_runtime_context)

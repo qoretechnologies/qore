@@ -190,6 +190,19 @@ DLLLOCAL extern std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_
 //! pp->enterWithoutContext()); called with no lock held; set by dbg_hold_program_entry_before_count() (qore#8252)
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_before_count_hook;
 
+//! called by qore_program_private::fastEnter() once a thread has published the record of a fast entry into a Program,
+//! before it checks whether new fast entries are closed; called with no lock held; set by
+//! dbg_hold_fast_program_entry()
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_fast_entry_publish_hook;
+
+//! makes the current thread take the locked entry into Programs (true) or the fast entry again (false); see
+//! dbg_fast_program_entries()
+DLLLOCAL void qore_dbg_set_fast_program_entries_disabled(bool disabled);
+
+//! returns the number of entries of the current thread into Programs that took the locked path; see
+//! dbg_program_locked_entries()
+DLLLOCAL int64 qore_dbg_program_locked_entries();
+
 //! called by the fast paths of native code that call a closure when they read the signature of the closure's code
 //! (closureDirectArgsNeedNoBinding() in JITRuntime.cpp), with the Program of the code; set by dbg_hold_program_entry()
 typedef void (*qore_dbg_program_code_read_hook_t)(const QoreProgram* pgm);
