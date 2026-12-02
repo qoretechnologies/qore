@@ -412,11 +412,13 @@ DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReference
 //! Returns a referenced context, or nullptr.
 DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 //! Returns the tenant of a sandbox: \c "d:<domain>" for a sandbox with an isolation domain, \c "s:<serials>" for one
-//! without (a tenant of its own, identified by the serial numbers of its managers), or an empty string for none
-/** The runtime APIs that report on or act on process-wide state (the operations of the async I/O controller, threads)
-    give sandboxed code only the state of its own tenant (qore#6750)
-*/
-/** @param build_domain the domain of the tenant that entered the trusted build that the code runs in, if any: it
+//! without (a tenant of its own, identified by the serial numbers of its managers), a tenant that no other code has
+//! (\c "x:<n>") for code that the sandboxes of more than one tenant govern, or an empty string for none
+/** The runtime APIs that report on or act on the threads of the process give sandboxed code only the threads of its
+    own tenant (qore#6750)
+
+    @param sm the governing sandbox, or nullptr
+    @param build_domain the domain of the tenant that entered the trusted build that the code runs in, if any: it
     counts when the sandbox has no domain of its own (qore#6536)
 */
 DLLLOCAL std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const std::string* build_domain = nullptr);
