@@ -31375,6 +31375,15 @@ static QoreValue f_dbg_get_static_method_runtime_call_count(const QoreListNode* 
     return qore_rt_dbg_static_method_runtime_call_count();
 }
 
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_entry_count();
+
+//! Debug-only: returns the number of calls that the runtime dispatched to the native entry of a method's body in the
+//! current thread (#5578 step 5a-4), for the tests that check that the native entries ran
+static QoreValue f_dbg_get_aot_native_method_entry_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_aot_native_method_entry_count();
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
@@ -43621,6 +43630,8 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cleanup_run_frame_count", f_dbg_get_cleanup_run_frame_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_aot_native_method_entry_count", f_dbg_get_aot_native_method_entry_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
