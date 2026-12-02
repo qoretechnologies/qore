@@ -4781,7 +4781,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::AddAny
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
                             || is_new_container(def_inst[inc.value.id]->opcode))))
-                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]) {
+                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
+                    && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
             }
         }
@@ -4802,7 +4803,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (const auto& inc : phi->incoming) {
                     uint32_t id = inc.value.id;
                     if (!inc.value.isValid() || id >= counts.size() || phi_takes_incoming[id] || phi_uses[id] != 1
-                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]) {
+                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]
+                            || qore_ir_phi_released_with_element(def_inst[id], phi->result.id)) {
                         continue;
                     }
                     // the result container of map and hash map: a new list or hash (issue #6262)
