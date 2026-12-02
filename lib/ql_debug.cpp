@@ -1427,6 +1427,32 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
             }
         }
         rv->setKeyValue("after_other_program", created(), xsink);
+        // a name that is empty or that contains a newline (which separates the owner from the path of a class
+        // reference in a compiled module) is ignored: the owner of the context (dbg-outer here) applies
+        {
+            QoreClassOwnerModuleHelper bad("dbg\nbad");
+            rv->setKeyValue("invalid_newline", created(), xsink);
+        }
+        {
+            QoreClassOwnerModuleHelper empty("");
+            rv->setKeyValue("invalid_empty", created(), xsink);
+        }
+        // a name with a character that delimits the reference in the signature of a type (object<...>)
+        {
+            QoreClassOwnerModuleHelper bad("dbg>bad");
+            rv->setKeyValue("invalid_delimiter", created(), xsink);
+        }
+        // a helper made on a thread that Qore does not know (a thread of a library, without the data of a Qore
+        // thread) neither needs nor changes anything of Qore
+        {
+            bool done = false;
+            std::thread t([&done]() {
+                QoreClassOwnerModuleHelper unregistered("dbg-unregistered");
+                done = true;
+            });
+            t.join();
+            rv->setKeyValue("unregistered_thread", new QoreStringNode(done ? "ok" : "not run"), xsink);
+        }
         // a copy of a class keeps the owner of the class that it copies
         std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
         {

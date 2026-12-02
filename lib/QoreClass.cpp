@@ -2334,9 +2334,16 @@ static thread_local const QoreProgram* qore_class_owner_pgm = nullptr;
 
 QoreClassOwnerModuleHelper::QoreClassOwnerModuleHelper(const char* module_name) noexcept
         : prev(qore_class_owner_module), prev_context(qore_class_owner_context), prev_pgm(qore_class_owner_pgm) {
+    // a name that is empty or that contains a character that delimits the references of compiled modules to classes
+    // (a newline separates the module from the path, as in @qore-module:<name>\n<path>, and <, > and , delimit them in
+    // the signatures of types, as in object<...>) is ignored: the owner that applied before the helper stays
+    if (module_name && (!*module_name || strpbrk(module_name, "\n<>,"))) {
+        return;
+    }
     qore_class_owner_module = module_name;
     qore_class_owner_context = get_module_context_name();
-    qore_class_owner_pgm = getProgram();
+    // a thread that Qore does not know has no Program
+    qore_class_owner_pgm = qore_thread_current_program_if_any();
 }
 
 QoreClassOwnerModuleHelper::~QoreClassOwnerModuleHelper() noexcept {
@@ -2349,7 +2356,8 @@ const char* qore_get_new_member_owner_module() {
     const char* ctx = get_module_context_name();
     // the owner applies only in the context in which it was set: a module loaded or a Program parsed in its scope
     // (by code that the module calls) creates its definitions with the module of its own context
-    if (qore_class_owner_module && ctx == qore_class_owner_context && getProgram() == qore_class_owner_pgm) {
+    if (qore_class_owner_module && ctx == qore_class_owner_context
+            && qore_thread_current_program_if_any() == qore_class_owner_pgm) {
         return qore_class_owner_module;
     }
     return ctx;

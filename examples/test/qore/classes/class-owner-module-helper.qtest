@@ -49,6 +49,12 @@ class ClassOwnerModuleHelperTest inherits QUnit::Test {
         # code of another Program in the scope of a helper creates its classes with the module of its own context
         assertEq("(none)", h.other_program);
         assertEq("dbg-outer", h.after_other_program);
+        # an empty name, or one with a newline, is ignored: the owner that applied before it applies
+        assertEq("dbg-outer", h.invalid_newline);
+        assertEq("dbg-outer", h.invalid_empty);
+        assertEq("dbg-outer", h.invalid_delimiter);
+        # a helper on a thread that Qore does not know
+        assertEq("ok", h.unregistered_thread);
         # a copy keeps the owner of the class that it copies, not the owner of the helper it is made under
         assertEq("dbg-outer", h.copy);
         # no owner once every helper is gone
