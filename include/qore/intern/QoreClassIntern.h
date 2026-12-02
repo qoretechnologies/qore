@@ -6535,6 +6535,9 @@ public:
     */
     DLLLOCAL bool isOrHasBuiltinAncestor() const;
 
+    //! walks the hierarchy of the class for isOrHasBuiltinAncestor() when the answer is not cached (qore#8299)
+    DLLLOCAL bool walkBuiltinAncestor() const;
+
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
             ExceptionSink* xsink) const;
