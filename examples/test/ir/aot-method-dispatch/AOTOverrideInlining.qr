@@ -137,5 +137,9 @@ child.importClass("OiBase");
 child.importClass("OiA");
 child.parse("%modern\nOiBase sub make() { return new OiA(); }\n", "child");
 out += sprintf("child:%d", oiParam(child.callFunction("make"), 7));
+# a retained receiver of a loop that the first call refuses (an object of a class of another Program) takes the
+# ordinary call in every iteration
+OiBase foreign = child.callFunction("make");
+out += sprintf("child-loop:%d", oiLoop(foreign, foreign, 6));
 printf("%s\n", out.join("\n"));
 printf("override-inlining: ok\n");

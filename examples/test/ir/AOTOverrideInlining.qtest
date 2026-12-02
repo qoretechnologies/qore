@@ -38,7 +38,8 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         const Expected = "OiBase:8:8:8:4.0:17\nOiA:9:9:9:2.0:18\nOiB:21:21:21:4.0:19\nOiC:2:2:2:2.0:20\n"
             "OiD:8:8:8:4.0:21\nloop:30:100\nrebind:45\ndelete-in-loop:2:OBJECT-ALREADY-DELETED\n"
             "deleted:OBJECT-ALREADY-DELETED\noverload:7\nthrowing:DIVISION-BY-ZERO:OiThrow::div:50\n"
-            "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\noverride-inlining: ok\n";
+            "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
+            "override-inlining: ok\n";
 
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",

@@ -15470,8 +15470,9 @@ llvm::Value* QoreIRToLLVM::emitRetainedOverrideReceiverClass(uint32_t value_id, 
     builder->SetInsertPoint(fetch_bb);
     llvm::Value* fetched_class = builder->CreateCall(receiver_helper, {aot_ctx_arg, value});
     llvm::Value* fetched_status = builder->CreateCall(status_helper, {value});
-    // a receiver that the helper does not admit (another Program, provenance, deleted) never is later: those do not
-    // change; a status address that the helper does not give admits nothing
+    // a receiver that the helper does not admit (another Program or provenance, which do not change, or a status
+    // other than OS_OK, which an abandoned deletion can restore) takes the ordinary call for the rest of the
+    // invocation; a status address that the helper does not give admits nothing
     llvm::Value* admitted = builder->CreateAnd(builder->CreateIsNotNull(fetched_class),
         builder->CreateIsNotNull(fetched_status));
     fetched_class = builder->CreateSelect(admitted, fetched_class, not_admitted);
