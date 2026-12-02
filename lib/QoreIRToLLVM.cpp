@@ -1321,10 +1321,20 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
     return needs_guard;
 }
 
+//! Returns true if a call can pass its operands to the fast entry of \a variant without binding them
+/** With \a native_guard_args (a JIT method call, qore#8255), an operand whose type does not fit an int, float or bool
+    parameter that rejects NOTHING is accepted and set there: the call checks it for the exact type of its native
+    parameter when it runs (emitFastEntryNativeTypeGuard()) and takes the runtime path, which binds it, for a value that
+    does not have it; the parsed types of the arguments then do not refuse the call, as every operand is checked here
+*/
 static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
-        int arg_start, int nargs, bool allow_relaxed_binding = false) {
+        int arg_start, int nargs, bool allow_relaxed_binding = false,
+        std::vector<bool>* native_guard_args = nullptr) {
+    if (native_guard_args) {
+        native_guard_args->assign(nargs > 0 ? nargs : 0, false);
+    }
     if (qore_ir_fast_entry_refuses_given_args(call_gives_args, variant)) {
         return false;
     }
@@ -1356,7 +1366,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
     const QoreListNode* args = nullptr;
     const type_vec_t* arg_types =
         qore_ir_get_call_parsed_arg_types(expr, parse_args, args);
-    if ((!allow_relaxed_binding && arg_types)
+    if ((!allow_relaxed_binding && !native_guard_args && arg_types)
             || (parse_args
                 && (parse_args->hasNamedArgs()
                     || parse_args->isVariableList()))) {
@@ -1371,6 +1381,10 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
 
     bool relaxed_binding = false;
     bool relaxed_parsed_types = allow_relaxed_binding && arg_types;
+    // the parsed types of the arguments refuse the call without native_guard_args: with them, the facts of an operand
+    // do not prove that it fits its parameter (its representation can differ), and every operand of a typed parameter
+    // is checked for the exact type of its native parameter when the call runs (qore#8255)
+    bool guard_parsed_types = native_guard_args && arg_types && !allow_relaxed_binding;
     for (int i = 0; i < nargs; ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr,
@@ -1390,7 +1404,16 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
             continue;
         }
         const QoreIRValueFacts* facts = ir_func->getValueFacts(operands[arg_start + i]);
-        if (!facts || !facts->type_info) {
+        // an int, float or bool parameter that rejects NOTHING takes an operand of any other type with the check of
+        // its exact type when the call runs (qore#8255)
+        bool native_guardable = native_guard_args && !QoreTypeInfo::parseAcceptsReturns(param_ti, NT_NOTHING)
+            && (QoreTypeInfo::isType(param_ti, NT_INT) || QoreTypeInfo::isType(param_ti, NT_FLOAT)
+                || QoreTypeInfo::isType(param_ti, NT_BOOLEAN));
+        if (!facts || !facts->type_info || guard_parsed_types) {
+            if (native_guardable) {
+                (*native_guard_args)[i] = true;
+                continue;
+            }
             return false;
         }
         if (QoreTypeInfo::acceptsInputUnchecked(param_ti, facts->type_info)) {
@@ -1399,6 +1422,10 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
                         param_ti, NT_NOTHING)) {
                 relaxed_binding = true;
             }
+            continue;
+        }
+        if (native_guardable) {
+            (*native_guard_args)[i] = true;
             continue;
         }
         if (!allow_relaxed_binding) {
@@ -17367,8 +17394,11 @@ const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction*
     for (int i = 0; i < nargs; ++i) {
         arg_ids.push_back(inst->operands[arg_start + i].id);
     }
+    // an operand whose type does not fit an int, float or bool parameter (a call whose variant was not resolved when it
+    // was parsed, qore#8255) is checked for the exact type of the parameter when the call runs, as below
+    std::vector<bool> native_guard_args;
     if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, current_ir_func,
-            inst->operands, arg_start, nargs)) {
+            inst->operands, arg_start, nargs, false, &native_guard_args)) {
         return nullptr;
     }
     // an argument whose boxed value can be NOTHING (the implicit argument $1 of a map, for example) is checked by
@@ -17380,7 +17410,13 @@ const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction*
         if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT method fast-entry argument guard analysis")) {
             return nullptr;
         }
-        if (fastEntryArgumentNeedsNothingGuard(*info, i, arg_ids[i])) {
+        // an operand that is guarded for its type (qore#8255) must be a boxed value: the check of its type and its
+        // unboxing for the fast entry read its boxed representation; an operand of a native representation whose
+        // type does not fit the parameter takes the runtime path
+        if (native_guard_args[i] && !nanboxed_values.count(arg_ids[i])) {
+            return nullptr;
+        }
+        if (native_guard_args[i] || fastEntryArgumentNeedsNothingGuard(*info, i, arg_ids[i])) {
             if (!fastEntryParamHasNativeTypeGuard(*info, i)) {
                 return nullptr;
             }
@@ -33956,12 +33992,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // the class of the call and its arguments need no binding (qore#8154)
             const BatchCalleeInfo* jit_method_callee = nullptr;
             std::vector<bool> jit_method_callee_guards;
-            if (!aot_mode && direct_inst->method && direct_inst->qc && direct_inst->variant && !direct_inst->pseudo
+            // the single variant of the method for a call whose variant is not resolved when it is parsed (qore#8255);
+            // the runtime path of the call keeps the call's own variant (none), and so selects and binds it
+            const QoreMethod* jit_method = direct_inst->method ? direct_inst->method : direct_inst->parse_method;
+            const QoreClass* jit_method_qc = direct_inst->method ? direct_inst->qc : direct_inst->parse_qc;
+            const AbstractQoreFunctionVariant* jit_method_variant = direct_inst->variant ? direct_inst->variant
+                : (jit_method ? qore_method_single_call_variant(*jit_method) : nullptr);
+            if (!aot_mode && jit_method && jit_method_qc && jit_method_variant && !direct_inst->pseudo
                     && !direct_inst->has_ref_args && !direct_inst->explicit_type_param_inst
                     && !qore_ir_get_explicit_dot_eval_type_instantiation(direct_inst->explicit_type_param_inst,
                         direct_inst->expr)) {
-                jit_method_callee = jitMethodFastEntry(inst, nargs, direct_inst->method, direct_inst->qc,
-                    direct_inst->variant, direct_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
+                jit_method_callee = jitMethodFastEntry(inst, nargs, jit_method, jit_method_qc,
+                    jit_method_variant, direct_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
                 if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
                     jit_method_callee = nullptr;
                 }
@@ -34667,7 +34709,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (jit_method_callee) {
                     llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
-                        direct_inst->variant, direct_inst->qc, base_boxed, method_fast_fn, object_raw_args,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
                         object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
                         nargs, jit_method_callee_guards, emit_helper_call, error);
                     if (!call_result) {
@@ -34711,7 +34753,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_args.push_back(xsink_arg);
                     return builder->CreateCall(plain_helper, call_args);
                 };
-                if (has_arg_cleanups) {
+                // the call by name, with the arguments given to it if they have cleanup slots
+                auto emit_by_name_call = [&]() -> llvm::Value* {
+                    if (!has_arg_cleanups) {
+                        return emit_plain_call();
+                    }
                     auto ft = extra_ptr
                         ? llvm::FunctionType::get(i64_type,
                             {i64_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type, ptr_type}, false)
@@ -34728,10 +34774,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                     call_args.push_back(xsink_arg);
                     // as above
-                    call_result = emitGivenOrPlainCall(arg_cleanups,
+                    return emitGivenOrPlainCall(arg_cleanups,
                         [&]() -> llvm::Value* { return builder->CreateCall(helper, call_args); }, emit_plain_call);
+                };
+                if (jit_method_callee) {
+                    // the single variant of the method of a call whose variant was not resolved when it was parsed is
+                    // called through its fast entry when the receiver and the arguments fit, with the call by name as
+                    // the fallback (qore#8255)
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_by_name_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
-                    call_result = emit_plain_call();
+                    call_result = emit_by_name_call();
                 }
             }
 
@@ -34991,12 +35052,18 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // the class of the call and its arguments need no binding (qore#8154)
             const BatchCalleeInfo* jit_method_callee = nullptr;
             std::vector<bool> jit_method_callee_guards;
-            if (!aot_mode && invoke_inst->method && invoke_inst->qc && invoke_inst->variant && !invoke_inst->pseudo
+            // the single variant of the method for a call whose variant is not resolved when it is parsed (qore#8255);
+            // the runtime path of the call keeps the call's own variant (none), and so selects and binds it
+            const QoreMethod* jit_method = invoke_inst->method ? invoke_inst->method : invoke_inst->parse_method;
+            const QoreClass* jit_method_qc = invoke_inst->method ? invoke_inst->qc : invoke_inst->parse_qc;
+            const AbstractQoreFunctionVariant* jit_method_variant = invoke_inst->variant ? invoke_inst->variant
+                : (jit_method ? qore_method_single_call_variant(*jit_method) : nullptr);
+            if (!aot_mode && jit_method && jit_method_qc && jit_method_variant && !invoke_inst->pseudo
                     && !invoke_inst->has_ref_args && !invoke_inst->explicit_type_param_inst
                     && !qore_ir_get_explicit_dot_eval_type_instantiation(invoke_inst->explicit_type_param_inst,
                         invoke_inst->expr)) {
-                jit_method_callee = jitMethodFastEntry(inst, nargs, invoke_inst->method, invoke_inst->qc,
-                    invoke_inst->variant, invoke_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
+                jit_method_callee = jitMethodFastEntry(inst, nargs, jit_method, jit_method_qc,
+                    jit_method_variant, invoke_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
                 if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
                     jit_method_callee = nullptr;
                 }
@@ -35533,7 +35600,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (jit_method_callee) {
                     llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
-                        invoke_inst->variant, invoke_inst->qc, base_boxed, method_fast_fn, object_raw_args,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
                         object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
                         nargs, jit_method_callee_guards, emit_helper_call, error);
                     if (!call_result) {
@@ -35580,22 +35647,35 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     : "qore_rt_dot_eval_method_by_name_consume_args")
                                 : site_ptr ? "qore_rt_dot_eval_method_by_name_site"
                                     : "qore_rt_dot_eval_method_by_name"), ft);
-                if (has_arg_cleanups) {
-                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array, arg_cleanups,
-                        llvm::ConstantInt::get(i32_type, nargs)};
+                // the call by name
+                auto emit_by_name_call = [&]() -> llvm::Value* {
+                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array};
+                    if (has_arg_cleanups) {
+                        call_args.push_back(arg_cleanups);
+                    }
+                    call_args.push_back(llvm::ConstantInt::get(i32_type, nargs));
                     if (extra_ptr) {
                         call_args.push_back(extra_ptr);
                     }
                     call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
+                    return builder->CreateCall(helper, call_args);
+                };
+                if (jit_method_callee) {
+                    // the single variant of the method of a call whose variant was not resolved when it was parsed is
+                    // called through its fast entry when the receiver and the arguments fit, with the call by name as
+                    // the fallback (qore#8255)
+                    llvm::Function* method_fast_fn = module.getFunction(jit_method_callee->fast_name);
+                    call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
+                        jit_method_variant, jit_method_qc, base_boxed, method_fast_fn, object_raw_args,
+                        object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
+                        nargs, jit_method_callee_guards, emit_by_name_call, error);
+                    if (!call_result) {
+                        return false;
+                    }
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
-                    std::vector<llvm::Value*> call_args{base_boxed, name_ptr, args_array,
-                        llvm::ConstantInt::get(i32_type, nargs)};
-                    if (extra_ptr) {
-                        call_args.push_back(extra_ptr);
-                    }
-                    call_args.push_back(xsink_arg);
-                    call_result = builder->CreateCall(helper, call_args);
+                    call_result = emit_by_name_call();
                 }
             }
 

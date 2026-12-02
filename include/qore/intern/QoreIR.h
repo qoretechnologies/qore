@@ -4087,6 +4087,11 @@ public:
     const QoreMethod* method = nullptr;     //!< The resolved method pointer
     const QoreClass* qc = nullptr;          //!< The class containing the method
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant
+    //! the method and its class that the parser found for a call whose variant it did not resolve (method, qc and
+    //! variant are then null, and the call dispatches by name); only the JIT reads them, to call the single variant of
+    //! the method through its fast entry when the arguments fit (qore#8255)
+    const QoreMethod* parse_method = nullptr;
+    const QoreClass* parse_qc = nullptr;
     QoreValue expr;                         //!< Original AST expression (for AOT)
     bool pseudo = false;                    //!< True if this is a pseudo-method call
     bool has_ref_args = false;              //!< True if any operand is a reference type (may be modified by callee)
@@ -4176,6 +4181,11 @@ public:
     const QoreMethod* method = nullptr;         //!< The resolved method pointer
     const QoreClass* qc = nullptr;              //!< The class containing the method
     const AbstractQoreFunctionVariant* variant = nullptr; //!< The resolved variant
+    //! the method and its class that the parser found for a call whose variant it did not resolve (method, qc and
+    //! variant are then null, and the call dispatches by name); only the JIT reads them, to call the single variant of
+    //! the method through its fast entry when the arguments fit (qore#8255)
+    const QoreMethod* parse_method = nullptr;
+    const QoreClass* parse_qc = nullptr;
     QoreValue expr;                             //!< Original AST expression (for AOT)
     bool pseudo = false;                        //!< True if this is a pseudo-method call
     bool has_ref_args = false;                  //!< True if any operand is a reference type (may be modified by callee)
