@@ -7601,13 +7601,11 @@ public:
 };
 
 ClosureVarValue* LocalVar::createGenericClosureValue(const QoreTypeInfo* ti, QoreValue& nval, bool assign) const {
-    // The caller transfers the initializer. Keep it owned if substitution or declaration retention throws.
-    ValueOptionalRefHolder initializer(nval, assign, nullptr);
+    // The initializer stays the caller's if substitution or declaration retention throws: the caller releases it
+    // then (thread_instantiate_closure_var(), qore#8324).
     ti = qore_substitute_type_params_if_needed(ti);
     // Declaration references are acquired before the base constructor takes ownership of nval.
-    ClosureVarValue* value = new GenericClosureVarValue(name.c_str(), ti, nval, assign, read_only);
-    initializer.clearTemp();
-    return value;
+    return new GenericClosureVarValue(name.c_str(), ti, nval, assign, read_only);
 }
 
 void LocalVarValue::resolveLValueTypeInfo(const QoreTypeInfo*& typeInfo, const QoreTypeInfo*& refTypeInfo,

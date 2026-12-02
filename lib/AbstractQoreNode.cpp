@@ -115,8 +115,12 @@ static QoreValue check_background_closure_capture(QoreValue v, ExceptionSink* xs
 
     if (obj) {
         BackgroundClosureRefHolder holder(obj, xsink);
+        // the value, which the caller gave, is released as well if the object cannot be recorded (std::bad_alloc)
+        // (qore#8324)
+        ValueHolder value(v, xsink);
         background_closure_capture_helper->add(obj);
         holder.release();
+        return value.release();
     }
 
     return v;

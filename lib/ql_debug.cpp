@@ -43557,6 +43557,34 @@ static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
+/** site 0: the creation of the thread's parameters in the starting thread; site 1: the instantiation of the n-th
+    parameter (1 for the first) of the background helper in the new thread; -1 disarms all steps
+*/
+static QoreValue f_dbg_fail_background_start(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 site = get_param_value(params, 0).getAsBigInt();
+    if (site != -1 && site != QDBSS_THREAD_PARAMS && site != QDBSS_HELPER_PARAM) {
+        xsink->raiseException("DBG-FAIL-BACKGROUND-START-ERROR", "unknown site " QLLD, site);
+        return QoreValue();
+    }
+    qore_dbg_fail_background_start(static_cast<int>(site), get_param_value(params, 1).getAsBigInt());
+    return QoreValue();
+}
+
+//! Returns the steps of the starts of background threads that dbg_fail_background_start() failed since the last call,
+//! and resets the counts (qore#8324)
+static QoreValue f_dbg_background_start_failures(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 thread_params, local_param, closure_param;
+    qore_dbg_take_background_start_failures(thread_params, local_param, closure_param);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("thread_params", thread_params, xsink);
+    h->setKeyValue("local_param", local_param, xsink);
+    h->setKeyValue("closure_param", closure_param, xsink);
+    return h.release();
+}
+
 //! Returns the number of bytes that the character offset functions of UTF-8 strings have walked or scanned in the
 //! current thread
 /** Tests that a character offset in the ASCII text at the start of a UTF-8 string is O(1) (issue #6138)
@@ -44615,6 +44643,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
+    qns.addBuiltinVariant("dbg_fail_background_start", f_dbg_fail_background_start,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QoreValue((int64)1), "n");
+    qns.addBuiltinVariant("dbg_background_start_failures", f_dbg_background_start_failures, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_trusted_build_from_flag_only_program", f_dbg_trusted_build_from_flag_only_program,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_make_program_flag_only", f_dbg_make_program_flag_only, QCF_NO_FLAGS,

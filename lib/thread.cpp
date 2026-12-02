@@ -3697,6 +3697,67 @@ bool qore_dbg_program_entry_fails(int site) {
     const unsigned bit = 1u << site;
     return dbg_program_entry_fail_sites.fetch_and(~bit, std::memory_order_seq_cst) & bit;
 }
+
+//! true if the creation of the parameters of the next background thread fails (qore#8324)
+static std::atomic<bool> dbg_background_thread_params_fail{false};
+//! the parameter of the next background helper whose instantiation fails (1 for the first), or 0
+static std::atomic<int64> dbg_background_param_fail{0};
+//! the steps of the starts of background threads that the debug hook failed
+static std::atomic<int64> dbg_background_thread_params_failures{0};
+static std::atomic<int64> dbg_background_local_param_failures{0};
+static std::atomic<int64> dbg_background_closure_param_failures{0};
+//! the instantiations of local variables in the current thread until the one that fails, or 0 (see
+//! qore_dbg_arm_background_param_failure())
+static thread_local int64 dbg_local_var_instantiation_countdown = 0;
+
+void qore_dbg_fail_background_start(int site, int64 n) {
+    switch (site) {
+        case -1:
+            dbg_background_thread_params_fail.store(false, std::memory_order_seq_cst);
+            dbg_background_param_fail.store(0, std::memory_order_seq_cst);
+            break;
+        case QDBSS_THREAD_PARAMS:
+            dbg_background_thread_params_fail.store(true, std::memory_order_seq_cst);
+            break;
+        case QDBSS_HELPER_PARAM:
+            dbg_background_param_fail.store(n > 0 ? n : 0, std::memory_order_seq_cst);
+            break;
+        default:
+            assert(false);
+    }
+}
+
+bool qore_dbg_background_thread_params_fail() {
+    if (dbg_background_thread_params_fail.exchange(false, std::memory_order_seq_cst)) {
+        dbg_background_thread_params_failures.fetch_add(1, std::memory_order_seq_cst);
+        return true;
+    }
+    return false;
+}
+
+void qore_dbg_arm_background_param_failure() {
+    dbg_local_var_instantiation_countdown = dbg_background_param_fail.exchange(0, std::memory_order_seq_cst);
+}
+
+void qore_dbg_disarm_local_var_instantiation_failure() {
+    dbg_local_var_instantiation_countdown = 0;
+}
+
+//! true if this instantiation of a local variable in the current thread is the one that is armed to fail
+static bool qore_dbg_local_var_instantiation_fails(bool closure) {
+    if (!dbg_local_var_instantiation_countdown || --dbg_local_var_instantiation_countdown) {
+        return false;
+    }
+    (closure ? dbg_background_closure_param_failures : dbg_background_local_param_failures)
+        .fetch_add(1, std::memory_order_seq_cst);
+    return true;
+}
+
+void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param, int64& closure_param) {
+    thread_params = dbg_background_thread_params_failures.exchange(0, std::memory_order_seq_cst);
+    local_param = dbg_background_local_param_failures.exchange(0, std::memory_order_seq_cst);
+    closure_param = dbg_background_closure_param_failures.exchange(0, std::memory_order_seq_cst);
+}
 #endif
 
 bool ThreadProgramData::saveProgram(bool runtime, bool* first_entry) {
@@ -4065,14 +4126,14 @@ public:
     }
 
     //! runs the helper with its parameters instantiated with the values, which they take
+    /** If a parameter cannot be instantiated (std::bad_alloc), the helper does not run: the values of the parameters
+        after it are released, and the parameters before it uninstantiated, in reverse order, and the failure is
+        raised as \c MEMORY-ALLOCATION-ERROR in \a xsink, the exception of the thread (qore#8324)
+    */
     DLLLOCAL QoreValue run(ExceptionSink* xsink) {
         assert(params.size() == values.size());
-        size_t num = params.size();
-        for (size_t i = 0; i < num; ++i) {
-            params[i]->instantiate(values[i]);
-        }
-        values.clear();
-        // the parameters are uninstantiated in reverse order however the helper returns
+        // the parameters instantiated, which are uninstantiated in reverse order however the helper returns; created
+        // before the first one is instantiated
         class ParamUninstantiator {
         public:
             ParamUninstantiator(const std::vector<LocalVar*>& params, ExceptionSink* xsink)
@@ -4080,15 +4141,52 @@ public:
             }
 
             ~ParamUninstantiator() {
-                for (size_t i = params.size(); i; --i) {
+                for (size_t i = bound; i; --i) {
                     params[i - 1]->uninstantiate(xsink);
                 }
             }
+
+            //! the number of parameters instantiated
+            size_t bound = 0;
 
         private:
             const std::vector<LocalVar*>& params;
             ExceptionSink* xsink;
         } param_uninstantiator(params, xsink);
+        try {
+#ifdef DEBUG
+            // the instantiation of a parameter fails as dbg_fail_background_start() armed it, if it did
+            class DbgParamFailureHelper {
+            public:
+                DbgParamFailureHelper() {
+                    qore_dbg_arm_background_param_failure();
+                }
+
+                ~DbgParamFailureHelper() {
+                    qore_dbg_disarm_local_var_instantiation_failure();
+                }
+            } dbg_param_failure;
+#endif
+            size_t num = params.size();
+            for (size_t i = 0; i < num; ++i) {
+                // the parameter takes the value, also when its instantiation fails (LocalVar::instantiate()): the
+                // helper no longer holds it
+                QoreValue v = values[i];
+                values[i] = QoreValue();
+                params[i]->instantiate(v);
+                ++param_uninstantiator.bound;
+            }
+        } catch (const std::bad_alloc&) {
+            // the values that no parameter took are released in reverse order, then the parameters instantiated (the
+            // parameter whose instantiation failed has released its value already)
+            for (size_t i = values.size(); i; --i) {
+                values[i - 1].discard(xsink);
+            }
+            values.clear();
+            qore_raise_allocation_failure(xsink, "the instantiation of the parameters of a background expression");
+            return QoreValue();
+        }
+        values.clear();
         return qore_run_background_helper(code, xsink);
     }
 };
@@ -4183,10 +4281,17 @@ public:
     bool registered = false,
         started = false;
 
-    DLLLOCAL BGThreadParams(QoreValue f, int t, std::vector<QoreObject*>&& n_closure_objs,
-            std::unique_ptr<QoreInheritedSandbox>&& n_sandbox, ExceptionSink* xsink)
-        : fc(f), pgm(getProgram()), closure_objs(std::move(n_closure_objs)), sandbox(std::move(n_sandbox)),
-            tid(t) {
+    //! creates the parameters of a thread evaluating a copy of a background expression
+    /** @param f the copy of the expression, which the parameters take if they are created
+        @param closure_capture the objects of the closures in the expression, which the parameters take if they are
+        created
+        @param n_sandbox the sandbox of the starting code, which the parameters take if they are created
+
+        @throw std::bad_alloc if the parameters cannot be created; the caller then still holds all that it gave
+    */
+    DLLLOCAL BGThreadParams(ValueHolder& f, int t, BackgroundClosureCaptureHelper& closure_capture,
+            std::unique_ptr<QoreInheritedSandbox>& n_sandbox, ExceptionSink* xsink)
+        : pgm(getProgram()), tid(t) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
@@ -4196,6 +4301,9 @@ public:
             setIdentity(*td);
         }
         setTypeParamInstantiation();
+        // nothing that follows can throw
+        fc = f.release();
+        take(closure_capture, n_sandbox);
 
         //printd(5, "BGThreadParams::BGThreadParams(f: %p (%s %d), t: %d) this: %p call_obj: %p '%s' cc: %p '%s' "
         //    "fct: %d\n", f, f->getTypeName(), f->getType(), t, this, call_obj,
@@ -4256,15 +4364,20 @@ public:
     }
 
     //! creates the parameters of a thread evaluating a background expression with its helper
-    /** @param n_helper the helper and the values of its parameters
+    /** @param n_helper the helper and the values of its parameters, which the parameters take if they are created
         @param self_mode how the helper uses the object of the starting code: when it calls methods of the object, the
         thread holds it while it runs
+        @param closure_capture the objects of the closures in the values, which the parameters take if they are
+        created
+        @param n_sandbox the sandbox of the starting code, which the parameters take if they are created
+
+        @throw std::bad_alloc if the parameters cannot be created; the caller then still holds all that it gave
+        (qore#8324)
     */
-    DLLLOCAL BGThreadParams(std::unique_ptr<BGThreadHelper>&& n_helper, QoreBackgroundHelperSelf self_mode, int t,
-            std::vector<QoreObject*>&& n_closure_objs, std::unique_ptr<QoreInheritedSandbox>&& n_sandbox,
+    DLLLOCAL BGThreadParams(std::unique_ptr<BGThreadHelper>& n_helper, QoreBackgroundHelperSelf self_mode, int t,
+            BackgroundClosureCaptureHelper& closure_capture, std::unique_ptr<QoreInheritedSandbox>& n_sandbox,
             ExceptionSink* xsink)
-        : helper(std::move(n_helper)), pgm(getProgram()), closure_objs(std::move(n_closure_objs)),
-            sandbox(std::move(n_sandbox)), tid(t) {
+        : pgm(getProgram()), tid(t) {
         assert(xsink);
         {
             ThreadData* td = thread_data.get();
@@ -4274,6 +4387,9 @@ public:
             setIdentity(*td);
         }
         setTypeParamInstantiation();
+        // nothing that follows can throw
+        helper = std::move(n_helper);
+        take(closure_capture, n_sandbox);
 
         if (preregister(xsink)) {
             return;
@@ -4295,18 +4411,37 @@ public:
         }
     }
 
+    //! takes the objects of the closures and the sandbox of the starting code, once the parameters are created
+    /** The parameters take what the starting code holds only when nothing can fail any more, so that the starting
+        code still holds, and releases, all of it if they cannot be created (qore#8324)
+    */
+    DLLLOCAL void take(BackgroundClosureCaptureHelper& closure_capture,
+            std::unique_ptr<QoreInheritedSandbox>& n_sandbox) noexcept {
+        closure_objs = closure_capture.takeObjects();
+        sandbox = std::move(n_sandbox);
+    }
+
     //! copies the type arguments and the receiver type of the generic code that starts the thread, if any
+    /** @throw std::bad_alloc if the copy cannot be allocated
+    */
     DLLLOCAL void setTypeParamInstantiation() {
+#ifdef DEBUG
+        // the creation of the parameters fails as an allocation here does (qore#8324)
+        if (qore_dbg_background_thread_params_fail()) {
+            throw std::bad_alloc();
+        }
+#endif
         const QoreTypeParamInstantiation* inst = runtime_get_type_param_instantiation();
         if (inst && !inst->empty()) {
             type_param_inst = *inst;
             for (const QoreTypeInfo* ti : type_param_inst.type_args) {
-                type_decl_refs.emplace_back(new QoreExternalTypeDeclRefs(ti));
+                // the declaration references are not lost if the vector cannot grow
+                type_decl_refs.emplace_back(std::make_unique<QoreExternalTypeDeclRefs>(ti));
             }
         }
         receiver_type_info = runtime_get_receiver_type_info();
         if (QoreParameterizedClassTypeInfo::isUnsafeReceiver(receiver_type_info)) {
-            type_decl_refs.emplace_back(new QoreExternalTypeDeclRefs(receiver_type_info));
+            type_decl_refs.emplace_back(std::make_unique<QoreExternalTypeDeclRefs>(receiver_type_info));
         }
     }
 
@@ -5031,6 +5166,41 @@ LocalVarValue* thread_instantiate_lvar() {
     return var;
 }
 
+LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
+    ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
+    assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
+#ifdef DEBUG
+    // fails as the allocation of a new block of the stack does: the stack is unchanged, and the value released
+    // (qore#8324)
+    if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+            && qore_dbg_local_var_instantiation_fails(false)) {
+        thread_discard_unbound_value(nval);
+        throw std::bad_alloc();
+    }
+#endif
+    LocalVarValue* var = tlpd->lvstack.instantiateOrNull();
+    if (__builtin_expect(!var, 0)) {
+        ThreadLocalVariableData::failInstantiation(nval);
+    }
+    // Set declaration order for proper cleanup ordering (issue #5168)
+    var->setDeclOrder(tlpd->getNextVarOrder());
+    return var;
+}
+
+ThreadLocalVariableData::Block* ThreadLocalVariableData::nextBlockOrNull() noexcept {
+    try {
+        return nextBlock();
+    } catch (const std::bad_alloc&) {
+        // the stack is unchanged
+        return nullptr;
+    }
+}
+
+void ThreadLocalVariableData::failInstantiation(QoreValue nval) {
+    thread_discard_unbound_value(nval);
+    throw std::bad_alloc();
+}
+
 void thread_uninstantiate_lvar(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     td->tlpd->lvstack.uninstantiate(xsink);
@@ -5063,13 +5233,36 @@ LocalVarValue* thread_try_find_lvar(const LocalVar* local) {
     return td->tlpd->lvstack.findMaybe(local);
 }
 
+void thread_discard_unbound_value(QoreValue& nval) noexcept {
+    if (!nval) {
+        return;
+    }
+    try {
+        ExceptionSink xsink;
+        nval.discard(&xsink);
+    } catch (...) {
+        // nothing more can be released while the failure of the instantiation propagates
+    }
+    nval = QoreValue();
+}
+
 ClosureVarValue* thread_instantiate_closure_var(const char* n_id, const QoreTypeInfo* typeInfo, QoreValue& nval,
         bool assign, bool read_only) {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     // Get declaration order for this stack entry (issue #5168)
     uint64_t order = tlpd->getNextVarOrder();
-    ClosureVarValue* cvv = tlpd->cvstack.instantiate(n_id, typeInfo, nval, assign, order, read_only);
-    return cvv;
+    // the variable takes the value also when it cannot be created, as LocalVar::instantiate() (qore#8324); once
+    // created, it releases the value itself if it cannot be published (ThreadClosureVariableStack::instantiateNew())
+    ClosureVarValue* cvv;
+    try {
+        cvv = new ClosureVarValue(n_id, typeInfo, nval, assign, read_only);
+    } catch (...) {
+        if (assign) {
+            thread_discard_unbound_value(nval);
+        }
+        throw;
+    }
+    return tlpd->cvstack.instantiateNew(cvv, order);
 }
 
 bool thread_closure_var_on_stack(const ClosureVarValue* cvv) {
@@ -5083,7 +5276,25 @@ bool thread_closure_var_on_stack(const ClosureVarValue* cvv) {
 ClosureVarValue* thread_instantiate_closure_var(const LocalVar* local, const QoreTypeInfo* runtimeTypeInfo,
         QoreValue& nval, bool assign) {
     // Binding can allocate. Finish it before changing the variable stack or transferring the initial value.
-    ClosureVarValue* cvv = local->createClosureValue(runtimeTypeInfo, nval, assign);
+    // The variable takes the value also when it cannot be created, as LocalVar::instantiate() (qore#8324):
+    // createClosureValue() leaves it to be released here then; once created, the variable releases it itself if it
+    // cannot be published (ThreadClosureVariableStack::instantiateNew())
+    ClosureVarValue* cvv;
+    try {
+#ifdef DEBUG
+        // fails as the creation of the variable does
+        if (__builtin_expect(dbg_local_var_instantiation_countdown != 0, 0)
+                && qore_dbg_local_var_instantiation_fails(true)) {
+            throw std::bad_alloc();
+        }
+#endif
+        cvv = local->createClosureValue(runtimeTypeInfo, nval, assign);
+    } catch (...) {
+        if (assign) {
+            thread_discard_unbound_value(nval);
+        }
+        throw;
+    }
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     return tlpd->cvstack.instantiateNew(cvv, tlpd->getNextVarOrder());
 }
@@ -19769,6 +19980,21 @@ static int q_check_background_start_allowed(ExceptionSink* xsink) {
     return q_check_thread_start_isolation(xsink);
 }
 
+//! creates the parameters of a background thread with the arguments given
+/** @return the parameters, or nullptr if they could not be created: \c MEMORY-ALLOCATION-ERROR is raised in \a xsink
+    then, and the thread entry \a tid is released; the caller still holds all that it gave (qore#8324)
+*/
+template <typename... Args>
+static BGThreadParams* new_background_thread_params(int tid, ExceptionSink* xsink, Args&&... args) {
+    try {
+        return new BGThreadParams(std::forward<Args>(args)...);
+    } catch (const std::bad_alloc&) {
+        deregister_thread(tid);
+        qore_raise_allocation_failure(xsink, "the start of a background thread");
+        return nullptr;
+    }
+}
+
 QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSink* xsink) {
     if (!left) {
         return QoreValue();
@@ -19813,8 +20039,10 @@ QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSin
         return QoreValue();
     }
 
-    BGThreadParams* tp = new BGThreadParams(nl.release(), tid, closure_capture.takeObjects(), std::move(sandbox),
-        xsink);
+    BGThreadParams* tp = new_background_thread_params(tid, xsink, nl, tid, closure_capture, sandbox, xsink);
+    if (!tp) {
+        return QoreValue();
+    }
     if (*xsink) {
         tp->cleanup(xsink);
         tp->del();
@@ -19899,8 +20127,11 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
         return QoreValue();
     }
 
-    BGThreadParams* tp = new BGThreadParams(std::move(helper), self_mode, tid, closure_capture.takeObjects(),
-        std::move(sandbox), xsink);
+    BGThreadParams* tp = new_background_thread_params(tid, xsink, helper, self_mode, tid, closure_capture, sandbox,
+        xsink);
+    if (!tp) {
+        return QoreValue();
+    }
     if (*xsink) {
         tp->cleanup(xsink);
         tp->del();

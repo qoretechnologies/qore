@@ -405,6 +405,8 @@ DLLLOCAL QoreValue qore_ir_start_background_helper(const QoreIRBackgroundInstruc
     @param xsink for the exception raised for an invalid capture
 
     @return the value, or NOTHING if an exception was raised
+
+    @throw std::bad_alloc if the object of a closure cannot be recorded; the value is released then (qore#8324)
 */
 DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xsink);
 
@@ -2284,6 +2286,45 @@ DLLLOCAL void qore_dbg_release_thread_start();
 
 //! Returns true, and disarms the site, if the next step at \a site is armed to fail
 DLLLOCAL bool qore_dbg_program_entry_fails(int site);
+
+//! The steps of the start of a background thread at which dbg_fail_background_start() makes an allocation fail
+//! (qore#8324)
+enum qore_dbg_background_start_site_e : int {
+    //! the creation of the thread's parameters (BGThreadParams) in the starting thread
+    QDBSS_THREAD_PARAMS = 0,
+    //! the instantiation of a parameter of the background helper in the new thread (BGThreadHelper::run())
+    QDBSS_HELPER_PARAM = 1,
+};
+
+//! Makes a step of the next start of a background thread fail with std::bad_alloc (qore#8324)
+/** The step is armed for the whole process: the next start of a background thread in any Program and thread takes
+    it, so a test that arms it starts no other background thread meanwhile
+
+    @param site the step (qore_dbg_background_start_site_e); -1 disarms all steps
+    @param n for QDBSS_HELPER_PARAM, the parameter whose instantiation fails (1 for the first)
+*/
+DLLLOCAL void qore_dbg_fail_background_start(int site, int64 n);
+
+//! Returns true, and disarms the step, if the creation of the parameters of the next background thread is armed to
+//! fail
+DLLLOCAL bool qore_dbg_background_thread_params_fail();
+
+//! Takes the parameter armed with qore_dbg_fail_background_start(QDBSS_HELPER_PARAM) and makes its instantiation in
+//! the current thread fail; the instantiations of the thread's local variables are counted until
+//! qore_dbg_disarm_local_var_instantiation_failure()
+DLLLOCAL void qore_dbg_arm_background_param_failure();
+
+//! Disarms the failure that qore_dbg_arm_background_param_failure() armed in the current thread, if it did not fail
+DLLLOCAL void qore_dbg_disarm_local_var_instantiation_failure();
+
+//! Returns the steps of the starts of background threads that the debug hook failed since the last call, and resets
+//! the counts (qore#8324)
+/** @param thread_params the creations of the parameters of a thread that failed
+    @param local_param the instantiations of a parameter on the local variable stack that failed
+    @param closure_param the instantiations of a parameter as a closure variable that failed
+*/
+DLLLOCAL void qore_dbg_take_background_start_failures(int64& thread_params, int64& local_param,
+        int64& closure_param);
 #endif
 
 //! Pops a sandbox policy barrier pushed with @ref qore_push_sandbox_policy_barrier()
@@ -4883,7 +4924,24 @@ DLLLOCAL block_list_t::iterator popBlock();
 // called by each "on_block_exit" statement to activate it's code for the block exit
 DLLLOCAL void advance_on_block_exit();
 
+//! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
+    grow (and which the debug hook of dbg_fail_background_start() can make fail)
+
+    @throw std::bad_alloc if the stack cannot grow; it is then unchanged
+*/
 DLLLOCAL LocalVarValue* thread_instantiate_lvar();
+//! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
+/** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
+    (thread_discard_unbound_value(), qore#8324)
+*/
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+//! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
+/** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
+    the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs
+    has no code to take its exceptions: they are reported as unhandled, as for qore_weak_share_copy()
+*/
+DLLLOCAL void thread_discard_unbound_value(QoreValue& nval) noexcept;
 DLLLOCAL void thread_uninstantiate_lvar(ExceptionSink* xsink);
 DLLLOCAL void thread_uninstantiate_self();
 
