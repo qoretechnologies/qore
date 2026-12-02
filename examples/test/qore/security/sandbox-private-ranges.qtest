@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - address resolution and socket binds of the sandbox's network policy
 
 %modern
 %no-child-restrictions

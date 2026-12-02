@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - method calls and member accesses of qcc-compiled module code (a module dylib)
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

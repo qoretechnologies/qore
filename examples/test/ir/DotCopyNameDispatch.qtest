@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - method-name and copy checks run in children with explicit execution modes and AOT
-# test-platform: macos - JIT and AOT dynamic method dispatch and native executable linking
 
 %modern
 %no-child-restrictions

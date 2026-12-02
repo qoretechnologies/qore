@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.x responses read from TCP and TLS sockets and the close of the connection
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The status line of an HTTP/1.x response must be "HTTP/" DIGIT "." DIGIT SP 3DIGIT [ SP [ reason-phrase ] ] (RFC 9112

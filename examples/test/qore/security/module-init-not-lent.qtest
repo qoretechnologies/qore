@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - module trust by the canonical paths of module directories and the lending of objects of module Programs
 
 %modern
 %no-child-restrictions

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
 
-# test-platform: macos - qcc native executable linking and deferred debugger IR loading
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

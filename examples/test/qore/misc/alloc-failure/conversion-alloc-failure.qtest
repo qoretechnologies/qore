@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in children with explicit modes and qcc
-# test-platform: macos - the bad_alloc handling of the runtime helpers of JIT and AOT (qcc) code
 
 # A type conversion that cannot allocate the memory that it needs raises MEMORY-ALLOCATION-ERROR and leaves each value
 # with one owner (qore#8117): an assignment, a cast, a parameter, a list parameter, a list cast, a nested list

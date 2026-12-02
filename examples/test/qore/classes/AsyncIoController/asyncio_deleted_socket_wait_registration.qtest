@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the registration of the wait of a C++ socket poll operation stepped on the async I/O thread with the event loop (epoll, kqueue) after its socket was deleted
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

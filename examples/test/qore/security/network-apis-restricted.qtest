@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - socket connections and listeners of library code and the functional domains of its callers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
