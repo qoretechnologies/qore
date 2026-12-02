@@ -40,6 +40,7 @@
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
+#include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/QC_EventNotifier.h"
@@ -6721,6 +6722,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 future_obj->deref(xsink);
 
                 if (*xsink) {
+                    // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
+                    qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
                     // the request future's timeout is this client's own "timeout" option expiring; report
                     // the SOCKET-TIMEOUT that the HTTPClient methods document rather than the future's
                     // implementation-level error code

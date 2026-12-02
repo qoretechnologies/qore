@@ -1745,6 +1745,8 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
         // stays in the pool, with the peer still serving an exchange nobody
         // will read.  Abandon it here, while the caller's exception is
         // pending and before the connection reference goes out of scope.
+        // A request whose wait timed out reports the state of its HTTP/2 stream first (qore#7826)
+        qore_http2_append_request_stream_state(xsink, conn, stream_id);
         b->abandonRequest(conn, stream_id);
         result.discard(xsink);
         bool closed = isConnectionClosedError(*xsink);

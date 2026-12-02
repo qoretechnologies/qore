@@ -920,6 +920,20 @@ public:
     */
     DLLLOCAL void releaseStream(int32_t stream_id);
 
+    //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
+    /** Built only when it is called (no state is kept for it): the stream's state in nghttp2 and whether each side
+        has ended it, the request body handed to nghttp2, the response received, a reset and its error code, and the
+        flow-control windows of the stream and of the connection.
+
+        @param stream_id the HTTP/2 stream ID
+
+        @return the description, on one line
+    */
+    DLLLOCAL std::string describeStream(int32_t stream_id) const;
+
+    //! Returns a description of the state of the session and of each of its streams, on one line each (qore#7826)
+    DLLLOCAL std::string describeState() const;
+
     //! Remove stream from map (cleanup after handler finishes)
     /** Also releases the records of the stream; see releaseStream()
 
