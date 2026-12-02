@@ -1588,6 +1588,15 @@ class ThreadData;
 //! true once any Program had a restriction (see SyncParseOptions.h)
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 
+//! returns true if a call of a method of a lent object that enters the Program of the method's code from the given
+//! Program on the current thread can make the context that it enters a grant (qore#7052, qore#5719)
+/** The test of the calling code that ProgramThreadCountContextHelper::set() makes before it marks the capability,
+    for the fast method paths, which make it before they enter the Program (see
+    qore_object_private::fastMethodCallMayEnterCapability()); called only for an object with
+    qore_object_private::capability_origin in a process where a Program had a restriction
+*/
+DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm);
+
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {

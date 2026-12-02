@@ -1584,9 +1584,23 @@ extern "C" DLLEXPORT void qore_rt_cleanup_release_frame_slots(uint64_t* frame, c
     }
 }
 
+#ifdef DEBUG
+//! Debug-only: the number of calls of qore_rt_cleanup_run_frame() in this thread
+static thread_local int64 cleanup_run_frame_count = 0;
+
+//! Debug-only: returns the number of calls of qore_rt_cleanup_run_frame() in this thread; for the tests that check
+//! that an exit that no temporary may hold a value at does not call it (qore#8197)
+DLLLOCAL int64 qore_rt_dbg_cleanup_run_frame_count() {
+    return cleanup_run_frame_count;
+}
+#endif
+
 // documented in JITRuntime.h
 extern "C" DLLEXPORT void qore_rt_cleanup_run_frame(uint64_t* frame, const uint64_t* entries, int32_t count,
         QoreAOTContext* ctx, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++cleanup_run_frame_count;
+#endif
     // Cleanup slots are registered in construction order.  Destruct in LIFO
     // order so dependent temporaries (for example iterators) are released
     // before the values they reference.
@@ -18929,6 +18943,13 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     QoreSourceProgramHolder exec_variant_pgm_holder(xsink);
     QoreProgram* exec_pgm = qore_rt_method_execution_program(method, uvb, exec_pgm_holder, exec_variant_pgm_holder,
         xsink);
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability(), qore#5719)
+    if (exec_pgm && exec_pgm != caller_pgm
+            && qore_object_private::fastMethodCallMayEnterCapability(self, caller_pgm)) {
+        return qore_rt_call_method_direct_impl(method, args, arg_cleanups, nargs, xsink);
+    }
 
     // Set up program thread context
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
@@ -26277,6 +26298,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     QoreSourceProgramHolder exec_variant_pgm_holder(xsink);
     QoreProgram* exec_pgm = qore_rt_method_execution_program(method, uvb, exec_pgm_holder, exec_variant_pgm_holder,
         xsink);
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability(), qore#5719)
+    if (exec_pgm && exec_pgm != caller_pgm && qore_object_private::fastMethodCallMayEnterCapability(o, caller_pgm)) {
+        return false;
+    }
 
     // Set up program thread context
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed

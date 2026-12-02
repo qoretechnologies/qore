@@ -20,7 +20,10 @@ const N = 200;
 bool report = ARGV[0] == "report";
 
 #! the code of each Program: a reference made by the code of class C, called by code without a class context, by C's
-#! own code, and by the code of another class
+#! own code, and by the code of another class; in the lent-gated Program, the call by C's own code (run_self) takes the
+#! generic call path although the generic call path makes no substitution there (the calling code's class is the
+#! creator's): the fast call declines every reference whose creator's gate is set (the condition for entering
+#! evalFlagged()), which is conservative
 const Source = "%modern
 
 # the object of the reference that C::make() makes: a reference holds its object weakly

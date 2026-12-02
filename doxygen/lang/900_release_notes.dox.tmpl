@@ -5496,6 +5496,9 @@
       @ref weak_assignment_operator "weak reference", is converted to \c softlist or \c softlist<T>; the converted
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
+    - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
+      that of the failed load (see @ref openssl_legacy_provider)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

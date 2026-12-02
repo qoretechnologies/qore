@@ -5148,7 +5148,17 @@ ClosureParseEnvironment* thread_get_closure_parse_env() {
 void thread_push_frame_boundary() {
     ThreadData* td = thread_data.get();
     td->tlpd->lvstack.pushFrameBoundary();
-    td->tlpd->cvstack.pushFrameBoundary();
+    // a frame boundary is pushed on both stacks or on neither: when the closure variable stack cannot allocate its
+    // marker, the marker of the local variable stack is popped again (qore#8106)
+    try {
+        td->tlpd->cvstack.pushFrameBoundary();
+    } catch (...) {
+        td->tlpd->lvstack.popFrameBoundary();
+#ifdef DEBUG
+        qore_dbg_note_stack_block_failure(QDSBF_CLOSURE_FRAME_BOUNDARY);
+#endif
+        throw;
+    }
 }
 
 void thread_pop_frame_boundary() {
@@ -8487,6 +8497,10 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_lent_method_call_needs_frame(ThreadDa
         }
     }
     return false;
+}
+
+bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm) {
+    return qore_lent_method_call_needs_frame(thread_data.get(), caller_pgm);
 }
 
 void ProgramThreadCountContextHelper::set(ExceptionSink* xsink, QoreProgram* pgm, bool runtime,
@@ -16307,8 +16321,9 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->code_pgm = o.code_pgm;
     // (a call of a lent object's method sets its override before the capability frame (CodeEvaluationHelper), so the
     // frame's snapshot holds it; the JIT and IR fast method paths, which set the override after the Program was
-    // entered, are not taken by such calls, which enter another Program; if one were, it would fail closed: the
-    // override's new generation would only make the method refuse what the frame lends, qore#7052)
+    // entered, leave such calls, which enter another Program, to it (qore_object_private::
+    // fastMethodCallMayEnterCapability(), qore#5719); if one took one, it would fail closed: the override's new
+    // generation would only make the method refuse what the frame lends, qore#7052)
     state->module_pgm = o.module_pgm;
     state->app_pgm_id = o.app_pgm_id;
     state->sandboxed = o.sandboxed;
