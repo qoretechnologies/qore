@@ -1,0 +1,142 @@
+%modern
+%strict-args
+# the fixture of FastEntryObjectParamRealReference.qtest (qore#8327): the real references of an object that is given to
+# a parameter of an object type, whichever way the parameter is bound; the counts are relative to those that the object
+# has where the check is made, so that they do not depend on the frames above
+int created = 0;
+int destroyed = 0;
+class Node {
+    public {
+        *Node peer;
+        string name;
+    }
+    constructor(string n) { name = n; ++created; }
+    destructor() { ++destroyed; }
+}
+# the real references of an object, which a library with debugging gives
+int sub rrefs(object o) {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
+    *list<auto> m = (call_function("dbg_node_info", o) =~ x/rrefs: ([0-9]+)/);
+    return m[0].toInt();
+}
+# the object seen through nested frames whose parameter is an object, each of which holds it with a real reference
+int sub depth1(object o) { return rrefs(o); }
+int sub depth2(object o) { return depth1(o); }
+int sub depth3(object o) { return depth2(o); }
+# the object given twice to two parameters
+int sub twice(object a, object b) { return rrefs(a); }
+# the parameter is reassigned: the object that it held is released with its mark, the other one is marked
+int sub reassign(object o, object other) {
+    o = other;
+    return rrefs(other);
+}
+# the function exits by an exception while it holds the object
+sub thrower(object o) {
+    throw "ERR";
+}
+# the parameter in a function that does not read it
+int sub unread(object o) { return 1; }
+# an object local that the callee makes of its parameter
+int sub copy_local(object o) {
+    object c = o;
+    return rrefs(o);
+}
+# a function that returns its parameter
+object sub same(object o) { return o; }
+
+# the rounds before the last one run the cases to compile them and print nothing
+bool report = False;
+sub show(string name, int delta) {
+    if (report && Option::HAVE_LIBRARY_DEBUGGING) {
+        printf("%s: %d\n", name, delta);
+    }
+}
+
+sub test_depth(Node n) {
+    int a = depth1(n);
+    int b = depth2(n);
+    int c = depth3(n);
+    # each nested frame holds one more real reference
+    show("second frame minus first", b - a);
+    show("third frame minus second", c - b);
+}
+sub test_arguments(Node n, object o) {
+    # the argument has the static type of its class or the parameter's own type
+    int a = depth1(n);
+    int b = depth1(o);
+    show("class argument minus object argument", a - b);
+}
+sub test_twice(Node n) {
+    int base = depth1(n);
+    show("two parameters", twice(n, n) - base + 1);
+}
+sub test_reassign(Node n, Node m) {
+    int before = rrefs(n);
+    int m_before = rrefs(m);
+    int m_in = reassign(n, m);
+    show("reassigned parameter other object", m_in - m_before);
+    show("original object after the call", rrefs(n) - before);
+    show("other object after the call", rrefs(m) - m_before);
+}
+sub test_exception(Node n) {
+    int before = rrefs(n);
+    for (int i = 0; i < 20; ++i) {
+        try {
+            thrower(n);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    show("after exceptions", rrefs(n) - before);
+}
+sub test_no_leak(Node n) {
+    int before = rrefs(n);
+    for (int i = 0; i < 50; ++i) {
+        unread(n);
+        depth1(n);
+        copy_local(n);
+        same(n);
+    }
+    show("after many calls", rrefs(n) - before);
+}
+sub test_copy_local(Node n) {
+    int base = depth1(n);
+    show("local made of the parameter", copy_local(n) - base);
+}
+Node sub make_cycle() {
+    Node a("a");
+    Node b("b");
+    a.peer = b;
+    b.peer = a;
+    return a;
+}
+# a recursive graph given as a temporary to an object parameter whose function drops references inside it and makes
+# others that the collector decides on, then uses it
+string sub probe(object o) {
+    int d0 = destroyed;
+    *Node b = o.peer;
+    b = NOTHING;
+    for (int i = 0; i < 200; ++i) {
+        make_cycle();
+    }
+    return sprintf("%s %s %d", o.name, o.peer.name, destroyed - d0 - 400);
+}
+sub main() {
+    for (int i = 0; i < 12; ++i) {
+        report = i == 11;
+        Node n("n");
+        Node m("m");
+        test_depth(n);
+        test_arguments(n, n);
+        test_twice(n);
+        test_reassign(n, m);
+        test_exception(n);
+        test_no_leak(n);
+        test_copy_local(n);
+        if (i == 11) {
+            printf("probe: %s\n", probe(make_cycle()));
+        }
+    }
+}
+main();

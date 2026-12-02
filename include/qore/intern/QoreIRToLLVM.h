@@ -841,6 +841,9 @@ private:
     // cleanup can run without dangling cached locals.
     std::vector<llvm::AllocaInst*> fast_entry_param_allocas;
     std::unordered_map<const void*, llvm::AllocaInst*> fast_entry_param_allocas_by_local;
+    //! the parameters of an object type whose object the prologue of a fast entry marks with a real reference, as the
+    //! binding of a parameter on the runtime stack does (qore#8327); their allocas are real reference allocas
+    std::unordered_set<const void*> fast_entry_object_param_keys;
     //! the arguments of native locals that the prologue of a fast entry took a reference to, released at exit with
     //! preinstantiated_entry_loads
     std::vector<llvm::Value*> fast_entry_converted_arg_refs;
@@ -1660,6 +1663,9 @@ private:
         (qore_rt_object_slot_release())
     */
     bool isRealReferenceLocal(const void* key) const {
+        if (fast_entry_object_param_keys.count(key)) {
+            return true;
+        }
         return current_ir_func && current_ir_func->hasRealReferenceStorage(key)
             && ir_only_locals_set && ir_only_locals_set->count(key);
     }
