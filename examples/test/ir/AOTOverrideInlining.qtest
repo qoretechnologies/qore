@@ -36,13 +36,15 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
         #! the fixture's output
         const Expected = "OiBase:8:8:8:4.0:17\nOiA:9:9:9:2.0:18\nOiB:21:21:21:4.0:19\nOiC:2:2:2:2.0:20\n"
-            "OiD:8:8:8:4.0:21\nloop:30:100\ndeleted:OBJECT-ALREADY-DELETED\noverload:7\nchild:9\n"
-            "override-inlining: ok\n";
+            "OiD:8:8:8:4.0:21\nloop:30:100\ndeleted:OBJECT-ALREADY-DELETED\noverload:7\n"
+            "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\noverride-inlining: ok\n";
 
         #! the functions whose calls have the guard of the overrides
-        const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted");
-        #! the functions whose calls have no guard of the overrides
-        const Unguarded = ("oiMany", "oiOverload");
+        const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing");
+        #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
+        #! is not run for a typed receiver, which can hold a deleted object)
+        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal");
     }
 
     constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
@@ -135,6 +137,9 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             "public class OmA inherits OmBase { int next(int v) { return v + 2; } }\n");
         writeFile(dir + "/Calls.qc", "public namespace Om { public int sub call(OmBase receiver, int v) { "
             "return receiver.next(v); } }\n");
+        # the module compiled at once imports the override, so that the check of the objects means something
+        assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1", compile("-m", tmp.path + "/whole.qmod", dir),
+            "the module compiled at once has the override guard");
         string obj_dir = tmp.path + "/obj";
         mkdir(obj_dir);
         list<string> objs = ();

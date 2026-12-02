@@ -33014,11 +33014,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !QoreTypeInfo::parseAcceptsReturns(
                             return_type, NT_NOTHING);
                 }
+                // the summary runs without a check of the receiver when the code runs (its validity, provenance and
+                // the sandbox rule), so it is taken only for a receiver whose value's facts give its class, not for
+                // a typed local or parameter (qore_ir_value_receiver_class()), which can hold a deleted object
                 if (base_facts
                         && base_facts->assigned_state == QoreIRAssignedState::Assigned
                         && base_facts->never_nothing
-                        && qore_ir_value_receiver_class(current_ir_func, inst->operands[0])
-                            == direct_inst->qc
+                        && QoreTypeInfo::getUniqueReturnClass(base_facts->type_info) == direct_inst->qc
                         && object_target_non_overridable
                         && it != batch_callees->end()
                         && (!it->second.generic_specialized_fast_entry

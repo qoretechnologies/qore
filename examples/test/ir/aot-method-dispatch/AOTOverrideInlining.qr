@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: MIT
 # The calls of the methods with overrides that AOT code calls inline (#5578 step 5a-1): typed parameter, local and
 # expression receivers of the base class and of each override's class, int and float families, a family with more
-# overrides than inlined, an overloaded method, a deleted receiver and a receiver of a class of another Program; each
-# result is the same in every execution mode.
+# overrides than inlined, an overloaded method, an override that raises an exception, a deleted receiver (also of a
+# final method) and a receiver of a class of another Program; each result is the same in every execution mode.
 %modern
 
 class OiBase {
     int next(int v) { return v + 1; }
     float half(float v) { return v / 2.0; }
     int many(int v) { return v + 10; }
+    int div(int v) { return v; }
 }
 class OiA inherits OiBase {
     int next(int v) { return v + 2; }
@@ -27,6 +28,13 @@ class OiC inherits OiA {
 }
 class OiD inherits OiBase {
     int many(int v) { return v + 14; }
+}
+class OiThrow inherits OiBase {
+    int div(int v) { return 100 / (v - 7); }
+}
+# a final method's summary must not be run for a deleted receiver (the AST interpreter raises OBJECT-ALREADY-DELETED)
+class OiFinal {
+    final int m(int v) { return (v * 3 + 1) & 0xff; }
 }
 class OiOverload {
     int ov(int v) { return v; }
@@ -56,6 +64,30 @@ string sub oiDeleted(OiBase receiver, int v) {
     }
 }
 int sub oiOverload(OiOverload o, int v) { return o.ov(v); }
+string sub oiThrowing(OiBase receiver, int v) {
+    try {
+        return sprintf("%d", receiver.div(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ":" + ex.callstack[0].function;
+    }
+}
+string sub oiFinalParam(OiFinal f, OiFinal other, int v) {
+    delete other;
+    try {
+        return sprintf("%d", f.m(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub oiFinalLocal(OiFinal f, int v) {
+    OiFinal a = f;
+    delete f;
+    try {
+        return sprintf("%d", a.m(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 
 list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
 list<string> out = ();
@@ -66,6 +98,9 @@ foreach OiBase r in (receivers) {
 out += sprintf("loop:%d:%d", oiLoop(receivers[1], receivers[3], 10), oiLoop(receivers[2], receivers[0], 10));
 out += sprintf("deleted:%s", oiDeleted(new OiC(), 7));
 out += sprintf("overload:%d", oiOverload(new OiOverload(), 7));
+out += sprintf("throwing:%s:%s", oiThrowing(new OiThrow(), 7), oiThrowing(new OiThrow(), 9));
+OiFinal fo();
+out += sprintf("final:%s:%s", oiFinalParam(fo, fo, 7), oiFinalLocal(new OiFinal(), 7));
 # an object of a class of another Program (a child Program's copy of a class with the same ID) takes the ordinary
 # call
 Program child(PO_NO_INHERIT_USER_CLASSES | PO_NO_CHILD_PO_RESTRICTIONS);
