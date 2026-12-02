@@ -1415,7 +1415,10 @@ cancelling the coordinating caller itself.
 `waitForThread(tid, limit)` waits for a specific ID to leave the Program. Thread exits and parse-owner release
 broadcast under the Program lock; cancellation wakes the same condition through the standard condition-waker
 path. The wait checks its predicate with the lock held, has one monotonic deadline, and rejects self-waits.
-It observes Program activity, not final process-level TLS teardown; `thread_join()` provides the latter guarantee.
+It observes Program activity, not the later release of the thread's TID, which `thread_join()` waits for. Neither
+waits for the native end of the thread (its native TLS destructors and native join): only the process-wide
+`thread_counter`, which the normal end of the process waits for, covers it (see
+`design/thread-local-variable-handling.md`).
 An idle notification does not reserve the Program or permit concurrent parsing. REPL embedders recheck before
 submitting pending work and deliver the worker's completion to their UI event queue rather than polling.
 
