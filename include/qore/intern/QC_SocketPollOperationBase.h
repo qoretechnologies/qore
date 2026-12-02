@@ -48,6 +48,18 @@ DLLLOCAL QoreClass* initSocketPollOperationBaseClass(QoreNamespace& qorens);
 */
 DLLLOCAL void qore_socket_poll_op_object_deleted(SocketPollOperationBase* op);
 
+//! Releases the claim of a socket poll operation on its socket (its non-blocking mode) once the operation has ended
+/** Called where the operation is continued (SocketPollOperation::continuePoll(), the async I/O controller) when a step
+    raised an error (\a error) or the operation reached its goal, so that an operation that ended never keeps its
+    socket from new operations, whether or not its object is still referenced (qore#8298); the release in the
+    operation's deref() is the backstop.  Does nothing for an operation that is not a SocketPollSocketOperationBase,
+    or that has not ended
+
+    @param op the operation
+    @param error true if the step that ended the operation raised an error
+*/
+DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error);
+
 //! Sets the \c "sock" or \c "goal" of the object of a poll operation (qore#6839)
 /** An operation of qore/SocketPollOperation.h keeps them with the operation (SocketPollOperationMembers); the other
     operations in the private:internal members of SocketPollOperationBase
