@@ -3394,6 +3394,10 @@
       instead of opening more connections than the pool had room for and corrupting memory
       (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
 
+    - a @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" that releases the
+      thread's connection now raises \c DATASOURCEPOOL-ERROR instead of double-freeing or using an unowned connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8226">issue 8226</a>)
+
     - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
       @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
