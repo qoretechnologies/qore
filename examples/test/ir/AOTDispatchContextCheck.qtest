@@ -71,7 +71,8 @@ class AOTDispatchContextCheckTest inherits QUnit::Test {
         assertRegex("sandbox, user method, a: SANDBOX-ISOLATION-ERROR: accessing a Program", expected);
         assertRegex("sandbox, builtin method, a: SANDBOX-ISOLATION-ERROR: calling a method", expected);
         assertRegex("sandbox, inherited builtin method, a: SANDBOX-ISOLATION-ERROR: accessing a Program", expected);
-        assertRegex("sandbox, pseudo-method, a: SANDBOX-ISOLATION-ERROR: accessing a Program", expected);
+        # a pseudo-method of <object> is not refused: the lookup finds no method of the class to refuse (qore#8174)
+        assertRegex("sandbox, pseudo-method, a: \"Maker\"", expected);
         assertRegex("sandbox, user method, host: 2", expected);
         assertRegex("deleted, user method: PROGRAM-ERROR", expected);
         assertRegex("deleted, inherited builtin method: PROGRAM-ERROR", expected);
