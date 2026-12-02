@@ -8969,7 +8969,7 @@
 | char INT64_MIN: integer -9223372036854775743
 ^ char INT64_MIN: integer -9223372036854775743
 + char NOTHING: string "A"
-- char NOTHING: char A
+- char NOTHING: char c'A'
 * char NOTHING: integer 0
 & char NOTHING: integer 0
 | char NOTHING: integer 65
@@ -18095,7 +18095,7 @@ call & char INT64_MIN: integer 0
 call | char INT64_MIN: integer -9223372036854775743
 call ^ char INT64_MIN: integer -9223372036854775743
 call + char NOTHING: string "A"
-call - char NOTHING: char A
+call - char NOTHING: char c'A'
 call * char NOTHING: integer 0
 call & char NOTHING: integer 0
 call | char NOTHING: integer 65
