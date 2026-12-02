@@ -579,6 +579,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! about to wait for it, with no lock held (armed with a release Counter of 0, the point only reports it;
     //! qore#8301)
     ConnectWait,
+    //! a synchronous or asynchronous acquisition of HttpClientConnectionManagerBase found that another thread is
+    //! creating the connection for its origin and is about to wait for it, with the manager's create_lock_ held (armed
+    //! only with a release Counter of 0, the point only reports it; qore#8307)
+    CreateWait,
     //! the number of hold points
     Count,
 };

@@ -31582,6 +31582,19 @@ public:
         std::lock_guard<std::mutex> cl(create_lock_);
         return !creating_.empty();
     }
+
+    //! Takes the creation of the unit-test origin's key, as a thread that creates its connection does (qore#8307)
+    DLLLOCAL void beginCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        creating_.insert(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+    }
+
+    //! Ends the creation of the unit-test origin's key and wakes its waiters, as its creator does (qore#8307)
+    DLLLOCAL void endCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        creating_.erase(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        create_cond_.notify_all();
+    }
 };
 
 //! What the pool-hit hooks saw, and the connection that the pool-miss hook pools (qore#8278)
@@ -31600,9 +31613,22 @@ struct UtPoolHitState {
     HttpClientConnectionBase* add_on_miss = nullptr;
     //! the number of pool misses
     int misses = 0;
+    //! the number of acquisitions that were about to wait for another thread's creation of their key (qore#8307)
+    int create_waits = 0;
 };
 
 static std::atomic<UtPoolHitState*> ut_pool_hit_state{nullptr};
+
+//! called with the manager's create_lock_ held: takes only the state's lock
+static void ut_create_wait_hook(HttpClientConnectionManagerBase* mgr) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st || st->mgr != mgr) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(st->m);
+    ++st->create_waits;
+    st->cond.notify_all();
+}
 
 static void ut_pool_hit_wait_hook(HttpClientConnectionBase* conn, bool recheck) {
     UtPoolHitState* st = ut_pool_hit_state.load();
@@ -31641,9 +31667,11 @@ public:
         ut_pool_hit_state = &st;
         qore_http_manager_pool_hit_wait_hook = ut_pool_hit_wait_hook;
         qore_http_manager_pool_miss_hook = ut_pool_miss_hook;
+        qore_http_manager_create_wait_hook = ut_create_wait_hook;
     }
 
     DLLLOCAL ~UtPoolHitHooks() {
+        qore_http_manager_create_wait_hook = nullptr;
         qore_http_manager_pool_hit_wait_hook = nullptr;
         qore_http_manager_pool_miss_hook = nullptr;
         ut_pool_hit_state = nullptr;
@@ -31653,10 +31681,12 @@ public:
 //! The hang guard of the pool-hit tests: never a timing assertion
 constexpr int UT_POOL_HIT_HANG_GUARD_MS = 30000;
 
-//! A synchronous acquisition run on a Qore thread of its own
+//! A synchronous (or asynchronous) acquisition run on a Qore thread of its own
 struct UtPoolHitAcquire {
     HttpClientConnectionManagerBase* mgr = nullptr;
     bool streaming_send = false;
+    //! true for an asynchronous acquisition (acquireConnectionAsyncRef())
+    bool async_acquire = false;
     UtPoolHitState* st = nullptr;
     //! the Qore thread ID of the acquisition's thread
     int tid = -1;
@@ -31670,9 +31700,11 @@ struct UtPoolHitAcquire {
 static void ut_pool_hit_acquire_thread(ExceptionSink* /* xsink */, void* arg) {
     UtPoolHitAcquire* a = static_cast<UtPoolHitAcquire*>(arg);
     ExceptionSink xs;
-    HttpClientConnectionBase* conn = a->streaming_send
-        ? a->mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xs)
-        : a->mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xs);
+    HttpClientConnectionBase* conn = a->async_acquire
+        ? a->mgr->acquireConnectionAsyncRef("http", "unit-test.invalid", 80, &xs)
+        : (a->streaming_send
+            ? a->mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xs)
+            : a->mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xs));
     std::string err;
     std::string desc;
     if (xs) {
@@ -32055,6 +32087,178 @@ static void ut_manager_pool_hit_async_does_not_wait(UnitTestCounters& c, bool re
     xsink.clear();
 }
 
+// --- qore#8307: the wait for another thread's creation of the connection to an origin is a cancellation point ---
+
+//! Starts an acquisition that finds the creation of its key taken, and waits until it is about to wait for the
+//! creation to end or has returned
+/** @return true if the acquisition is about to wait (it has not returned)
+*/
+static bool ut_create_wait_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a,
+        const std::string& when) {
+    a.st = &st;
+    ExceptionSink xsink;
+    a.tid = q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a);
+    if (a.tid < 0) {
+        xsink.clear();
+        UT_ASSERT(c, false, ("the acquisition's thread starts" + when).c_str());
+        // nothing waits for the acquisition: it is marked as done
+        a.done = true;
+        return false;
+    }
+    std::unique_lock<std::mutex> l(st.m);
+    st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+        [&st, &a]() { return st.create_waits > 0 || a.done; });
+    bool waiting = st.create_waits > 0 && !a.done;
+    UT_ASSERT(c, waiting, ("the acquisition waits for the creation of its key" + when).c_str());
+    return waiting;
+}
+
+//! Returns true if the acquisition has returned
+static bool ut_create_wait_done(UtPoolHitState& st, UtPoolHitAcquire& a) {
+    std::lock_guard<std::mutex> l(st.m);
+    return a.done;
+}
+
+// An acquisition waiting for another thread's creation of the connection to its origin ends with THREAD-CANCELLED
+// when its thread is cancelled, with a connect timeout and without one (a wait without a limit), synchronous and
+// asynchronous: the wait is registered for the cancellation wakeup, which ends it at once; the acquisition reserves
+// and creates nothing, and the creation of the key stays with its creator (qore#8307)
+static void ut_manager_create_wait_cancelled(UnitTestCounters& c, int connect_timeout_ms, bool async_acquire) {
+    std::string when = " (create wait cancelled, connect timeout " + std::to_string(connect_timeout_ms)
+        + (async_acquire ? " ms, asynchronous)" : " ms)");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    // a ready connection that ends the acquisition if the cancellation does not: it is pooled before the creation of
+    // the key ends
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.async_acquire = async_acquire;
+    if (ut_create_wait_start(c, st, a, when)) {
+        // the request is made once the acquisition's wait is registered for the cancellation wakeup, so that it is
+        // the wait that the request ends
+        UT_ASSERT(c, q_cancel_in_cancellable_wait(a.tid, "create wait test", UT_POOL_HIT_HANG_GUARD_MS),
+            ("the wait for the creation of the key is a registered cancellable wait" + when).c_str());
+        // the cancellation ends the wait; the limit is a hang guard only
+        bool done;
+        {
+            std::unique_lock<std::mutex> l(st.m);
+            done = st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                [&a]() { return a.done; });
+        }
+        UT_ASSERT(c, done, ("the cancellation ends the wait for the creation of the key" + when).c_str());
+        UT_ASSERT(c, mgr->isCreating(), ("the creation of the key stays with its creator" + when).c_str());
+    }
+    // true once the creation of the key has ended with the connection in the pool
+    bool pooled = false;
+    if (!ut_create_wait_done(st, a)) {
+        // the creation ends with a ready connection in the pool, so that the thread ends
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+        mgr->endCreating();
+        pooled = true;
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the cancelled acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "THREAD-CANCELLED", ("the cancelled acquisition gets THREAD-CANCELLED: " + a.err + when)
+        .c_str());
+    ut_pool_hit_release(a.conn, false);
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.create_waits, ("the acquisition waited once" + when).c_str());
+    }
+    if (!pooled) {
+        UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("the cancelled acquisition created no connection"
+            + when).c_str());
+    }
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is taken" + when).c_str());
+
+    // the creation of the key is not held by the cancelled wait: another acquisition gets the connection that the
+    // creator pools when it ends the creation
+    if (!pooled) {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+        mgr->endCreating();
+    }
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("a later acquisition gets the pooled connection" + when).c_str());
+    xsink.clear();
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// An acquisition waiting for another thread's creation of the connection to its origin is woken when the creation
+// ends, and gets the connection that the creator pooled, with a connect timeout and without one
+static void ut_manager_create_wait_woken(UnitTestCounters& c, int connect_timeout_ms) {
+    std::string when = " (create wait woken, connect timeout " + std::to_string(connect_timeout_ms) + " ms)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    if (ut_create_wait_start(c, st, a, when)) {
+        UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
+            ("the acquisition blocks in its wait for the creation of the key" + when).c_str());
+        UT_ASSERT(c, !ut_create_wait_done(st, a), ("the acquisition has not returned while the creation runs" + when)
+            .c_str());
+    }
+    // the creator pools its connection and ends the creation of the key
+    mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    mgr->endCreating();
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, a.conn == *conn, ("the woken acquisition gets the pooled connection" + when).c_str());
+    UT_ASSERT(c, a.err.empty(), ("the woken acquisition raises no error: " + a.err + when).c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the woken acquisition holds its reservation" + when).c_str());
+    ut_pool_hit_release(a.conn, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    UT_ASSERT(c, !mgr->isCreating(), ("no creation of a key is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// An acquisition that finds the creation of its key taken takes it over when its connect timeout has passed (at once
+// with a timeout of 0), and then finds the connection pooled in the meantime in its recheck of the pool
+static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_timeout_ms) {
+    std::string when = " (create wait timeout, connect timeout " + std::to_string(connect_timeout_ms) + " ms)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    // the creation of the key is never ended: only the timeout ends the wait
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    // pooled after the first scan of the pool, so that only the recheck after the takeover finds it
+    st.add_on_miss = *conn;
+    UtPoolHitHooks hooks(st);
+
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the acquisition takes over the creation and finds the pooled connection"
+        + when).c_str());
+    xsink.clear();
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+        UT_ASSERT_EQ(c, 1, st.create_waits, ("the acquisition found the creation of its key taken" + when).c_str());
+    }
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
 //! Debug-only: runs the unit tests of the readiness of the connections that a connection manager takes from its pool
 //! (qore#8278)
 static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* params, RuntimeConfig& rc,
@@ -32071,6 +32275,14 @@ static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* par
     }
     ut_manager_pool_hit_shutdown(c, false);
     ut_manager_pool_hit_shutdown(c, true);
+    // the wait for another thread's creation of the connection to the origin (qore#8307)
+    for (int connect_timeout_ms : {-1, 600000}) {
+        ut_manager_create_wait_cancelled(c, connect_timeout_ms, false);
+        ut_manager_create_wait_cancelled(c, connect_timeout_ms, true);
+        ut_manager_create_wait_woken(c, connect_timeout_ms);
+    }
+    ut_manager_create_wait_timeout(c, 0);
+    ut_manager_create_wait_timeout(c, 1);
     return make_unit_test_result(c, xsink);
 }
 
@@ -41399,7 +41611,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
     release Counter of 0, it only reports it; qore#8278); \c "connect-wait": a synchronous acquisition of a connection
     manager created a connection that is not ready yet and is about to wait for it, with no lock held (with a release
-    Counter of 0, it only reports it; qore#8301)
+    Counter of 0, it only reports it; qore#8301); \c "create-wait": an acquisition of a connection manager found that
+    another thread is creating the connection for its origin and is about to wait for it, with the manager's lock of
+    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -41460,6 +41674,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PoolHitWait);
     } else if (!strcmp(name->c_str(), "connect-wait")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectWait);
+    } else if (!strcmp(name->c_str(), "create-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::CreateWait);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -41470,6 +41686,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
     if (*xsink) {
+        return QoreValue();
+    }
+    // a thread at this point holds the manager's lock of the creations, so it must never be held there
+    if (point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait) && release->getCount()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
+            "Counter must be 0", name->c_str());
         return QoreValue();
     }
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
