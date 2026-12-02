@@ -5845,6 +5845,55 @@ static bool preserveInterpreterFastCallArg(QoreValue val) {
     }
 }
 
+//! Returns true if the arguments of a call can be bound to the parameter slots of a callee that takes direct
+//! parameters (QoreIRFunction::direct_params_eligible) as they stand
+/** The direct binding (QoreIRInterpreter::execute() with IRDirectParams) stores each argument in its parameter's
+    slot; it does what the binding on the runtime stack (instantiateInterpreterFastCallParams()) does only for an
+    argument that needs nothing else: a value that a typed parameter takes exactly (an int for an int, a string for
+    a string, ...), or one that an untyped parameter takes without a filter.  An argument that needs evaluation, a
+    reference or a weak reference, a conversion, a check of its type that can fail or the strip of its complex type
+    is bound on the runtime stack, which does all of them as before (qore#8300).
+*/
+static inline bool qore_ir_direct_params_accept_args_inline(const UserSignature* sig, const uint64_t* args) {
+    for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+        QoreValue val = fromBits(args[i]);
+        const QoreTypeInfo* ti = sig->lv[i]->getTypeInfo();
+        if (exactPrimitiveTypeAcceptsValue(ti, val)) {
+            continue;
+        }
+        if (val.needsEval() || preserveInterpreterFastCallArg(val) || val.isEnum() || QoreTypeInfo::hasType(ti)
+                || QoreTypeInfo::mayRequireFilter(ti, val)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+#ifdef DEBUG
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300), for the
+//! tests (dbg_ir_direct_param_calls())
+std::atomic<int64_t> qore_dbg_ir_direct_param_calls{0};
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+#endif
+
+//! counts a call with direct parameters in a debug build (see qore_dbg_ir_direct_param_calls)
+static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_count_direct_params([[maybe_unused]] bool direct) {
+#ifdef DEBUG
+    if (direct) {
+        qore_dbg_ir_direct_param_calls.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
+}
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+bool qore_ir_direct_params_accept_args(const UserSignature* sig, const uint64_t* args) {
+    bool direct = qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(direct);
+    return direct;
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+
 //! The checked string conversion: the string conversion of ToString with one dispatch on the type; returns nullptr for
 //! a type that string() does not accept (see qore_rt_builtin_conversion_accepts())
 static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_string_node_checked(QoreValue val,
@@ -7989,7 +8038,10 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
         return true;
     }
     unsigned num_params = sig->numParams();
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8164,7 +8216,10 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
     SelfInstantiationHelper self_helper(selfid, self);
 
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, receiver_type_info);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8501,7 +8556,10 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
         return true;
     }
     unsigned num_params = sig->numParams();
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8864,8 +8922,10 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
     SelfInstantiationHelper self_helper(selfid, self);
 
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(num_params);
+        && nargs >= static_cast<int>(num_params) && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc < 0) {

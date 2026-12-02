@@ -362,9 +362,21 @@ public:
     }
 };
 
+class UserSignature;
+
+//! Returns true if the arguments of a call can be bound to the parameter slots of a callee that takes direct
+//! parameters as they stand (see QoreIRFunction::direct_params_eligible), for the runtime's fast call paths
+/** An argument that needs evaluation, a reference or a weak reference, a conversion, a check of its type that can fail
+    or the strip of its complex type is bound on the runtime stack (qore#8300); \a args holds at least the parameters
+    of \a sig
+*/
+DLLLOCAL bool qore_ir_direct_params_accept_args(const UserSignature* sig, const uint64_t* args);
+
 #ifdef DEBUG
 //! the closure calls that found a cache entry made for a closure of a deleted Program at the same addresses
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_closure_call_cache_program_misses;
+//! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_ir_direct_param_calls;
 #endif
 
 #endif

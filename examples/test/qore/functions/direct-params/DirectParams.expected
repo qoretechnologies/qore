@@ -1,0 +1,35 @@
+add: 5
+cat: ab XY
+half: 2.5
+assign_param: 16 v=3
+push_list: [1, 2, 99] l=[1, 2]
+set_key: {a: 1, added: 2} h={a: 1}
+untyped: 3 "\"a\"+\"b\""
+write_through: x=42
+to_float: 4.5
+soft: 13
+opt: null 5
+use_argv: 1 null
+use_implicit: 2 null
+with_default: 21 6
+captured: 16
+ref_to_param: 8
+ref_param: 15 rv=15
+ov: int 1 string s
+fib: 6765
+depth: 500
+thrower: 6
+thrower: TOO-BIG 12 thrower:262
+add(bad): RUNTIME-OVERLOAD-ERROR run:321
+method: 105
+private method: 202
+static: 42 a/1.5
+takes: held
+takes temp: temp
+takes_typed: typed
+takes weak: weak
+stack_top: stack_top:294 run:321 9
+variadic: 2 1 null
+loop: 500500
+threads: [124750, 125250, 125750, 126250]
+log: ["in takes held 1", "in takes temp 2", "D temp destroyed", "in takes_typed typed", "D typed destroyed", "after takes", "in takes weak 3", "D weak destroyed", "after weak", "D held destroyed"]
