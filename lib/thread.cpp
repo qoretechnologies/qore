@@ -160,6 +160,7 @@
 
 #ifdef DEBUG
 std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook{nullptr};
+std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_hook{nullptr};
 std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook{nullptr};
 std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook{nullptr};
 
@@ -14327,6 +14328,13 @@ int QoreProgramLookupEntry::enter(QoreProgram* pgm, QoreProgram* held_source_pgm
     // or when the Program refused runtime entry (qore#6752: the subsequent call must still refuse entry), nor an
     // entry that the isolation of the thread's trusted build refuses (qore#8174: the call must not adopt it)
     with_context = ctx && !refused && !pp->parsingLocked(cur_td->tid);
+#ifdef DEBUG
+    // a test can delete the Program here, so that the deletion is deferred until the thread leaves it, and the release
+    // of this entry, or of the call that adopts it, completes it
+    if (qore_dbg_lookup_entry_hook_t hook = qore_dbg_lookup_entry_hook.load()) {
+        hook(pgm);
+    }
+#endif
     return 0;
 }
 

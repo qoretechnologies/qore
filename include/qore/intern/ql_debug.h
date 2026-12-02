@@ -179,6 +179,12 @@ DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference
 typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
 
+//! called by QoreProgramLookupEntry::enter() once a dynamic method lookup has entered a Program with its thread count,
+//! before the lookup; called with no lock held; raises no exception; set by dbg_delete_program_at_lookup_entry(),
+//! which deletes the Program there, so that the thread's release of the entry completes the deletion (qore#8207)
+typedef void (*qore_dbg_lookup_entry_hook_t)(QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_hook;
+
 //! called by the fast paths of native code that call a closure when they read the signature of the closure's code
 //! (closureDirectArgsNeedNoBinding() in JITRuntime.cpp), with the Program of the code; set by dbg_hold_program_entry()
 typedef void (*qore_dbg_program_code_read_hook_t)(const QoreProgram* pgm);
