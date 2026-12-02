@@ -8171,8 +8171,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2Response(int stream_id, in
     client, the stream is reset with \c RST_STREAM (\c CANCEL), the event is logged, and the operation fails with
     \c STREAM-SEND-TIMEOUT.  The response's progress (the data that the client takes, or that is read from the
     InputStream) then also renews the timeout of the operation in an I/O controller, which so bounds the time
-    without progress instead of the time of the whole response.  Without the bounds, the response is not bounded by
-    a rate, and the operation's timeout covers the whole response.
+    without progress instead of the time of the whole response: a client that progresses slowly is not cut off by it,
+    while one that takes nothing at all still is.  Without the bounds, the response is not bounded by a rate, and the
+    operation's timeout covers the whole response.
 
     @param stream_id the HTTP/2 stream ID
     @param status_code the HTTP status code
@@ -9411,8 +9412,10 @@ int Socket::waitForQuicClientStreamFlushed(int stream_id, timeout timeout_ms = 5
     connection is then ended instead, with an \c HTTP2-SEND-BOUND-ERROR exception in its operation.
 
     The minimum rate of the bounds also applies to the responses that
-    @ref startPollSendHttp2StreamingResponse() sends while they wait for the client, and their progress renews the
-    timeout of their operations.
+    @ref startPollSendHttp2StreamingResponse() and <tt>HttpServerAsyncIo::Http2PollOperation::startSendResponse()</tt>
+    send from an InputStream while they wait for the client, and while the bounds are set, the progress of such a
+    response renews the timeout of its operation in an I/O controller, which then bounds the time without progress
+    instead of the time of the whole response.
 
     The bounds of a connection are set once, with its first body; later calls are ignored.  Set on a socket that has
     no HTTP/2 session yet, they apply to the session that it gets; the bodies submitted before the bounds are set are
@@ -9942,8 +9945,9 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
     response waits for the client, the stream is cancelled (\c H3_REQUEST_CANCELLED), the event is logged, and the
     operation fails with \c STREAM-SEND-TIMEOUT.  The response's progress (the data that the client acknowledges, or
     that is read from the InputStream) then also renews the timeout of the operation in an I/O controller, which so
-    bounds the time without progress instead of the time of the whole response.  Without the bounds, the response is
-    not bounded by a rate, and the operation's timeout covers the whole response.
+    bounds the time without progress instead of the time of the whole response: a client that progresses slowly is
+    not cut off by it, while one that acknowledges nothing at all still is.  Without the bounds, the response is not
+    bounded by a rate, and the operation's timeout covers the whole response.
 
     @param session_id the QUIC session ID from the request
     @param stream_id the HTTP/3 stream ID from the request
@@ -10194,8 +10198,11 @@ int Socket::submitQuicStreamData(int session_id, int stream_id, *data body,
     nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
 
     The minimum rate of the bounds also applies to the responses that
-    @ref startPollQuicSendStreamingResponse() sends while they wait for the client, and their progress renews the
-    timeout of their operations.
+    @ref startPollQuicSendStreamingResponse() and
+    @ref Qore::Http3ServerPollOperation::startSendStreamingResponse() "Http3ServerPollOperation::startSendStreamingResponse()"
+    send while they wait for the client, and while the bounds are set, the progress of such a response renews the
+    timeout of its operation in an I/O controller, which then bounds the time without progress instead of the time
+    of the whole response.
 
     The bounds of a connection are set once, with its first body; later calls are ignored.  They replace the default
     of the listener that the connection was accepted on

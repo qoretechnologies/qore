@@ -2906,8 +2906,8 @@ private:
     bool rate_waiting = false;
     //! set when the response made progress, for renewsTimeout()
     bool timeout_renewal = false;
-    //! the progress of the response at the last check: the bytes that the client has acknowledged on the connection
-    //! and the bytes read from the InputStream
+    //! the progress of the response at the last check: the bytes of the stream that the client has acknowledged and
+    //! the bytes read from the InputStream
     uint64_t last_progress = 0;
 
     //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response

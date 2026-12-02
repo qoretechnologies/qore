@@ -3884,9 +3884,10 @@ void SocketQuicSendStreamingResponsePollOperation::checkProgress() {
     if (!quic_session || !quic_session->hasInputStreamSendBound()) {
         return;
     }
-    // the bytes that the client has acknowledged on the connection, and those read from the source: data that the
-    // client does not take is not read, as the stream's send buffer holds it
-    uint64_t progress = quic_session->getClientAckedBytes() + bytes_read;
+    // the bytes of the stream that the client has acknowledged, and those read from the source: data that the client
+    // does not take is not read, as the stream's send buffer holds it
+    int64_t acked = quic_session->streamAckedBytes(stream_id);
+    uint64_t progress = (acked > 0 ? static_cast<uint64_t>(acked) : 0) + bytes_read;
     if (progress > last_progress) {
         last_progress = progress;
         timeout_renewal = true;
@@ -3911,8 +3912,9 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePoll(Excepti
         }
     }
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread
-    if ((*xsink) && input_stream && !need_reassign) {
+    // released from another thread; so does one that is done, which a wrapping operation (Http3ServerPollOperation)
+    // aborts later, possibly from another thread (qore#7280)
+    if ((*xsink || (!rv && ss_state == QCS_SS::DONE)) && input_stream && !need_reassign) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
         input_stream->unassignThread(&release_xsink);

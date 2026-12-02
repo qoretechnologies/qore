@@ -1730,12 +1730,6 @@ public:
         return pump_send_rate_.enabled() ? static_cast<int>(pump_send_rate_.getCheckIntervalMs()) : -1;
     }
 
-    //! Returns the bytes that the client has acknowledged on all its streams, which never decreases (qore#7280)
-    DLLLOCAL uint64_t getClientAckedBytes() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
-        return conn_acked_total_;
-    }
-
     //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
     /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
         by the next check of another wait

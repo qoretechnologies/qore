@@ -23801,8 +23801,9 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
         }
     }
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread
-    if ((*xsink) && input_stream && !need_reassign) {
+    // released from another thread; so does one that is done, which a wrapping operation can abort later from another
+    // thread (qore#7280)
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && !need_reassign) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
         input_stream->unassignThread(&release_xsink);
