@@ -17,9 +17,9 @@ class StartupCommandFilesTest inherits QUnit::Test {
     private startupFiles() {
         TmpDir tmp("qore-debug-startup-");
         list<string> args = TestInterpreter::interpreter_options(get_script_path())
-            + (get_script_dir() + "/startup-command-files.q",);
+            + (get_script_dir() + "/startup-command-files.q", tmp.path);
         Process child(TestInterpreter::qore_interpreter(), args, {
-            "env": Process::getEnvironment() + {"HOME": tmp.path, "QORE_TEST_DEBUG_HOME": tmp.path},
+            "env": Process::getEnvironment() + {"HOME": tmp.path},
         });
         on_exit if (child.running()) {
             child.terminate();
