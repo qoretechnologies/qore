@@ -35918,13 +35918,24 @@ static QoreValue f_dbg_hold_program_entry_closure(const QoreListNode* params, Ru
         ExceptionSink* xsink) {
     QoreValue v = get_param_value(params, 0);
     const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
-    if (!n || n->getType() != NT_RUNTIME_CLOSURE) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure");
+    QoreProgram* pgm = nullptr;
+    if (n && n->getType() == NT_RUNTIME_CLOSURE) {
+        pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    } else if (n && n->getType() == NT_FUNCREF) {
+        // a reference to a user function: the Program of the function's code (a module's, which has no Program
+        // object; qore#8241)
+        QoreProgram* ref_pgm;
+        if (const LocalFunctionCallReferenceNode* ref = qore_get_exact_function_call_reference(n, ref_pgm)) {
+            const QoreFunction* func = ref->getFunction();
+            const UserVariantBase* uvb = func && func->first() ? func->first()->getUserVariantBase() : nullptr;
+            pgm = uvb ? uvb->pgm : nullptr;
+        }
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure or a reference to a function");
         return QoreValue();
     }
-    QoreProgram* pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
     if (!pgm) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure or the function of the reference has no Program");
         return QoreValue();
     }
     dbg_arm_program_entry_hold(pgm, xsink);
