@@ -1483,7 +1483,8 @@ authenticate();
       member's hash that holds a scalar, \c remove of a member that holds plain data, or \c pop of a list of scalars,
       is allowed; a removal of several members of an object whose class has a member write gate or accessors is
       made member by member, so the plain-data members removed before a refused one stay removed, while an object
-      or code is never dropped), remove a member of the object that its accessors hold, delete the object, nor write or remove
+      or code is never dropped), remove a member of the object that its accessors hold, delete the object, nor write
+      or remove
       through a reference or a weak list or hash reference that the object holds; to change those, it registers a new
       value, which the registration checks in full.  A weak reference that the object holds counts as no reference to
       its target: a change that drops one is allowed, and its target, which it does not hold, stays as it is
@@ -1513,7 +1514,8 @@ authenticate();
     process starts, logs every object that a marking walk marks, with its class, the registration or change that the
     walk was made for and the path from the value to the object (\c 1 or \c stderr: to the standard error output,
     another value: appended to the file of that name, which is created readable and writable by its owner only;
-    an existing file keeps its permissions); it is set by the host only, and no Qore API reads what it logs, which
+    an existing file keeps its permissions, a symbolic link is not followed, and child processes that inherit the
+    variable log to it too); it is set by the host only, and no Qore API reads what it logs, which
     names the classes and members of the host, so the host must protect the file.  Two refusals come
     from writers of the same member that race, which the code must serialize: while the marking of a member write
     waits for the lock of an object of the new value, the registered object is unlocked, and a write computed from

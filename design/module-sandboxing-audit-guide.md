@@ -706,7 +706,8 @@ restricted one of shared objects (qore#7879):
   accessors (`takeMembers()`) checks all the values first, and removes nothing if one is refused; a slice of an object
   of a class with a member write gate or accessors (`takeExternalMembers()`) is removed member by member, each one
   checked as it is taken (`takeMember()`), so the plain-data members removed before a refused one stay removed
-  after the refusal; an object or code is never dropped.  A removal of a member held by accessors, a removal through a weak list or hash
+  after the refusal; an object or code is never dropped.  A removal of a member held by accessors, a removal through a
+  weak list or hash
   reference (`refuseRegisteredWeakWrite()`) or a reference, and the deletion of the object stay refused.  A weak
   reference is not a reference held to its target: dropping one prunes nothing that the drop rule sees, and its
   target stays as it is.  Such code registers a new value instead, which the registration checks in full
@@ -737,20 +738,27 @@ bound to its signal handler); a host that hands it to governed code is responsib
 object that it is bound to is followed whatever its own marks (the object of the host that the host gave the tenant).
 A copy takes the provenance and owner of its source (`setCopyProvenance()`); a copy that code that a sandbox governs
 makes, whose own creation recorded a context or an owner, is marked `created_detached` too, so that a copy of an
-object of the host is not the host's own.  Condition (b) is not tested on its own: its provenance test overlaps the
-provenance test of (c)/(d) and the copy rule, and an object of a class of a sandboxed Program bound in a method
-reference already fails (a), whose code is that class's.  Condition (c) is not decisive on its own either: an
-owner is set only for a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
+object of the host is not the host's own.  Condition (b) decides on its own for an object that host or trusted code
+creates while it serves the
+tenant (it records the tenant's provenance, has no owner and was not created in a detached call) and for an object of
+a builtin class whose only record is the restrictions of its creator (`builtin_origin`); a test shows it with a debug
+hook (`dbg_registration_ignore_object_test()`).  Condition (c) does not decide on its own: an owner is set only for
+a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
 `SandboxManager::transferObjectToCaller()` transfers only an object created while the sandboxed caller was served,
-which records its provenance; the test stays, as it is cheap and fails safe.  A governed walk still follows bound objects, also the
+which records its provenance; the test stays, as it is cheap and fails safe.  A governed walk still follows bound
+objects, also the
 hand-out walk (`qore_registered_object_hand_out()`, governed for code that a sandbox governs): governed code that
 reads a registered value that holds a host callback marks that callback's object then (it fails safe; a server
-whose host callback is reachable from a registered value it hands out to tenants gets its object marked).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
+whose host callback is reachable from a registered value it hands out to tenants gets its object marked). 
+`QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
 marks, with its class, the registration or change and the member path, for the audit of the roots of a process; it is
 read once at startup, the walk tests one static pointer when it is off, and it records strings only.  A file is
 created with mode 0600 (`open()` with `O_CREAT | O_APPEND | O_CLOEXEC`, then `fdopen()`); an existing file keeps its
-mode and must be protected by the host, as the log names the classes and members of the host.  No Qore API reads
-the log.
+mode and must be protected by the host, as the log names the classes and members of the host (a symbolic link is not
+followed, and a warning is printed for a file that another user owns or that others can read).  No Qore API reads
+the log.  Child processes inherit the environment variable, and log to the same file.  The release of a call
+reference makes two relaxed loads to find whether it has an entry in the provenance registry (the counts of the
+provenance contexts and of the detached set).
 
 Where it is enforced:
 

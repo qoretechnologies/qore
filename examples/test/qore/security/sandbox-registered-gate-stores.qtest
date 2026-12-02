@@ -25,6 +25,19 @@ class HostBox {
 }
 
 class SandboxRegisteredGateStoresTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the tenant's Programs
+        const TenantModes = (
+            {"name": "ast", "mode": EM_AST},
+            {"name": "ir", "mode": EM_IR},
+            {"name": "jit", "mode": EM_JIT},
+            {"name": "tiered", "mode": EM_TIERED},
+        );
+
+        #! the execution mode of the tenant's Programs of the running case
+        static ExecMode tenant_mode = EM_AST;
+    }
+
     private {
         #! the keys of the application registry that the test set
         hash<string, bool> reg_keys;
@@ -66,7 +79,7 @@ string sub gate_store(object probe, string key) {
 
 #! the tenant stores a closure of its own in a dynamic member of a probe
 string sub gate_store_closure(object probe) {
-    return run(sub () { probe.dyn = sub () { return 'tenant'; }; });
+    return run(sub () { probe.dyn = auto sub () { return 'tenant'; }; });
 }
 
 #! the tenant registers an object
@@ -76,16 +89,31 @@ string sub register(string key, object o) {
 
 #! the tenant removes a slice of the members of a probe: a declared member, then one that the gate holds
 string sub remove_slice(object probe) {
-    return run(sub () { remove probe{'declared', 'dyn'}; });
+    try {
+        remove probe{'declared', 'dyn'};
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
 }
 
 #! the tenant removes a member that the accessors of a class hold, and a slice with it
 string sub remove_accessor(object probe) {
-    return run(sub () { remove probe.count; });
+    try {
+        remove probe.count;
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
 }
 
 string sub remove_accessor_slice(object probe) {
-    return run(sub () { remove probe{'declared', 'count'}; });
+    try {
+        remove probe{'declared', 'count'};
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
 }
 
 #! the tenant merges a hash into an object that the host registered
@@ -95,17 +123,32 @@ string sub merge_registered(string key, hash<auto> h) {
 ";
     }
 
+    #! adds the case once for each execution mode of the tenant's Program, which a Program created at run time does
+    #! not take from the command line (qore#7882)
+    private addModeCases(string name, code c) {
+        foreach hash<auto> m in (TenantModes) {
+            addTestCase(sprintf("%s (tenant: %s)", name, m.name), \runInMode(), (m.mode, c));
+        }
+    }
+
+    #! runs a case with the tenant's Programs in \a mode
+    private runInMode(ExecMode mode, code c) {
+        tenant_mode = mode;
+        on_exit tenant_mode = EM_AST;
+        c();
+    }
+
     constructor() : QUnit::Test("SandboxRegisteredGateStoresTest", "1.0", \ARGV) {
         addTestCase("a value that the gate rejects", \rejectedTest());
         addTestCase("a value that the gate stores", \storedTest());
         addTestCase("a value that the gate accepts without storing it", \transientTest());
-        addTestCase("the tenant's value that the gate rejects or stores", \tenantValueTest());
-        addTestCase("a merge into members held in external storage", \accessorMergeTest());
+        addModeCases("the tenant's value that the gate rejects or stores", \tenantValueTest());
+        addModeCases("a merge into members held in external storage", \accessorMergeTest());
         addTestCase("a value that cannot be marked is not stored", \refusedStoreTest());
         addTestCase("a store into a probe registered meanwhile", \registeredMeanwhileTest());
-        addTestCase("a governed store into a probe registered meanwhile", \governedMeanwhileTest());
-        addTestCase("a governed slice removal of a class with a write gate", \gatedSliceRemovalTest());
-        addTestCase("a governed removal of a member that accessors hold", \accessorRemovalTest());
+        addModeCases("a governed store into a probe registered meanwhile", \governedMeanwhileTest());
+        addModeCases("a governed slice removal of a class with a write gate", \gatedSliceRemovalTest());
+        addModeCases("a governed removal of a member that accessors hold", \accessorRemovalTest());
         set_return_value(main());
     }
 
@@ -132,12 +175,13 @@ string sub merge_registered(string key, hash<auto> h) {
 
     private static Program tenant() {
         Program p(PO_NEW_STYLE);
+        p.setExecMode(tenant_mode);
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         p.setSandboxManager(sm);
-        p.parse(TenantSource, "tenant");
+        p.parse("%modern\n" + TenantSource, "tenant");
         return p;
     }
 

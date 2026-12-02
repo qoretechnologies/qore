@@ -196,6 +196,19 @@ sub host_set_store_fails() {
 }
 
 class SandboxRegisteredBeforeStoreTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the tenant's Programs
+        const TenantModes = (
+            {"name": "ast", "mode": EM_AST},
+            {"name": "ir", "mode": EM_IR},
+            {"name": "jit", "mode": EM_JIT},
+            {"name": "tiered", "mode": EM_TIERED},
+        );
+
+        #! the execution mode of the tenant's Programs of the running case
+        static ExecMode tenant_mode = EM_AST;
+    }
+
     private {
         #! the keys of the application registry that the test set
         hash<string, bool> reg_keys;
@@ -236,7 +249,7 @@ string sub set_desc(string key, string m, auto v) {
 
 #! a closure of the tenant
 code sub tenant_closure() {
-    return sub () { return 'tenant'; };
+    return auto sub () { return 'tenant'; };
 }
 
 #! the tenant removes the event queue of a file
@@ -265,7 +278,7 @@ string sub set_n(string key, int v) {
 }
 
 string sub push_closure(string key) {
-    return run(sub () { kept{key}.push(sub () { return 'tenant'; }); });
+    return run(sub () { kept{key}.push(auto sub () { return 'tenant'; }); });
 }
 
 string sub lazy_get(string key) {
@@ -310,46 +323,62 @@ int sub decision_of(code c) {
 ";
     }
 
+    #! adds the case once for each execution mode of the tenant's Program, which a Program created at run time does
+    #! not take from the command line (qore#7882)
+    private addModeCases(string name, code c) {
+        foreach hash<auto> m in (TenantModes) {
+            addTestCase(sprintf("%s (tenant: %s)", name, m.name), \runInMode(), (m.mode, c));
+        }
+    }
+
+    #! runs a case with the tenant's Programs in \a mode
+    private runInMode(ExecMode mode, code c) {
+        tenant_mode = mode;
+        on_exit tenant_mode = EM_AST;
+        c();
+    }
+
     constructor() : QUnit::Test("SandboxRegisteredBeforeStoreTest", "1.0", \ARGV) {
         # first, so that no state that an earlier case leaves affects it
-        addTestCase("a queue at the end of a deep chain", \deepQueueTest());
-        addTestCase("a walk that the thread's cancellation stops", \cancelTest());
-        addTestCase("an object whose contents cannot be read", \unreadableTest());
-        addTestCase("a walk for governed code under its sandbox budget", \governedBudgetTest());
-        addTestCase("a closure that captures a reference", \referenceCaptureTest());
+        addModeCases("a queue at the end of a deep chain", \deepQueueTest());
+        addModeCases("a walk that the thread's cancellation stops", \cancelTest());
+        addModeCases("an object whose contents cannot be read", \unreadableTest());
+        addModeCases("a walk for governed code under its sandbox budget", \governedBudgetTest());
+        addModeCases("a closure that captures a reference", \referenceCaptureTest());
         addTestCase("a store that fails after the walk", \storeFailsTest());
         addTestCase("a merge into a shared object registered meanwhile", \sharedMergeRaceTest());
-        addTestCase("the tenant attaches an object that a failed store marked", \attachOverMarkedTest());
+        addModeCases("the tenant attaches an object that a failed store marked", \attachOverMarkedTest());
         addTestCase("a change computed from the member, which another thread changes meanwhile",
             \changedMeanwhileTest());
         addTestCase("a change while another thread changes another member", \otherMemberTest());
         addTestCase("a plain assignment while another thread changes the member", \plainAssignmentTest());
-        addTestCase("the event argument of a registered file", \fileEventArgTest());
-        addTestCase("a file whose read holds its lock", \fileBusyTest());
-        addTestCase("host code called by the tenant is governed", \hostFromTenantTest());
+        addModeCases("the event argument of a registered file", \fileEventArgTest());
+        addModeCases("a file whose read holds its lock", \fileBusyTest());
+        addModeCases("host code called by the tenant is governed", \hostFromTenantTest());
         addTestCase("a plain assignment that waits twice", \twoWaitsTest());
         addTestCase("a closure whose captured variable another thread holds", \closureBusyTest());
-        addTestCase("a governed push to a queue that a failed store marked", \pendingQueuePushTest());
-        addTestCase("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
-        addTestCase("the removal of the event queue of a file registered meanwhile",
+        addModeCases("a governed push to a queue that a failed store marked", \pendingQueuePushTest());
+        addModeCases("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
+        addModeCases("the removal of the event queue of a file registered meanwhile",
             \fileRemoveRegisteredMeanwhileTest());
         addTestCase("a logger whose lock another thread holds", \loggerBusyTest());
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
-        addTestCase("a governed assignment of a member of an object that a failed store marked",
+        addModeCases("a governed assignment of a member of an object that a failed store marked",
             \pendingMemberAssignTest());
-        addTestCase("the checked read of a pending object follows the object of a callback",
+        addModeCases("the checked read of a pending object follows the object of a callback",
             \pendingBoundCallbackTest());
-        addTestCase("a governed change of an object that a failed host store left pending, holding the tenant's object",
+        addModeCases("a governed change of an object that a failed host store left pending, holding the tenant's "
+            + "object",
             \pendingTenantObjectTest());
-        addTestCase("the read on demand for governed code refuses what a governed registration refuses",
+        addModeCases("the read on demand for governed code refuses what a governed registration refuses",
             \checkedReadTest());
-        addTestCase("the read on demand for governed code is bounded as a governed registration is",
+        addModeCases("the read on demand for governed code is bounded as a governed registration is",
             \checkedReadBoundTest());
-        addTestCase("the read on demand for governed code keeps the queue contents that it read",
+        addModeCases("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
-        addTestCase("the read on demand for governed code counts each value once", \checkedReadCountTest());
+        addModeCases("the read on demand for governed code counts each value once", \checkedReadCountTest());
         addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
-        addTestCase("a governed write to an object in a recursive set that a failed store marked",
+        addModeCases("a governed write to an object in a recursive set that a failed store marked",
             \cyclicPendingMemberTest());
         addTestCase("a write that waits while the other references to the object are released",
             \lastReferenceTest());
@@ -373,6 +402,7 @@ int sub decision_of(code c) {
     #! \a wall_time_ms: a wall-time limit of the tenant's calls
     private static Program tenant(*int wall_time_ms) {
         Program p(PO_NEW_STYLE);
+        p.setExecMode(tenant_mode);
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
@@ -381,7 +411,7 @@ int sub decision_of(code c) {
             sm.setWallTimeLimit(wall_time_ms);
         }
         p.setSandboxManager(sm);
-        p.parse(TenantSource, "tenant");
+        p.parse("%modern\n" + TenantSource, "tenant");
         return p;
     }
 

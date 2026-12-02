@@ -154,6 +154,19 @@ HostApp sub host_new_app() {
 }
 
 class SandboxRegisteredBoundCallbacksTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the tenant's Programs
+        const TenantModes = (
+            {"name": "ast", "mode": EM_AST},
+            {"name": "ir", "mode": EM_IR},
+            {"name": "jit", "mode": EM_JIT},
+            {"name": "tiered", "mode": EM_TIERED},
+        );
+
+        #! the execution mode of the tenant's Programs of the running case
+        static ExecMode tenant_mode = EM_AST;
+    }
+
     private {
         #! the keys of the application registry that the test set
         hash<string, bool> reg_keys;
@@ -209,7 +222,7 @@ class TApp {
     }
 
     code getClosure() {
-        return sub () { return self.h; };
+        return auto sub () { return self.h; };
     }
 }
 
@@ -255,7 +268,7 @@ code sub tenant_host_mref() {
 
 #! a callback and an object of the host created in a detached call
 code sub detached_host_mref() {
-    return SandboxManager::callDetached(sub () {
+    return SandboxManager::callDetached(auto sub () {
         object a = host_new_app();
         kept.detached = a;
         return \\a.sigHandler();
@@ -265,7 +278,7 @@ code sub detached_host_mref() {
 #! the tenant registers a callback created in a detached call, then changes its object
 string sub register_detached(string k) {
     return run(sub () {
-        code c = SandboxManager::callDetached(sub () {
+        code c = SandboxManager::callDetached(auto sub () {
             object a = host_new_app();
             kept.reg_detached = a;
             return \\a.sigHandler();
@@ -277,7 +290,7 @@ string sub register_detached(string k) {
 #! the tenant registers a callback that it creates in a detached call, bound to an object that the host gave it
 string sub register_held(string k, object o) {
     return run(sub () {
-        code c = SandboxManager::callDetached(sub () { return \\o.sigHandler(); });
+        code c = SandboxManager::callDetached(auto sub () { return \\o.sigHandler(); });
         set_app_registry(k, c);
     });
 }
@@ -294,11 +307,34 @@ string sub attach(object o) {
 
 #! the tenant creates a callback bound to an object of the host in a detached call
 code sub detached_ref(object o) {
-    return SandboxManager::callDetached(sub () { return \\o.sigHandler(); });
+    return SandboxManager::callDetached(auto sub () { return \\o.sigHandler(); });
 }
 
-string sub remove_nested_hash(object h) { return run(sub () { remove h.oh; }); }
-string sub delete_nested(object h) { return run(sub () { delete h.deep; }); }
+string sub remove_nested_hash(object h) {
+    try {
+        remove h.oh;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+#! the delete runs in the function itself, not in a closure, so that it runs in the Program's execution mode
+string sub delete_weak_stored(object h) {
+    try {
+        delete h.oh.k2;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub delete_nested(object h) {
+    try {
+        delete h.deep;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
 
 string sub change_detached() {
     return run(sub () { kept.reg_detached.registry.v = new TApp(); });
@@ -308,49 +344,214 @@ object sub tenant_host_app() {
     return host_new_app();
 }
 
-# removals of plain data
-string sub delete_key(object h) { return run(sub () { delete h.bh.a; }); }
-string sub remove_key(object h) { return run(sub () { remove h.bh.b; }); }
-string sub remove_member(object h) { return run(sub () { remove h.v; }); }
-string sub delete_member(object h) { return run(sub () { delete h.w; }); }
-string sub shift_plain(object h) { return run(sub () { shift h.pl; }); }
-string sub pop_plain(object h) { return run(sub () { pop h.pl; }); }
-string sub extract_plain(object h) { return run(sub () { extract h.pl, 0, 1; }); }
-string sub minus_key(object h) { return run(sub () { h.ph -= 'a'; }); }
-string sub remove_key_slice(object h) { return run(sub () { remove h.ph{'b', 'c'}; }); }
-string sub remove_member_slice(object h) { return run(sub () { remove h{'x1', 'x2'}; }); }
+# removals of plain data, made in the functions themselves (not in closures), so that they run in the Program's
+# execution mode on its local paths
+string sub delete_key(object h) {
+    try {
+        delete h.bh.a;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_key(object h) {
+    try {
+        remove h.bh.b;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_member(object h) {
+    try {
+        remove h.v;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub delete_member(object h) {
+    try {
+        delete h.w;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub shift_plain(object h) {
+    try {
+        shift h.pl;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub pop_plain(object h) {
+    try {
+        pop h.pl;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub extract_plain(object h) {
+    try {
+        extract h.pl, 0, 1;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub minus_key(object h) {
+    try {
+        h.ph -= 'a';
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_key_slice(object h) {
+    try {
+        remove h.ph{'b', 'c'};
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_member_slice(object h) {
+    try {
+        remove h{'x1', 'x2'};
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
 # removals that drop an object or code
-string sub remove_object_member(object h) { return run(sub () { remove h.o; }); }
-string sub remove_object_key(object h) { return run(sub () { remove h.oh.k; }); }
-string sub pop_object(object h) { return run(sub () { pop h.ol; }); }
-string sub remove_deep(object h) { return run(sub () { remove h.deep.a; }); }
-string sub delete_object_key(object h) { return run(sub () { delete h.oh.k; }); }
-string sub remove_call_ref(object h) { return run(sub () { remove h.cr; }); }
-string sub remove_member_slice_object(object h) { return run(sub () { remove h{'x1', 'o'}; }); }
-string sub remove_weak_key(object h) { return run(sub () { remove h.wh.p; }); }
-string sub remove_reference(object h) { return run(sub () { remove h.r; }); }
-string sub remove_code_member(object h) { return run(sub () { remove h.c; }); }
-string sub delete_object(object h) { return run(sub () { delete h; }); }
+string sub remove_object_member(object h) {
+    try {
+        remove h.o;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_object_key(object h) {
+    try {
+        remove h.oh.k;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub pop_object(object h) {
+    try {
+        pop h.ol;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_deep(object h) {
+    try {
+        remove h.deep.a;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub delete_object_key(object h) {
+    try {
+        delete h.oh.k;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_call_ref(object h) {
+    try {
+        remove h.cr;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_member_slice_object(object h) {
+    try {
+        remove h{'x1', 'o'};
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_weak_key(object h) {
+    try {
+        remove h.wh.p;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_reference(object h) {
+    try {
+        remove h.r;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub remove_code_member(object h) {
+    try {
+        remove h.c;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub delete_object(object h) {
+    try {
+        delete h;
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
 ";
     }
 
+    #! adds the case once for each execution mode of the tenant's Program, which a Program created at run time does
+    #! not take from the command line (qore#7882)
+    private addModeCases(string name, code c) {
+        foreach hash<auto> m in (TenantModes) {
+            addTestCase(sprintf("%s (tenant: %s)", name, m.name), \runInMode(), (m.mode, c));
+        }
+    }
+
+    #! runs a case with the tenant's Programs in \a mode
+    private runInMode(ExecMode mode, code c) {
+        tenant_mode = mode;
+        on_exit tenant_mode = EM_AST;
+        c();
+    }
+
     constructor() : QUnit::Test("SandboxRegisteredBoundCallbacksTest", "1.0") {
-        addTestCase("a bound method reference", \boundMethodReferenceTest());
-        addTestCase("a closure bound to an object", \boundClosureTest());
-        addTestCase("a registry reachable from a callback's object", \ownRegistryTest());
-        addTestCase("a signal handler bound to an object", \signalHandlerTest());
-        addTestCase("callbacks of the tenant registered by the host", \tenantCallbackTest());
-        addTestCase("a host callback to an object of the tenant", \tenantBoundObjectTest());
-        addTestCase("a callback created in a detached call", \detachedCallbackTest());
-        addTestCase("the detached creation alone decides", \detachedConditionTest());
-        addTestCase("a copy of an object created in a detached call", \detachedCopyTest());
-        addTestCase("a copy that governed code makes", \governedCopyTest());
-        addTestCase("a call reference created in a detached call", \detachedReferenceTest());
-        addTestCase("a governed registration of a callback bound to a host object", \governedHostObjectTest());
-        addTestCase("a wrapper chain", \wrapperChainTest());
-        addTestCase("removals of plain data", \plainDataRemovalTest());
-        addTestCase("removals that drop an object, code or a reference", \droppingRemovalTest());
-        addTestCase("the message of a refused removal", \messageTest());
+        addModeCases("a bound method reference", \boundMethodReferenceTest());
+        addModeCases("a closure bound to an object", \boundClosureTest());
+        addModeCases("a registry reachable from a callback's object", \ownRegistryTest());
+        addModeCases("a signal handler bound to an object", \signalHandlerTest());
+        addModeCases("callbacks of the tenant registered by the host", \tenantCallbackTest());
+        addModeCases("a host callback to an object of the tenant", \tenantBoundObjectTest());
+        addModeCases("a callback created in a detached call", \detachedCallbackTest());
+        addModeCases("the detached creation alone decides", \detachedConditionTest());
+        addModeCases("a copy of an object created in a detached call", \detachedCopyTest());
+        addModeCases("a copy that governed code makes", \governedCopyTest());
+        addModeCases("a call reference created in a detached call", \detachedReferenceTest());
+        addModeCases("a governed registration of a callback bound to a host object", \governedHostObjectTest());
+        addModeCases("a wrapper chain", \wrapperChainTest());
+        addModeCases("removals of plain data", \plainDataRemovalTest());
+        addModeCases("removals that drop an object, code or a reference", \droppingRemovalTest());
+        addModeCases("the message of a refused removal", \messageTest());
+        addModeCases("a refused delete deletes nothing", \refusedDeleteTest());
+        addModeCases("the object test alone decides", \objectTestConditionTest());
         addTestCase("the mark trace", \markTraceTest());
         addTestCase("compiled code", \compiledTest());
         set_return_value(main());
@@ -384,11 +585,12 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
     #! returns a new tenant Program, governed by a trusted sandbox (with an isolation domain if \a domain is set)
     private static Program tenant(*string domain) {
         Program p(PO_NEW_STYLE);
+        p.setExecMode(tenant_mode);
         foreach string f in (("host_api", "host_new_app")) {
             p.importFunction(f);
         }
         p.setSandboxManager(manager(domain));
-        p.parse(TenantSource, "tenant");
+        p.parse("%modern\n" + TenantSource, "tenant");
         return p;
     }
 
@@ -683,6 +885,42 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         assertTrue(exists h.o, "not deleted");
     }
 
+    #! an object of the host that host code creates while it serves the tenant records the tenant's provenance, and has
+    #! no owner and no detached mark: the registration test of the object itself alone keeps the host's walk following
+    #! it (a test hook of debug builds ignores the test)
+    objectTestConditionTest() {
+        Program p = tenant();
+        HostApp marked = p.callFunction("tenant_host_app");
+        set_app_registry(key("object-test-marked"), \marked.sigHandler());
+        assertTrue(SandboxManager::isRegisteredObject(marked), "marked with the test");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        HostApp a = p.callFunction("tenant_host_app");
+%ifdef QoreDebug
+        call_function("dbg_registration_ignore_object_test", True);
+        on_exit call_function("dbg_registration_ignore_object_test", False);
+%endif
+        set_app_registry(key("object-test-ignored"), \a.sigHandler());
+        assertFalse(SandboxManager::isRegisteredObject(a), "not marked with the test ignored");
+    }
+
+    #! a delete of a key that the commit of the registered write refuses deletes nothing, in every execution mode of the
+    #! tenant's code (the IR and JIT paths of two or more steps deleted the removed object; qore#7882): here the
+    #! object of the tenant that the host stored through a weak reference, which is not marked
+    refusedDeleteTest() {
+        Program p = tenant();
+        HostHolder h = registeredHolder("refused-delete");
+        object t = p.callFunction("tenant_app");
+        hash<auto> x := h.oh;
+        x.k2 = t;
+        assertFalse(SandboxManager::isRegisteredObject(t), "stored through a weak reference: not marked");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_weak_stored", h), "refused");
+        assertTrue(h.oh.k2 === t, "the member keeps the object");
+        # an object that was deleted throws OBJECT-ALREADY-DELETED here
+        assertEq({}, t.h, "not deleted");
+    }
+
     messageTest() {
         Program p = tenant();
         HostHolder h = registeredHolder("message");
@@ -738,21 +976,25 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         object cb_obj = host.callFunction("make");
         set_app_registry(key("compiled-cb"), cb_obj.getHandler());
         assertFalse(SandboxManager::isRegisteredObject(cb_obj), "object of a compiled callback");
-        # a registered object of compiled code, changed by its own code for code that a sandbox governs
-        object h = host.callFunction("make");
-        set_app_registry(key("compiled-reg"), h);
-        assertTrue(SandboxManager::isRegisteredObject(h));
-        Program p(PO_NEW_STYLE);
-        p.setSandboxManager(manager());
-        p.parse("
+        # a registered object of compiled code, changed by its own code for code that a sandbox governs, with the
+        # tenant's code in each execution mode
+        foreach hash<auto> m in (TenantModes) {
+            object h = host.callFunction("make");
+            set_app_registry(key("compiled-reg-" + m.name), h);
+            assertTrue(SandboxManager::isRegisteredObject(h));
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(m.mode);
+            p.setSandboxManager(manager());
+            p.parse("%modern
 string sub try_it(code c) { try { c(); return 'ok'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 list<string> sub run(object h) {
     return (try_it(sub () { h.removePlain(); }), try_it(sub () { h.removeObject(); }));
 }", "compiled-tenant");
-        assertEq(("ok", "SANDBOX-REGISTRATION-ERROR"), p.callFunction("run", h));
-        assertEq({"b": True}, h.bh, "plain data removed");
-        assertEq((2, 3), h.pool, "plain data removed");
-        assertTrue(exists h.o, "object kept");
+            assertEq(("ok", "SANDBOX-REGISTRATION-ERROR"), p.callFunction("run", h), m.name);
+            assertEq({"b": True}, h.bh, m.name + ": plain data removed");
+            assertEq((2, 3), h.pool, m.name + ": plain data removed");
+            assertTrue(exists h.o, m.name + ": object kept");
+        }
     }
 
     markTraceTest() {
