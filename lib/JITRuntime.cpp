@@ -16910,6 +16910,12 @@ struct DLLLOCAL QoreFunctionReferenceCall {
     bool cross_pgm = false;
     //! the current thread's data
     ThreadData* td = nullptr;
+    //! the hold of the function's Program for the whole call if it is a module's Program (cross_pgm; qore#8241)
+    /** Taken before the variant's signature is read, as the generic call path enters the Program: the module cleanup
+        at the end of the process, while module lifetime is still active, refuses it once it has closed the Programs of
+        the modules to other threads, or waits for the call before it deletes their data
+    */
+    QoreNativeCallProgramPin pin;
 };
 
 //! the admission of a call through a reference to a user function without the generic call path (qore#5578)
@@ -16985,6 +16991,14 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     if (cross_pgm ? (!allow_cross_pgm || !(uvb->pgm_module_lifetime.load(std::memory_order_acquire)
                 && qore_module_lifetime_active()))
             : exec_pgm->getProgramId() != uvb->pgm_id) {
+        return Admission::Miss;
+    }
+    // RULE: a module's Program is held for the whole call before its variant's signature is read; keep pin.pin()
+    // here.  Module lifetime stays active while the module cleanup deletes the Programs of the modules, so it does
+    // not tell that the Program's data stays: the hold takes the module's Program as the generic call path enters it,
+    // which the cleanup refuses once it has closed the Programs to other threads (a miss: the generic call path
+    // refuses the call then) or waits for (qore#8241, as for a closure, qore#8239)
+    if (cross_pgm && !call.pin.pin(exec_pgm, xsink)) {
         return Admission::Miss;
     }
     // a debugger attached to the callee's Program, which is allocated (the caller's, or a module's)
@@ -17421,6 +17435,16 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     }
     // the class is known, so the calls are not virtual
     const QoreClosureNode* closure = static_cast<const QoreClosureNode*>(cb);
+    // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+    // pin.pin() first.  The hold takes the closure's own Program (the Program that created it, which is the Program
+    // of its code; a variant that runs in another Program is a miss below), so that the deletion of another Program,
+    // also a module's while the module cleanup runs (module lifetime stays active then), waits for the call or
+    // refuses the hold, which is a miss: the generic call path refuses the call then (qore#8241, as for the closure
+    // calls of native code, qore#8239)
+    QoreNativeCallProgramPin pin;
+    if (!pin.pin(closure->QoreClosureNode::getProgram(), xsink)) {
+        return QoreCallRefOutcome::Miss;
+    }
     const UserClosureFunction* uf = static_cast<const UserClosureFunction*>(closure->QoreClosureBase::getFunction());
     assert(uf);
     const UserVariantBase* uvb = uf->first()->getUserVariantBase();

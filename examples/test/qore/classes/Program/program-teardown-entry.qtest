@@ -44,6 +44,11 @@ public namespace ClosureModule {
     public code sub get_scalar() {
         return int sub (int a) { return a + 1; };
     }
+
+    #! a function of the module that a reference from another Program calls (qore#8241)
+    public int sub inc(int a) {
+        return a + 1;
+    }
 }
 ";
 
@@ -72,6 +77,9 @@ public namespace ClosureModule {
                 "deleted", mode), \callWhileFunctionProgramDeleted(), ("--exec-mode=" + mode,));
             addTestCase(sprintf("%s: a call of a closure of a module from another Program while the module "
                 "cleanup runs", mode), \callModuleClosureDuringCleanup(), ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: a call of a function of a module through a reference from another Program "
+                "while the module cleanup runs", mode), \callModuleClosureDuringCleanup(),
+                ("--exec-mode=" + mode, "\\ClosureModule::inc()"));
             foreach string kind in (keys ClosureKinds) {
                 addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
                     "is deleted", mode, kind), \callWhileClosureProgramDeleted(), ("--exec-mode=" + mode, kind));
@@ -461,9 +469,15 @@ printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%
         that step of the cleanup (dbg_stop_module_uncounted_entries_async()), which must wait for the call; the call
         then gives the same value as before, and nothing of the closure's code was read before the call held the
         module's Program.  The module's code runs on the IR tier after its first call (QORE_IR_THRESHOLD=1), so that
-        the calls of its closure from native code and from the IR interpreter take their fast paths.
+        the calls of its closure from native code and from the IR interpreter take their fast paths.  The same holds
+        for a call of a function of the module through a reference (\a callee), whose fast path of native code held
+        nothing for a module's Program while module lifetime was active (qore#8241).
+
+        @param opts the options of the child (its execution mode)
+        @param callee the expression of the code that the child calls: a closure of the module, or a reference to a
+        function of the module
     */
-    callModuleClosureDuringCleanup(string opts) {
+    callModuleClosureDuringCleanup(string opts, string callee = "ClosureModule::get_scalar()") {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the Program entry hold requires a debug build");
         }
@@ -472,7 +486,7 @@ printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%
 %prepend-module-path \"${SCRIPT_DIR}\"
 %requires ClosureModule
 
-code c = ClosureModule::get_scalar();
+code c = " + callee + ";
 int sub run(code c, int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
