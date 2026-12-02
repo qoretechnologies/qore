@@ -52,6 +52,18 @@ class K {
         return hh.a + v;
     }
 
+    float mf(float x) {
+        return x + v;
+    }
+
+    bool mb(bool x) {
+        return !x;
+    }
+
+    int ml(list<int> x) {
+        return x.size() + v;
+    }
+
     int raises(int x) {
         throw \"MY-ERROR\", sprintf(\"raised %d\", x);
     }
@@ -444,6 +456,81 @@ sub c_loop() {
     note(\"loop\", sum, fe() - b);
 }
 
+# map calls of a method whose argument is the implicit argument (qore#8169), whose boxed value can be NOTHING: the call
+# checks that it has the exact type of an int, float or bool parameter and takes the fast entry, and takes the runtime
+# path otherwise (an int outside of the inline range), with the results of the other modes; a container parameter
+# takes the runtime path.  A list<auto> local assigned a list of ints is narrowed to list<int>; a call whose variant
+# is not known when it is parsed (a map over a list<auto> parameter) takes the runtime path, with the errors of the
+# other modes
+int sub ff(int a) { return a; }
+
+sub c_map_typed() {
+    K k();
+    list<int> l = (1, 2, 3, 4);
+    int b = fe();
+    list<int> r = map k.m($1), l;
+    note(\"map over a typed list\", r, fe() - b);
+}
+
+sub c_map_typed_call() {
+    K k();
+    list<int> l = (1, 2, 3, 4);
+    int b = fe();
+    list<int> r = map k.m(ff($1)), l;
+    note(\"map over a typed list, the argument a call\", r, fe() - b);
+}
+
+sub c_map_auto() {
+    K k();
+    list<auto> l = (1, 2, 3, 4);
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"map over a list<auto>\", r, fe() - b);
+}
+
+sub c_map_bad(string name, list<auto> l) {
+    K k();
+    int b = fe();
+    try {
+        list<auto> r = map k.m($1), l;
+        note(name, r, fe() - b);
+    } catch (hash<ExceptionInfo> ex) {
+        err(name, ex, fe() - b);
+    }
+}
+
+sub c_map_big_int() {
+    K k();
+    list<auto> l = (1, 1 << 50, 2);
+    int b = fe();
+    list<auto> r = map k.m($1), l;
+    note(\"map, an int outside of the inline range\", r, fe() - b);
+}
+
+sub c_map_float() {
+    K k();
+    list<float> l = (1.5, 2.0, 3.25);
+    int b = fe();
+    list<auto> r = map k.mf($1), l;
+    note(\"map, a float parameter\", r, fe() - b);
+}
+
+sub c_map_bool() {
+    K k();
+    list<auto> l = (True, False, True);
+    int b = fe();
+    list<auto> r = map k.mb($1), l;
+    note(\"map, a bool parameter\", r, fe() - b);
+}
+
+sub c_map_container() {
+    K k();
+    list<auto> l = ((1, 2), (3,));
+    int b = fe();
+    list<auto> r = map k.ml($1), l;
+    note(\"map, a container parameter\", r, fe() - b);
+}
+
 sub run_all() {
     c_exact();
     c_global();
@@ -470,6 +557,18 @@ sub run_all() {
     c_mutual();
     c_mutual_runaway();
     c_loop();
+    c_map_typed();
+    c_map_typed_call();
+    c_map_auto();
+    c_map_bad(\"map over a list<auto> parameter\", (1, 2, 3));
+    c_map_bad(\"map, a string element\", (1, \"2\", 3));
+    c_map_bad(\"map, a NOTHING element\", (1, NOTHING, 3));
+    c_map_bad(\"map, a float element\", (1, 2.5, 3));
+    c_map_bad(\"map, a bool element\", (1, True, 3));
+    c_map_big_int();
+    c_map_float();
+    c_map_bool();
+    c_map_container();
 }
 
 # the first run compiles each function after its call: the second one runs native code in the jit mode
@@ -540,7 +639,19 @@ string expected_entries =
     "fast entries, runaway recursion: -\n"
     "fast entries, mutual recursion: 101\n"
     "fast entries, mutual runaway recursion: -\n"
-    "fast entries, loop: 50\n";
+    "fast entries, loop: 50\n"
+    "fast entries, map over a typed list: 4\n"
+    "fast entries, map over a typed list, the argument a call: 4\n"
+    "fast entries, map over a list<auto>: 4\n"
+    "fast entries, map over a list<auto> parameter: 0\n"
+    "fast entries, map, a string element: 0\n"
+    "fast entries, map, a NOTHING element: 0\n"
+    "fast entries, map, a float element: 0\n"
+    "fast entries, map, a bool element: 0\n"
+    "fast entries, map, an int outside of the inline range: 2\n"
+    "fast entries, map, a float parameter: 3\n"
+    "fast entries, map, a bool parameter: 3\n"
+    "fast entries, map, a container parameter: 0\n";
 # the counter of the fast entries exists in a Debug build only
 if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
