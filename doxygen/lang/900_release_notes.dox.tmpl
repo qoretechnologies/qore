@@ -2421,13 +2421,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
 
     @par C++ API: Variants That Take All Their Parameters or None
-    A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS; \c NO_PARTIAL_ARGS
-    in qpp) is not a candidate for a call that gives some, but not all, of its parameters without a default value; a
-    call with no arguments or with all of them still matches it.  A module that maps methods of another language whose
-    parameters accept no value (a null) sets it so that a call with fewer arguments does not take an overload with
-    more parameters: without it, a call with one argument could match a variant with two parameters whose second one
-    accepts no value, and win over the variant with one parameter; an AOT module compiled before a variant had the flag
-    is to be compiled again (<a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
+    A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or
+    all of its parameters without a default value, but not one with only some of them, so that modules mapping methods
+    whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
+    (<a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
