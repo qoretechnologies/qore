@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
-# test-platform: macos - qcc links and runs native executables whose statements make step events
 # Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
 
 # Regression test: a debugger that attaches while AOT code compiled with debugging (qcc -g) is already running gets the

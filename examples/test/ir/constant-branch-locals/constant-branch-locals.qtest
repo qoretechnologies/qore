@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT code generation and AOT compilation and linking of a function with a branch on a constant
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: parent - checks the classification of the locals of its own functions, and runs the script in child processes of every execution mode and as AOT executables
 
