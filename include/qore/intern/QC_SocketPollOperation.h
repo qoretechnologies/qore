@@ -107,10 +107,10 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
+            poll_state.reset();
             if (set_non_block) {
                 sock->clearNonBlock();
             }
-            poll_state.reset();
             sock->deref(xsink);
             delete this;
         }

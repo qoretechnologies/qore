@@ -1476,6 +1476,8 @@ public:
     DLLLOCAL SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool use_alpn = true);
 
+    DLLLOCAL virtual ~SocketConnectSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1486,6 +1488,10 @@ public:
 
 private:
     qore_socket_private* sock;
+    SSLSocketHelper* handshake_ssl = nullptr;
+
+    DLLLOCAL void clearPendingSsl();
+    DLLLOCAL void releasePendingSsl();
 
     // returns 0 = connected, 1 = try again, -1 = error
     DLLLOCAL int checkConnection(ExceptionSink* xsink);
@@ -1502,6 +1508,8 @@ public:
     DLLLOCAL SocketConnectLayeredSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketConnectLayeredSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1512,6 +1520,10 @@ public:
 
 private:
     qore_socket_private* sock;
+    SSLSocketHelper* handshake_ssl = nullptr;
+
+    DLLLOCAL void clearPendingSsl();
+    DLLLOCAL void releasePendingSsl();
 };
 
 class SocketAcceptPollState : public AbstractPollState {
@@ -1542,6 +1554,8 @@ public:
     DLLLOCAL SocketAcceptSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketAcceptSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1552,6 +1566,10 @@ public:
 
 private:
     qore_socket_private* sock;
+    SSLSocketHelper* handshake_ssl = nullptr;
+
+    DLLLOCAL void clearPendingSsl();
+    DLLLOCAL void releasePendingSsl();
 };
 
 class SocketShutdownSslPollState : public AbstractPollState {
@@ -2129,6 +2147,10 @@ struct qore_socket_private : public QoreReferenceCounter {
     /** The reference keeps the connection valid while another thread closes the socket.
     */
     DLLLOCAL SslRef getSsl();
+
+    //! Clears the socket's TLS state if it is still \a expected_ssl (used when a TLS handshake fails or is aborted
+    //! before completing, qore#8305)
+    DLLLOCAL void clearSsl(SSLSocketHelper* expected_ssl);
 
     //! A descriptor of the socket, shared by the socket with the I/O calls that use it
     /** When the socket is closed while an I/O call uses its descriptor, the descriptor is shut down, which makes the

@@ -3261,6 +3261,7 @@ public:
     }
 
     DLLLOCAL ~QoreSocketControllerAcceptPollOperation() {
+        poll_state.reset();
         discardAcceptedPollable();
     }
 
@@ -3377,8 +3378,8 @@ private:
 
     QoreSocket* sock = nullptr;
     SocketSource* source = nullptr;
-    std::unique_ptr<AbstractPollState> poll_state;
     mutable std::unique_ptr<QoreSocket> accepted_socket;
+    std::unique_ptr<AbstractPollState> poll_state;
     QoreObject* accepted_pollable_obj = nullptr;
     int state = SPS_ACCEPTING;
     bool ssl = false;
@@ -6092,21 +6093,28 @@ SSLSocketHelperHelper::~SSLSocketHelperHelper() {
     ssl->deref();
 }
 
-void SSLSocketHelperHelper::error() {
-    // the socket's reference is already released if the socket was closed while the connection was set up, by
-    // another thread or by handleErrorIntern()
+void qore_socket_private::clearSsl(SSLSocketHelper* expected_ssl) {
+    if (!expected_ssl) {
+        return;
+    }
     bool release;
     {
-        qore_socket_private::CloseLockHelper cl(*s);
-        release = s->ssl.load(std::memory_order_relaxed) == ssl;
+        CloseLockHelper cl(*this);
+        release = ssl.load(std::memory_order_relaxed) == expected_ssl;
         if (release) {
-            s->ssl.store(nullptr, std::memory_order_relaxed);
+            ssl.store(nullptr, std::memory_order_relaxed);
         }
     }
     if (release) {
-        s->advanceTlsStateGen();
-        ssl->deref();
+        advanceTlsStateGen();
+        expected_ssl->deref();
     }
+}
+
+void SSLSocketHelperHelper::error() {
+    // the socket's reference is already released if the socket was closed while the connection was set up, by
+    // another thread or by handleErrorIntern()
+    s->clearSsl(ssl);
 }
 
 SSLSocketHelper::~SSLSocketHelper() {
@@ -10633,6 +10641,33 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
     if (use_alpn && !sock->alpn_protocols.empty()) {
         sshh.get()->setAlpnProtocols(sock->alpn_protocols);
     }
+
+    // Hold a counted reference to the handshake's SSLSocketHelper until continuePoll() succeeds (rc == 0);
+    // if the handshake fails or this poll state is destroyed before completing, clearPendingSsl() clears
+    // sock->ssl so the socket is not left in TLS mode with a failed session (qore#8305).
+    handshake_ssl = sshh.get();
+    handshake_ssl->ref();
+}
+
+SocketConnectSslPollState::~SocketConnectSslPollState() {
+    clearPendingSsl();
+}
+
+void SocketConnectSslPollState::clearPendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        sock->clearSsl(s);
+        s->deref();
+    }
+}
+
+void SocketConnectSslPollState::releasePendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        s->deref();
+    }
 }
 
 /** returns:
@@ -10642,13 +10677,25 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
     - < 1 = error (exception raised)
 */
 int SocketConnectSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "connectSSL", xsink);
-        return -1;
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*sock);
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl) {
+            se_not_open("Socket", "connectSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startConnect(xsink);
+        }
     }
-    return ssl->startConnect(xsink);
+    if (*xsink || rc < 0) {
+        clearPendingSsl();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        releasePendingSsl();
+    }
+    return rc;
 }
 
 SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
@@ -10679,7 +10726,9 @@ SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink
         qore_socket_private::CloseLockHelper cl(*sock);
         replaced = sock->ssl.load(std::memory_order_relaxed) == outer_ssl;
         if (replaced) {
+            inner->ref();
             sock->ssl.store(inner, std::memory_order_relaxed);
+            handshake_ssl = inner;
         }
     }
     if (!replaced) {
@@ -10692,14 +10741,47 @@ SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink
     sock->do_start_ssl_event();
 }
 
-int SocketConnectLayeredSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "connectSSL", xsink);
-        return -1;
+SocketConnectLayeredSslPollState::~SocketConnectLayeredSslPollState() {
+    clearPendingSsl();
+}
+
+void SocketConnectLayeredSslPollState::clearPendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        sock->clearSsl(s);
+        s->deref();
     }
-    return ssl->startConnect(xsink);
+}
+
+void SocketConnectLayeredSslPollState::releasePendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        s->deref();
+    }
+}
+
+int SocketConnectLayeredSslPollState::continuePoll(ExceptionSink* xsink) {
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*sock);
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl) {
+            se_not_open("Socket", "connectSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startConnect(xsink);
+        }
+    }
+    if (*xsink || rc < 0) {
+        clearPendingSsl();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        releasePendingSsl();
+    }
+    return rc;
 }
 
 bool qore_socket_errno_is_peer_close(int64 en) {
@@ -10850,16 +10932,52 @@ SocketAcceptSslPollState::SocketAcceptSslPollState(ExceptionSink* xsink, qore_so
     if (!sock->alpn_protocols.empty()) {
         sshh.get()->setServerAlpnProtocols(sock->alpn_protocols);
     }
+
+    handshake_ssl = sshh.get();
+    handshake_ssl->ref();
+}
+
+SocketAcceptSslPollState::~SocketAcceptSslPollState() {
+    clearPendingSsl();
+}
+
+void SocketAcceptSslPollState::clearPendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        sock->clearSsl(s);
+        s->deref();
+    }
+}
+
+void SocketAcceptSslPollState::releasePendingSsl() {
+    if (handshake_ssl) {
+        SSLSocketHelper* s = handshake_ssl;
+        handshake_ssl = nullptr;
+        s->deref();
+    }
 }
 
 int SocketAcceptSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "acceptSSL", xsink);
-        return -1;
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*sock);
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl) {
+            se_not_open("Socket", "acceptSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startAccept(xsink);
+        }
     }
-    return ssl->startAccept(xsink);
+    if (*xsink || rc < 0) {
+        clearPendingSsl();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        releasePendingSsl();
+    }
+    return rc;
 }
 
 SocketShutdownSslPollState::SocketShutdownSslPollState(ExceptionSink* xsink, qore_socket_private* sock)
@@ -17736,13 +17854,13 @@ void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPo
 
 void SocketConnectPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
+        // Release poll_state before clearing non-block and deref'ing the socket:
+        // the poll state holds a raw qore_socket_private* and may clear pending TLS state
+        // or reference sock->sock during destruction.
+        poll_state.reset();
         if (set_non_block) {
             sock->clearNonBlock();
         }
-        // Release poll_state before deref'ing the socket: the poll state holds a raw
-        // qore_socket_private* and may reference it during destruction (e.g.
-        // SocketConnectInetHappyEyeballsPollState::closeAllFds reads sock->sock).
-        poll_state.reset();
         sock->deref(xsink);
         delete this;
     }
@@ -17860,10 +17978,10 @@ QoreValue SocketRecvPollOperationBase::getOutput() const {
 
 void SocketUpgradeClientSslPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
+        poll_state.reset();
         if (set_non_block) {
             sock->clearNonBlock();
         }
-        poll_state.reset();
         sock->deref(xsink);
         delete this;
     }
