@@ -402,7 +402,11 @@ void Http1ClientPollOperationPriv::startProxySslUpgrade(ExceptionSink* xsink) {
     printd(5, "Http1ClientPollOperationPriv::startProxySslUpgrade()\n");
     releaseCurrentOp(xsink);
     sock_obj->ref();
-    setCurrentOp(new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false, SslUpgradeMode::Proxy));
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
+    SocketPollOperationBase* op = new SocketUpgradeClientSslPollOperation(xsink, sock_obj, false,
+        SslUpgradeMode::Proxy);
+    sock_ref.release();
+    setCurrentOp(op);
     if (*xsink) {
         releaseCurrentOp(xsink);
         return;
@@ -648,10 +652,13 @@ void Http1ClientPollOperationPriv::startSslUpgrade(ExceptionSink* xsink) {
         qore_socket_object_private(sock_obj).setSslTargetHostForAsyncPoll(target_host.c_str());
     }
     sock_obj->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(sock_obj, xsink);
     // through an HTTPS proxy, the TLS connection to the target server is carried by the TLS connection to the proxy
-    setCurrentOp(qore_http_client_ssl_upgrade(xsink, sock_obj,
+    SocketPollOperationBase* op = qore_http_client_ssl_upgrade(xsink, sock_obj,
         proxy_ssl && proxy_tunnel ? SslUpgradeMode::Layered : SslUpgradeMode::Normal,
-        *client_cert, *client_pk, credential_connection_id));
+        *client_cert, *client_pk, credential_connection_id);
+    sock_ref.release();
+    setCurrentOp(op);
     if (*xsink) {
         releaseCurrentOp(xsink);
         return;

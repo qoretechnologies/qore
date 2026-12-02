@@ -137,8 +137,8 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            qore_socket_poll_claim::release(this);
             poll_state.reset();
+            qore_socket_poll_claim::release(this);
             sock->deref(xsink);
             delete this;
         }
