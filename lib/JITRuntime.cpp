@@ -26628,9 +26628,9 @@ static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
     which keeps its call path) returns false, and the caller makes it as before.  The classes are compared by
     identity, as exec() compares them (qore#7036).
 */
-static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* method, const QoreClass* qc,
-        const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink, uint64_t& result) {
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_self_call_fast_intern(QoreObject* self, const QoreMethod* method,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
+        int nargs, ExceptionSink* xsink, uint64_t& result) {
     assert(self && method);
     if (!qc || !variant || method->isStatic()
             || (self->getClass() != qc && self->getClass() != method->getClass())) {
@@ -26645,6 +26645,13 @@ static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* metho
 #endif
 }
 
+// documented above
+static bool qore_rt_try_self_call_fast(QoreObject* self, const QoreMethod* method, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        ExceptionSink* xsink, uint64_t& result) {
+    return qore_rt_try_self_call_fast_intern(self, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+}
+
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 //! returns the object of an unqualified call of a method of self (m()) that can take the fast method call path, or
 //! nullptr: the IR interpreter's test of its calls (issue #7267)
@@ -26656,28 +26663,18 @@ DLLLOCAL QoreObject* qore_rt_self_call_fast_object(const SelfFunctionCallNode* c
 //! with the fast method call path; returns false, having done nothing, if the call cannot take it (issue #7267)
 /** @param arg_cleanups the cleanup slots of the arguments whose references the caller gives to the call, or nullptr
 
-    Inlined explicitly into the IR interpreter, which calls it on the path of a recursion of a method that calls itself:
-    an out-of-line call puts its frame on the stack at each level (about 105 bytes per level), which GCC made when the
-    unit grew (qore#7336; tools/hot-inlining.txt, qore#6494).  The attribute is on the definition only, without
-    "inline", as the callers in another compilation unit (a build without a single compilation unit) call the external
-    definition; GCC warns that such a function "might not be inlinable", which is expected here.
+    The IR interpreter calls it on the path of a recursion of a method that calls itself.  QoreIRInterpreter.cpp is
+    compiled in a translation unit of its own (qore#7936), so it calls this function out of line, and the body of
+    qore_rt_try_self_call_fast() is inlined into it explicitly (qore_rt_try_self_call_fast_intern()): the call has one
+    frame on the stack at each level, as when the interpreter inlined this function and called
+    qore_rt_try_self_call_fast().  An out-of-line call of each puts two (about 105 bytes per level, qore#7336;
+    tools/hot-inlining.txt, qore#6494).
 */
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-DLLLOCAL
-#if defined(__GNUC__)
-__attribute__((always_inline))
-#endif
-bool qore_rt_try_self_call_fast_object(QoreObject* self, const SelfFunctionCallNode* call, uint64_t* args,
+DLLLOCAL bool qore_rt_try_self_call_fast_object(QoreObject* self, const SelfFunctionCallNode* call, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
-    return qore_rt_try_self_call_fast(self, call->getMethod(), call->getClass(), call->getVariant(), args,
+    return qore_rt_try_self_call_fast_intern(self, call->getMethod(), call->getClass(), call->getVariant(), args,
         arg_cleanups, nargs, xsink, result);
 }
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 #if !defined(QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT) || defined(QORE_JIT_RUNTIME_TAKE_OVER_UNIT)
