@@ -601,9 +601,11 @@ public class HttpClientStreamHandle {
         is destroyed without submitting.  The connection's submit releases no reservation (qore#7309), so a stream
         that is used again after its reservation was released (for example after a start on a connection that was
         not ready) does not release the reservation of another request.
+
+        @note called before the handle is returned to its user, so no other thread can access it yet; after that, the
+        flag only changes from @ref True to @ref False (see @ref releaseReservationIfHeld())
     */
     markReservationHeld() {
-        AutoLock al(lock);
         reservation_held = True;
     }
 
@@ -637,6 +639,9 @@ public class HttpClientStreamHandle {
         recorded under the lock that @ref cancel() takes, and if the stream was cancelled in the meantime, the
         submitting thread cancels the request with @ref cancelSubmittedRequest().
 
+        The submitted request is counted as an active stream of the connection, so the stream's reservation is
+        released here, once, under the same lock (no submit releases a reservation, qore#7309).
+
         @param sid the stream ID of the submitted request
 
         @return @ref True if the stream was cancelled while its request was submitted
@@ -649,6 +654,11 @@ public class HttpClientStreamHandle {
             stream_id = sid;
             cancelled = state == HttpClientStreamState::Cancelled;
             cb = remove submitted_callback;
+            # as releaseReservationIfHeldLocked(): the release takes only the leaf reservation lock of the connection
+            if (reservation_held) {
+                reservation_held = False;
+                conn.releaseStreamReservation();
+            }
         }
         # the request is on a connection that is established (qore#7274); the callback runs outside the lock
         if (cb && !cancelled) {
@@ -739,10 +749,19 @@ public class HttpClientStreamHandle {
         @note must not be called with @ref lock held; see @ref releaseReservationIfHeldLocked()
     */
     private releaseReservationIfHeld() {
+        # the flag only changes from True to False once the handle is in use (see markReservationHeld()), so a
+        # reservation that is not held needs no lock: the release after the submit and the one of the destructor are
+        # on the path of every request
+        if (!reservation_held) {
+            return;
+        }
         bool held;
         {
-            AutoLock al(lock);
-            held = takeReservationLocked();
+            lock.lock();
+            on_exit lock.unlock();
+            # as takeReservationLocked()
+            held = reservation_held;
+            reservation_held = False;
         }
         if (held) {
             conn.releaseStreamReservation();
@@ -1035,14 +1054,15 @@ public class HttpClientStreamHandle {
                 # other waiters (#6429, #6430)
                 throwConnectWaitExpired(remaining_ms > 0 ? remaining_ms : 0);
             }
-        }
 
-        # Check stream state — cancel may have fired during connection wait
-        {
-            AutoLock al(lock);
-            if (state != HttpClientStreamState::Open) {
-                releaseReservationIfHeldLocked();
-                throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+            # Check stream state — cancel may have fired during connection wait; without a wait, a cancel made from
+            # now on is one made while the request is submitted, which recordSubmittedStream() reports
+            {
+                AutoLock al(lock);
+                if (state != HttpClientStreamState::Open) {
+                    releaseReservationIfHeldLocked();
+                    throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+                }
             }
         }
 
@@ -1057,9 +1077,8 @@ public class HttpClientStreamHandle {
             releaseReservationIfHeld();
             rethrow;
         }
-        # the submitted request is counted as an active stream of the connection: the stream's reservation is
-        # released once, here (qore#7309)
-        releaseReservationIfHeld();
+        # the submitted request is counted as an active stream of the connection: recordSubmittedStream() releases
+        # the stream's reservation once (qore#7309)
         bool cancelled = recordSubmittedStream(submit_result.stream_id);
         Future f = submit_result.future;
         if (cancelled) {
@@ -1172,8 +1191,7 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncImpl(method, path, headers, body);
-            # released once after the submit, which releases none (qore#7309)
-            releaseReservationIfHeld();
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
@@ -1247,8 +1265,7 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncWithNotifierImpl(method, path, headers, body, notifier);
-            # released once after the submit, which releases none (qore#7309)
-            releaseReservationIfHeld();
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
@@ -1299,8 +1316,7 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncImpl(method, path, headers, body);
-            # released once after the submit, which releases none (qore#7309)
-            releaseReservationIfHeld();
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none (qore#7309)
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
@@ -1378,9 +1394,8 @@ public class HttpClientStreamHandle {
         bool cancelled;
         try {
             result = submitAsyncWithDatagramImpl(method, path, headers, body, datagram);
-            # released once after the submit, which releases none (qore#7309); a datagram refused after the
-            # request was submitted is released once in the handler below
-            releaseReservationIfHeld();
+            # recordSubmittedStream() releases the reservation once after the submit, which releases none
+            # (qore#7309); a datagram refused after the request was submitted is released once in the handler below
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
