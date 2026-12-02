@@ -3096,6 +3096,15 @@ DLLLOCAL QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, c
 */
 DLLLOCAL bool qore_module_load_is_own_library_load(const char* feature);
 
+//! Returns true if the innermost module load of the thread is the load of compiled module \a feature as a dependency
+//! of a library AOT module before that module's initialization (qore#6874)
+/** Such a dependency is required by the library module's compiled code, not by the code that loads the library
+    module: it takes none of the restrictions of the calling code (qore#7860), as its inherited options do not
+    (qore_get_masked_module_parse_options()); an initialization outside its own load is not such a dependency (fails
+    closed)
+*/
+DLLLOCAL bool qore_module_load_is_own_library_aot_dependency(const char* feature);
+
 //! Serialize the functional domains that the code of a Program uses into the FUNCTIONAL_DOMAIN section
 /** Nothing is written if \a dom is empty.  Loading an AOT module checks the restrictions of the Program loading it
     against these domains, as parsing the module's source does (issue #5556).

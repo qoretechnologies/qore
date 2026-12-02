@@ -15821,8 +15821,10 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     // source module, whose capability directives are refused (qore#8119, qore#7860; see
     // q_module_caller_restrictions() and q_module_strip_caller_capabilities() in ModuleManager.cpp); fails closed if
     // the restrictions of the calling code cannot be resolved
+    // (nor a dependency of a library AOT module loaded before that module's initialization, which the module's
+    // compiled code requires: qore#6874; see qore_module_load_is_own_library_aot_dependency())
     QoreParseOptions caller_restrictions;
-    if (!library_load) {
+    if (!library_load && !qore_module_load_is_own_library_aot_dependency(mod_name)) {
         QoreParseOptions caller_positive;
         bool caller_lock;
         if (qore_caller_program_creation_restrictions(caller_restrictions, caller_lock, caller_positive)) {

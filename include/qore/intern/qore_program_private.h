@@ -7897,6 +7897,20 @@ public:
      */
     DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only = false);
 
+    //! Copies the module search-path lists that resolve modules for \a parent in this thread into \a child
+    /** As inheritModulePathLists(QoreProgram&, QoreProgram&, bool) without \a host_dirs_only; \a parent can be
+        nullptr: only the directories of the scopes of AOT modules for no Program are inherited then (see
+        QoreModulePathScope), as for a dependency of a library AOT module that code that is not trusted loads, which is
+        searched with no Program (qore#6874)
+
+        @since %Qore 3.0
+     */
+    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, const QoreProgram* parent);
+
+    //! the implementation of inheritModulePathLists(); \a parent can be nullptr
+    DLLLOCAL static void inheritModulePathListsIntern(QoreProgram& child, const QoreProgram* parent,
+            bool host_dirs_only);
+
     //! Returns the module search-path lists that resolve modules for \a pgm in this thread
     /** These are the lists of \a pgm, with the directories of the AOT modules whose dependencies this thread is
         resolving for \a pgm (see QoreModulePathScope): the prepended directories of the innermost such module first

@@ -1,12 +1,11 @@
 #!/usr/bin/env qore
 # a Program that may not use uncontrolled APIs (PO_NO_UNCONTROLLED_APIS) loads the HttpServerUtil module first, from
-# its source; with a directory as the second argument, the loader's Program prepends it to its module path, and the
-# module is found there, outside the module path, so it is not library code and its Program has the loader's options
-# (qore#6874); the module must parse all the same; the dispatch capability of the HTTP server that the initialization
-# of the HttpServer module then claims cannot be checked with the system policy, so it fails closed: the server's
-# stream requests are refused while its other requests are served, and the server logs it once; found in the module
-# path, the module is library code with its own options, and the capability works, as it does with "trusted" as the
-# first argument, where the first loader is not restricted (qore#6843); run by ../HttpServerDispatchCapability.qtest
+# its source; found in the module path, the module is library code with its own options (qore#6874), and the
+# dispatch capability of the HTTP server works, as it does with "trusted" as the first argument, where the first loader
+# is not restricted (qore#6843); with a directory as the second argument, the loader's Program prepends it to its
+# module path, and the module is found there: a restricted loader is refused, as the copy would replace the module of
+# that name in the module path for every later user (qore#7908), and a trusted one loads it; run by
+# ../HttpServerDispatchCapability.qtest
 # with "restricted" or "trusted" as its first argument, with a module path whose first directory has the source
 # modules only
 

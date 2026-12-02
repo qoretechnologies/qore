@@ -1477,8 +1477,14 @@ public:
 
         In either case, the helper marks the module's load and initialization on the thread while it exists (see
         QoreModuleStateInitMarker, qore#7870)
+
+        @param active true for library code
+        @param library_dependency true for a dependency of a library AOT module loaded before that module's
+        initialization (qore#6874): the library module's compiled code requires it, not the code that loads the library
+        module, so no lift is pushed for it, and the library module's barrier hides that code from it as from the
+        library module itself
     */
-    DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active);
+    DLLLOCAL QoreModuleInitSandboxBarrierHelper(bool active, bool library_dependency = false);
 
     //! The barrier of a trusted build (SandboxManager::createTrustedBuildCall()): its loader is trusted
     /** The code that runs under it is trusted library code built by trusted code, whoever called the capability: no
