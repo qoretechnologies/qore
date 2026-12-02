@@ -189,12 +189,27 @@ protected:
     bool set_non_block = false;
     //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
     unsigned non_block_direction = NB_ALL;
+    //! true once the operation has ended with an error, whose step released its claim on the socket; written and read
+    //! with the socket's lock held (qore#8298)
+    /** A retained operation is then not continued again: the socket can belong to another operation by then
+    */
+    bool ended_with_error = false;
 
     //! Returns true if abort() should close the socket (default: true)
     DLLEXPORT virtual bool abortNeedsClose() const;
 
     //! Base abort implementation; caller must hold the socket lock.
     DLLEXPORT void abortLocked(ExceptionSink* xsink);
+
+    //! Releases the operation's claim on its socket (the socket's non-blocking mode in the operation's direction) once
+    /** The flag of the socket and the operation's ownership bit (\c set_non_block) change in one transition under the
+        socket's lock: an operation that has released its claim never clears that of a later operation on the socket
+        (qore#8298).  The caller holds the socket's lock.
+    */
+    DLLLOCAL void releaseNonBlockClaimLocked();
+
+    //! releaseNonBlockClaimLocked() with the socket's lock taken here
+    DLLLOCAL void releaseNonBlockClaim();
 };
 
 //! Non-blocking TCP connect (with optional TLS upgrade)

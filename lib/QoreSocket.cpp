@@ -17715,33 +17715,74 @@ bool SocketPollSocketOperationBase::abortNeedsClose() const {
     return true;
 }
 
-void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error) {
-    SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op);
-    if (!sock_op || (!error && !op->goalReached())) {
-        return;
-    }
-    // once, under the socket's lock: the claim is released and set_non_block is cleared, so that neither abort() nor
-    // deref() releases it again (a release then would clear the claim of a new operation on the socket)
-    qore_socket_poll_socket_operation_base_ops(sock_op).releaseSocketClaim();
+void SocketPollSocketOperationBase::releaseNonBlockClaimLocked() {
+    assert(sock);
+    assert(sock->priv->m.trylock());
+    releaseNonBlockClaimLocked();
 }
 
-void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {
+void SocketPollSocketOperationBase::releaseNonBlockClaim() {
+    // a Qore-language operation has no socket of its own
+    if (!sock) {
+        return;
+    }
+    AutoLocker al(sock->priv->m);
+    releaseNonBlockClaimLocked();
+}
+
+void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error) {
+    // the decision and the release are made under the socket's lock, under which the operation's state changes (abort()
+    // writes it there, from any thread): the claim is released once, in the same transition as the operation's
+    // ownership bit, so that neither abort() nor deref() releases it again, which would clear the claim of a later
+    // operation on the socket; an operation that ended with an error is marked so, and is not continued again
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops(sock_op).releaseClaimIfEnded(error);
+    } else if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        accept_op->releaseClaimIfEnded(error);
+    }
+}
+
+bool qore_socket_poll_op_ended_with_error(SocketPollOperationBase* op) {
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        return qore_socket_poll_socket_operation_base_ops(sock_op).endedWithError();
+    }
+    if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        return accept_op->endedWithError();
+    }
+    return false;
+}
+
+void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b,
+        bool error) {
     // a Qore-language operation has no socket of its own
     if (!b->sock) {
         return;
     }
     AutoLocker al(b->sock->priv->m);
-    if (b->set_non_block) {
-        b->sock->priv->clearNonBlock(b->non_block_direction);
-        b->set_non_block = false;
+    if (!error && !b->goalReached()) {
+        return;
     }
+    b->releaseNonBlockClaimLocked();
+    if (error) {
+        b->ended_with_error = true;
+    }
+}
+
+bool qore_socket_poll_socket_operation_base_ops::endedWithErrorImpl(SocketPollSocketOperationBase* b) {
+    if (!b->sock) {
+        return false;
+    }
+    AutoLocker al(b->sock->priv->m);
+    return b->ended_with_error;
+}
+
+void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {
+    b->releaseNonBlockClaim();
 }
 
 void SocketConnectPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        if (set_non_block) {
-            sock->clearNonBlock();
-        }
+        releaseNonBlockClaim();
         // Release poll_state before deref'ing the socket: the poll state holds a raw
         // qore_socket_private* and may reference it during destruction (e.g.
         // SocketConnectInetHappyEyeballsPollState::closeAllFds reads sock->sock).
@@ -17780,7 +17821,7 @@ void SocketSendPollOperation::deref(ExceptionSink* xsink) {
                     && abortNeedsClose()) {
                 abortLocked(xsink);
             } else {
-                sock->priv->clearNonBlock(NB_SEND);
+                releaseNonBlockClaimLocked();
             }
         }
         poll_state.reset();
@@ -17826,7 +17867,7 @@ void SocketRecvPollOperationBase::deref(ExceptionSink* xsink) {
                     && abortNeedsClose()) {
                 abortLocked(xsink);
             } else {
-                sock->priv->clearNonBlock(NB_RECV);
+                releaseNonBlockClaimLocked();
             }
         }
         poll_state.reset();
@@ -17863,9 +17904,7 @@ QoreValue SocketRecvPollOperationBase::getOutput() const {
 
 void SocketUpgradeClientSslPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        if (set_non_block) {
-            sock->clearNonBlock();
-        }
+        releaseNonBlockClaim();
         poll_state.reset();
         sock->deref(xsink);
         delete this;
@@ -18106,8 +18145,7 @@ void SocketConnectPollOperation::initLocked(ExceptionSink* xsink) {
             } else {
                 ASYNC_IO_TRACE("SocketConnectPoll: connect IMMEDIATE target='%s'\n", trace_target.c_str());
                 if (sgoal == SPG_CONNECT) {
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     connected();
                 } else {
                     assert(sgoal == SPG_CONNECT_SSL);
@@ -18118,8 +18156,7 @@ void SocketConnectPollOperation::initLocked(ExceptionSink* xsink) {
             ASYNC_IO_TRACE("SocketConnectPoll: startConnect FAILED target='%s'\n", trace_target.c_str());
         }
         if (*xsink) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
         }
     }
 }
@@ -18283,7 +18320,9 @@ QoreHashNode* SocketConnectPollOperation::continuePoll(ExceptionSink* xsink) {
         } else {
             connected();
         }
-        sock->priv->clearNonBlock();
+        // the flag and the ownership bit in one transition under the lock: a completed connect that is continued again,
+        // or released later, leaves the claim of a later operation on the socket alone (qore#8298)
+        releaseNonBlockClaimLocked();
     } else {
         assert(!*xsink);
     }
@@ -18418,13 +18457,16 @@ QoreHashNode* SocketAcceptPollOperation::continuePoll(ExceptionSink* xsink) {
     }
 
     if (state == SPS_ACCEPTED) {
-        // throw an exception and exit if the object is no longer valid
+        // throw an exception and exit if the object is no longer valid; the claim on the listening socket is released
+        // once at this terminal exit (qore#8298)
         if (sock->priv->checkValid(xsink)) {
+            releaseAcceptClaimLocked();
             return nullptr;
         }
     } else {
         // throw an exception and exit if the object is no longer open or valid
         if (sock->priv->checkOpen(xsink)) {
+            releaseAcceptClaimLocked();
             return nullptr;
         }
     }
@@ -18662,8 +18704,7 @@ void SocketUpgradeClientSslPollOperation::initLocked(ExceptionSink* xsink) {
 
         poll_state.reset(qore_start_client_tls_locked(*sock->priv, xsink, mode, sock->priv->cert, sock->priv->pk));
         if (*xsink) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
         }
     }
 }
@@ -18705,8 +18746,7 @@ QoreHashNode* SocketUpgradeClientSslPollOperation::continuePoll(ExceptionSink* x
     if (!rc) {
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         done = true;
         return nullptr;
     }
@@ -18762,8 +18802,7 @@ void SocketUpgradeServerSslPollOperation::initLocked(ExceptionSink* xsink) {
         poll_state.reset(sock->priv->socket->startSslAccept(xsink, sock->priv->cert, sock->priv->pk));
         if (*xsink) {
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
         }
     }
 }
@@ -18800,8 +18839,7 @@ QoreHashNode* SocketUpgradeServerSslPollOperation::continuePoll(ExceptionSink* x
     if (!rc) {
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         done = true;
         return nullptr;
     }
@@ -18858,8 +18896,7 @@ void SocketShutdownSslPollOperation::initLocked(ExceptionSink* xsink) {
         poll_state.reset(new SocketShutdownSslPollState(xsink, qore_socket_private::get(*sock->priv->socket)));
         if (*xsink) {
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
         }
     }
 }
@@ -18882,10 +18919,7 @@ QoreHashNode* SocketShutdownSslPollOperation::continuePoll(ExceptionSink* xsink)
         return nullptr;
     }
     if (!sock->priv->socket->isOpen() || !qore_socket_private::get(*sock->priv->socket)->hasSsl()) {
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        releaseNonBlockClaimLocked();
         done = true;
         return nullptr;
     }
@@ -18898,10 +18932,7 @@ QoreHashNode* SocketShutdownSslPollOperation::continuePoll(ExceptionSink* xsink)
     }
     if (!rc) {
         poll_state.reset();
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        releaseNonBlockClaimLocked();
         done = true;
         return nullptr;
     }
@@ -18939,10 +18970,7 @@ QoreHashNode* SocketLingeringClosePollOperation::continuePoll(ExceptionSink* xsi
     }
     if (!sock->priv->socket->isOpen()) {
         // closed by another thread
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        releaseNonBlockClaimLocked();
         poll_state.reset();
         phase = Phase::Closed;
         return nullptr;
@@ -19039,10 +19067,7 @@ int SocketLingeringClosePollOperation::drain() {
 
 void SocketLingeringClosePollOperation::closeSocket() {
     assert(sock->priv->m.trylock());
-    if (set_non_block) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
     qore_socket_close_from_controller(sock->priv->socket);
     phase = Phase::Closed;
 }
@@ -19231,10 +19256,7 @@ int SocketSetupPollOperation::initLocked(ExceptionSink* xsink) {
 }
 
 void SocketSetupPollOperation::clearNonBlockLocked() {
-    if (set_non_block) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
 }
 
 QoreHashNode* SocketSetupPollOperation::continuePoll(ExceptionSink* xsink) {
@@ -19411,18 +19433,12 @@ void SocketDataAvailablePollOperation::clearNonBlock() {
     if (set_non_block) {
         my_socket_priv* priv = my_socket_priv::getPriv(*sock);
         AutoLocker al(priv->m);
-        if (set_non_block) {
-            priv->clearNonBlock(NB_RECV);
-            set_non_block = false;
-        }
+        releaseNonBlockClaimLocked();
     }
 }
 
 bool SocketDataAvailablePollOperation::complete(bool value) {
-    if (set_non_block) {
-        my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
     ready = value;
     return ready;
 }
@@ -19607,8 +19623,7 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketSendPollOperat
         }
         // release the AbstractPollState value
         b->poll_state.reset();
-        b->sock->priv->clearNonBlock(NB_SEND);
-        b->set_non_block = false;
+        b->releaseNonBlockClaimLocked();
         if (!*xsink) {
             b->sent = true;
         }
@@ -19727,10 +19742,7 @@ void SocketSendInputStreamPollOperation::complete(ExceptionSink* xsink) {
     }
     input_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_SEND);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
 }
 
 bool SocketSendInputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -20015,10 +20027,7 @@ void SocketSendHttpChunkedInputStreamPollOperation::complete(ExceptionSink* xsin
     }
     input_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_SEND);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
 }
 
 bool SocketSendHttpChunkedInputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -20317,10 +20326,7 @@ void SocketRecvOutputStreamPollOperation::complete(ExceptionSink* xsink) {
     }
     output_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
 }
 
 bool SocketRecvOutputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -20692,8 +20698,7 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
     if (*xsink || !rc) {
         // release the AbstractPollState value
         b->poll_state.reset();
-        b->sock->priv->clearNonBlock(NB_RECV);
-        b->set_non_block = false;
+        b->releaseNonBlockClaimLocked();
         return nullptr;
     }
     if (events) {
@@ -20760,8 +20765,7 @@ int SocketRecvDataPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvPacket(xsink));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -20808,8 +20812,7 @@ int SocketRecvPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecv(xsink, size));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -20856,8 +20859,7 @@ int SocketRecvSomePollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvSome(xsink, this->size));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -20906,8 +20908,7 @@ int SocketRecvUntilBytesPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvUntilBytes(xsink, pattern->c_str(), pattern->size()));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -20926,8 +20927,7 @@ SocketRecvHttpLinePollOperation::SocketRecvHttpLinePollOperation(ExceptionSink* 
     AutoLocker al(this->sock->priv->m);
     if (poll_state && applyLimit(xsink)) {
         poll_state.reset();
-        this->sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        this->releaseNonBlockClaimLocked();
     }
 }
 
@@ -20955,8 +20955,7 @@ int SocketRecvHttpLinePollOperation::initPollState(ExceptionSink* xsink) {
         poll_state.reset();
     }
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -21012,8 +21011,7 @@ int SocketReadHttpHeaderPollOperation::initPollState(ExceptionSink* xsink) {
         poll_state.reset();
     }
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     initialized = true;
@@ -21033,8 +21031,7 @@ QoreHashNode* SocketReadHttpHeaderPollOperation::continuePoll(ExceptionSink* xsi
             if (poll_state
                     && !static_cast<SocketRecvUntilBytesPollState*>(poll_state.get())->getBytesReceived()) {
                 poll_state.reset();
-                sock->priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 ended = true;
             }
         }
@@ -21143,10 +21140,7 @@ bool SocketReadServerSentEventPollOperation::processSseChar(ExceptionSink* xsink
         char c) {
     if (!qore_socket_exec_process_sse_char(sp, event_data, eol_count, c)) {
         if (qore_socket_check_sse_event_size(event_data, max_event_size, xsink)) {
-            if (set_non_block) {
-                my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            releaseNonBlockClaimLocked();
             return true;
         }
         return false;
@@ -21159,10 +21153,7 @@ bool SocketReadServerSentEventPollOperation::processSseChar(ExceptionSink* xsink
         eol_count = 0;
         return false;
     }
-    if (set_non_block) {
-        my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
     if (*xsink) {
         return true;
     }
@@ -21193,10 +21184,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
             // decompressed data, including any left from the previous event, is processed before reading more
             int c = decoder->next(xsink);
             if (c == -2) {
-                if (set_non_block) {
-                    priv->clearNonBlock(NB_RECV);
-                    set_non_block = false;
-                }
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             if (c >= 0) {
@@ -21212,10 +21200,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
                 ? priv->socket->startRecvSome(xsink, DEFAULT_SOCKET_BUFSIZE)
                 : priv->socket->startRecv(xsink, 1));
             if (*xsink || !poll_state) {
-                if (set_non_block) {
-                    priv->clearNonBlock(NB_RECV);
-                    set_non_block = false;
-                }
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
         }
@@ -21223,10 +21208,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
         int rc = poll_state->continuePoll(xsink);
         if (*xsink) {
             poll_state.reset();
-            if (set_non_block) {
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            releaseNonBlockClaimLocked();
             return nullptr;
         }
         if (rc) {
@@ -21236,10 +21218,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
         SimpleRefHolder<BinaryNode> data(poll_state->takeOutput().get<BinaryNode>());
         poll_state.reset();
         if (!data || !data->size()) {
-            if (set_non_block) {
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            releaseNonBlockClaimLocked();
             se_closed("Socket", "readServerSentEvent", xsink);
             return nullptr;
         }
@@ -21307,12 +21286,7 @@ void SocketReadHttpChunkedBodyPollOperation::cleanup(ExceptionSink* xsink) {
     body_bin.discard();
     body_str.discard();
     data.discard();
-    if (set_non_block) {
-        my_socket_priv* priv = my_socket_priv::getPriv(*sock);
-        AutoLocker al(priv->m);
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    releaseNonBlockClaim();
     poll_state.reset();
     if (sock) {
         sock->deref(xsink);
@@ -21359,14 +21333,12 @@ void SocketReadHttpChunkedBodyPollOperation::startCurrentOp(ExceptionSink* xsink
             poll_state.reset(priv->socket->startRecv(xsink, static_cast<size_t>(current_chunk_size + 2)));
             break;
         case ChunkedBodyState::DONE:
-            priv->clearNonBlock(NB_RECV);
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             return;
     }
 
     if (*xsink || !poll_state) {
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
     }
 }
 
@@ -21568,8 +21540,7 @@ QoreHashNode* SocketReadHttpChunkedBodyPollOperation::continuePoll(ExceptionSink
             poll_rc = poll_state->continuePoll(xsink);
             if (*xsink) {
                 poll_state.reset();
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 chunked_body_state = ChunkedBodyState::DONE;
                 return nullptr;
             }
@@ -21591,8 +21562,7 @@ QoreHashNode* SocketReadHttpChunkedBodyPollOperation::continuePoll(ExceptionSink
                     data = d.release();
                 }
                 poll_state.reset();
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 if (!ok) {
                     chunked_body_state = ChunkedBodyState::DONE;
                     return nullptr;
@@ -21643,10 +21613,7 @@ void SocketReadHttpChunkedBodyPollOperation::abort(ExceptionSink* xsink) {
     // returning a desynced connection to the pool.
     bool needs_close = abortNeedsClose();
     poll_state.reset();
-    if (set_non_block) {
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    releaseNonBlockClaimLocked();
     if (needs_close) {
         qore_socket_close_from_controller(priv->socket);
     }
@@ -22274,8 +22241,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 // the response of a fast route to a request that asked for the connection to be closed was sent: the
                 // controller closes the connection when the operation completes in this phase
                 phase = Phase::Closed;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             return enterIdle(xsink);
@@ -22287,16 +22253,14 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             int64 now_ms = qore_http_idle_clock_ms();
             if (idle_timeout_ms > 0 && now_ms > idle_timeout_ms) {
                 phase = Phase::Timeout;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             int idle_rc = qore_socket_object_private(sock).checkIdleDataForAsyncPollLocked(xsink, true);
             if (*xsink || idle_rc < 0) {
                 phase = Phase::Closed;
                 qore_socket_close_from_controller(sock->priv->socket);
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             if (!idle_rc) {
@@ -22306,8 +22270,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 int draining = sock->priv->http_draining.load(std::memory_order_acquire);
                 if (draining > 1 || (draining && responded)) {
                     phase = Phase::Closed;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 return qore_add_idle_deadline_poll_timeout(getSocketPollInfoHash(xsink, SOCK_POLLIN), idle_timeout_ms,
@@ -22325,8 +22288,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             }
             if (*xsink || !poll_state) {
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             phase = Phase::ReadingHeader;
@@ -22342,8 +22304,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             if (*xsink) {
                 phase = Phase::Error;
                 poll_state.reset();
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             if (rc) {
@@ -22374,8 +22335,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 // the buffer has been freed; the exception can be handled, and the connection is not used again
                 qore_socket_raise_recv_string_memory_error(xsink, len);
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
             nbuf[len] = '\0';
@@ -22387,8 +22347,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 *info, QORE_SOURCE_SOCKET), xsink);
             if (*xsink) {
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
                 return nullptr;
             }
 
@@ -22409,8 +22368,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             header_output->setKeyValue("info", info.release(), xsink);
 
             // Clear non-block mode now that we're done
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
 
             phase = Phase::Complete;
             return nullptr;
@@ -22552,8 +22510,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
     if (*xsink || !poll_state) {
         fast_wire.reset();
         phase = Phase::Error;
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     phase = Phase::Sending;
@@ -22562,8 +22519,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
         fast_wire.reset();
         phase = Phase::Error;
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return -1;
     }
     if (rc) {
@@ -22576,8 +22532,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
     if (fast_close) {
         // the controller closes the connection when the operation completes in this phase
         phase = Phase::Closed;
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         info = nullptr;
         return 1;
     }
@@ -22608,8 +22563,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::enterIdle(ExceptionSink* xsi
             if (idle_rc < 0) {
                 qore_socket_close_from_controller(sock->priv->socket);
             }
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             return nullptr;
         }
     }
@@ -22710,8 +22664,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSin
             if (idle_rc < 0) {
                 qore_socket_close_from_controller(sock->priv->socket);
             }
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             return nullptr;
         }
     }
@@ -22813,8 +22766,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                         return enterIdle(xsink);
                     }
                     // Non-fused: complete
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     phase = Phase::Complete;
                     return nullptr;
                 }
@@ -22880,8 +22832,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                             if (fused) {
                                 return enterIdle(xsink);
                             }
-                            sock->priv->clearNonBlock();
-                            set_non_block = false;
+                            releaseNonBlockClaimLocked();
                             phase = Phase::Complete;
                             return nullptr;
                         }
@@ -22933,8 +22884,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                             if (fused) {
                                 return enterIdle(xsink);
                             }
-                            sock->priv->clearNonBlock();
-                            set_non_block = false;
+                            releaseNonBlockClaimLocked();
                             phase = Phase::Complete;
                             return nullptr;
                         }
@@ -22969,16 +22919,14 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 int64 now_ms = qore_http_idle_clock_ms();
                 if (idle_timeout_ms > 0 && now_ms > idle_timeout_ms) {
                     phase = Phase::Timeout;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 int idle_rc = qore_socket_object_private(sock).checkIdleDataForAsyncPollLocked(xsink, true);
                 if (*xsink || idle_rc < 0) {
                     phase = Phase::Closed;
                     qore_socket_close_from_controller(sock->priv->socket);
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 if (!idle_rc) {
@@ -22986,8 +22934,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     // answered with Connection: close (qore#5899)
                     if (sock->priv->http_draining.load(std::memory_order_acquire)) {
                         phase = Phase::Closed;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        releaseNonBlockClaimLocked();
                         return nullptr;
                     }
                     return qore_add_idle_deadline_poll_timeout(getSocketPollInfoHash(xsink, SOCK_POLLIN),
@@ -23005,8 +22952,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 }
                 if (*xsink || !poll_state) {
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 phase = Phase::ReadingHeader;
@@ -23022,8 +22968,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 if (*xsink) {
                     phase = Phase::Error;
                     poll_state.reset();
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 if (rc) {
@@ -23043,8 +22988,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     // the buffer has been freed; the exception can be handled, and the connection is not used again
                     qore_socket_raise_recv_string_memory_error(xsink, len);
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
                 nbuf[len] = '\0';
@@ -23058,8 +23002,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                         *info, QORE_SOURCE_SOCKET), xsink);
                 if (*xsink) {
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    releaseNonBlockClaimLocked();
                     return nullptr;
                 }
 
@@ -23069,8 +23012,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 header_output->setKeyValue("info", info.release(), xsink);
 
                 // Clear non-block mode now that we're done
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                releaseNonBlockClaimLocked();
 
                 phase = Phase::Complete;
                 return nullptr;
@@ -23121,8 +23063,7 @@ SocketHttp2ServerPollOperation::SocketHttp2ServerPollOperation(ExceptionSink* xs
     } else {
         // Initialize new HTTP/2 session and store it on the socket
         if (initSession(xsink)) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             return;
         }
     }
@@ -23181,13 +23122,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::checkHeadersOnlyDispatch(bool& han
     }
     handled = true;
     h2_state = H2S_HEADERS_READY;
-    if (set_non_block) {
-        AutoLocker al(sock->priv->m);
-        if (set_non_block) {
-            set_non_block = false;
-            sock->priv->clearNonBlock();
-        }
-    }
+    releaseNonBlockClaim();
     return nullptr;
 }
 
@@ -23196,13 +23131,7 @@ static QoreHashNode* h2_with_input_stream_poll_timeout(QoreHashNode* rv, Http2Se
 
 QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        releaseNonBlockClaim();
     };
 
     auto set_non_block_if_needed = [&]() -> bool {
@@ -23577,13 +23506,7 @@ int SocketHttp2SendResponsePollOperation::initLocked(ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        releaseNonBlockClaim();
     };
 
     if (!initialized) {
@@ -23976,13 +23899,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
     }
 
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        releaseNonBlockClaim();
     };
 
     {
@@ -24276,13 +24193,7 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        releaseNonBlockClaim();
     };
 
     if (!initialized) {
@@ -24419,8 +24330,7 @@ SocketHttp2ClientMultiplexPollOperation::SocketHttp2ClientMultiplexPollOperation
     } else {
         // Initialize new HTTP/2 client session and store it on the socket
         if (initSession(xsink)) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             return;
         }
     }
@@ -24979,8 +24889,7 @@ QoreHashNode* SocketRecvFromPollOperation::continuePoll(ExceptionSink* xsink) {
         }
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        releaseNonBlockClaimLocked();
         return nullptr;
     }
     return getSocketPollInfoHash(xsink, rc);
@@ -25016,10 +24925,7 @@ void SocketSendToPollOperation::cleanup(ExceptionSink* xsink) {
         data = nullptr;
     }
     resolver.reset();
-    if (set_non_block) {
-        sock->clearNonBlock();
-        set_non_block = false;
-    }
+    releaseNonBlockClaim();
     poll_state.reset();
     sock->deref(xsink);
 }
@@ -25144,8 +25050,7 @@ QoreHashNode* SocketSendToPollOperation::continuePoll(ExceptionSink* xsink) {
         if (*xsink || !rc) {
             // release the AbstractPollState value
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            releaseNonBlockClaimLocked();
             if (!*xsink) {
                 sent = true;
             }
