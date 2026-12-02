@@ -2141,6 +2141,11 @@ struct QoreThreadOriginFacts {
     //! true if a sandbox context of the thread (of an operation or task that it continues, or the one that it inherited
     //! from the code that started it) is untrusted (qore_sandbox_context_is_untrusted())
     bool untrusted_context = false;
+    //! true if such a context is also restricted (qore_sandbox_context_is_restricted(), the #7737 classification that
+    //! counts only code that a restricting sandbox governs or that runs for restricted code), as opposed to a context
+    //! that is only untrusted (code of a sandbox that trusts it with uncontrolled APIs, or that sandboxed code
+    //! captured); implies \a untrusted_context (qore#8257)
+    bool restricted_context = false;
     //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
     //! it runs (ThreadData::thread_caller_restrictions)
     QoreParseOptions caller_restrictions;

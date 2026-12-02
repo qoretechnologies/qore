@@ -12035,6 +12035,11 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
         }
         if (qore_sandbox_context_is_untrusted(ctx)) {
             facts.untrusted_context = true;
+            // and whether it is restricted as well, so that the users of the facts do not derive it again
+            // (qore#8257)
+            if (qore_sandbox_context_is_restricted(ctx)) {
+                facts.restricted_context = true;
+            }
         }
     }
     QoreParseOptions restrictions = td->thread_caller_restrictions & restricting;

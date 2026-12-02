@@ -41435,6 +41435,18 @@ static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, Runtim
     return h.release();
 }
 
+//! Returns the facts of the current thread's origin (qore_get_thread_origin_facts(); qore#8256, qore#8257)
+static QoreValue f_dbg_thread_origin_facts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreThreadOriginFacts facts;
+    qore_get_thread_origin_facts(facts);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("untrusted_context", facts.untrusted_context, xsink);
+    h->setKeyValue("restricted_context", facts.restricted_context, xsink);
+    h->setKeyValue("caller_restrictions", !!facts.caller_restrictions, xsink);
+    h->setKeyValue("under_barrier", facts.under_barrier, xsink);
+    return h.release();
+}
+
 //! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
 static QoreValue f_dbg_attest_mark_current_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -42361,6 +42373,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
     qns.addBuiltinVariant("dbg_attest_mark_current_thread_clean", f_dbg_attest_mark_current_thread_clean,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
