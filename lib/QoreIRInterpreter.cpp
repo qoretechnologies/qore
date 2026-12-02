@@ -6333,8 +6333,9 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
             // call can give one is fixed for the instruction (QORE_IR_GIVES_CALL_TEMPS), so a call that gives none
             // is inlined as before (issue #5958, design/param-take-over.md)
             || (callee_ir->param_take_over && (inst->interpreter_gives_call_args & QORE_IR_GIVES_CALL_TEMPS))
-            || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                && nargs != static_cast<int>(sig->numParams()))) {
+            // a call with excess arguments gives them to argv on the call path, which releases them in the AST
+            // interpreter's order (qore#8300)
+            || nargs != static_cast<int>(sig->numParams())) {
         return reject();
     }
 
@@ -6345,7 +6346,7 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     inst->cached_uvb = uvb;
     inst->cached_return_type = sig->getReturnTypeInfo();
     int8_t eligible_state = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(sig->numParams())
+        && nargs == static_cast<int>(sig->numParams())
         && qore_ir_callee_single_variant(qore_method_private::get(*method)->getFunction())
         ? QORE_IR_INLINE_DIRECT_PARAMS : QORE_IR_INLINE_BOXED_PARAMS;
     return qore_ir_publish_inline_state(inst->inline_ir_state, inst->inline_ir_recorded, eligible_state, callee_ir);
@@ -6584,8 +6585,9 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
             // call can give one is fixed for the instruction (QORE_IR_GIVES_CALL_TEMPS), so a call that gives none
             // is inlined as before (issue #5958, design/param-take-over.md)
             || (callee_ir->param_take_over && (inst->interpreter_gives_call_args & QORE_IR_GIVES_CALL_TEMPS))
-            || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                && nargs != static_cast<int>(sig->numParams()))) {
+            // a call with excess arguments gives them to argv on the call path, which releases them in the AST
+            // interpreter's order (qore#8300)
+            || nargs != static_cast<int>(sig->numParams())) {
         return reject();
     }
 
@@ -6601,7 +6603,7 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
         && !qore_ir_body_is_context_free(inst->variant, *callee_ir);
     int8_t eligible_state = native_ref_callee ? QORE_IR_INLINE_NATIVE_REF_CALL
         : callee_ir->direct_params_eligible
-            && nargs >= static_cast<int>(sig->numParams())
+            && nargs == static_cast<int>(sig->numParams())
             && qore_ir_callee_single_variant(inst->func)
         ? QORE_IR_INLINE_DIRECT_PARAMS : QORE_IR_INLINE_BOXED_PARAMS;
     inst->inline_ir_state.store(eligible_state, std::memory_order_release);
@@ -8779,9 +8781,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     // an entry has a variant, IR and a signature: it is made only with them
     bool use_cached_metadata = closure_inline_cache.serial == uf->getSerial()
         && closure_inline_cache.caller_pgm == caller_pgm
-        && ((closure_inline_cache.direct_params_eligible
-                && nargs >= static_cast<int>(closure_inline_cache.num_params))
-            || nargs == static_cast<int>(closure_inline_cache.num_params));
+        && nargs == static_cast<int>(closure_inline_cache.num_params);
 #ifdef DEBUG
     // a closure function whose variant is at the address of the one cached but with another serial is another closure
     // function; counted for tests that reproduce the reuse of a freed closure's addresses
@@ -8821,8 +8821,9 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
                 // an inlined call has no frame of its own on the thread-local variable stack
                 || callee_ir->needs_call_frame
                 || callee_ir->hasTypeSpecialization()
-                || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                    && nargs != static_cast<int>(sig->numParams()))) {
+                // a call with excess arguments gives them to argv on the call path, which releases them in the
+                // AST interpreter's order (qore#8300)
+                || nargs != static_cast<int>(sig->numParams())) {
             return false;
         }
         num_params = sig->numParams();
@@ -8916,7 +8917,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
 
     // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(num_params) && qore_ir_direct_params_accept_args_inline(sig, args);
+        && nargs == static_cast<int>(num_params) && qore_ir_direct_params_accept_args_inline(sig, args);
     qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);

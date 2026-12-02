@@ -67,7 +67,7 @@ class DirectParamsTest inherits QUnit::Test {
         }
         assertEq(expected(CounterFixture), ExecModeHarness::run(command(CounterFixture, "ir")));
         # without direct parameters, no call takes them
-        string none = (map regex_subst($1, ": all$", ": none"), expected(CounterFixture).split("\n")).join("\n");
+        string none = replace(expected(CounterFixture), ": all\n", ": none\n");
         assertEq(none, ExecModeHarness::run("QORE_DISABLE_IR_DIRECT_PARAMS=1 " + command(CounterFixture, "ir")));
     }
 
