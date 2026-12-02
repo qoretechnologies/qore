@@ -28881,7 +28881,7 @@ static QoreValue f_dbg_release_data_breakpoint_gate(const QoreListNode* params, 
 }
 
 //! Debug-only: stops the next write of a member of an object that a data breakpoint watches (qore#5565)
-/** The write stops after it has been noted for the data breakpoints and before the value is stored, until
+/** The write stops once it has been noted for the data breakpoints, which is after the value is stored, until
     dbg_release_data_breakpoint_note_gate() is called; dbg_wait_data_breakpoint_note_gate() waits until it has
     stopped.  DEBUG builds only.
 */

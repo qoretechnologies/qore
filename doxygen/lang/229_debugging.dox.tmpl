@@ -217,9 +217,9 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     - A path through an object watches a member of the object: <tt>("o", "count")</tt> watches the member \c count of
       the object in the variable \c o, and <tt>("h", "obj", "list", 2)</tt> the element \c 2 of the member \c list
       of the object in the key \c obj of \c h.  The data breakpoint is anchored at the innermost object of the path,
-      which it does not keep alive, so it watches that object also when the variable is assigned another value; the
-      thread of any program that changes the member is stopped, also in another thread or with another variable
-      that holds the object.  When the object is deleted, the data breakpoint ends
+      which it does not keep alive, so it watches that object also when the variable is assigned another value; a
+      thread of the program that changes the member is stopped, also in another thread or with another variable
+      that holds the object (a writer in the code of another program is reported as below).  When the object is deleted, the data breakpoint ends
       (@ref Qore::DataBreakpointInfo::end_reason "end_reason" \c "object").  The members that a class reads and
       writes with accessors and the private:internal members of other classes cannot be watched.  A debugger watches
       the members that it can read with the reflection module: the code to which the language's member access applies

@@ -155,6 +155,15 @@ public:
         addMemberNotificationImpl(b, o, member);
     }
 
+    //! notes the write of a member of an object that a data breakpoint watches when the lock is released, after the
+    //! value is stored (qore_data_watch_note_object_write(), qore#5565)
+    /** @param o the object, compared by address only
+    */
+    DLLLOCAL static void addDataWatchNoteImpl(AutoVLock* b, const QoreObject* o);
+    DLLLOCAL void addDataWatchNote(const QoreObject* o) {
+        addDataWatchNoteImpl(b, o);
+    }
+
     //! drops the member notifications added, for a store that is made again, which adds them again (qore#7391)
     /** Notifications that a lock handoff pinned are kept: they hold references that are released with them
     */

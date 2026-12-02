@@ -55,6 +55,22 @@ struct qore_avl_private {
     qore_notify_list_t *notify_list;
     // A detached parent can disappear during a native callback. Only handoffs pin notification receivers.
     bool pinned = false;
+    //! the objects watched by data breakpoints whose members the lvalue wrote, noted for the data breakpoints when the
+    //! lock is released, after the values are stored (qore#5565); compared by address only, never dereferenced
+    std::vector<const QoreObject*>* data_watch_objs = nullptr;
+
+    DLLLOCAL void addDataWatchObject(const QoreObject* obj) {
+        if (!data_watch_objs) {
+            data_watch_objs = new std::vector<const QoreObject*>;
+        } else {
+            for (const QoreObject* o : *data_watch_objs) {
+                if (o == obj) {
+                    return;
+                }
+            }
+        }
+        data_watch_objs->push_back(obj);
+    }
 
     DLLLOCAL void pin() {
         if (pinned || !notify_list) {
@@ -72,6 +88,7 @@ struct qore_avl_private {
     DLLLOCAL ~qore_avl_private() {
         if (notify_list)
             delete notify_list;
+        delete data_watch_objs;
     }
 
     DLLLOCAL void add(QoreObject* obj, const char* mem) {
@@ -130,6 +147,13 @@ AutoVLock::AutoVLock(ExceptionSink* n_xsink) : o(0), xsink(n_xsink), priv(0) {
 AutoVLock::~AutoVLock() {
     //printd(5, "AutoVLock::~AutoVLock() this=%p size=%d\n", this, size());
     del();
+    // the writes of the members of watched objects are noted after the lock is released, so after the values are
+    // stored, and before the member notifications run code, which can have debugger events (qore#5565)
+    if (priv && priv->data_watch_objs) {
+        for (const QoreObject* o : *priv->data_watch_objs) {
+            qore_data_watch_note_object_write(o);
+        }
+    }
     if (priv && priv->notify_list) {
         ExceptionSink xsink2;
 
@@ -201,6 +225,13 @@ void qore_auto_vlock_ops::addMemberNotificationImpl(AutoVLock* b, QoreObject* ob
     }
 
     b->priv->add(obj, member);
+}
+
+void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const QoreObject* obj) {
+    if (!b->priv) {
+        b->priv = new qore_avl_private;
+    }
+    b->priv->addDataWatchObject(obj);
 }
 
 void qore_auto_vlock_ops::dropMemberNotificationsImpl(AutoVLock* b) {

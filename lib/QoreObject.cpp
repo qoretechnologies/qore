@@ -1069,7 +1069,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
 
 void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
     // the members of a shared object cannot be changed by sandboxed code (qore#6843)
-    if (checkSharedChange(nullptr, xsink)) {
+    if (checkSharedChange(nullptr, xsink, false, &vl)) {
         return;
     }
     return mergeImpl<false>(o, vl, sdh, xsink, {});
@@ -1077,7 +1077,7 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
 
 void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    if (checkSharedChange(nullptr, xsink)) {
+    if (checkSharedChange(nullptr, xsink, false, &vl)) {
         return;
     }
     return mergeImpl<true>(o, vl, sdh, xsink, policy);
@@ -1148,7 +1148,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
     // the members of a shared object cannot be changed by sandboxed code (qore#6843)
-    if (checkSharedChange(nullptr, xsink)) {
+    if (checkSharedChange(nullptr, xsink, false, &vl)) {
         return;
     }
     return mergeImpl<false>(h, vl, sdh, xsink, {});
@@ -1156,7 +1156,7 @@ void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefH
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
-    if (checkSharedChange(nullptr, xsink)) {
+    if (checkSharedChange(nullptr, xsink, false, &vl)) {
         return;
     }
     return mergeImpl<true>(h, vl, sdh, xsink, policy);
@@ -1202,13 +1202,21 @@ bool qore_shared_object_trace() {
 }
 }
 
-int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const {
+int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del, AutoVLock* vl,
+        bool* note_after) const {
     uint8_t gate = write_gate.load(std::memory_order_relaxed);
-    // a member of an object that a data breakpoint watches: the thread compares the watches of the object at its
-    // next debugger event (qore#5565); the write is noted before it is checked, which can only cause a comparison
-    // that finds no change
+    // a member of an object that a data breakpoint watches (qore#5565): the write is noted after the value is stored,
+    // when the lvalue's lock is released or by the caller, so that a comparison that a record of the write starts
+    // finds the new value; a write that is refused below is noted too, which can only cause a comparison that finds
+    // no change
     if (gate & WG_WATCHED) {
-        qore_data_watch_note_object_write(obj);
+        if (vl) {
+            qore_auto_vlock_ops(vl).addDataWatchNote(obj);
+        } else if (note_after) {
+            *note_after = true;
+        } else {
+            qore_data_watch_note_object_write(obj);
+        }
     }
     if (!(gate & WG_SHARED)) {
         return 0;
@@ -2348,8 +2356,19 @@ QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key,
             check_access ? SW_CHECK : SW_SELF, &declared)) {
         return QoreValue();
     }
+    // the removal of a member of an object that a data breakpoint watches is noted when this function returns, after
+    // the member is removed and the object's lock is released (qore#5565)
+    struct DataWatchNoteAfter {
+        const QoreObject* obj;
+        bool note = false;
+        ~DataWatchNoteAfter() {
+            if (note) {
+                qore_data_watch_note_object_write(obj);
+            }
+        }
+    } dw_note_after{obj};
     // a member of a shared object cannot be removed by sandboxed code (qore#6843)
-    if (checkSharedChange(key, xsink)) {
+    if (checkSharedChange(key, xsink, false, nullptr, &dw_note_after.note)) {
         return QoreValue();
     }
 
@@ -2461,7 +2480,7 @@ QoreValue qore_object_private::takeMember(LValueHelper& lvh, const char* key, bo
         return QoreValue();
     }
     // a member of a shared object cannot be removed by sandboxed code (qore#6843)
-    if (checkSharedChange(key, lvh.vl.xsink)) {
+    if (checkSharedChange(key, lvh.vl.xsink, false, &lvh.vl)) {
         return QoreValue();
     }
 
@@ -2553,7 +2572,7 @@ void qore_object_private::takeMembers(QoreLValueGeneric& rv, LValueHelper& lvh, 
         bool for_delete) {
     lvh.disableMemberWriteBack();
     // the members of a shared object cannot be removed by sandboxed code (qore#6843)
-    if (checkSharedChange(nullptr, lvh.vl.xsink)) {
+    if (checkSharedChange(nullptr, lvh.vl.xsink, false, &lvh.vl)) {
         return;
     }
     // members held in external storage are taken one at a time, as their accessors and gates run without locks; so
@@ -2892,7 +2911,7 @@ QORE_INTERN_ALWAYS_INLINE int qore_object_private::getLValueImpl(const char* key
         return -1;
     }
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843)
-    if (!lvh.isReadValueOnly() && checkSharedChange(key, xsink)) {
+    if (!lvh.isReadValueOnly() && checkSharedChange(key, xsink, false, &lvh.vl)) {
         return -1;
     }
 
@@ -3202,7 +3221,7 @@ int qore_object_private::getLValueResolvedPrehashed(const char* key,
         const qore_class_private* class_ctx, LValueHelper& lvh,
         bool for_remove, ExceptionSink* xsink) {
     // a member of a shared object is resolved to be written, unless the value of a reference is only read (qore#6843)
-    if (!lvh.isReadValueOnly() && checkSharedChange(key, xsink)) {
+    if (!lvh.isReadValueOnly() && checkSharedChange(key, xsink, false, &lvh.vl)) {
         return -1;
     }
     // a declared member held in external storage is bound to a temporary that is written with its setter
@@ -3383,20 +3402,8 @@ void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink
 
 // here if class_ctx is set it means that the member is an internal member and also that class_ctx is the current
 // runtime class context
-void qore_object_private::setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
-        ExceptionSink* xsink) {
-    // one test for a constant of the whole process (qore#6749) and an object that a data breakpoint watches
-    // (qore#5565): the write of another object runs the instructions that it ran before
-    if (write_gate.load(std::memory_order_relaxed) & (WG_PROCESS_CONSTANT | WG_WATCHED)) [[unlikely]] {
-        // a constant of the whole process gets no member from any code; the value is consumed in any case
-        if (process_constant) {
-            val.discard(xsink);
-            raiseProcessConstantWrite(key, xsink);
-            return;
-        }
-        // the C++ API writes the member: the thread compares the watches of the object at its next debugger event
-        qore_data_watch_note_object_write(obj);
-    }
+QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qore_class_private* class_ctx,
+        const char* key, QoreValue val, ExceptionSink* xsink) {
     // a declared member held in external storage is written with its setter; the value is consumed in any case
     {
         const qore_class_private* cls = qore_class_private::get(*theclass);
@@ -3456,6 +3463,25 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
     old_value.discard(xsink);
 }
 
+void qore_object_private::setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
+        ExceptionSink* xsink) {
+    // one test for a constant of the whole process (qore#6749) and an object that a data breakpoint watches
+    // (qore#5565): the write of another object runs the instructions that it ran before
+    if (write_gate.load(std::memory_order_relaxed) & (WG_PROCESS_CONSTANT | WG_WATCHED)) [[unlikely]] {
+        // a constant of the whole process gets no member from any code; the value is consumed in any case
+        if (process_constant) {
+            val.discard(xsink);
+            raiseProcessConstantWrite(key, xsink);
+            return;
+        }
+        // the C++ API writes the member: the write is noted for the data breakpoints after the value is stored
+        setValueStoreIntern(class_ctx, key, val, xsink);
+        qore_data_watch_note_object_write(obj);
+        return;
+    }
+    setValueStoreIntern(class_ctx, key, val, xsink);
+}
+
 QoreValue qore_object_private::getMemberValueForDataWatch(const char* member, bool& deleted) const {
     QoreSafeVarRWReadLocker sl(rml);
     if (status == OS_DELETED) {
@@ -3474,27 +3500,40 @@ int qore_object_private::checkMemberForDataWatch(const char* member, ExceptionSi
             "(a member gate or accessors), so it cannot be watched", member, theclass->getName());
         return -1;
     }
-    // the watch reads the member as the debugger's reads through reflection do (NormalMember::getValue()): for the
-    // code to which the language's member access applies, the object's Program must be readable, and a member that is
-    // not public must be one that the language lets the code use, of an object that it owns (qore#7033); other code
-    // may read any member
+    // the watch reads the member as the debugger's reads through reflection do (NormalMember::getValue()), with the
+    // privileges of the calling code: the object's Program must be readable for it, its sandboxing restrictions and
+    // those of the object's Program must allow the class, and a member that is not public must be one that the
+    // language lets it use (for code to which the language's member access applies), of an object that it owns
+    // (qore#7033)
     {
         QoreReflectionCaller caller;
-        if (caller.appliesMemberAccess()) {
-            if (caller.checkProgramAccess(obj->getProgram(), "watch the members of objects of",
-                    QoreReflectionCaller::Access::Value, xsink)) {
+        const QoreProgram* opgm = obj->getProgram();
+        if (caller.checkProgramAccess(opgm, "watch the members of objects of", QoreReflectionCaller::Access::Value,
+                xsink)) {
+            return -1;
+        }
+        bool caller_refused = false;
+        if (!caller.allowsDomain(theclass->getDomain(), opgm, &caller_refused)) {
+            xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the "
+                "members of the '%s' class", caller_refused ? "current Program" : "the class's Program's",
+                theclass->getName());
+            return -1;
+        }
+        const QoreMemberInfo* info = cls->members.find(member);
+        if (info && info->access > Public) {
+            const qore_class_private* decl = info->getClass();
+            const QoreClass* dcls = decl ? decl->cls : theclass;
+            if (!caller.canUseObjectElementClass(*obj, *dcls)) {
+                xsink->raiseException("REFLECTION-ACCESS-ERROR", "member '%s' of class '%s' is reached through a "
+                    "class inherited with private:internal, which the calling code may not use", member,
+                    theclass->getName());
                 return -1;
             }
-            const QoreMemberInfo* info = cls->members.find(member);
-            if (info && info->access > Public) {
-                const qore_class_private* decl = info->getClass();
-                if (caller.checkClassElementAccess(decl ? decl->cls : theclass, info->access, "member", member,
-                        xsink)) {
-                    return -1;
-                }
-                if (qore_check_caller_owns_object(*obj, "watch a non-public member of", xsink)) {
-                    return -1;
-                }
+            if (caller.checkClassElementAccess(dcls, info->access, "member", member, xsink)) {
+                return -1;
+            }
+            if (qore_check_caller_owns_object(*obj, "watch a non-public member of", xsink)) {
+                return -1;
             }
         }
     }

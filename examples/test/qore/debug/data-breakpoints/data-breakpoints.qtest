@@ -333,7 +333,7 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("exception", \exceptionTest());
         addTestCase("writing thread stops", \threadTest());
         addTestCase("no lock held while comparing", \compareGateTest());
-        addTestCase("a foreign write of a member compared before it is stored", \noteGateTest());
+        addTestCase("a foreign write of a member is recorded after it is stored", \noteGateTest());
         addTestCase("invalid targets", \invalidTest());
         addTestCase("access types", \accessTest());
         addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
@@ -938,24 +938,22 @@ class DataBreakpointTest inherits QUnit::Test {
         call_function("dbg_arm_data_breakpoint_note_gate");
         on_error call_function("dbg_release_data_breakpoint_note_gate");
         Queue written();
-        # a thread of the test's Program, which no debugger debugs: the write is recorded, and stops before the member
-        # is stored
+        # a thread of the test's Program, which no debugger debugs: it stops at the gate when the write has been
+        # recorded, which is after the member is stored
         background sub () {
             o.x = 5;
             written.push(gettid());
         }();
         assertTrue(call_function("dbg_wait_data_breakpoint_note_gate", 60000), "the write reached the gate");
-        # a debugged thread takes the record and compares the member, which still has its old value
-        pgm.callFunction("step");
-        assertEq((), d.foreignEvents());
-        call_function("dbg_release_data_breakpoint_note_gate");
-        int wtid = written.get(60000);
-        # the next event compares the member again, and finds the change
+        # a debugged thread takes the record and compares the member, which has its new value already
         pgm.callFunction("step");
         list<hash<auto>> ev = d.foreignEvents();
         assertEq(1, ev.size());
         assertEq(0, ev[0].hits[0].old_value);
         assertEq(5, ev[0].hits[0].new_value);
+        assertTrue(ev[0].hits[0].foreign);
+        call_function("dbg_release_data_breakpoint_note_gate");
+        int wtid = written.get(60000);
         assertEq(wtid, ev[0].hits[0].writer_tid);
         assertEq((), d.dataEvents());
         # the change is reported once

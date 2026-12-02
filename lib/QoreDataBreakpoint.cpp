@@ -120,7 +120,7 @@ const char* dw_kind_name(DataWatchKind k) {
 
 //! the watched global variables and objects that a thread wrote since its last debugger event
 /** Filled by qore_data_watch_note_write() and qore_data_watch_note_object_write() while the lock of the variable is
-    held or before the member is written: it never allocates and never fails; a thread that wrote more anchors than it
+    held or after the member is stored: it never allocates and never fails; a thread that wrote more anchors than it
     can hold compares all the watches of global variables and members at its next event
 */
 struct DataWatchWrites {
@@ -185,9 +185,13 @@ DataWatchForeignSlot dw_foreign_ring[DW_FOREIGN_RING];
 //! the sequence number of the last record of a foreign writer; the registries compare it with the last one they
 //! processed at each event (one relaxed load)
 std::atomic<uint64_t> dw_foreign_seq{0};
+//! the number of registries with a watch of a global variable or a member (counted in dw_watch_registries): with
+//! one, a write of a watched anchor made at the events of a Program with watches is recorded for no other Program
+//! (see dw_note()); one relaxed load
+std::atomic<unsigned> dw_watching_registries{0};
 
 //! records a write for the Programs whose debugger events the writer does not have
-/** Never allocates and never fails: called while the lock of the variable is held, or before a member is written.
+/** Never allocates and never fails: called while the lock of the variable is held, or after a member is stored.
     The fields are stored with release ordering after the sequence number is taken: a reader that loads a field of a
     later record in the same slot then also sees the later sequence number (see QoreDataWatchRegistry::check())
 
@@ -213,8 +217,8 @@ void dw_note(const void* anchor) {
         return;
     }
     // the thread compares the watches of its Program at its next event; the write is a foreign write for the other
-    // Programs that watch the anchor
-    if (data_watch_writes.add(anchor, tlpd->pgm)) {
+    // Programs that watch the anchor, if another Program has watches of global variables or members
+    if (data_watch_writes.add(anchor, tlpd->pgm) && dw_watching_registries.load(std::memory_order_relaxed) > 1) {
         dw_note_foreign(anchor, tlpd->pgm);
     }
 }
@@ -263,17 +267,39 @@ bool dw_is_nan(const QoreValue& v) {
     }
 }
 
+//! the number of the watches of global variables and members of each registry, under dw_watched_vars_lock
+std::unordered_map<const QoreDataWatchRegistry*, unsigned> dw_watch_registries;
+
+//! counts a watch of a global variable or member of the registry; dw_watched_vars_lock must be held
+void dw_registry_ref(const QoreDataWatchRegistry* reg) {
+    if (++dw_watch_registries[reg] == 1) {
+        dw_watching_registries.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+//! uncounts a watch of a global variable or member of the registry; dw_watched_vars_lock must be held
+void dw_registry_unref(const QoreDataWatchRegistry* reg) {
+    auto i = dw_watch_registries.find(reg);
+    assert(i != dw_watch_registries.end());
+    if (!--i->second) {
+        dw_watch_registries.erase(i);
+        dw_watching_registries.fetch_sub(1, std::memory_order_relaxed);
+    }
+}
+
 //! counts a watch of the variable and sets its watched flag; the caller holds a reference to the variable
-void dw_watched_var_ref(const Var* v) {
+void dw_watched_var_ref(const Var* v, const QoreDataWatchRegistry* reg) {
     std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    dw_registry_ref(reg);
     if (++dw_watched_vars[v] == 1) {
         v->setWatched(true);
     }
 }
 
 //! uncounts a watch of the variable and clears its watched flag with the last one
-void dw_watched_var_unref(const Var* v) {
+void dw_watched_var_unref(const Var* v, const QoreDataWatchRegistry* reg) {
     std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    dw_registry_unref(reg);
     auto i = dw_watched_vars.find(v);
     assert(i != dw_watched_vars.end());
     if (!--i->second) {
@@ -283,16 +309,18 @@ void dw_watched_var_unref(const Var* v) {
 }
 
 //! counts a watch of a member of the object and sets its watched bit; the caller holds a weak reference to it
-void dw_watched_obj_ref(QoreObject* o) {
+void dw_watched_obj_ref(QoreObject* o, const QoreDataWatchRegistry* reg) {
     std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    dw_registry_ref(reg);
     if (++dw_watched_objs[o] == 1) {
         qore_object_private::get(*o)->setWatched(true);
     }
 }
 
 //! uncounts a watch of a member of the object and clears its watched bit with the last one
-void dw_watched_obj_unref(QoreObject* o) {
+void dw_watched_obj_unref(QoreObject* o, const QoreDataWatchRegistry* reg) {
     std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    dw_registry_unref(reg);
     auto i = dw_watched_objs.find(o);
     assert(i != dw_watched_objs.end());
     if (!--i->second) {
@@ -540,7 +568,7 @@ void data_watch_compare_gate() {
 //! the gate of qore_dbg_arm_data_watch_note_gate() (tests)
 DataWatchCompareGate dw_note_gate;
 
-//! stops the write of a member of a watched object at the armed gate, after it is noted and before it is stored
+//! stops the write of a member of a watched object at the armed gate, once it is noted (after the value is stored)
 void data_watch_note_gate() {
     std::unique_lock<std::mutex> ul(dw_note_gate.m);
     if (!dw_note_gate.armed) {
@@ -647,12 +675,9 @@ struct QoreDataWatchRegistry::Watch {
     std::string member;
     //! true once the watch of the object is counted in dw_watched_objs
     bool obj_counted = false;
-    //! true from a record of a foreign write of the member until a comparison finds a change: the record is made
-    //! before the member is stored, so a comparison made in between finds the old value, and the watch is compared at
-    //! every event until the change is found
-    bool foreign_dirty = false;
-    //! the thread of the foreign write of \a foreign_dirty
-    int foreign_dirty_tid = 0;
+
+    //! the registry of the watch, for the counts of dw_watch_registries
+    const QoreDataWatchRegistry* reg = nullptr;
 
     //! the most elements and keys that the value can have
     size_t max_elements = QORE_DATA_BREAKPOINT_MAX_ELEMENTS;
@@ -801,13 +826,13 @@ void QoreDataWatchRegistry::release(std::unique_ptr<Watch> w) {
     ExceptionSink xsink;
     if (w->gvar) {
         if (w->counted) {
-            dw_watched_var_unref(w->gvar);
+            dw_watched_var_unref(w->gvar, w->reg);
         }
         w->gvar->deref(&xsink);
     }
     if (w->obj) {
         if (w->obj_counted) {
-            dw_watched_obj_unref(w->obj);
+            dw_watched_obj_unref(w->obj, w->reg);
         }
         w->obj->tDeref();
     }
@@ -871,6 +896,7 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
     }
 
     std::unique_ptr<Watch> w(new Watch);
+    w->reg = this;
     // releases the watch if it is not added
     struct WatchGuard {
         std::unique_ptr<Watch>& w;
@@ -1126,7 +1152,7 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
         // the bit is set before the snapshot: a write after the snapshot notes its thread; a check adds no watch, so
         // it does not change the object
         if (!check) {
-            dw_watched_obj_ref(aobj);
+            dw_watched_obj_ref(aobj, this);
             w->obj_counted = true;
         }
         bool deleted;
@@ -1147,7 +1173,7 @@ unsigned QoreDataWatchRegistry::add(QoreProgram* pgm, const QoreHashNode* target
             // the flag is set before the snapshot: a write after the snapshot notes its thread; a check adds no
             // watch, so it does not change the variable
             if (!check) {
-                dw_watched_var_ref(storage);
+                dw_watched_var_ref(storage, this);
                 w->counted = true;
             }
             root_holder = storage->eval();
@@ -1642,16 +1668,6 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                                 }
                             }
                         }
-                        if (w.kind == DW_MEMBER) {
-                            if (fgn) {
-                                // the member is stored after the record is made: compared until a change is found
-                                w.foreign_dirty = true;
-                                w.foreign_dirty_tid = wtid;
-                            } else if (w.foreign_dirty) {
-                                fgn = true;
-                                wtid = w.foreign_dirty_tid;
-                            }
-                        }
                         if (!fgn) {
                             continue;
                         }
@@ -1693,17 +1709,20 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
         }
     }
     // the writes that the thread made at the events of this Program are recorded again for the other Programs that
-    // watch the anchors: they got a record when an anchor was first noted since the last event, and none of the later
-    // writes, whose value they compare now.  A write that the thread made at the events of another Program is kept for
-    // the next event of that Program, unless the set has overflowed (every watch of a global variable or member of
-    // this Program was compared then); a write of an anchor that no watch watches any more is dropped
+    // watch the anchors, if another Program has watches of global variables or members: they got a record when an
+    // anchor was first noted since the last event, and none of the later writes, whose value they compare now.  A
+    // write that the thread made at the events of another Program is kept for the next event of that Program, unless
+    // the set has overflowed (every watch of a global variable or member of this Program was compared then); a write
+    // of an anchor that no watch watches any more is dropped
+    bool others = dw_watching_registries.load(std::memory_order_relaxed) > 1;
     for (unsigned wi = 0; wi < writes.n; ++wi) {
-        if (!dw_anchor_watched(writes.anchors[wi])) {
+        bool own = writes.pgms[wi] == pgm;
+        if ((own && !others) || (!own && writes.overflow) || !dw_anchor_watched(writes.anchors[wi])) {
             continue;
         }
-        if (writes.pgms[wi] == pgm) {
+        if (own) {
             dw_note_foreign(writes.anchors[wi], pgm);
-        } else if (!writes.overflow) {
+        } else {
             tw.add(writes.anchors[wi], writes.pgms[wi]);
         }
     }
@@ -1879,8 +1898,6 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     ++w.gen;
                 }
                 if (c.hit) {
-                    // the change of the foreign write was found
-                    w.foreign_dirty = false;
                     c.target = w.target->hashRefSelf();
                     if (c.foreign) {
                         foreign_hits = true;

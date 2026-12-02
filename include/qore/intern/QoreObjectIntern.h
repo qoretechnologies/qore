@@ -513,21 +513,28 @@ public:
         @param mem the member to change, or nullptr if the whole object is deleted or its members are changed together
         @param xsink for the exception
         @param del true if the object is deleted
+        @param vl the lock of the lvalue that writes the member, if any: the write of a member of an object that a
+        data breakpoint watches is noted when it is released, after the value is stored (qore#5565)
+        @param note_after if not null and \a vl is null, set to true for an object that a data breakpoint watches:
+        the caller notes the write (qore_data_watch_note_object_write()) after the value is stored; with neither, the
+        write is noted now
     */
-    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false) const {
+    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false, AutoVLock* vl = nullptr,
+            bool* note_after = nullptr) const {
         // one test for both bits: a write of an object that is neither shared nor watched runs the instructions that
         // it ran before data breakpoints watched objects (qore#5565)
         if (!(write_gate.load(std::memory_order_relaxed) & (WG_SHARED | WG_WATCHED))) [[likely]] {
             return 0;
         }
-        return checkSharedChangeIntern(mem, xsink, del);
+        return checkSharedChangeIntern(mem, xsink, del, vl, note_after);
     }
 
     //! checkSharedChange() for an object marked as shared or watched by a data breakpoint
-    /** A watched object notes the writing thread (qore_data_watch_note_object_write()) for the data breakpoints of
-        the debugger (qore#5565), then a shared object is checked
+    /** A watched object notes the write for the data breakpoints of the debugger (qore#5565), after the value is
+        stored where the caller allows it, then a shared object is checked
     */
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del,
+            AutoVLock* vl, bool* note_after) const;
 
     //! Runs \a update with the object writable for the code of the Program that calls it; see
     //! SandboxManager::updateSharedObject()
@@ -955,6 +962,10 @@ public:
     DLLLOCAL void setValue(const char* key, QoreValue val, ExceptionSink* xsink);
 
     DLLLOCAL void setValueIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
+            ExceptionSink* xsink);
+
+    //! the store of setValueIntern(), inline in both of its paths
+    DLLLOCAL void setValueStoreIntern(const qore_class_private* class_ctx, const char* key, QoreValue val,
             ExceptionSink* xsink);
 
     DLLLOCAL int checkMemberAccess(const char* mem, const qore_class_private* class_ctx,

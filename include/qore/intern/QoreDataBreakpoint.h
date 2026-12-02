@@ -186,8 +186,8 @@ DLLLOCAL void qore_dbg_arm_data_watch_compare_gate();
 DLLLOCAL bool qore_dbg_wait_data_watch_compare_gate(int64 timeout_ms);
 //! Debug-only: lets the comparison stopped at the gate go on, and disarms the gate
 DLLLOCAL void qore_dbg_release_data_watch_compare_gate();
-//! Debug-only: stops the next write of a member of a watched object after the write is noted and before the value is
-//! stored, until released (qore#5565, tests)
+//! Debug-only: stops the next write of a member of a watched object once the write is noted (after the value is
+//! stored), until released (qore#5565, tests)
 DLLLOCAL void qore_dbg_arm_data_watch_note_gate();
 //! Debug-only: waits up to \a timeout_ms milliseconds for a write to stop at the note gate; returns true if one did
 DLLLOCAL bool qore_dbg_wait_data_watch_note_gate(int64 timeout_ms);

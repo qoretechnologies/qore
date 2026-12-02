@@ -176,9 +176,14 @@ int sub watch_local(string var, *list<auto> path, *int max_elements) {
     });
 }
 
-sub show(string title) {
+#! prints the events since the last call; sorted for events whose order depends on the execution mode
+sub show(string title, bool sorted = False) {
     printf("%s:\n", title);
-    map printf("  %s\n", $1), dbg.take();
+    list<string> l = dbg.take();
+    if (sorted) {
+        l = sort(l);
+    }
+    map printf("  %s\n", $1), l;
 }
 
 sub try_add(string title, hash<DataBreakpointTarget> t) {
@@ -315,7 +320,9 @@ sub other_debugged_program() {
     # the other Program's write stops the thread at the other Program's next event, and is a foreign write for this one
     p3.callFunction("write_gi", 13);
     n++;
-    show("data breakpoints of two programs");
+    # whether this Program's foreign event or the other Program's stop for the second write comes first depends on
+    # whether the debugger callback of the other Program's event has events of its own
+    show("data breakpoints of two programs", True);
     dbg.removeDataBreakpoint(p3.getProgram(), id2);
     dbg.removeDataBreakpoint(pgm, id1);
 }
