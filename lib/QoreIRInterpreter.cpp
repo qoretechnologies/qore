@@ -25326,8 +25326,8 @@ enum class IRArithOperandKind : unsigned char {
 };
 
 //! returns the kind of an operand of a generic arithmetic or bitwise opcode for ir_generic_arith_fast()
-/** Only the inline representations: an int out of the inline range and a float stored as a node are Other, as is a
-    pointer to the NOTHING node, and the operator node computes their operations
+/** Only the inline representations: an int out of the inline range and a float stored as a node are Other, and the
+    operator node computes their operations
 */
 static inline IRArithOperandKind ir_arith_operand_kind(const QoreValue& v) {
     if (v.isInt()) {

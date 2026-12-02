@@ -78,8 +78,11 @@ sub optional() {
 }
 
 sub show(string label, int f, int n) {
-    int df = call_function("dbg_ir_generic_arith_fast_evals") - f;
-    int dn = call_function("dbg_ir_generic_arith_node_evals") - n;
+    # read into int locals first: the subtraction of an untyped call result would be a generic operation itself
+    int cf = call_function("dbg_ir_generic_arith_fast_evals");
+    int cn = call_function("dbg_ir_generic_arith_node_evals");
+    int df = cf - f;
+    int dn = cn - n;
     printf("%s: %d %d\n", label, df, dn);
 }
 

@@ -184,6 +184,10 @@ sub optional() {
     }
 }
 
+# the operators convert some operands to dates in the local time zone (ex: NOTHING + a date); the expected output is
+# that of this zone, whatever the zone of the machine
+TimeZone::setRegion("Europe/Prague");
+
 list<auto> vals = operands();
 locals(vals);
 calls(vals);
