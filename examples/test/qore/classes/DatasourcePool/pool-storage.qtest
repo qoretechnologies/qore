@@ -116,7 +116,7 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
         Queue ready();
         Counter release(1);
         Counter done();
-        list<hash<ExceptionInfo>> errs;
+        list<hash<ExceptionInfo>> errs = ();
         Mutex m();
         for (int i = 0; i < count; ++i) {
             done.inc();
