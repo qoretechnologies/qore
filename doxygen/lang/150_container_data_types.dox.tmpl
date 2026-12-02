@@ -762,7 +762,29 @@ string host = config.at("host");        # raises HASH-KEY-ERROR if "host" is not
 int timeout = config.get("timeout", 30); # 30 if "timeout" is not in the hash
     @endcode
 
-    A hash whose \c "at" or \c "get" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it instead of the pseudo-method, as for every pseudo-method of a hash; where a hash can hold such keys, use @ref <hash>::hasKey() "hasKey()" and the @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>).
+    @anchor hash_code_member_calls
+    A method call of a hash (<tt>h.name(args)</tt>) calls the @ref closure "closure" or the
+    @ref call_reference "call reference" that the hash holds under the key \c name, if any, with the arguments of the
+    call, and otherwise the pseudo-method of the name.  A call through an expression of a hash type that names a
+    pseudo-method whose signature accepts the arguments of the call is checked at parse time as a call of the
+    pseudo-method; it has the pseudo-method's return type only when the hash cannot hold code under the key.  A call
+    that the pseudo-method does not accept (such as a call of a closure under the key \c "get" without arguments) is
+    resolved at run time instead when the hash can hold code under the key: when its values can be code (\c hash,
+    <tt>hash<auto></tt>, <tt>*hash</tt>, <tt>hash<string, code></tt>), or for a @ref hashdecl "hashdecl" with a member
+    of the name that can hold code, whose code type then gives the call its return type; otherwise (such as through a
+    <tt>hash<string, int></tt>, or a <tt>hash<auto></tt> variable assigned <tt>{"a": 1}</tt>, whose value is then a
+    <tt>hash<string, int></tt> that cannot be given code; see @ref pitfalls_narrowing and @ref auto_no_narrow) it is a
+    parse error.  A call through an expression without a declared type is resolved at run time:
+    @code{.py}
+int n = 0;
+hash<auto> counter = {"get": int sub () { return ++n; }, "x": 1};
+int v = counter.get();          # calls the closure: <hash>::get() requires a key and a default value
+int x = counter{"x"};           # reads the key
+bool b = counter.hasKey("get"); # reads the keys whatever the hash holds
+    @endcode
+    Where a hash can hold code under the name of a pseudo-method, use @ref <hash>::hasKey() "hasKey()" and the
+    @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>) to read its keys (since %Qore 3.0, a call that
+    the pseudo-method does not accept is resolved at run time).
 
     @section object Object
 

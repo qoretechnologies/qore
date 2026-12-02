@@ -26,6 +26,9 @@ hashdecl MyHash {
     @note
     - a \c hashdecl may not have the name \c "auto", this name has a special meaning in complex types
     - Each %Qore type has a "pseudo-class" associated with it; for hashes the type is @ref Qore::zzz8hashzzz9 "<hash>"; methods from the data type's "pseudo-class" can be run on any value of that type.
+    - a method call of a type-safe hash calls the code that the member of the name holds, if any, before a
+      pseudo-method (see @ref hash_code_member_calls): with a member declared as <tt>code<auto()> get;</tt>,
+      <tt>h.get()</tt> calls the member's code and has the return type of its code type
 
     @section hashdecl_creation Type-Safe Hash Creation
     When type-safe hashes are created, the hash is automatically populated with the values given by
