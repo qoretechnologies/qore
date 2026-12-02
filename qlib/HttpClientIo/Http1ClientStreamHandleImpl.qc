@@ -216,7 +216,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             # the connection of a request that asked for an upgrade is closed when the handle is released, unless
             # the caller takes its socket over (qore#7500)
             upgrade_requested = Http1ClientConnection::hasUpgradeHeader(headers);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             releaseReservationIfHeld();
             streaming = False;
@@ -282,7 +281,6 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             releaseReservationIfHeld();
             streaming = False;

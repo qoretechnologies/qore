@@ -130,9 +130,11 @@ public class HttpClientStreamHandle {
         /** The stream owns the reservation that @ref HttpClientConnectionManager::acquireStream() took for it and
             releases it exactly once: after the submit of its request returns, on success or failure, or when it
             abandons the request (a failed start, an expired wait for the connection, @ref cancel(), the destructor);
-            the submit of the connection releases no reservation (qore#7309).  Read and cleared only under
-            @ref lock, with @ref takeReservationLocked(), so that two threads (a request and @ref cancel()) cannot
-            both release it.
+            the submit of the connection releases no reservation (qore#7309).  It is set once, by
+            @ref markReservationHeld() before the handle is handed out, and afterwards only cleared, always under
+            @ref lock and together with the release, so that two threads (a request and @ref cancel()) cannot both
+            release it; a read without the lock (@ref releaseReservationIfHeld()) can therefore only see a stale
+            @ref True, which it checks again under the lock.
         */
         bool reservation_held = False;
 
@@ -602,8 +604,9 @@ public class HttpClientStreamHandle {
         that is used again after its reservation was released (for example after a start on a connection that was
         not ready) does not release the reservation of another request.
 
-        @note called before the handle is returned to its user, so no other thread can access it yet; after that, the
-        flag only changes from @ref True to @ref False (see @ref releaseReservationIfHeld())
+        @note Internal API: used by @ref HttpClientConnectionManager::acquireStream(), before the handle is returned
+        to its user, so no other thread can access it yet; after that, the flag only changes from @ref True to
+        @ref False (see @ref releaseReservationIfHeld()); a call on a handle in use breaks the reservation accounting
     */
     markReservationHeld() {
         reservation_held = True;
@@ -1029,6 +1032,7 @@ public class HttpClientStreamHandle {
 
         # Wait for connection to become ready
         if (!conn.isReady()) {
+            log(LoggerLevel::DEBUG, "request waits for its connection: %s %s", method, path);
             # The connect_timeout contract is enforced by the transport itself:
             # every protocol connection arms its own connect-phase deadline with
             # connect_timeout at creation (e.g. the QUIC handshake deadline that

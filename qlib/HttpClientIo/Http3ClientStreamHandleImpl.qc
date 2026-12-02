@@ -298,8 +298,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h3conn.submitRequestStreamingWithChannel(method, path, headers,
                 body, data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
-            # Reservation converted to active stream; release connection reservation
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
@@ -372,7 +370,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);

@@ -426,6 +426,10 @@ class HttpClientStreamReservationOwnerTest inherits QUnit::Test {
 
     #! The stream is cancelled while request() waits for a connection that does not become ready: the expired wait
     #! reports the cancellation and releases the reservation once
+    /** The cancel is made when request() starts to wait for the connection, and the request's deadline has passed
+        already, so the wait expires at once after the cancel, whatever the time request() takes to get there (the
+        same expiry as that of a wait that ran out of its time)
+    */
     testH2CancelDuringExpiredWait() {
         H2ProbeServer server(True);
         on_exit server.stop();
@@ -436,14 +440,17 @@ class HttpClientStreamReservationOwnerTest inherits QUnit::Test {
 
         (HttpClientStreamHandle a, HttpClientStreamHandle b) = getTwoStreams(mgr, server.getUrl());
         HttpClientConnection conn = a.getConnection();
-        logger.arm("waitForReady\\(\\)", sub () {
+        bool cancelled_in_wait = False;
+        logger.arm("request waits for its connection:", sub () {
             a.cancel();
+            cancelled_in_wait = True;
             # cancel() leaves the reservation to the thread that waits for the connection
             assertEq(2, conn.getPendingStreamCount(), "the reservation is kept while request() waits");
         });
-        # the server holds its SETTINGS frame: the wait for the connection ends when the request's deadline passes
-        a.setRequestDeadline(clock_get_monotonic_us() + 250000, 250ms);
+        # the server holds its SETTINGS frame, and the request's deadline has passed: the wait expires
+        a.setRequestDeadline(clock_get_monotonic_us() - 1000000, 1ms);
         assertThrows("HTTPCLIENT-CANCELLED", "cancelled during connection setup", \a.request(), ("GET", "/a"));
+        assertTrue(cancelled_in_wait, "the stream was cancelled when request() started to wait for the connection");
         assertEq(1, conn.getPendingStreamCount(), "the expired wait released the stream's reservation once");
         assertEq(HttpClientStreamState::Cancelled, a.getState(), "the stream is cancelled");
         assertThrows("HTTPCLIENT-STATE-ERROR", \a.request(), ("GET", "/a"));
