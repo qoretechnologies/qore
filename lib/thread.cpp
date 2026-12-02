@@ -5274,7 +5274,9 @@ QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const Qor
         dbg_stack_park.reader = thread_data.get();
         ++dbg_stack_park.generation;
         dbg_stack_park_armed.store(true, std::memory_order_relaxed);
-        if (!dbg_stack_park.cond.wait_for(lock, std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 0),
+        // at most a day, so that the deadline cannot overflow
+        int64 wait_ms = timeout_ms > 0 ? (timeout_ms < 86400000 ? timeout_ms : 86400000) : 0;
+        if (!dbg_stack_park.cond.wait_for(lock, std::chrono::milliseconds(wait_ms),
                 [] () { return dbg_stack_park.parked; })) {
             // no thread can park any more: a thread checks the flag with the lock held
             dbg_stack_park_armed.store(false, std::memory_order_relaxed);

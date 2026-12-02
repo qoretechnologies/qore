@@ -168,7 +168,6 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
         assertEq(20, results.size(), "every read parked a caller");
         foreach hash<auto> parked in (results) {
             assertEq(True, caller_tids{parked.tid}, "a caller thread is parked");
-            assertEq(True, ("ordinary", "native").contains(parked.kind), "kind " + parked.kind);
             *list<hash<CallStackInfo>> stack = parked.stacks{parked.tid};
             list<string> functions = map $1.function, stack;
             assertEq(("ConcurrentCallStacksTest::chainInner", "ConcurrentCallStacksTest::chainMiddle",

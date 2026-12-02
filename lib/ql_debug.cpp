@@ -41732,6 +41732,10 @@ static QoreValue f_dbg_jit_force_deopt(const QoreListNode* params, RuntimeConfig
     (a walk of the stack of a thread that keeps calling observes that thread after its next pop; see
     QoreThreadList::walkCallStack()).  Only one thread can wait in this function at a time.  DEBUG builds only.
 
+    The timeout covers the wait for a thread to park, not the read of the stacks, which takes the locks of the thread
+    list and of each thread's Program: a name of a call made while the thread holds one of them (a call made by a parse
+    commit of its Program, for example) would block the reader, and the parked thread with it, for ever.
+
     @param names the call names of the location (as in CallStackInfo::function)
     @param callers the call names of the caller's frame, or an empty list for any caller
     @param timeout_ms the maximum time to wait for a thread to publish a matching location
