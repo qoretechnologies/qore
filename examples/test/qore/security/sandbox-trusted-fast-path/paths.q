@@ -92,6 +92,12 @@ if (!Option::HAVE_LIBRARY_DEBUGGING) {
 }
 
 list<string> ways = way == "cleared" ? keys after_clear : (way,);
+# the first Program sandboxed in the process also creates the manager that denies everything to code whose policy
+# cannot be resolved, once (qore#8286): a Program is sandboxed before the ways are checked, so that the counters show
+# what each way itself does
+if (way == "cleared") {
+    sandboxed();
+}
 foreach string w in (ways) {
     if (fresh{w}) {
         bool before = seen();

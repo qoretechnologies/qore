@@ -102,7 +102,9 @@ public class DynamicMethodLookupReleaseTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 rv.err = ex.err;
             }
+%ifdef QoreDebug
             rv.pending = dbg_has_pending_program_entry();
+%endif
             return rv;
         });
         return a.callFunction("call", build, (f, o));
