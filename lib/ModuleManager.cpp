@@ -8924,26 +8924,47 @@ void QoreModuleManager::cleanup() {
     // a module loaded later from its code cannot have given it.  So a cycle made by a run-time load is broken at the
     // module loaded, and every module required with %requires is still deleted after the modules that require it.
     QoreTeardownDependencies graph;
-    getTeardownModuleDependencies(graph);
     auto& required_mods = graph.required_mods;
     auto& runtime_required_mods = graph.runtime_required_mods;
     auto& native_mods = graph.native_mods;
     // module -> the number of modules left that require it
     std::map<std::string, int> dependents;
-    for (auto& i : required_mods) {
-        dependents.emplace(i.first, 0);
-    }
-    for (auto& i : required_mods) {
-        // a module listed twice is counted once
-        strset_t seen;
-        for (const std::string& dep : i.second) {
-            auto di = dependents.find(dep);
-            if (di != dependents.end() && dep != i.first && seen.insert(dep).second) {
-                ++di->second;
+    // native deps passed on to remaining modules when breaking a cycle, preserved if a late-loaded module triggers
+    // a dependency-graph rebuild during teardown (qore#5578)
+    std::map<std::string, strset_t> propagated_native_deps;
+    auto rebuild_graph = [&]() {
+        graph.required_mods.clear();
+        graph.runtime_required_mods.clear();
+        graph.native_mods.clear();
+        getTeardownModuleDependencies(graph);
+        for (const auto& pi : propagated_native_deps) {
+            auto ri = required_mods.find(pi.first);
+            if (ri == required_mods.end()) {
+                continue;
+            }
+            for (const std::string& dep : pi.second) {
+                if (dep != pi.first && native_mods.find(dep) != native_mods.end()) {
+                    ri->second.push_back(dep);
+                }
             }
         }
-        i.second.assign(seen.begin(), seen.end());
-    }
+        dependents.clear();
+        for (auto& i : required_mods) {
+            dependents.emplace(i.first, 0);
+        }
+        for (auto& i : required_mods) {
+            // a module listed twice is counted once
+            strset_t seen;
+            for (const std::string& dep : i.second) {
+                auto di = dependents.find(dep);
+                if (di != dependents.end() && dep != i.first && seen.insert(dep).second) {
+                    ++di->second;
+                }
+            }
+            i.second.assign(seen.begin(), seen.end());
+        }
+    };
+    rebuild_graph();
     while (!map.empty()) {
         // the native binary modules left and the modules that require one of them, directly or indirectly
         strset_t native_reach = native_mods;
@@ -9077,6 +9098,7 @@ void QoreModuleManager::cleanup() {
                             continue;
                         }
                         ri.second.push_back(dep);
+                        propagated_native_deps[ri.first].insert(dep);
                         ++ci->second;
                     }
                 }
@@ -9089,6 +9111,24 @@ void QoreModuleManager::cleanup() {
             QoreAbstractModule* m = i->second;
             map.erase(i);
             delete m;
+        }
+        // If a destructor loaded a new module during teardown, rebuild the dependency graph so the late-loaded
+        // module is deleted before any provider module it requires (qore#5578).
+        bool late_loaded = false;
+        for (const auto& entry : map) {
+            if (required_mods.find(entry.first) == required_mods.end()) {
+                late_loaded = true;
+                break;
+            }
+        }
+        if (late_loaded) {
+            {
+                ExceptionSink xsink;
+                qore_aot_clear_all_module_namespace_data(xsink);
+                qore_aot_clear_all_module_opaque_targets(xsink);
+            }
+            rebuild_graph();
+            continue;
         }
         // the modules that the modules deleted (with the originals of a reinjected user module) required have one
         // dependent less
