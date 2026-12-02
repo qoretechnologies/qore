@@ -2311,6 +2311,16 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
             }
         }
     }
+    // Release any pending lookup Program entry that this call did not adopt (for example, if
+    // qore_get_method_pgm_context() returned nullptr or a different Program than lookup entered, or if set()
+    // skipped thread-count entry) so called code never runs while holding a stale pending entry or thread count
+    // on the target Program (qore#8207).
+    if (qore_has_pending_program_entry()) [[unlikely]] {
+        qore_release_pending_program_entry();
+    }
+    if (*xsink) {
+        return;
+    }
 
     // the variant is searched for in the caller's context: an explicit type argument of the call can be a type
     // parameter of the caller's class (u.m<T>() in a method of a generic class C<T>), which is resolved with the

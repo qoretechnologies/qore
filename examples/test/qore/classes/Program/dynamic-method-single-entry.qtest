@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires reflection
 %requires FsUtil
 
 %exec-class DynamicMethodSingleEntryTest
@@ -20,6 +21,8 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         addTestCase("dynamic cross-Program call preserves sandbox and lent-object capabilities", \sandboxCapabilityTest());
         addTestCase("inaccessible method error uses caller Program context", \inaccessibleMethodContextTest());
         addTestCase("isolation-refused lookup in a trusted build leaves no Program entry", \isolationRefusedLookupTest());
+        addTestCase("no pending Program entry or held thread count leaks into called methods",
+            \unadoptedPendingEntryTest());
         set_return_value(main());
     }
 
@@ -451,35 +454,55 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         assertBalancedEntries(p_parse, "after arg-triggered parsePending rejection");
 
         # 3a. Cross-thread parsePending during argument evaluation must also succeed (no spurious PARSE-ERROR)
-        # and cause the outer call to raise PROGRAM-ERROR in all 4 modes.
+        # and cause the outer call to raise PROGRAM-ERROR in all 4 modes.  Bounded wait ensures a regression
+        # fails promptly rather than hanging until test timeout.
         {
             Mutex m();
             Condition c();
+            Counter bg_done(0);
             bool parsed_done = False;
+            bool timed_out = False;
             *hash<ExceptionInfo> bg_ex;
             auto cross_parse_arg = int sub() {
-                background sub() {
-                    try {
-                        p_parse.parsePending("int sub extra3() { return 3; }", "pending3");
-                    } catch (hash<ExceptionInfo> ex) {
-                        bg_ex = ex;
-                    }
-                    AutoLock al(m);
-                    parsed_done = True;
-                    c.signal();
-                }();
+                bg_done.inc();
+                try {
+                    background sub() {
+                        on_exit bg_done.dec();
+                        try {
+                            p_parse.parsePending("int sub extra3() { return 3; }", "pending3");
+                        } catch (hash<ExceptionInfo> ex) {
+                            bg_ex = ex;
+                        }
+                        AutoLock al(m);
+                        parsed_done = True;
+                        c.signal();
+                    }();
+                } catch () {
+                    bg_done.dec();
+                    rethrow;
+                }
+                int deadline = clock_getmillis() + 30000;
                 AutoLock al(m);
                 while (!parsed_done) {
-                    c.wait(m);
+                    int rem = deadline - clock_getmillis();
+                    if (rem <= 0) {
+                        break;
+                    }
+                    c.wait(m, rem);
                 }
+                timed_out = !parsed_done;
                 return 4;
             };
             try {
                 assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(lv, cross_parse_arg); });
             } catch (hash<ExceptionInfo> ex) {
+                bg_done.waitForZero();
                 p_parse.parseRollback();
                 rethrow;
             }
+            bg_done.waitForZero();
+            assertFalse(timed_out, "cross-thread parsePending during arg evaluation did not time out");
+            assertTrue(parsed_done, "cross-thread parsePending during arg evaluation completed without deadlock");
             assertNothing(bg_ex, "cross-thread parsePending during arg evaluation must not fail");
             p_parse.parseRollback();
             assertBalancedEntries(p_parse, "after cross-thread arg parsePending rejection");
@@ -519,9 +542,10 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         assertTrue(nested_refused, "nested call on sibling object of deleted Program during arg eval must fail with PROGRAM-ERROR");
         assertThrows("PROGRAM-ERROR", sub() { ad1.add(1); });
 
-        # 3c. Cross-thread delete from argument expression (deterministic Mutex/Condition gate, no sleep):
-        # arg() spawns another thread to delete p_xdel and waits for delete to finish; must NOT deadlock
-        # (proves lookup entry is NOT held across side-effecting args) and outer call must raise PROGRAM-ERROR.
+        # 3c. Cross-thread delete from argument expression (bounded Condition wait, no sleep):
+        # arg() spawns another thread to delete p_xdel and waits up to 30 s for delete to finish; must NOT
+        # deadlock (proves lookup entry is NOT held across side-effecting args), must fail promptly on a
+        # regression instead of hanging until timeout, and outer call must raise PROGRAM-ERROR.
         {
             Program p_xdel(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
             p_xdel.parse("
@@ -535,26 +559,45 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
 
             Mutex m();
             Condition c();
+            Counter bg_done(0);
             bool deleted_done = False;
+            bool timed_out = False;
             *hash<ExceptionInfo> del_ex;
             auto xdel_arg = int sub() {
-                background sub() {
-                    try {
-                        delete p_xdel;
-                    } catch (hash<ExceptionInfo> ex) {
-                        del_ex = ex;
-                    }
-                    AutoLock al(m);
-                    deleted_done = True;
-                    c.signal();
-                }();
+                bg_done.inc();
+                try {
+                    background sub() {
+                        on_exit bg_done.dec();
+                        try {
+                            delete p_xdel;
+                        } catch (hash<ExceptionInfo> ex) {
+                            del_ex = ex;
+                        }
+                        AutoLock al(m);
+                        deleted_done = True;
+                        c.signal();
+                    }();
+                } catch () {
+                    bg_done.dec();
+                    rethrow;
+                }
+                int deadline = clock_getmillis() + 30000;
                 AutoLock al(m);
                 while (!deleted_done) {
-                    c.wait(m);
+                    int rem = deadline - clock_getmillis();
+                    if (rem <= 0) {
+                        break;
+                    }
+                    c.wait(m, rem);
                 }
+                timed_out = !deleted_done;
                 return 9;
             };
-            assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(xd, xdel_arg); });
+            {
+                on_exit bg_done.waitForZero();
+                assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(xd, xdel_arg); });
+            }
+            assertFalse(timed_out, "cross-thread delete during arg evaluation did not time out");
             assertTrue(deleted_done, "cross-thread delete during arg evaluation completed without deadlock");
             assertNothing(del_ex, "cross-thread delete during arg evaluation raised no exception");
         }
@@ -591,7 +634,10 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         }
 
 %ifdef QoreDebug
-        # 3e. Cross-thread delete mid-call using dbg_hold_source_program_call (dbg_source_program_taken hook)
+        # 3e. Deterministic cross-thread delete mid-call using dbg_hold_source_program_call
+        # (dbg_source_program_taken hook): the caller thread holds a source-Program reference before
+        # entering p_mid, so delete p_mid completes teardown while the caller is held; resuming the
+        # caller must deterministically raise PROGRAM-ERROR (qore#8207).
         {
             Program p_mid(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
             p_mid.parse("
@@ -616,29 +662,27 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
                 }
             }();
 
-            hash<auto> held = dbg_wait_source_program_call_held(5000);
+            hash<auto> held = dbg_wait_source_program_call_held(30000);
             bool released = False;
             on_exit if (held.held && !released) {
-                dbg_continue_source_program_call(5000);
+                dbg_continue_source_program_call(30000);
             }
-            assertTrue(held.held, "thread reached dbg_source_program_taken hold");
-            assertTrue(held.referenced, "held thread holds source-Program reference");
+            assertTrue(held.held, "3e: thread reached dbg_source_program_taken hold");
+            assertTrue(held.referenced, "3e: held thread holds source-Program reference");
 
             Counter del_done(1);
             background sub() {
                 on_exit del_done.dec();
                 delete p_mid;
             }();
+            # Wait for delete p_mid to complete teardown BEFORE releasing the held caller thread
+            assertEq(0, del_done.waitForZero(30000), "3e: delete p_mid completed while caller was held");
             released = True;
-            assertTrue(dbg_continue_source_program_call(5000), "released dbg_source_program_taken hold");
-            call_done.waitForZero();
-            del_done.waitForZero();
-            # Depending on whether delete raced ahead of entry, the call either returned 55 or raised PROGRAM-ERROR
-            if (call_ex) {
-                assertEq("PROGRAM-ERROR", call_ex.err);
-            } else {
-                assertEq(55, call_res);
-            }
+            assertTrue(dbg_continue_source_program_call(30000), "3e: released dbg_source_program_taken hold");
+            assertEq(0, call_done.waitForZero(30000), "3e: caller thread finished");
+            assertTrue(exists call_ex, "3e: resumed call into deleted Program raised an exception");
+            assertEq("PROGRAM-ERROR", call_ex.err, "3e: resumed call raised PROGRAM-ERROR");
+            assertFalse(dbg_has_pending_program_entry(), "3e: no pending entry left after PROGRAM-ERROR");
         }
 %endif
 
@@ -853,6 +897,124 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         assertBalancedEntries(b, "b after all isolation cases");
 %else
         testSkip("requires a debug build");
+%endif
+    }
+
+    unadoptedPendingEntryTest() {
+        # Verify that no pending lookup Program entry or held thread count leaks into called code:
+        # 1. Own user method (entry adopted -> not pending inside body)
+        # 2. Inherited user method in a different Program (p_sub lookup entry released before Base runs ->
+        #    not pending and caller TID not in p_sub.getThreadList() while Base::probe() runs)
+        # 3. Inherited builtin method on a subclass in p_sub (Program::callFunction -> not pending and caller TID
+        #    not in p_sub.getThreadList() while the called code runs)
+        int caller_tid = gettid();
+
+        Program p_base(PO_MODERN);
+        p_base.parse("
+            public class ProbeBase {
+                public hash<auto> baseProbe(Program p_sub, int tid) {
+                    return {
+%ifdef QoreDebug
+                        'pending': dbg_has_pending_program_entry(),
+%else
+                        'pending': False,
+%endif
+                        'in_sub': inlist(tid, p_sub.getThreadList()),
+                    };
+                }
+            }
+            public hash<auto> sub make_probe_sub() {
+                Program p_sub(PO_MODERN | PO_NO_INHERIT_USER_CLASSES);
+                p_sub.importClass('ProbeBase');
+                p_sub.parse('
+                    public class ProbeSub inherits ProbeBase {
+                        public bool ownProbe() {
+%ifdef QoreDebug
+                            return dbg_has_pending_program_entry();
+%else
+                            return False;
+%endif
+                        }
+                    }
+                    public ProbeSub sub mk() { return new ProbeSub(); }
+                ', 'probe_sub');
+                return {'pgm': p_sub, 'obj': p_sub.callFunction('mk')};
+            }
+        ", "probe_base");
+        hash<auto> sub_res = p_base.callFunction("make_probe_sub");
+        Program p_sub = sub_res.pgm;
+        auto sub_obj = sub_res.obj;
+
+        # Warm up and verify both uncached and warm calls
+        for (int i = 0; i < 3; ++i) {
+            assertFalse(sub_obj.ownProbe(), sprintf("own method call %d: no pending entry inside body", i + 1));
+            hash<auto> r = sub_obj.baseProbe(p_sub, caller_tid);
+            assertFalse(r.pending, sprintf("inherited method call %d: no pending entry inside Base", i + 1));
+            assertFalse(r.in_sub, sprintf("inherited method call %d: p_sub holds no thread count during Base", i + 1));
+        }
+%ifdef QoreDebug
+        # Fail-first check: force getMethodForEval() to keep p_sub's lookup entry as pending across the
+        # call to ProbeBase::baseProbe() (whose Program context is p_base != p_sub), so the pending entry
+        # is unadopted at the hand-off point; it must be released before baseProbe() executes (fails on
+        # base cd720af41c where both r.pending and r.in_sub are True).
+        on_exit dbg_force_keep_next_pending_program_entry(False);
+        for (int i = 0; i < 3; ++i) {
+            dbg_force_keep_next_pending_program_entry(True);
+            hash<auto> r = sub_obj.baseProbe(p_sub, caller_tid);
+            assertFalse(r.pending, sprintf("forced-unadopted call %d: pending entry released before body", i + 1));
+            assertFalse(r.in_sub, sprintf("forced-unadopted call %d: p_sub thread list empty during body", i + 1));
+        }
+        assertFalse(dbg_has_pending_program_entry(), "no pending entry after forced-unadopted calls");
+%endif
+        assertBalancedEntries(p_sub, "after own and inherited probe calls");
+        assertBalancedEntries(p_base, "after inherited probe calls");
+
+        # Exercise mayNeedCrossProgramDispatchEntry()'s nsProgramDiffers(cur) branch:
+        # a builtin class imported into p_ns's namespace (spgm == nullptr, released_spgm_id == 0,
+        # ns->getProgram() == p_ns != cur), looked up via Class::forName(p_ns, ...) and instantiated
+        # in the current Program (obj_pgm == cur).
+        {
+            Program p_ns(PO_MODERN);
+            p_ns.parse("namespace NsProbe {}\n", "ns_differs");
+            p_ns.importClass("Counter", "NsProbe::RemoteCounter");
+            Class remote_counter_cls = Class::forName(p_ns, "NsProbe::RemoteCounter");
+            auto obj_in_cur = remote_counter_cls.newObject(3);
+            assertEq(3, obj_in_cur.getCount(), "nsProgramDiffers: initial getCount()");
+            obj_in_cur.dec();
+            assertEq(2, obj_in_cur.getCount(), "nsProgramDiffers: getCount() after dec()");
+            assertBalancedEntries(p_ns, "after nsProgramDiffers dynamic method calls");
+        }
+
+        # Builtin method inherited by a subclass in p_b: calling Program::callFunction() on a SubPgm object
+        Program p_b(PO_MODERN);
+        p_b.parse("
+            public class SubPgm inherits Program {
+                constructor() : Program(PO_MODERN) {
+                    parse('
+                        public hash<auto> sub innerProbe(Program owner, int tid) {
+                            return {
+%ifdef QoreDebug
+                                \"pending\": dbg_has_pending_program_entry(),
+%else
+                                \"pending\": False,
+%endif
+                                \"in_owner\": inlist(tid, owner.getThreadList()),
+                            };
+                        }
+                    ', 'inner');
+                }
+            }
+            public SubPgm sub mk_sub_pgm() { return new SubPgm(); }
+        ", "sub_pgm");
+        auto sp = p_b.callFunction("mk_sub_pgm");
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> r = sp.callFunction("innerProbe", p_b, caller_tid);
+            assertFalse(r.pending, sprintf("builtin method call %d: no pending entry inside called code", i + 1));
+            assertFalse(r.in_owner, sprintf("builtin method call %d: p_b holds no thread count during call", i + 1));
+        }
+        assertBalancedEntries(p_b, "after inherited builtin method calls");
+%ifdef QoreDebug
+        assertFalse(dbg_has_pending_program_entry(), "no pending entry after all probe calls");
 %endif
     }
 }

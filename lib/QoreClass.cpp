@@ -856,6 +856,7 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 
 #ifdef DEBUG
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
+std::atomic<bool> qore_dbg_keep_pending_entry{false};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -871,6 +872,11 @@ bool qore_class_private::ownedByProgram(const QoreProgram* pgm) const {
         owner = ns ? ns->getProgram() : nullptr;
     }
     return owner == pgm;
+}
+
+bool qore_class_private::nsProgramDiffers(const QoreProgram* cur) const {
+    const QoreProgram* nspgm = ns ? ns->getProgram() : nullptr;
+    return nspgm && nspgm != cur;
 }
 
 QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
@@ -10451,6 +10457,11 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
                 }
             }
         }
+#ifdef DEBUG
+        if (!keep && qore_dbg_keep_pending_entry.exchange(false, std::memory_order_acq_rel)) {
+            keep = true;
+        }
+#endif
         if (keep) {
             entry.pgm_entry.activate();
         } else {

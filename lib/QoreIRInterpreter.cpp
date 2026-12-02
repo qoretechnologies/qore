@@ -8155,6 +8155,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         result = QoreValue();
         return true;
     }
+    if (qore_has_pending_program_entry()) [[unlikely]] {
+        qore_release_pending_program_entry();
+    }
     // the method runs in this interpreter instead of being called, so the call is counted here for its promotion
     // to native code (only once it runs in its Program); once it is native, this inline path is no longer taken
     uvb->recordFastCallExecution();
