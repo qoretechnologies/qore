@@ -28579,8 +28579,10 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
     }
     const AbstractQoreFunctionVariant* v = func->first();
     // a public variant only: the generic call path selects the variant in the class context that the reference
-    // recorded, which may not reach any other one; not synchronized, no default arguments, no type parameters, no
-    // declared functional domain, no no-narrow container parameter, no implicit arguments
+    // recorded, which may not reach any other one (a reference that the code of a class with a set lent-domain gate
+    // created, which the generic call path calls in its creator's class context, qore#8007, was sent there by the
+    // caller); not synchronized, no default arguments, no type parameters, no declared functional domain, no
+    // no-narrow container parameter, no implicit arguments
     // (MethodVariantBase::isStaticallyFastMethodCallEligible())
     const MethodVariantBase* mvb = v->getMethodVariantBase();
     if (!mvb || mvb->getAccess() != Public || mvb->isAbstract() || !mvb->isStaticallyFastMethodCallEligible()
@@ -28653,7 +28655,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_me
     search and argument processing of the generic call path (CodeEvaluationHelper), if all of the following hold:
     - a static method: a reference that no Program object lent (StaticMethodCallReferenceNode::isLentProgram()), with
       no receiver of a generic class; a method of an object: not a static method, and the object's class is the class
-      of the method, so that the call is not virtual, as in the generic call path;
+      of the method, so that the call is not virtual, as in the generic call path, and not a reference that the code
+      of a class whose lent-domain gate is set created, which the generic call path calls in its creator's class
+      context (qore#8007);
     - the checks of qore_rt_admit_method_reference(): a class without type parameters; a single, public user variant
       that needs nothing of the generic call path (MethodVariantBase::isStaticallyFastMethodCallEligible()), with
       native code or IR; the class is of the caller's Program, which the reference gives the call too, so the call
@@ -28731,6 +28735,16 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         // which the reference gives the call (getMethodProgram())
         if (obj->getClass() != method->getClass()
                 || QoreTypeInfo::getParameterizedClassType(qore_get_object_receiver_type_info(obj))) {
+            return false;
+        }
+        // a reference that the code of a class whose source Program restricted a lent domain created, once its gate is
+        // set: the generic call is made as the creator's call, in the creator's class context (qore#8007,
+        // RunTimeResolvedMethodReferenceNode::evalFlagged()), which the frames that the call enters are judged with
+        // too (the class frames of an update scope of a shared object, qore#7795); the fast call does not enter it, so
+        // the generic call path makes the call, on the same condition as its own
+        if (ref->hasLentGatedCreatorContext()
+                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                && ref->getClassContext()->lent_gate->load(std::memory_order_relaxed)) {
             return false;
         }
         const AbstractQoreFunctionVariant* variant = nullptr;
