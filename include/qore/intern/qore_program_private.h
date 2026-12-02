@@ -1294,6 +1294,9 @@ public:
     //! debug-only hook called while a Program is torn down, before its data is deleted
     typedef void (*dbg_teardown_hook_t)(QoreProgram* pgm, DbgTeardownPoint point);
     DLLLOCAL static std::atomic<dbg_teardown_hook_t> dbg_teardown_hook;
+    //! the value of fast_closed that Program::cancelThreads() found right after its adoption of the fast entries
+    //! (dbg_last_cancel_fast_closed()); -1 before the first call
+    DLLLOCAL static std::atomic<int> dbg_cancel_fast_closed;
 #endif
 
     //! set once the Program's constructor has run to completion
@@ -4351,6 +4354,10 @@ public:
             // a thread that still holds the parse lock releases its deferred references when it releases the lock
             if (parse_tid != tid) {
                 derefs = takeDeferredDerefs(tid, clear);
+                // the thread is no longer in the Program: an exit leaves its fast entry first (see
+                // decThreadCount(QoreProgram&, int, ExceptionSink*)), and it deferred the deletion with a counted
+                // entry (deferDerefIfRunning())
+                assert(!derefs || !hasOwnFastEntry(tid));
             }
         }
 
@@ -4388,7 +4395,14 @@ public:
         // that it leaves it as a counted entry, which completes the deletion (see decFastThreadCount()); no fast entry
         // is made into the Program from now on until the thread has left it (FAST_CLOSED_DEFERRED)
         if (fast_adopted.find(tid) == fast_adopted.end() && hasOwnFastEntry(tid)) {
-            adoptFastEntryIntern(tid, activity);
+            try {
+                adoptFastEntryIntern(tid, activity);
+            } catch (std::bad_alloc&) {
+                // the entry cannot be counted (out of memory): the reference is kept, and the Program is left
+                // allocated with its data, which the thread still uses; it is never cleared (a leak, not a teardown
+                // under the thread)
+                return true;
+            }
         }
         // a thread that holds the parse lock (the parse commit runs code) cannot wait for itself to release it either
         if (tidmap.find(tid) == tidmap.end() && parse_tid != tid) {

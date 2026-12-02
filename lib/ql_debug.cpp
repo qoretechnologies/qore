@@ -35170,6 +35170,12 @@ static QoreValue f_dbg_hold_fast_program_entry(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! returns the value of the Program's fast_closed that the last Program::cancelThreads() found right after it adopted
+//! the fast entries into the Program, before it published the cancellation; -1 if it was not called
+static QoreValue f_dbg_last_cancel_fast_closed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_program_private::dbg_cancel_fast_closed.load());
+}
+
 //! makes the current thread take the fast entry into Programs (True, the default) or the locked entry (False)
 static QoreValue f_dbg_fast_program_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_dbg_set_fast_program_entries_disabled(!get_param_value(params, 0).getAsBool());
@@ -44058,6 +44064,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
     qns.addBuiltinVariant("dbg_hold_fast_program_entry", f_dbg_hold_fast_program_entry, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_last_cancel_fast_closed", f_dbg_last_cancel_fast_closed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fast_program_entries", f_dbg_fast_program_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
     qns.addBuiltinVariant("dbg_program_locked_entries", f_dbg_program_locked_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

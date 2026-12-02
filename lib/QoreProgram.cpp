@@ -1321,6 +1321,7 @@ void qore_program_private::markSandboxedParse() {
 
 #ifdef DEBUG
 std::atomic<qore_program_private_base::dbg_teardown_hook_t> qore_program_private_base::dbg_teardown_hook{nullptr};
+std::atomic<int> qore_program_private_base::dbg_cancel_fast_closed{-1};
 std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
     qore_program_private_base::dbg_thread_container_hook{nullptr};
 std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_base::dbg_record_hook{nullptr};
@@ -5720,8 +5721,12 @@ void QoreProgram::waitForTermination() {
 }
 
 void qore_program_private::decThreadCount(QoreProgram& pgm, int tid, ExceptionSink* xsink) {
-    // an entry is left from the thread's fast entry into the Program first, if it has one: the thread is in the
-    // Program as long as it has either (see fastEnter())
+    // an entry is left from the thread's fast entry into the Program first, if it has one, whichever kind of entry
+    // ends: the thread is in the Program as long as it has either, and the number of its entries (the depth of its
+    // record and its count in tidmap) is what each exit decrements, so the totals balance in any order; as a counted
+    // exit is made only once the thread has no record of the Program left, the thread that leaves its last counted
+    // entry, and completes a deletion that it deferred (decThreadCountIntern()), is no longer in the Program
+    // (see fastEnter())
     if (pgm.priv->fastLeave(tid, xsink)) {
         return;
     }
@@ -7407,9 +7412,17 @@ unsigned QoreProgram::cancelThreads(ExceptionSink* xsink, const char* reason) co
             xsink->raiseException("PROGRAM-THREAD-ERROR", "cannot cancel all threads from inside the Program");
             return 0;
         }
+        // new fast entries take the locked path from before the adoption until the cancellation is published (the
+        // watch is released after cancel_new_threads is set), so that a thread that enters the Program meanwhile is
+        // counted, and the cancellation lasts until it has left as well
+        qore_program_private::FastEntryWatch fast_watch(*priv);
         // the threads in the Program with a fast entry are counted until they leave it, so that the cancellation
         // wave lasts until the Program is idle; new entries take the locked path meanwhile (cancel_new_threads)
         priv->adoptFastEntriesIntern(activity);
+#ifdef DEBUG
+        // a test checks that new fast entries are closed between the adoption and the publication of the cancellation
+        qore_program_private::dbg_cancel_fast_closed.store(priv->fast_closed.load(std::memory_order_seq_cst));
+#endif
         unsigned checked = 0;
         for (auto& i : priv->tidmap) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "Program::cancelThreads()")) {

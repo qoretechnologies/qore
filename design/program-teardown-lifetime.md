@@ -410,7 +410,10 @@ Program the context entry takes the locked path although it is nested on the pin
 Fast entries and exits allocate nothing and cannot throw; an entry is left by the destructor of the object that made it
 (`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
 C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
-a release build clears one and wakes the waiters, `QoreFastProgramEntries::unregisterThread()`).
+a release build clears one without calling its Program, which nothing keeps allocated any more,
+`QoreFastProgramEntries::unregisterThread()`).  A thread that deletes a Program while it holds a fast entry into it and
+cannot count the entry (out of memory, `deferDerefIfRunning()`) keeps its reference: the Program is leaked, not cleared
+under the thread.
 
 The locked path is taken by a foreign thread (which `foreign_tids` records), for a Program with module lifetime (the
 module cleanup closes it to new entries, and its run-time entries take no count already, see
@@ -434,15 +437,28 @@ thread that take it (`dbg_program_locked_entries()`, also those refused) and can
 - `deferDerefIfRunning()`: a thread that deletes the Program while it holds a fast entry into it adopts the entry first,
   so that it is in `tidmap` and leaves it as a counted entry, which completes the deletion; `FAST_CLOSED_DEFERRED` keeps
   its later entries counted until then.
+- An adopter keeps new fast entries closed from before its adoption until the reason that keeps them closed afterwards is
+  published: a subscription records its ACTIVITY interest before it adopts (`fastEnter()` checks the interest after it
+  publishes its record), and `Program::cancelThreads()` holds a `FastEntryWatch` until it has set
+  `cancel_new_threads`; otherwise a thread entering in between would be neither adopted nor counted, and the
+  cancellation would end while it ran (the debug build records `fast_closed` at that point:
+  `dbg_last_cancel_fast_closed()`).
 - Adoption (`adoptFastEntriesIntern()`): the readers that follow the Program's activity over time count the fast entries
   in `tidmap` and `thread_count` until they are left (`fast_adopted`): a subscription to ACTIVITY events (so its first
   state and the end of the entry are published as for a counted entry) and `Program::cancelThreads()` (so the
   cancellation lasts until the Program is idle).  The owner leaves an adopted entry as a counted one.
-- The readers of the Program's threads include the records: `Program::getThreadList()` (the same threads; those with a
-  fast entry first, as the order of their entries relative to the counted ones is not recorded),
+- The readers of the Program's threads include the records: `Program::getThreadList()` (the same threads, in an
+  unspecified order: those with a fast entry come first, as the order of their entries relative to the counted ones is
+  not recorded),
   `Program::getThreadCount()` (the depth of each record, an adopted record counted once), `Program::waitForThreads()`,
   `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), and the check of a reparse
   with `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
+
+The checks of the records (`qore_fast_entry_scan()`) take the registry's lock, one process-wide mutex that thread start
+and end take as well, and walk the 8 records of every registered thread: the teardown on each wakeup of its waits, the
+adoptions, `Program::getThreadList()`, `getThreadCount()`, `waitForThreads()` on each wakeup, `cancelThread()` and the
+check of a reparse.  None of them is on the path of an entry; with 64 idle threads, `getThreadList()` takes about 3600
+more instructions and the deletion of a Program about 4000 more (of 6.35 million).
 
 `examples/test/qore/vars/reference-fast-entry.qtest` checks the uses through references held by members (no locked
 entry for repeated, nested and chained uses, one for the entry beyond 8 records, one per use for a foreign thread and

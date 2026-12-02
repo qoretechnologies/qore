@@ -75,6 +75,7 @@ class ReferenceFastEntryTest inherits QUnit::Test {
         addTestCase("a deleted Program refuses the use", \deletedTest());
         addTestCase("the readers of the threads of a Program see a fast entry", \readersTest());
         addTestCase("cancelThreads() takes a thread in a fast entry", \cancelTest());
+        addTestCase("cancelThreads() closes new fast entries until the cancellation is published", \cancelGapTest());
         addTestCase("a reparse is refused while a thread is in a fast entry", \reparseTest());
         addTestCase("a child process deletes a Program that another thread is in", \forkTest());
         set_return_value(main());
@@ -355,6 +356,35 @@ class ReferenceFastEntryTest inherits QUnit::Test {
         assertEq((), p.getThreadList());
         # the cancellation has ended with the thread's entry: the entries are fast again
         assertEq(0, useLoop(hy, Uses), "the entries are fast again");
+    }
+
+    #! between its adoption of the fast entries and the publication of the cancellation, Program::cancelThreads()
+    #! keeps new fast entries closed: a thread that enters then takes the locked path and is counted, so the
+    #! cancellation lasts until it has left as well
+    cancelGapTest() {
+        checkDebug();
+        Program p = makeProgram(Code
+            + "sub start_bg(Queue q, Counter c) { background sub () { c.dec(); try { q.get(); } catch () {} }(); }\n");
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        # a thread of the Program, which is counted in it: no fast entry is adopted, and the cancellation is published
+        # once the thread count is read
+        Queue q();
+        Counter running(1);
+        p.callFunction("start_bg", q, running);
+        running.waitForZero();
+        assertEq(1, p.cancelThreads(), "the cancellation takes the thread of the Program");
+        assertNeq(0, call_function("dbg_last_cancel_fast_closed"), "new fast entries are closed after the adoption");
+        assertTrue(p.waitForThreads(StepTimeout), "the cancelled thread ended");
+        Holder hy();
+        hy.r = p.callFunction("get_y");
+        runHeld(h, sub (int tid) {
+            assertEq(1, p.cancelThreads());
+            assertNeq(0, call_function("dbg_last_cancel_fast_closed"),
+                "new fast entries are closed after the adoption of a thread's entry");
+        });
+        assertEq(0, useLoop(hy, Uses), "the entries are fast again once the cancellation has ended");
     }
 
     reparseTest() {

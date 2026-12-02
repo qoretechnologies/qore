@@ -1556,7 +1556,7 @@ public:
 
     //! removes the records from the registry when the thread's data is deleted
     /** No record is left then: every entry is left by the destructor of the object that made it.  A release build
-        leaves a record that is left all the same, so that the teardown of its Program cannot wait for it forever.
+        clears a record that is left all the same, without calling its Program, which nothing keeps allocated any more
     */
     DLLLOCAL void unregisterThread();
 };
@@ -7828,16 +7828,11 @@ void QoreFastProgramEntries::unregisterThread() {
     // no entry is left: each is left by the destructor of the object that made it, also when the thread is cancelled
     // or ends with an exception
     for (unsigned i = 0; i < hwm; ++i) {
-        qore_program_private* pp = slot[i].pp.load(std::memory_order_relaxed);
-        assert(!pp);
-        if (pp) {
-            // a release build leaves it, so that the teardown of the Program does not wait for it forever; the entry
-            // held the Program allocated, and still does
+        assert(!slot[i].pp.load(std::memory_order_relaxed));
+        // a release build clears a record left all the same, so that a later check of the records of its Program does
+        // not find it; the Program is not called, as nothing keeps it allocated any more
+        if (slot[i].pp.load(std::memory_order_relaxed)) {
             clear(slot[i]);
-            if (pp->fast_closed.load(std::memory_order_seq_cst)) {
-                bool c = false;
-                pp->decFastThreadCount(tid, c);
-            }
         }
     }
     if (!registered) {
