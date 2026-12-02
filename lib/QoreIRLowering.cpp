@@ -21020,9 +21020,10 @@ static bool qore_ir_map_select_cleanup_predicate(QoreIRValue value, QoreIRValue 
     the code reads, or such Phis, at least one of them a value of a group or such a Phi (<tt>($2 ?? $1).n</tt>).  The
     AST interpreter's ?? and ?: operators give the value that they choose as their operand gives it, so the AST
     interpreter holds no reference of its own to the value there; the compiled modes keep the Phi in the statement's
-    temp scope to the next element (see lowerWithImplicitContext()), so that an exception that the operator's code
-    raised released the value with the statement's temporaries, after the operator's other values (qore#8006,
-    qore#8050).  Only the exception path runs their releases, so the loop is unchanged.
+    temp scope (see lowerWithImplicitContext()), so that an exception that the operator's code raised released the
+    value with the statement's temporaries, after the operator's other values (qore#8006, qore#8050).  Only the
+    exception path runs these releases; on the normal path, the loop's IteratorNext instruction releases a Phi that
+    holds the element before it takes the next one (see qore_ir_release_element_phis(), qore#8048).
 
     Each Phi is given, in the order of the code, with the mask of the groups whose values it can give (bit \c i for
     the group of index \c i)
@@ -22518,19 +22519,23 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectImpl(const QoreValue& expr, std::s
     element's value replaces it, after the iterator has given that element, while the AST interpreter releases the
     element and its temporaries when the element's iteration ends (qore#8048).
 
+    A Phi is returned only if each of its incoming values is a root, another such Phi, an implicit argument or a
+    constant: one that can also give another value of the code (<tt>($1.child ?? $1).n</tt>) is left as it is, as
+    the AST interpreter keeps such a value to the next element too.
+
     @param func the function
     @param body_block the first block of the loop's body
     @param first_body_block the index of the first block that the lowering of the body created: the body's blocks are
     \a body_block and the blocks from this index
-    @param header_block the loop's header, whose Phis carry values to the next element (a fold's accumulator), which
-    are not returned
+    @param header_block the loop's header, whose Phis carry values to the next element (a fold's accumulator): a Phi
+    that a Phi of the header is given, directly or through other Phis of the body, is not returned
     @param roots the values that the Phis derive from: the element, and the values that the loop derived from it
     (a fused pipeline's map stage values); a root is not returned
     @param excluded values that are not returned, or nullptr
     @param phi_blocks if not nullptr, receives the block of each Phi returned
 
     @return the Phis of the QoreValue kind of the body's blocks that a root or another such Phi is given, in the order
-    of the blocks, in one list for each root: the list of the first root that the search finds a Phi derived from
+    of the blocks, in one list for each root: the list of the first root that the Phi was found to be given
 */
 static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFunction& func,
         const QoreIRBasicBlock* body_block, size_t first_body_block, const QoreIRBasicBlock* header_block,
@@ -22538,7 +22543,29 @@ static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFu
         std::unordered_map<uint32_t, const QoreIRBasicBlock*>* phi_blocks = nullptr) {
     std::vector<std::vector<QoreIRValue>> result(roots.size());
     std::vector<const QoreIRPhiInstruction*> phis;
-    auto add_phis = [&phis, phi_blocks](const QoreIRBasicBlock* block) {
+    // the implicit arguments and the constants that a Phi can give besides a root (<tt>$2 ?? $1</tt>,
+    // <tt>$1 ?: NOTHING</tt>), found in the body or in the block of the Phi's incoming value (a block of the
+    // operator's loop that the body's code starts in, such as a map-select's append block)
+    std::unordered_set<uint32_t> neutral;
+    auto is_neutral = [](const QoreIRInstruction& inst) -> bool {
+        switch (inst.opcode) {
+            case QoreIROpcode::LoadImplicitArg:
+            case QoreIROpcode::ConstInt:
+            case QoreIROpcode::ConstFloat:
+            case QoreIROpcode::ConstBool:
+            case QoreIROpcode::ConstNothing:
+            case QoreIROpcode::ConstNull:
+            case QoreIROpcode::ConstString:
+            case QoreIROpcode::ConstDate:
+            case QoreIROpcode::ConstEnum:
+            case QoreIROpcode::ConstChar:
+            case QoreIROpcode::ConstBoolBoxed:
+                return inst.result.isValid();
+            default:
+                return false;
+        }
+    };
+    auto add_phis = [&phis, &neutral, &is_neutral, phi_blocks](const QoreIRBasicBlock* block) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::Phi) {
                 const auto* phi = static_cast<const QoreIRPhiInstruction*>(inst.get());
@@ -22548,8 +22575,28 @@ static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFu
                         phi_blocks->emplace(phi->result.id, block);
                     }
                 }
+            } else if (is_neutral(*inst)) {
+                neutral.insert(inst->result.id);
             }
         }
+    };
+    // true if the incoming value is an implicit argument or a constant
+    auto neutral_incoming = [&neutral, &is_neutral](const QoreIRPhiIncoming& in) -> bool {
+        if (neutral.count(in.value.id)) {
+            return true;
+        }
+        if (in.block) {
+            for (const auto& inst : in.block->instructions) {
+                if (inst->result.id == in.value.id && inst->result.isValid()) {
+                    if (is_neutral(*inst)) {
+                        neutral.insert(in.value.id);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        }
+        return false;
     };
     add_phis(body_block);
     for (size_t i = first_body_block; i < func.blocks.size(); ++i) {
@@ -22572,24 +22619,51 @@ static std::vector<std::vector<QoreIRValue>> qore_ir_element_phis(const QoreIRFu
             if (found[i]) {
                 continue;
             }
+            // the first root that an incoming value derives from; every other incoming value is neutral
+            size_t root = roots.size();
+            bool derived = true;
             for (const QoreIRPhiIncoming& in : phis[i]->incoming) {
                 auto it = origin.find(in.value.id);
                 if (it != origin.end()) {
-                    origin.emplace(phis[i]->result.id, it->second);
-                    found[i] = 1;
-                    more = true;
+                    root = std::min(root, it->second);
+                } else if (!neutral_incoming(in)) {
+                    derived = false;
                     break;
                 }
             }
+            if (derived && root < roots.size()) {
+                origin.emplace(phis[i]->result.id, root);
+                found[i] = 1;
+                more = true;
+            }
         }
     }
-    // the values that the loop carries to its next element
+    // the values that the loop carries to its next element: the incoming values of the header's Phis, and the
+    // incoming values of the body's Phis among them, recursively
     std::unordered_set<uint32_t> carried;
     if (header_block) {
+        std::unordered_map<uint32_t, const QoreIRPhiInstruction*> body_phis;
+        for (const QoreIRPhiInstruction* phi : phis) {
+            body_phis.emplace(phi->result.id, phi);
+        }
+        std::vector<uint32_t> pending;
         for (const auto& inst : header_block->instructions) {
             if (inst->opcode == QoreIROpcode::Phi) {
                 for (const QoreIRPhiIncoming& in : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
-                    carried.insert(in.value.id);
+                    pending.push_back(in.value.id);
+                }
+            }
+        }
+        while (!pending.empty()) {
+            uint32_t id = pending.back();
+            pending.pop_back();
+            if (!carried.insert(id).second) {
+                continue;
+            }
+            auto it = body_phis.find(id);
+            if (it != body_phis.end()) {
+                for (const QoreIRPhiIncoming& in : it->second->incoming) {
+                    pending.push_back(in.value.id);
                 }
             }
         }
@@ -22645,9 +22719,9 @@ static void qore_ir_release_element_phis(const QoreIRFunction& func, const QoreI
 /** The AST interpreter's functional map iterator releases its input (the element, or the value of the stage before it)
     once it has evaluated the stage's value (see QoreIRBuilder::createReleaseStageInput()); a Phi of the stages that
     holds the input (<tt>($2 ?? $1).n</tt>) is released then too (qore#8048).  Only a Phi whose block is on every path
-    from the start of the body to \a current is returned: a Phi of one branch of the code (<tt>c ? ($2 ?? $1).n : ""</tt>)
-    is not defined where the input is released, and is left to the loop's IteratorNext instruction (see
-    qore_ir_release_element_phis()).
+    from the start of the body to \a current is returned: a Phi of one branch of the code
+    (<tt>c ? ($2 ?? $1).n : ""</tt>) is not defined where the input is released, and is left to the loop's
+    IteratorNext instruction (see qore_ir_release_element_phis()).
 
     @param func the function
     @param body_block the first block of the loop's body

@@ -48,8 +48,38 @@ class It inherits AbstractIterator {
     }
 }
 
+#! an object with a child object
+class HC inherits H {
+    public {
+        H c;
+    }
+
+    constructor(string nn) : H(nn) {
+        c = new H(nn + "c");
+    }
+}
+
+#! an iterator whose elements have a child object
+class ItC inherits It {
+    constructor(string pp) : It(pp) {
+    }
+
+    auto getValue() {
+        log += "new " + p + i;
+        return new HC(p + i);
+    }
+}
+
 bool sub t() {
     return True;
+}
+
+#! raises an exception for the name given
+string sub check(string n, string bad) {
+    if (n == bad) {
+        throw "BODY", n;
+    }
+    return n;
 }
 
 auto sub use(string s) {
@@ -104,16 +134,62 @@ auto sub foreach_select() {
 # a list holds its elements: they are released with the list, after the operator, as before
 auto sub list_temp() { return map ($2 ?? $1).n, (new H("ae1"), new H("ae2")); }
 auto sub list_typed() { list<H> l = (new H("af1"), new H("af2")); auto r = map ($2 ?? $1).n, l; remove l; return r; }
-auto sub list_select() { list<H> l = (new H("ag1"), new H("ag2")); auto r = select l, ($2 ?? $1).n == "x"; remove l; return r; }
+auto sub list_select() {
+    list<H> l = (new H("ag1"), new H("ag2"));
+    auto r = select l, ($2 ?? $1).n == "x";
+    remove l;
+    return r;
+}
 # the element read directly, without a Phi, as before
 auto sub map_plain() { return map $1.n, new It("ah"); }
+# the Phi is the value that the result keeps
+auto sub map_phi_value() { list<auto> l = map ($2 ?? $1), new It("ai"); return map $1.n, l; }
+auto sub hmap_phi_value() { hash<auto> h = map {$1.n: ($2 ?? $1)}, new It("aj"); return keys h; }
+auto sub pipe_phi_value() { return map use($1.n), (map ($2 ?? $1), new It("ak")); }
+auto sub foreach_phi_value() {
+    list<string> r;
+    foreach H h in (map ($2 ?? $1), new It("al")) {
+        r += use(h.n);
+    }
+    return r;
+}
+# a Phi that can also give another value (the element's child) is kept to the next element, as the AST interpreter
+# keeps the value
+auto sub child_coalesce() { return map ($1.c ?? $1).n, new ItC("am"); }
+auto sub pipe_child() { return map use($1), (map ($1.c ?? $1).n, new ItC("an")); }
+# a fold's accumulator that a Phi of the expression gives is carried to the next element
+auto sub pipe_fold_carried() { return (foldl (t() ? ($2 ?? $1) : $1), (select new It("ao"), True)).n; }
+# the operator's code raises an exception at the second element
+auto sub map_raise() {
+    try {
+        return map check(($2 ?? $1).n, "ap2"), new It("ap");
+    } catch (hash<ExceptionInfo> ex) {
+        log += "catch " + ex.err;
+    }
+}
+auto sub select_raise() {
+    try {
+        return select new It("aq"), check(($2 ?? $1).n, "aq2") == "x";
+    } catch (hash<ExceptionInfo> ex) {
+        log += "catch " + ex.err;
+    }
+}
+auto sub pipe_raise() {
+    try {
+        return map check($1, "ar2"), (map ($2 ?? $1).n, new It("ar"));
+    } catch (hash<ExceptionInfo> ex) {
+        log += "catch " + ex.err;
+    }
+}
 
 const Cases = (
     "map_coalesce", "map_elvis", "map_nested", "map_twice", "map_index", "map_branch", "map_void", "select_reject",
     "select_accept", "select_index", "mapsel_expr", "mapsel_pred", "hmap_key", "hmap_value", "hmap_select",
     "any_pred", "all_pred", "count_pred", "first_pred", "takewhile_pred", "pipe_map_map", "pipe_map_select",
     "pipe_select_map", "pipe_root_phi", "pipe_mapsel", "pipe_foldl", "pipe_take", "pipe_branch", "foreach_map",
-    "foreach_select", "list_temp", "list_typed", "list_select", "map_plain",
+    "foreach_select", "list_temp", "list_typed", "list_select", "map_plain", "map_phi_value", "hmap_phi_value",
+    "pipe_phi_value", "foreach_phi_value", "child_coalesce", "pipe_child", "pipe_fold_carried", "map_raise",
+    "select_raise", "pipe_raise",
 );
 
 # every case runs three times, so that tiered execution compiles it

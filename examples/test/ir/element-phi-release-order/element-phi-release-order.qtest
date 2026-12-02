@@ -24,11 +24,17 @@
     the input once it has evaluated the stage's value, unless it is defined in one branch of the stage's code only
     (pipe_branch), where it is released before the next element.
 
+    A Phi that can also give a value that is not the element (<tt>($1.c ?? $1).n</tt>, the element's child) is left as
+    it is, as the AST interpreter keeps that value to the next element too, and so is a Phi that carries a fold's
+    accumulator to the next element.
+
     element-phi-release-order.q runs these operators over an iterator whose getValue() creates a new object, in a fused
     pipeline whose consumer logs its values, in foreach statements over fused pipelines, and over lists, whose elements
-    the list holds, and logs the creation and the release of every object.  Its output with the AST interpreter is
-    checked, and it must be the same in every other execution mode and on the IR tier, and as AOT executables compiled
-    with -O0 and -O3.
+    the list holds; with the Phi as the value that the result keeps, with a Phi that can give the element's child, with
+    a fold's accumulator given by a Phi, and with code that raises an exception at the second element; and logs the
+    creation and the release of every object.  Its output with the AST interpreter is checked, and it must be the same
+    in every other execution mode and on the IR tier, and as AOT executables compiled with -O0 and -O3, also with
+    QORE_AOT_EH=1.
 */
 class ElementPhiReleaseOrderTest inherits QUnit::Test {
     public {
@@ -73,6 +79,20 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
             "list_typed: rel af1; rel af2; value [\"af1\", \"af2\"]",
             "list_select: rel ag1; rel ag2; value []",
             "map_plain: new ah1; rel ah1; new ah2; rel ah2; new ah3; rel ah3; value [\"ah1\", \"ah2\", \"ah3\"]",
+            "map_phi_value: new ai1; new ai2; new ai3; rel ai1; rel ai2; rel ai3; value [\"ai1\", \"ai2\", \"ai3\"]",
+            "hmap_phi_value: new aj1; new aj2; new aj3; rel aj1; rel aj2; rel aj3; value [\"aj1\", \"aj2\", \"aj3\"]",
+            "pipe_phi_value: new ak1; use ak1; rel ak1; new ak2; use ak2; rel ak2; new ak3; use ak3; rel ak3;"
+                " value [\"ak1\", \"ak2\", \"ak3\"]",
+            "foreach_phi_value: new al1; use al1; new al2; rel al1; use al2; new al3; rel al2; use al3; rel al3;"
+                " value [\"al1\", \"al2\", \"al3\"]",
+            "child_coalesce: new am1; rel am1; new am2; rel am1c; rel am2; new am3; rel am2c; rel am3; rel am3c;"
+                " value [\"am1c\", \"am2c\", \"am3c\"]",
+            "pipe_child: new an1; rel an1; use an1c; new an2; rel an1c; rel an2; use an2c; new an3; rel an2c; rel an3;"
+                " use an3c; rel an3c; value [\"an1c\", \"an2c\", \"an3c\"]",
+            "pipe_fold_carried: new ao1; new ao2; rel ao1; new ao3; rel ao2; rel ao3; value \"ao3\"",
+            "map_raise: new ap1; rel ap1; new ap2; rel ap2; catch BODY; value null",
+            "select_raise: new aq1; rel aq1; new aq2; rel aq2; catch BODY; value null",
+            "pipe_raise: new ar1; rel ar1; new ar2; rel ar2; catch BODY; value null",
         );
     }
 
@@ -94,6 +114,8 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
         addTestCase("execution modes", \modesTest());
         addTestCase("AOT executable -O0", \aotTest(), "-O0");
         addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        addTestCase("AOT executable -O0 with QORE_AOT_EH=1", \aotTest(), ("-O0", True));
+        addTestCase("AOT executable -O3 with QORE_AOT_EH=1", \aotTest(), ("-O3", True));
         set_return_value(main());
     }
 
@@ -122,15 +144,20 @@ class ElementPhiReleaseOrderTest inherits QUnit::Test {
     }
 
     #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
-    private aotTest(string opt) {
+    /** @param eh compiles the script with C++ exception handling for the exceptions of native code
+        (QORE_AOT_EH=1)
+    */
+    private aotTest(string opt, bool eh = False) {
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
         TmpDir dir("element-phi-release-order-aot-");
         string exe = dir.path + "/element-phi-release-order";
-        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
-        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
-        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        string cenv = env + (eh ? " QORE_AOT_EH=1" : "");
+        string name = "AOT " + opt + (eh ? " QORE_AOT_EH=1" : "");
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", cenv, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), name + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", cenv, exe)), name);
     }
 
     #! returns the output of the script with the AST interpreter
