@@ -39,12 +39,16 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (!ds)
         return;
 
+    // check ownership before reading *ds: recovery code (ex: a mutation observer) can have released this connection
+    // back to the pool, where a waiting thread may already have acquired it (qore#8226)
+    if (dsp.findAllocatedDS() != ds)
+        return;
+
     bool keep_lock = qore_ds_private::get(*ds)->keepLock();
 
     if (cmd == DAH_RELEASE
         || ds->wasConnectionAborted()
         || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))
-        // a call made while this one ran (recovery code) can have released the connection already
         dsp.freeDSIfHeld(ds, xsink);
 }
 
@@ -338,10 +342,14 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    }
    thread_use_t::iterator i = tmap.find(tid);
    assert(i != tmap.end());
+   if (i == tmap.end()) {
+       return;
+   }
+   int idx = i->second;
    sl.unlock();
 
 #ifndef DEBUG_1
-   xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d terminated while in a transaction with connection %d; transaction will be automatically rolled back and the datasource returned to the pool", config.getMaskedDesc().c_str(), tid, i->second);
+   xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d terminated while in a transaction with connection %d; transaction will be automatically rolled back and the datasource returned to the pool", config.getMaskedDesc().c_str(), tid, idx);
 #else
    QoreString* sql = getAndResetSQL();
    xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d terminated while in a transaction; transaction will be automatically rolled back and the datasource returned to the pool\n%s", config.getMaskedDesc().c_str(), tid, sql ? sql->getBuffer() : "<no data>");
@@ -350,12 +358,16 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
 #endif
 
    // execute rollback on Datasource before releasing to pool
-   pool[i->second]->rollback(xsink);
+   pool[idx]->rollback(xsink);
 
    // grab lock to add to free list and erase thread map entry
    sl.lock();
-   free_list.push_back(i->second);
-   tid_list[i->second] = 0;
+   i = tmap.find(tid);
+   if (i == tmap.end() || i->second != idx) {
+       return;
+   }
+   free_list.push_back(idx);
+   tid_list[idx] = 0;
    // erase thread map entry
    tmap.erase(i);
    // signal any waiting threads
@@ -390,7 +402,7 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
         // execute rollback on Datasource before releasing to pool
         pool[curr]->rollback(xsink);
 
-        freeDS(xsink);
+        freeDSIfHeld(pool[curr], xsink);
     }
 
     if (warning_callback) {
@@ -489,11 +501,18 @@ Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
    assert(!(new_ds && ds->isInTransaction()));
 
    // only run the wait callback if we have a wait time and if no exception was raised acquiring a datasource
-   if (wait_total && checkWait(wait_total, xsink)) {
-      assert(new_ds);
-      assert(!ds->isInTransaction());
-      freeDS(xsink);
-      return nullptr;
+   if (wait_total) {
+      if (checkWait(wait_total, xsink)) {
+         assert(new_ds);
+         // the warning callback runs outside the pool lock and may have released this thread's connection (qore#8226)
+         freeDSIfHeld(ds, xsink);
+         return nullptr;
+      }
+      if (findAllocatedDS() != ds) {
+         xsink->raiseException("DATASOURCEPOOL-ERROR", "%s: TID %d warning callback released the connection "
+            "before the operation started", config.getMaskedDesc().c_str(), q_gettid());
+         return nullptr;
+      }
    }
 
    // try to open Datasource if it's not open already: a connection that was allocated for this call, or the connection
@@ -501,10 +520,9 @@ Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
    // recovery code, ex: from a mutation observer; qore#8226)
    if (!ds->isOpen()) {
       if (ds->open(xsink)) {
-         assert(!ds->isInTransaction());
          // the closed connection is released, whoever allocated it: the call that did (which lost the connection)
          // releases it again only if this thread still holds it (see freeDSIfHeld())
-         freeDS(xsink);
+         freeDSIfHeld(ds, xsink);
          return nullptr;
       }
    }
@@ -541,7 +559,7 @@ Datasource* DatasourcePool::getAllocatedDS() {
    // see if thread already has a datasource allocated
    thread_use_t::iterator i = tmap.find(q_gettid());
    assert(i != tmap.end());
-   return pool[i->second];
+   return i == tmap.end() ? nullptr : pool[i->second];
 }
 
 // must be called in the lock
