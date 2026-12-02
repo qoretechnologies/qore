@@ -15834,21 +15834,30 @@ void QoreIRToLLVM::emitNativeMethodBinding(llvm::Module& module, llvm::Function*
     if (!info || !method_variant || method_variant->method()->isStatic()
             || !method_variant->isStaticallyFastMethodCallEligible() || !info->approach_b_eligible
             || !info->implicit_self_method || !info->context_independent_fast_entry || info->preloaded_fast_entry
-            || info->generic_specialized_fast_entry || info->cross_module || info->num_params != 1
-            || info->return_kind != BatchCalleeReturnKind::NativeInt
-            || getFastEntryParamKind(*info, 0) != BatchCalleeParamKind::NativeInt) {
+            || info->generic_specialized_fast_entry || info->cross_module || info->num_params != 1) {
         return;
     }
+    // an int(int) or a float(float) method
+    const bool floating = info->return_kind == BatchCalleeReturnKind::NativeFloat;
+    if ((!floating && info->return_kind != BatchCalleeReturnKind::NativeInt)
+            || getFastEntryParamKind(*info, 0)
+                != (floating ? BatchCalleeParamKind::NativeFloat : BatchCalleeParamKind::NativeInt)) {
+        return;
+    }
+    const QoreTypeInfo* type = floating ? floatTypeInfo : bigIntTypeInfo;
     const UserSignature* sig = variant->getUserVariantBase()->getUserSignature();
-    if (sig->getParamTypeInfo(0) != bigIntTypeInfo || sig->getReturnTypeInfo() != bigIntTypeInfo) {
+    if (sig->getParamTypeInfo(0) != type || sig->getReturnTypeInfo() != type) {
         return;
     }
+    llvm::Type* native_type = floating ? double_type : i64_type;
     llvm::Function* fast = module.getFunction(info->fast_name);
-    if (!fast || fast->getFunctionType() != llvm::FunctionType::get(i64_type, {i64_type, ptr_type, ptr_type}, false)) {
+    if (!fast || fast->getFunctionType()
+            != llvm::FunctionType::get(native_type, {native_type, ptr_type, ptr_type}, false)) {
         return;
     }
     // weak: a runtime without the helper keeps the normal body
-    llvm::FunctionCallee bind = module.getOrInsertFunction("qore_rt_bind_method_int_unary_v1",
+    llvm::FunctionCallee bind = module.getOrInsertFunction(floating ? "qore_rt_bind_method_float_unary_v1"
+            : "qore_rt_bind_method_int_unary_v1",
         llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
     auto* bind_fn = llvm::cast<llvm::Function>(bind.getCallee());
     bind_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
