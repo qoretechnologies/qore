@@ -5,8 +5,8 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 The native regression holds pthread TLS destructors at deterministic barriers.
 An external worker must remain in `tp_thread_counter` until its native join has
 completed, including three destructor passes. It also exercises concurrent first
-creation, repeated use of the cleanup queue, default/custom stacks, invalid
-stack rejection and recovery, and shutdown without starting external workers.
+creation, repeated use of the cleanup queue, default/custom stacks, rejection when all Qore thread IDs
+are reserved and recovery after their release, and shutdown without starting external workers.
 
 Use the existing Debug build configured with the installed Qore prefix:
 
