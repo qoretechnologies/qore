@@ -267,6 +267,52 @@ Program p(opts);
     @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" and the done callbacks of the
     WebSocket modules do.
 
+    @subsection sandbox_call_context Running Work in the Context of the Call That Submitted It
+    A thread that module code starts serves no caller of the module: it keeps the restrictions and the sandbox of the
+    code that started it, but runs for no application, so that the timers that it adds belong to no application (only
+    the host can cancel them, see @ref Qore::AsyncIoController::cancelTimer() "AsyncIoController::cancelTimer()").
+    Module code that hands the work of its callers to a long-lived worker thread of its own (through a
+    @ref Qore::Thread::Queue "Queue", for example) runs each piece of work in the context of the call that submitted
+    it with a @ref Qore::CallContext "CallContext":
+    - @ref Qore::get_call_context() "get_call_context()" captures the context in the call that submits the work: the
+      sandbox that governs the call, the application that it runs for and its restrictions, its caller, and the
+      %Program that the capturing code runs in; capturing grants nothing, so it can be done in any call
+    - @ref Qore::with_call_context() "with_call_context()" runs the work in that context on the worker thread: the
+      work runs for the application of the call (its timers belong to it, and its cancellations are checked against it)
+      with the restrictions and under the sandbox of the call; the context of the worker is restored when the work
+      returns or raises an exception
+
+    @code{.py}
+# in the call that submits the work (module code)
+work_queue.push({"ctx": get_call_context(), "work": sub () { ... }});
+
+# in the worker thread that the module started
+while (True) {
+    hash<auto> h = work_queue.get();
+    with_call_context(h.ctx, h.work);
+}
+    @endcode
+
+    A context only adds restrictions, and with_call_context() fails closed:
+    - code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
+      context of the same sandbox and application with all of its restrictions: a context of another sandbox or
+      application, or one with fewer restrictions, raises \c PERMISSION-DENIED, so that a tenant that obtains the
+      context of another tenant (from a data structure of a module that they share, for example) cannot act as that
+      tenant; a trusted worker (code without restrictions, a sandbox or an application) can run work in any context,
+      which only adds restrictions and an application to it
+    - a context can only be used in the %Program that captured it: the context of one module is not a capability of
+      another (\c CALL-CONTEXT-ERROR)
+    - the application of the context must still exist: no work runs for an application whose %Program was deleted
+      (\c CALL-CONTEXT-ERROR)
+    - the code is checked against the restrictions of the context as code that module code runs for its caller in
+      another thread is (see @ref MODULE_OWNED and @ref sandbox_thread_callables): the code of a restricted caller is
+      not run with the privileges of the module
+    - a thread that the work starts keeps the restrictions and the sandbox of the context, but not its application, as
+      any thread does that code starts (see @ref sandbox_po_threads)
+
+    A @ref Qore::CallContext "CallContext" cannot be created otherwise, changed, copied or serialized.  A context that
+    waits in a queue does not hold up the cleanup of the modules at the end of the process.
+
     @section sandbox_manager SandboxManager Class
 
     The @ref Qore::SandboxManager "SandboxManager" class provides fine-grained, configurable sandboxing

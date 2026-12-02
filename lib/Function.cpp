@@ -9725,6 +9725,22 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
     return hold(uvb->pgm);
 }
 
+//! Returns true if the body of a static method can run through a fast entry of the Program (qore#5697)
+/** The call of the bound path runs the body with the parse options of the variant (QoreRtUserCallOverrideHelper and
+    the body's options, qore_set_user_call_runtime_po_override()), which a fast entry does not set: a variant whose
+    body has other parse options than its Program stays on the bound path.  The class must be one of the Program (a
+    class that a module defines runs in the Program of the module).
+*/
+static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, QoreProgram* root_pgm) {
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(uvb);
+    if (!method_variant || !uvb->pgm || uvb->pgm != root_pgm) {
+        return false;
+    }
+    // the options of the body are the Program's
+    return uvb->getParseOptions(qore_program_private::getParseOptions(*root_pgm))
+        == qore_program_private::getParseOptions(*root_pgm);
+}
+
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
@@ -9777,6 +9793,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 const AbstractQoreFunctionVariant* variant = nullptr;
                 const char* callee_name = nullptr;
                 bool batch_only = false;
+                // the callee is a static method: a batch callee only if it has a fast entry (qore#5697)
+                bool static_method = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -9788,9 +9806,40 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     if (direct->func) {
                         callee_name = direct->func->getName();
                     }
+                } else if (inst->opcode == QoreIROpcode::CallStaticDirect) {
+                    // a static method of the Program (qore#5697)
+                    const auto* sdirect = static_cast<const QoreIRCallStaticDirectInstruction*>(inst.get());
+                    const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                            sdirect->expr.getInternalNode());
+                    const QoreTypeInfo* receiver_ti = sdirect->receiver_type_info
+                        ? sdirect->receiver_type_info : (snode ? snode->getReceiverTypeInfo() : nullptr);
+                    const QoreTypeParamInstantiation* explicit_inst = sdirect->explicit_type_param_inst
+                        ? sdirect->explicit_type_param_inst
+                        : (snode ? snode->getExplicitTypeParamInstantiation() : nullptr);
+                    if (sdirect->method && sdirect->method->isStatic() && sdirect->variant && !receiver_ti
+                            && !explicit_inst) {
+                        if (!callee_pgms.holdVariant(sdirect->variant)) {
+                            continue;
+                        }
+                        variant = sdirect->variant;
+                        callee_name = sdirect->method->getName();
+                        static_method = true;
+                    }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
-                    if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
+                    if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect) {
+                        const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                                inv->expr.getInternalNode());
+                        if (snode && snode->getMethod() && snode->getMethod()->isStatic() && snode->getVariant()
+                                && !snode->getReceiverTypeInfo() && !snode->getExplicitTypeParamInstantiation()) {
+                            if (!callee_pgms.holdVariant(snode->getVariant())) {
+                                continue;
+                            }
+                            variant = snode->getVariant();
+                            callee_name = snode->getMethod()->getName();
+                            static_method = true;
+                        }
+                    } else if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
                         const auto* call = qore_get_function_call_node(
                                 inv->expr.getInternalNode());
                         if (call) {
@@ -9890,7 +9939,12 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool ref_fast_entry = false;
                 // a closure with captures given to its fast entry has no reference parameter fast entry
                 bool approach_b = isApproachBEligible(uvb, callee_ir, root_pgm,
-                    capture_locals.empty() ? &ref_fast_entry : nullptr);
+                    capture_locals.empty() && !static_method ? &ref_fast_entry : nullptr);
+                // a static method is collected only for its fast entry, which a call takes when its arguments need no
+                // binding; its body must also run in its class's context with its own parse options (qore#5697)
+                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm))) {
+                    continue;
+                }
                 unsigned num_params = uvb->getUserSignature()->numParams();
 
                 callees.push_back(QoreJIT::BatchCallee{
@@ -10564,6 +10618,30 @@ void UserVariantBase::recordFastCallExecution() const {
     } else if (count >= threshold) {
         attemptJITCompilation();
     }
+}
+
+bool UserVariantBase::fastCallPromotesBeforeRun() const {
+    // the conditions of recordFastCallExecution(), without counting the call, and of attemptJITCompilation()'s claim
+    // of the compilation: a compilation that was claimed already (queued, running, refused or done) is not started by
+    // the call.  A compilation that the call starts is taken as made before the body runs, as with
+    // QORE_JIT_SYNC_COMPILE, which makes it so; a background compilation may also finish first
+    if (pgm && pgm->getExecMode() == QEM_IR) {
+        return false;
+    }
+    QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
+    if (jit_compile_failed.load(std::memory_order_acquire) || !ir
+            || jit_compile_state.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
+    if (current_tier.load(std::memory_order_acquire) == TIER_JIT
+            && (cached_jit_fn.load(std::memory_order_acquire) || cached_aot_fn)) {
+        return false;
+    }
+    if (ir->osr_jit_requested.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    uint64_t threshold = (pgm && pgm->getExecMode() == QEM_JIT) ? 1 : QoreJIT::getJITThreshold();
+    return exec_count.load(std::memory_order_relaxed) + 1 >= threshold;
 }
 
 //! Reports a call that tiered execution runs on the AST tier, if QORE_IR_TRACE_AST_TIER is set

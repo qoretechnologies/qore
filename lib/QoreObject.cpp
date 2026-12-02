@@ -5185,7 +5185,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             if (fbh.elideElements(str, count, h->size())) {
                 break;
             }
-            str.sprintf("%s: ", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
             if (hi.get().getAsString(str, foff, xsink))
                 return -1;
             if (!hi.last())
@@ -5220,7 +5221,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             // members are indented one level further than the class key
             str.concat('\n');
             str.addch(' ', indent + 2);
-            str.sprintf("%s:", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(':');
             // members are one level deeper than the object's own key line, so nested blocks are indented twice
             if (q_yaml_block_entry_value(str, hi.get(), foff - 4, xsink)) {
                 return -1;

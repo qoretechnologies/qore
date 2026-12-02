@@ -361,6 +361,16 @@ public:
         setRelativeDateLiteralImpl(b, date);
     }
 
+    //! truncates (if \a round is false) or rounds the value in place to the unit given by a Qore::DateUnit value
+    //! (qore#2947)
+    /** @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int roundTo(const QoreValue unit, bool round, ExceptionSink* xsink);
+
+    //! sets the value in place to the start of its day, as truncation to DateUnit::Day does: <date>::midnight()
+    //! and get_midnight() (qore#8165)
+    DLLLOCAL void setMidnight();
+
 };
 
 //! The library-internal operations of HttpClientConnectionBase (qore#4380)

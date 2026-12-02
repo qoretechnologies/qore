@@ -1,12 +1,5 @@
-f("a
-argnames:1
-x")
-g(1, "l", "b
-argmap:2:1,0")
-g(1, "l", "b
-argmap:2:1,0")
-h(3, "l", "c
-argnames:2
-a
-b")
+f("a\nargnames:1\nx")
+g(1, "l", "b\nargmap:2:1,0")
+g(1, "l", "b\nargmap:2:1,0")
+h(3, "l", "c\nargnames:2\na\nb")
 h2("l", 1.5)

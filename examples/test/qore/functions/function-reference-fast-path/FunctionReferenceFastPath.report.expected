@@ -2,11 +2,11 @@ int: fast
 float: fast
 string: fast
 bool: fast
-list: generic
+list: fast
 hash, 2 args: fast
 no args: fast
 3 args: fast
-auto param: generic
+auto param: fast
 given temporaries: fast
 given temporary, return type and destructor exception: fast
 typed list: generic

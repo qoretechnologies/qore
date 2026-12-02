@@ -4517,7 +4517,9 @@ static void ut_event_loop_remove_recycled_fd(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "registration raises no exception");
 
     // put a regular file at the registered fd number, exactly as a close() followed by an unrelated
-    // open() in another thread would; dup2() makes the recycling deterministic
+    // open() in another thread would; dup2() makes the recycling deterministic.  It closes the socket and gives its
+    // number to the file in one step.  A number that the test closed itself could be taken by a descriptor that
+    // another thread opens meanwhile, which the test would then take over and close.
     char tmpl[] = "/tmp/qore-event-loop-ut-XXXXXX";
     int tmp_fd = mkstemp(tmpl);
     if (tmp_fd < 0) {
@@ -4527,7 +4529,6 @@ static void ut_event_loop_remove_recycled_fd(UnitTestCounters& c) {
         return;
     }
     unlink(tmpl);
-    close(sv[0]);
     bool recycled = dup2(tmp_fd, sv[0]) == sv[0];
     UT_ASSERT(c, recycled, "the registered fd number now refers to a regular file");
     close(tmp_fd);
@@ -4539,8 +4540,8 @@ static void ut_event_loop_remove_recycled_fd(UnitTestCounters& c) {
         if (xsink) {
             xsink.clear();
         }
-        close(sv[0]);
     }
+    close(sv[0]);
     close(sv[1]);
 
     // the neighbouring conditions: an fd that was never registered, and a registered fd whose
@@ -4882,19 +4883,27 @@ static void ut_policy_lookup_on_native_thread(UnitTestCounters& c) {
     prepareForClose() that read the number before a concurrent close released it, and used it afterwards, shut down
     or closed whatever connection had been given that number in the meantime.  The hook runs after the descriptor is
     released and before the socket forgets it, which is exactly where an unserialized racer would still read it.
+
+    The hook gives the number to the other connection only if it is still free (F_DUPFD): a descriptor that another
+    thread opened meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
+    started) can have taken it, and dup2() would then take that descriptor over, and the other thread's close of it
+    would close a descriptor of the test or of the next one.  The attempt is then inconclusive, and is made again.
+
+    @return false if the attempt is inconclusive (another descriptor took the number), true if it was made; the
+    assertions of an inconclusive attempt are made only if @p last is set
 */
-static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
+static bool ut_socket_close_race_releases_descriptor_once_attempt(UnitTestCounters& c, bool last) {
     int own[2];
     int other[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, own)) {
         UT_ASSERT(c, false, "socketpair() for the socket under test succeeds");
-        return;
+        return true;
     }
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, other)) {
         UT_ASSERT(c, false, "socketpair() for the unrelated connection succeeds");
         close(own[0]);
         close(own[1]);
-        return;
+        return true;
     }
 
     const int fd = own[0];
@@ -4904,8 +4913,13 @@ static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
     bool racer_done = false;
     bool reused = false;
     priv->dbg_after_fd_release = [&]() {
-        // another connection gets the released number, as the next socket opened by any thread would
-        reused = dup2(other[0], fd) == fd;
+        // another connection gets the released number, as the next socket opened by any thread would, if no other
+        // descriptor took it meanwhile
+        int dfd = fcntl(other[0], F_DUPFD_CLOEXEC, fd);
+        reused = dfd == fd;
+        if (dfd >= 0 && !reused) {
+            close(dfd);
+        }
         int waits = priv->dbgGetCloseLockWaits();
         // another thread closes the same socket now
         racer = std::thread([&]() {
@@ -4919,14 +4933,26 @@ static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
 
     int rc = priv->close_internal();
     racer.join();
+    if (!reused && !last) {
+        // inconclusive: another descriptor took the number, which belongs to its owner
+        priv->dbg_after_fd_release = nullptr;
+        priv->deref();
+        close(own[1]);
+        close(other[0]);
+        close(other[1]);
+        return false;
+    }
     UT_ASSERT_EQ(c, 0, rc, "the socket closes");
     UT_ASSERT(c, reused, "the released descriptor number is given to another connection");
     UT_ASSERT(c, racer_done, "the racing close finishes");
     UT_ASSERT(c, priv->sock == QORE_INVALID_SOCKET, "the socket has no descriptor after both closes");
 
-    // the connection that now has the number is neither closed nor shut down
-    bool open = fcntl(fd, F_GETFD) != -1;
-    UT_ASSERT(c, open, "the racing close did not close the reused descriptor");
+    // the connection that now has the number is neither closed nor shut down; a number that another descriptor took
+    // belongs to its owner, and is neither checked nor closed here
+    bool open = reused && fcntl(fd, F_GETFD) != -1;
+    if (reused) {
+        UT_ASSERT(c, open, "the racing close did not close the reused descriptor");
+    }
     if (open) {
         char b = 'x';
         ssize_t sent = write(other[1], &b, 1);
@@ -4944,6 +4970,19 @@ static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
     close(own[1]);
     close(other[0]);
     close(other[1]);
+    return true;
+}
+
+//! The number of attempts of ut_socket_close_race_releases_descriptor_once() before an inconclusive one fails
+static constexpr int UT_CLOSE_RACE_ATTEMPTS = 8;
+
+//! Makes attempts of ut_socket_close_race_releases_descriptor_once_attempt() until one is conclusive
+static void ut_socket_close_race_releases_descriptor_once(UnitTestCounters& c) {
+    for (int i = 0; i < UT_CLOSE_RACE_ATTEMPTS; ++i) {
+        if (ut_socket_close_race_releases_descriptor_once_attempt(c, i == UT_CLOSE_RACE_ATTEMPTS - 1)) {
+            break;
+        }
+    }
 }
 
 //! Tests that a close made while an I/O call uses the socket's descriptor leaves it open until the call ends
@@ -11614,11 +11653,17 @@ public:
         if (fcntl(fd, F_GETFD) < 0 && errno == EBADF) {
             int sv[2];
             if (!::socketpair(AF_UNIX, SOCK_DGRAM, 0, sv)) {
-                if (::dup2(sv[0], fd) == fd) {
+                // the number is taken only if it is still free (F_DUPFD), not over a descriptor that another thread
+                // opened meanwhile, which dup2() would take over
+                int dfd = fcntl(sv[0], F_DUPFD_CLOEXEC, fd);
+                if (dfd == fd) {
                     unix_check_fd = fd;
                     unix_check_peer = sv[1];
                     unix_check_result = 1;
                 } else {
+                    if (dfd >= 0) {
+                        ::close(dfd);
+                    }
                     ::close(sv[1]);
                 }
                 ::close(sv[0]);
@@ -12508,9 +12553,16 @@ public:
     //! replaceDescriptor() with the generation read with the number replaces only the descriptor that was read
     /** A contract test (qore#7003), not a reproduction: no path of the library can give a socket a new descriptor
         between the read of its descriptor and its replacement, as the paths that give a socket a descriptor run with
-        its lock held, as do the callers that replace it.  The test reads the descriptor and its generation, closes the
-        socket, gives it a descriptor with the same number, and replaces the descriptor with what it read: the
+        its lock held, as do the callers that replace it.  The test reads the descriptor and its generation, gives the
+        socket another descriptor with the same number, and replaces the descriptor with what it read: the
         replacement must be refused; the replacement of the current descriptor with its generation is not.
+
+        The number is never free: the new descriptor takes it over while it is open (dup2() replaces the open
+        descriptor in one step).  A number that the test closed could be taken by a descriptor that another thread
+        opens meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
+        started), which the test would then take over and close, and the other thread's close of its descriptor would
+        then close a descriptor that the next test made (seen as "connect close target is bound (closed);
+        getsockname() failed with errno 9").
     */
     static void runReplaceDescriptorGeneration(UnitTestCounters& c) {
         QoreSocket qs;
@@ -12525,20 +12577,31 @@ public:
         uint32_t gen;
         int read_fd = sp->getDescriptorGeneration(gen);
         UT_ASSERT_EQ(c, fd, read_fd, "replace generation: the descriptor is read");
-        // closed, and a descriptor with the same number is given to the socket
-        sp->close_and_reset();
-        int fd2 = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd2 >= 0 && fd2 != fd) {
-            ::dup2(fd2, fd);
-            ::close(fd2);
-            fd2 = fd;
+        // a new descriptor takes the number over while it is open, and is given to the socket
+        int tmp = ::socket(AF_INET, SOCK_STREAM, 0);
+        int fd2 = tmp >= 0 ? ::dup2(tmp, fd) : -1;
+        if (tmp >= 0) {
+            ::close(tmp);
         }
         UT_ASSERT_EQ(c, fd, fd2, "replace generation: the number is given to a new descriptor");
-        if (fd2 < 0) {
+        if (fd2 != fd) {
             return;
         }
+        // the socket takes the new descriptor in place of its own; dup2() already closed the old one, so close_old is
+        // ignored: the number has the new descriptor
         std::shared_ptr<QoreSharedDescriptor> owned2 = qore_owned_descriptor_create(fd2);
-        sp->setDescriptor(fd2, owned2, false);
+        bool dup_close_old = false;
+        uint32_t gen_new = gen;
+        bool taken = sp->replaceDescriptor(fd, fd2, dup_close_old, &owned2, nullptr, nullptr, &gen_new);
+        UT_ASSERT(c, taken, "replace generation: the socket takes the new descriptor");
+        if (!taken) {
+            // the socket still has the number, which it closes itself: the owned descriptor is given up without
+            // closing it
+            owned2->close_on_release = false;
+            qore_owned_descriptor_release(owned2);
+            return;
+        }
+        UT_ASSERT(c, gen_new != gen, "replace generation: the new descriptor has another generation");
         int fd3 = ::socket(AF_INET, SOCK_STREAM, 0);
         UT_ASSERT(c, fd3 >= 0, "replace generation: a replacement is created");
         if (fd3 < 0) {
@@ -13226,9 +13289,16 @@ public:
             }
             struct stat st;
             bool open = !ut_fd_stat(fd, &st) && st.st_ino == ino && st.st_dev == dev;
-            // a free number goes to the next descriptor made: the I/O thread then removes that one's number
-            if (!open && ut_fd_stat(fd, &st) && ::dup2(fds.probe, fd) == fd) {
-                fds.reused = true;
+            // a free number goes to the next descriptor made: the I/O thread then removes that one's number; it is
+            // taken only if it is still free (F_DUPFD), not over a descriptor that another thread opened meanwhile,
+            // which dup2() would take over
+            if (!open && ut_fd_stat(fd, &st)) {
+                int dfd = fcntl(fds.probe, F_DUPFD_CLOEXEC, fd);
+                if (dfd == fd) {
+                    fds.reused = true;
+                } else if (dfd >= 0) {
+                    ::close(dfd);
+                }
             }
             std::lock_guard<std::mutex> g(rlog.l);
             rlog.removed = true;
@@ -30678,6 +30748,19 @@ static QoreValue f_dbg_get_missing_return_coercion_error_count(const QoreListNod
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_static_method_runtime_call_count();
+
+//! Debug-only: returns the number of static method calls that the current thread made through the runtime call
+//! helpers, which build the full call context on every call, instead of the fast entry of the method (qore#5697)
+/** A test uses it to check that native code called the fast entry of a static method, and that a call that must keep
+    the checks of the runtime path (arguments that need binding, a callee that observes its context) did not
+*/
+static QoreValue f_dbg_get_static_method_runtime_call_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_static_method_runtime_call_count();
+}
+
+// defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
         ExceptionSink* xsink);
@@ -34647,6 +34730,24 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
 static QoreValue f_dbg_function_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_function_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+// defined in JITRuntime.cpp
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls;
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_method_reference_fast_calls;
+
+//! returns the number of calls through references to static user methods that the runtime made without the generic
+//! call path (qore#5725; see qore_rt_try_call_method_reference_t())
+static QoreValue f_dbg_static_method_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_static_method_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+//! returns the number of calls through references bound to an object and its user method (\\o.m()) that the
+//! runtime made without the generic call path (qore#5725; see qore_rt_try_call_method_reference_t())
+static QoreValue f_dbg_method_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_method_reference_fast_calls.load(std::memory_order_relaxed);
 }
 
 //! returns the number of calls through references to AOT functions that AOT code made through the functions'
@@ -42149,6 +42250,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "target");
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stats", f_dbg_aot_dispatch_reclaim_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_get_static_method_runtime_call_count",
+        f_dbg_get_static_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
@@ -42710,6 +42813,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_static_method_reference_fast_calls", f_dbg_static_method_reference_fast_calls,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_method_reference_fast_calls", f_dbg_method_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_program_registered_with_id", f_dbg_program_registered_with_id, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",

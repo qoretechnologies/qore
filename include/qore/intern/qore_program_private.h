@@ -5491,7 +5491,9 @@ public:
     /** Top-level local variables have global scope, and each thread has its own values of them; those inherited from
         a parent Program are not variables of the code of this one
     */
-    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink);
+    //! returns the top-level local variables instantiated in the current thread; with \a mark_native, a variable that
+    //! AOT-compiled code keeps in native code is given as \c "unavailable", without a value (as by get_local_vars())
+    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink, bool mark_native = false);
 
     //! Adds the names of the top-level local variables of the Program, which its code can refer to, to a list
     DLLLOCAL void addTopLevelLocalVarNames(QoreListNode& l, std::set<std::string>& names, ExceptionSink* xsink) {
@@ -7120,6 +7122,19 @@ public:
     DLLLOCAL QoreHashNode* getGlobalVars() const {
         return qore_root_ns_private::getGlobalVars(*RootNS);
     }
+
+    //! returns the variables of the Program with a value for each thread, with the current thread's values (qore#2685)
+    /** The top-level local variables that are instantiated in the thread (\c "type": \c "local" or \c "closure") and
+        the thread_local variables, by their namespace-qualified names (\c "type": \c "thread_local"), as hashes in
+        the format of get_local_vars()
+    */
+    DLLLOCAL QoreHashNode* getThreadVars(ExceptionSink* xsink);
+
+    //! sets the current thread's value of a top-level local variable or of a thread_local variable (qore#2685)
+    /** @return 0 for OK, -1 if an exception was raised (UNKNOWN-VARIABLE if the name is neither, also for a global
+        variable that is not thread_local; AOT-FRAME-ERROR if AOT-compiled code keeps the variable in native code)
+    */
+    DLLLOCAL int setThreadVarValue(const char* name, QoreValue val, ExceptionSink* xsink);
 
     DLLLOCAL LocalVar* createLocalVar(const char* name, const QoreTypeInfo* typeInfo);
 

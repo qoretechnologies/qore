@@ -73,10 +73,21 @@ int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreCl
     if (caller.allowsDomain(cls->getDomain(), target, &caller_refused)) {
         return caller.checkClassCallAccess(cls, target, xsink);
     }
-    // the message of create_object() when the calling code's restrictions refuse the class
+    // the domains of the class that are refused, each checked as the class's domain was
+    int64 denied = 0;
+    int64 dom = cls->getDomain();
+    for (int64 bit = 1; bit && bit <= dom; bit <<= 1) {
+        bool refused_by_caller = false;
+        if ((dom & bit) && !caller.allowsDomain(bit, target, &refused_by_caller)) {
+            denied |= bit;
+        }
+    }
+    // the message of create_object() when the calling code's restrictions refuse the class, with the refused domains
+    // and the options that refuse them (qore#152)
     xsink->raiseException(create ? "CREATE-OBJECT-ERROR" : "INVALID-FUNCTION-ACCESS", "%s sandboxing restrictions "
-        "do not allow access to the '%s' class", caller_refused ? "current Program" : "the class's Program's",
-        cls->getName());
+        "do not allow access to the '%s' class; functional domain: %s",
+        caller_refused ? "current Program" : "the class's Program's", cls->getName(),
+        qore_describe_functional_domains(denied ? denied : dom).c_str());
     return -1;
 }
 

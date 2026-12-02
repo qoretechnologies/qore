@@ -20,9 +20,9 @@ memberGate("p")
 private member: [9]
 key calls: 2
 index: i 1 Mutex
-string in a hash: b
-string variable: b
-typed string: c
+string in a hash: c'b'
+string variable: c'b'
+typed string: c'c'
 binary: 2 calls 1
 missing key: null calls 1 h2 {}
 beyond the end: null calls 1 l [1]

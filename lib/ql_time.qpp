@@ -35,6 +35,7 @@
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 #include <cstdio>
 #include <limits>
@@ -368,6 +369,43 @@ hashdecl IsoWeekInfo {
     int week;
     //! the ISO day value from 1 (Monday) to 7 (Sunday)
     int day;
+}
+
+//! The unit to which <date>::truncate() and <date>::round() truncate or round a date/time value
+/** The enum is based on @ref string_type "string", so a unit given as a string (ex: from a configuration file) can
+    be converted with @ref enum_cast "cast<enum<DateUnit>>()", which raises a \c RUNTIME-CAST-ERROR exception if the
+    string is not the value of a member.
+
+    @par Example:
+    @code{.py}
+# the reporting granularity comes from the configuration as a string, ex: "hour"
+DateUnit unit = cast<enum<DateUnit>>(config.granularity);
+date bucket = event_time.truncate(unit);
+    @endcode
+
+    @see @ref date_truncation_and_rounding
+
+    @since %Qore 3.0
+*/
+enum DateUnit : string {
+    //! a microsecond, the resolution of a date/time value
+    Microsecond = "microsecond",
+    //! a millisecond
+    Millisecond = "millisecond",
+    //! a second
+    Second = "second",
+    //! a minute
+    Minute = "minute",
+    //! an hour
+    Hour = "hour",
+    //! a day, which starts at midnight in the date's time zone
+    Day = "day",
+    //! an ISO-8601 week, which starts on Monday at midnight in the date's time zone
+    Week = "week",
+    //! a month, which starts on the first day of the month at midnight in the date's time zone
+    Month = "month",
+    //! a year, which starts on January 1 at midnight in the date's time zone
+    Year = "year",
 }
 
 /** @defgroup date_and_time_functions Date and Time Functions
@@ -1250,7 +1288,13 @@ int get_microseconds(date date_value) [flags=CONSTANT,NAMED_ARGS] {
 }
 
 //! Returns midnight on the date passed (strips the time component on the new value)
-/**
+/** For an @ref absolute_dates "absolute date", the result is the first instant of the day that holds the date in the
+    local time of its @ref time_zones "time zone", with the same time zone, as given by
+    @ref <date>::truncate() "<date>::truncate(DateUnit::Day)": a day whose midnight occurs twice (when the clock is set
+    back to midnight) starts with the first midnight, and a day whose midnight is skipped (when the clock is set
+    forward over midnight) starts with the first instant after the gap; see @ref date_truncation_and_rounding.  For a
+    @ref relative_dates "relative date", the hours, minutes, seconds and microseconds are removed.
+
     @param date_value the date to process
 
     @return midnight on the date passed (strips the time component on the new value)
@@ -1260,11 +1304,16 @@ int get_microseconds(date date_value) [flags=CONSTANT,NAMED_ARGS] {
 date midnight = get_midnight(dt);
     @endcode
 
-    @note equivalent to pseudo-method <date>::midnight()
+    @note equivalent to pseudo-method @ref <date>::midnight() "<date>::midnight()"
+
+    @since %Qore 3.0 the first instant of the day in a time zone whose clock is changed at midnight (before, the result
+    was on the previous day when the clock was set forward over midnight, and the second midnight when the clock was set
+    back to midnight)
 */
 date get_midnight(date date_value) [flags=CONSTANT,NAMED_ARGS] {
     DateTimeNode* rv = new DateTimeNode(*date_value);
-    rv->setTime(0, 0, 0);
+    // the same implementation as <date>::midnight() and <date>::truncate(DateUnit::Day) (qore#8165)
+    qore_date_time_ops(rv).setMidnight();
     return rv;
 }
 

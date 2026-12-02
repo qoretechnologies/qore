@@ -2046,6 +2046,33 @@ private:
     llvm::Value* emitFallbackResultToFastReturnKind(llvm::Module& module, const BatchCalleeInfo& callee_info,
             llvm::Value* fallback_result);
 
+    //! Emits the call of a static method of the Program through its fast entry (qore#5697) while no debugger is
+    //! attached to any Program, and through the runtime, which reports the call to a debugger, while one is
+    /** The fast entry has no debugger hooks, so a call made through it in code that was already running when a
+        debugger attached would give the debugger no events for the call or its callee's statements.
+
+        @param module the module that the call is emitted into
+        @param llvm_func the function that the call is emitted into
+        @param callee_info the fast entry of the static method (jitStaticMethodFastEntry())
+        @param method the static method
+        @param variant the variant of the static method
+        @param raw_args the arguments as the call's code has them
+        @param raw_arg_ids the IR value IDs of \a raw_args
+        @param boxed_args the boxed arguments, where the call's code has boxed them (a null element is boxed from
+        the raw argument when the call goes through the runtime)
+        @param arg_cleanups the cleanups of the temporary arguments that the call gives, if \a has_arg_cleanups
+        @param has_arg_cleanups true if the call gives temporary arguments to the callee
+        @param nargs the number of arguments
+        @param error set to the error message if the call cannot be emitted
+
+        @return the result in the return ABI of the fast entry, or nullptr if there is an error
+    */
+    llvm::Value* emitJitDebuggerGuardedStaticCall(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const QoreMethod* method,
+            const AbstractQoreFunctionVariant* variant, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* arg_cleanups, bool has_arg_cleanups, int nargs, std::string& error);
+
     // Emit an imported pure scalar leaf body. Returns nullptr when the summary
     // is absent, disabled, or not valid for the supplied native arguments.
     llvm::Value* emitAOTScalarLeaf(const BatchCalleeInfo& info,
@@ -3286,8 +3313,8 @@ private:
         The function being lowered runs in that context when it is a plain function, as each call path into its body
         establishes it; methods, closures (which run in the context they were created in) and top-level code can run
         with an object or a class.  The callee of a closure runs in the caller's context, as it was created there; AOT
-        code calls the fast entries of methods with the context that they establish, and JIT batches take no method
-        callees.
+        code calls the fast entries of methods with the context that they establish, and JIT batches take the static
+        methods of their Program, which run in the context of their class (qore#5697).
     */
     bool nativeCallNeedsFunctionContext(const AbstractQoreFunctionVariant* callee) const;
     //! Emits the switch to the context of a plain function for a direct call of its fast entry
@@ -3296,7 +3323,23 @@ private:
         @return the call of the switch, which the caller removes if the call is replaced by a summary of the body
         that does not observe the context
     */
-    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func);
+    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func,
+            const qore_class_private* cls = nullptr);
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a static method, or nullptr
+    //! if the call is made through the runtime (qore#5697)
+    /** The call takes the fast entry only if the method is a user static method of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_args_need_no_binding(): the types of the arguments are
+        accepted unchecked by the parameters, so that neither a conversion, nor the widening of a container, nor a
+        check of a type, nor the marking of a real reference that the binding makes is skipped) and need no check for
+        NOTHING (fastEntryNativeArgsNeedNothingGuard()); every other call is made through the runtime, which binds the
+        arguments.
+        @param inst the call instruction, whose operands from \a arg_start are the arguments
+        @param variant the variant of the static method that the call resolves to
+        @param expr the expression of the call
+        @param call_gives_args true if the call gives temporary arguments to the callee (callGivesArgs())
+    */
+    const BatchCalleeInfo* jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start, int nargs,
+            const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const;
     //! Emits the restoration of the context replaced by emitPushNativeFunctionContext()
     void emitPopNativeFunctionContext(llvm::Module& module);
 

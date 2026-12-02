@@ -2151,6 +2151,10 @@ public class NamedArgumentsTest inherits QUnit::Test {
 
         assertEq(date(seconds: 0).format("YYYY"), date(seconds: 0).format(format: "YYYY"),
             "date format exposes format");
+        assertEq(date(seconds: 5000).truncate(DateUnit::Hour), date(seconds: 5000).truncate(unit: DateUnit::Hour),
+            "date truncate exposes unit");
+        assertEq(date(seconds: 5000).round(DateUnit::Hour), date(seconds: 5000).round(unit: DateUnit::Hour),
+            "date round exposes unit");
         assertEq((255).toBase(16), (255).toBase(base: 16), "int toBase exposes base");
         assertEq((255).encodeMsb(2), (255).encodeMsb(size: 2), "int encodeMsb exposes size");
         assertEq((255).encodeLsb(2), (255).encodeLsb(size: 2), "int encodeLsb exposes size");
