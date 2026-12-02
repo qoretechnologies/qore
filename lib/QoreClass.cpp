@@ -14515,6 +14515,35 @@ int MethodFunctionBase::checkReturnTypeResolution(const qore_class_private& cls,
         return 0;
     }
 
+    // returns true if the signature is that of an inherited variant of the parent class method other than \a pv:
+    // the same parameter types, number of parameters and varargs, as an exact override of it has (qore#8272)
+    auto overrides_other_parent_variant = [&parent_func](const MethodVariantBase* pv,
+            const AbstractFunctionSignature* sig) -> bool {
+        for (vlist_t::const_iterator i = parent_func.vlist.begin(), e = parent_func.vlist.end(); i != e; ++i) {
+            MethodVariantBase* ov = const_cast<MethodVariantBase*>(METHVB_const(*i));
+            // a private:internal variant is not inherited, so a child class variant does not override it
+            if (ov == pv || ov->getAccess() == Internal) {
+                continue;
+            }
+            ov->parseResolveUserSignature();
+            const AbstractFunctionSignature* osig = ov->getSignature();
+            if (osig->numParams() != sig->numParams() || osig->hasVarargs() != sig->hasVarargs()) {
+                continue;
+            }
+            bool same = true;
+            for (unsigned j = 0, n = osig->numParams(); j < n; ++j) {
+                if (!QoreTypeInfo::equal(osig->getParamTypeInfo(j), sig->getParamTypeInfo(j))) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     for (vlist_t::const_iterator pi = parent_func.vlist.begin(), pe = parent_func.vlist.end(); pi != pe; ++pi) {
         MethodVariantBase* pv = const_cast<MethodVariantBase*>(METHVB_const(*pi));
         // a private:internal variant is not inherited
@@ -14543,6 +14572,14 @@ int MethodFunctionBase::checkReturnTypeResolution(const qore_class_private& cls,
                 }
                 gv->parseResolveUserSignature();
                 const AbstractFunctionSignature* gsig = gv->getSignature();
+                // with an exact override of the parent variant, a variant that is the exact override of another
+                // inherited variant of the parent class method is not reached by the parent variant's calls: the
+                // method's variants have the same signatures as the parent class method's, so each wins the calls that
+                // the parent variant that it overrides wins, and a call that the parent class resolves to the parent
+                // variant selects its override (qore#8272).  It is checked against the variant that it overrides
+                if (override_sig && gsig != override_sig && overrides_other_parent_variant(pv, gsig)) {
+                    continue;
+                }
                 // a variant that a call of the parent variant cannot select, by position or by the names of its
                 // parameters (qore#5990), is another method
                 bool by_position = gsig == override_sig || final_variant_may_be_bypassed(gsig, psig);
