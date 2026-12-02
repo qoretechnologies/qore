@@ -40,6 +40,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/ql_file.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/HttpClientDrainDebug.h"
@@ -37438,6 +37439,34 @@ static QoreValue f_dbg_hold_file_read_ready(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+#ifndef _Q_WINDOWS
+//! makes the next rename_no_replace() take the hard-link fallback, and optionally fail and replace its target
+/** The next call of rename_no_replace() (in any thread) takes the hard-link fallback as if the system had no atomic
+    no-replace rename; if \a unlink_errno is not 0, the removal of the source after the link fails with that error
+    without removing it, and if \a replacement is given, the file at that path is then renamed to the target name,
+    replacing the link made, as another process could do, before the fallback undoes the link (qore#8210).  The hook
+    is armed for one call; a hook armed before is replaced.
+
+    @param unlink_errno the error of the removal of the source, or 0 to remove it
+    @param replacement the path of a file that replaces the link at the target name after the removal of the source
+    failed, or nothing for none
+*/
+static QoreValue f_dbg_rename_no_replace_fallback(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int unlink_errno = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    QoreValue rv = get_param_value(params, 1);
+    if (rv.getType() != NT_STRING) {
+        qore_dbg_rename_no_replace_fallback(unlink_errno, nullptr);
+        return QoreValue();
+    }
+    // the string can be an inline short string
+    QoreStringDataHelper replacement(rv);
+    std::string path(replacement.c_str(), replacement.size());
+    qore_dbg_rename_no_replace_fallback(unlink_errno, path.c_str());
+    return QoreValue();
+}
+#endif
+
 namespace {
 //! the armed hold of dbg_hold_closure_var_deref(); one at a time
 struct ClosureVarDerefHold {
@@ -42969,6 +42998,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_hold_file_read_ready", f_dbg_hold_file_read_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_rename_no_replace_fallback", f_dbg_rename_no_replace_fallback, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "unlink_errno",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "replacement");
+#endif
     qns.addBuiltinVariant("dbg_hold_closure_var_deref", f_dbg_hold_closure_var_deref,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
