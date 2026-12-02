@@ -17718,7 +17718,10 @@ bool SocketPollSocketOperationBase::abortNeedsClose() const {
 void SocketPollSocketOperationBase::releaseNonBlockClaimLocked() {
     assert(sock);
     assert(sock->priv->m.trylock());
-    releaseNonBlockClaimLocked();
+    if (set_non_block) {
+        sock->priv->clearNonBlock(non_block_direction);
+        set_non_block = false;
+    }
 }
 
 void SocketPollSocketOperationBase::releaseNonBlockClaim() {

@@ -187,13 +187,15 @@ protected:
     QoreSocketObject* sock = nullptr;
     int state = SPS_NONE;
     bool set_non_block = false;
-    //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
-    unsigned non_block_direction = NB_ALL;
     //! true once the operation has ended with an error, whose step released its claim on the socket; written and read
     //! with the socket's lock held (qore#8298)
-    /** A retained operation is then not continued again: the socket can belong to another operation by then
+    /** A retained operation is then not continued again: the socket can belong to another operation by then.  It is
+        in the padding after \c set_non_block, so that the class's layout does not change for the modules that derive
+        from it.
     */
     bool ended_with_error = false;
+    //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
+    unsigned non_block_direction = NB_ALL;
 
     //! Returns true if abort() should close the socket (default: true)
     DLLEXPORT virtual bool abortNeedsClose() const;
