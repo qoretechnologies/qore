@@ -28,8 +28,8 @@
     continuePoll() and the asynchronous I/O controller share: a failed operation handed to the controller is not
     driven either, and one that the controller ended because the descriptor that it waited on was replaced is not
     continued against the socket's new descriptor.  A step that the controller makes while another thread runs one is
-    refused: the refusal is the result of the submission, and neither ends the operation nor releases its claim, which
-    the other thread keeps driving.
+    refused: the refusal is the result of the submission, and neither ends the operation, releases its claim nor closes
+    its socket, which the other thread keeps driving.
 */
 class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("socket poll operation non-blocking claim after an error", "1.0") {
@@ -51,6 +51,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             \controllerRejectedRecvTest());
         addTestCase("an accept submitted to the controller while another thread runs its step",
             \controllerRejectedAcceptTest());
+        addTestCase("a lingering close submitted to the controller while another thread runs its step",
+            \controllerRejectedLingeringCloseTest());
         set_return_value(main());
     }
 
@@ -327,6 +329,20 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         Socket client();
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         assertEq(NOTHING, drive(op), "the accept that the other thread drives completes");
+    }
+
+    controllerRejectedLingeringCloseTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        # the lingering close waits for the peer, which is still connected
+        AbstractPollOperation op = client.startPollLingeringClose();
+        checkRejectedSubmission(client, op);
+        # the controller's refused step closed nothing: the other thread drains the peer on the open socket
+        assertTrue(client.isOpen(), "the socket stays open for the other thread's lingering close");
+        server.close();
+        assertEq(NOTHING, drive(op), "the lingering close that the other thread drives completes");
     }
 
     #! Submits @p op to the controller while another thread runs its step, which returns a wait (a socket that is not

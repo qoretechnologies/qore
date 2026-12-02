@@ -10177,14 +10177,18 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // needsCloseOnComplete()=true (dedicated socket per connection);
                     // server operations return false (shared socket, many sessions).
                     bool should_close = false;
-                    if (result.ex_hash && !result.timed_out) {
+                    // a refused step closes nothing: the operation and its socket belong to the caller that drives
+                    // its step (qore#8298)
+                    if (result.step_rejected) {
+                    } else if (result.ex_hash && !result.timed_out) {
                         // Error path: close unless this is only the controller's
                         // operation timeout or fd-generation guard.  The guard
                         // means the wait observed a stale fd; closing here could
                         // close a replacement fd owned by the socket.
                         should_close = !result.socket_wait_generation_changed;
                     }
-                    if (!should_close && pinfo.spop_base && pinfo.spop_base->needsCloseOnComplete()) {
+                    if (!should_close && !result.step_rejected && pinfo.spop_base
+                            && pinfo.spop_base->needsCloseOnComplete()) {
                         // C++ operation declares the connection is terminal
                         should_close = true;
                     }
