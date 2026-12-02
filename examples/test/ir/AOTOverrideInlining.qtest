@@ -42,6 +42,10 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing");
+        #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
+        #! step 5a-3); the others check each override with the combined guard
+        const Looped = {"oiLoop": True};
+
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
         const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal");
@@ -93,9 +97,9 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
     executables() {
         TmpDir dir("qore-aot-override-inlining-");
-        # the guard of an override: by default the receiver's class, checked at every call for all of the call's
-        # overrides, compared with each override's class, which is read once per invocation (#5578 step 5a-3);
-        # QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST checks each override with the combined guard (step 5a-1)
+        # the guard of an override: in a function with a loop the receiver's class, checked at every call for all of
+        # the call's overrides, compared with each override's class, which is read once per invocation (#5578 step
+        # 5a-3); elsewhere, and with QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST, the combined guard (step 5a-1)
         foreach string prefix in (("", "QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST=1 ",
                 "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
             bool combined = prefix.equalPartial("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
@@ -108,16 +112,17 @@ class AOTOverrideInliningTest inherits QUnit::Test {
                 string label = prefix + flags;
                 foreach string name in (Guarded) {
                     string fn = body(ir, name);
-                    assertEq(inlined && combined, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
+                    # only a function with a loop reads the overrides' classes once per invocation
+                    bool hoisted = inlined && !combined && Looped{name};
+                    assertEq(inlined && !hoisted, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
                         name + ": combined override guard: " + label);
-                    assertEq(inlined && !combined,
-                        regex(fn, "call ptr @qore_rt_get_live_aot_override_receiver_class_v1"),
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_live_aot_override_receiver_class_v1"),
                         name + ": receiver class: " + label);
-                    assertEq(inlined && !combined, regex(fn, "call ptr @qore_rt_get_aot_override_class_v1"),
+                    assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_aot_override_class_v1"),
                         name + ": override class: " + label);
                     # the helpers are weak: a runtime without them takes the ordinary call
                     if (inlined) {
-                        if (combined) {
+                        if (!hoisted) {
                             assertRegex("icmp ne ptr @qore_rt_object_has_exact_aot_override_v1, null", fn,
                                 name + ": weak guard: " + label);
                         } else {
@@ -164,7 +169,7 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         writeFile(dir + "/Calls.qc", "public namespace Om { public int sub call(OmBase receiver, int v) { "
             "return receiver.next(v); } }\n");
         # the module compiled at once imports the override, so that the check of the objects means something
-        assertRegex("call ptr @qore_rt_get_live_aot_override_receiver_class_v1",
+        assertRegex("call i32 @qore_rt_object_has_exact_aot_override_v1",
             compile("-m", tmp.path + "/whole.qmod", dir), "the module compiled at once has the override guard");
         string obj_dir = tmp.path + "/obj";
         mkdir(obj_dir);

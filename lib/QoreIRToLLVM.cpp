@@ -15764,10 +15764,23 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             }
         }
         if (!overrides.empty()) {
-            // the class of each override, which does not depend on the receiver, is read once per invocation and the
-            // receiver's class once per call, for all of the call's overrides (#5578 step 5a-3);
-            // QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST checks each override with the combined guard
-            const bool hoist = !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
+            // in a function with a loop, the class of each override, which does not depend on the receiver, is read once
+            // per invocation and the receiver's class once per call, for all of the call's overrides (#5578 step 5a-3);
+            // a function without a loop, and QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST, check each override with the
+            // combined guard
+            if (aot_function_has_loop < 0) {
+                aot_function_has_loop = 0;
+                if (current_ir_func) {
+                    for (const auto& block : current_ir_func->blocks) {
+                        if (block->is_loop_header) {
+                            aot_function_has_loop = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            const bool hoist = aot_function_has_loop
+                && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
             // weak: a runtime without the helpers takes the ordinary call
             auto weak_helper = [&](const char* name, llvm::FunctionType* ft) {
                 llvm::FunctionCallee fc = module.getOrInsertFunction(name, ft);
@@ -19099,6 +19112,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     locals_entry = nullptr;
     aot_call_target_contexts.clear();
     aot_override_target_classes.clear();
+    aot_function_has_loop = -1;
     aot_cross_module_targets.clear();
     cross_module_call_state_storage = nullptr;
     native_method_context_storage = nullptr;

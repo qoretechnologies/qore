@@ -445,6 +445,10 @@ private:
     //! (base << 32 | override): null at the function's entry, set by the first call that reaches the site to the class
     //! or to a sentinel if the override is not admitted, so that the call targets are read once per invocation
     std::unordered_map<uint64_t, llvm::AllocaInst*> aot_override_target_classes;
+    //! whether the function being lowered has a loop (a block that is a loop header), -1 if not known yet: only the
+    //! override branches of such a function read the overrides' classes once per invocation (#5578 step 5a-3); in a
+    //! function without a loop, whose calls run once per invocation, they check each override with the combined guard
+    int aot_function_has_loop = -1;
     // The callee AOT contexts and fast entries of the calls of other modules' functions (qore#6035), loaded once in
     // the logical function entry like aot_call_target_contexts
     std::unordered_map<int32_t, std::pair<llvm::Value*, llvm::Value*>> aot_cross_module_targets;
