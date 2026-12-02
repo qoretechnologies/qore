@@ -8159,6 +8159,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     QoreProgram* method_caller_pgm = getProgram();
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability()); the site's state is kept, as other receivers of the
+    // site are inlined (qore#5719)
+    if (exec_pgm != method_caller_pgm
+            && qore_object_private::fastMethodCallMayEnterCapability(self, method_caller_pgm)) {
+        return false;
+    }
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
     ProgramThreadCountContextHelper ptcch(xsink,
