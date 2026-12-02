@@ -2424,8 +2424,10 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     bool old_data_partial = !old.dataFinal();
     // and the flag of members with accessors, which the completion sets before it publishes the members: read again
     // after the data of the class were seen final, as the one copied in the initializer list can be older
-    if (old.has_member_accessors.load(std::memory_order_relaxed)) {
-        has_member_accessors.store(true, std::memory_order_relaxed);
+    // (the flag copied in the initializer list is marked in member_accessor_check here too)
+    if (old.has_member_accessors.load(std::memory_order_relaxed)
+            || has_member_accessors.load(std::memory_order_relaxed)) {
+        setHasMemberAccessors();
     }
     // copy member list
     for (auto& i : old.members.getList()) {
@@ -7258,9 +7260,7 @@ void qore_class_private::addBuiltinMemberWithAccessors(const char* mem, ClassAcc
     }
     // written only when it changes: a member added to a published class (module-jni) is added while other threads
     // read the class's flags without a lock
-    if (!has_member_accessors.load(std::memory_order_relaxed)) {
-        has_member_accessors.store(true, std::memory_order_relaxed);
-    }
+    setHasMemberAccessors();
 }
 
 QoreValue qore_class_private::evalMemberAccessorGet(QoreObject* self, const char* mem, const QoreMemberInfo& mi,
@@ -8782,7 +8782,7 @@ struct DataRegistry {
         link_count.fetch_add(1, std::memory_order_release);
         parent->data_parent.store(true, std::memory_order_release);
         child->data_linked.store(true, std::memory_order_release);
-        child->data_final.store(false, std::memory_order_release);
+        child->setDataFinal(false);
     }
 
     //! removes \a parent from the parent classes of \a child; returns true if \a child has none left; the lock is held
@@ -8850,7 +8850,7 @@ struct DataRegistry {
             qore_class_private* x = work.back();
             work.pop_back();
             assert(!x->data_linked.load(std::memory_order_relaxed));
-            x->data_final.store(true, std::memory_order_release);
+            x->setDataFinal(true);
             auto i = children.find(x);
             if (i == children.end()) {
                 continue;
@@ -8970,6 +8970,24 @@ extern "C" DLLEXPORT void qore_dbg_set_class_copy_hook(void (*hook)(const QoreCl
 //! (see dlsym())
 extern "C" DLLEXPORT int64 qore_dbg_data_link_count() {
     return static_cast<int64>(qore_class_private::dataLinkCount());
+}
+
+//! returns the result of the check of the index of the member map of \a qc (QoreMemberMap::dbgCheckIndex()): an
+//! empty string if the index and the flags of the map agree with its members, and a map whose members were built
+//! again has an index whatever their number (qore#7701); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT QoreStringNode* qore_dbg_class_member_index_error(const QoreClass* qc) {
+    return new QoreStringNode(qore_class_private::get(*qc)->members.dbgCheckIndex());
+}
+
+//! returns the state of the member map of \a qc as a hash: \c generations (the number of generations of members
+//! built again, QoreMemberMap::dbgGenerations()) and \c indexed (true if the map has an index) (qore#7701); debug
+//! builds only, for tests (see dlsym())
+extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_member_map_state(const QoreClass* qc) {
+    const QoreMemberMap& members = qore_class_private::get(*qc)->members;
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
+    rv->setKeyValue("generations", static_cast<int64>(members.dbgGenerations()), nullptr);
+    rv->setKeyValue("indexed", members.isIndexed(), nullptr);
+    return rv.release();
 }
 
 //! returns the number of class contexts and of parent declarations of the member \a mem of the member map of \a qc,
@@ -9189,7 +9207,9 @@ void QoreMemberMap::publishGeneration(QoreMemberMap& staging) {
     assert(staging.owned_gens.empty());
     // the allocations first: the new generation, its index and the room to keep what it replaces
     std::unique_ptr<OwnedMemberGen> g(new OwnedMemberGen);
-    std::unique_ptr<MemberIndex> idx(makeIndex(staging.member_list));
+    // an index whatever the number of members: find() searches the map's own list (the first generation) when it
+    // finds none
+    std::unique_ptr<MemberIndex> idx(makeIndex(staging.member_list, true));
     owned_gens.reserve(owned_gens.size() + 1);
     retired_indexes.reserve(retired_indexes.size() + 1);
     bool internal = hasInternal(staging.member_list);
@@ -9792,7 +9812,7 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
                 holder.release();
                 nmi->addContextAccess(*old->getClass()->members.find(i.first));
                 if (nmi->getAccessors()) {
-                    has_member_accessors.store(true, std::memory_order_relaxed);
+                    setHasMemberAccessors();
                 }
                 //nmi->addContextAccess(*old.get());
                 continue;
@@ -9838,7 +9858,7 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
             privpub(nmi->access), privpub(i.second->access));
         add_inherited(i.first, holder);
         if (nmi->getAccessors()) {
-            has_member_accessors.store(true, std::memory_order_relaxed);
+            setHasMemberAccessors();
         }
     }
 }
@@ -18223,12 +18243,18 @@ std::string QoreMemberMap::dbgCheckIndex() const {
     const MemberIndex* idx = index.load(std::memory_order_acquire);
     // the list of the current generation (qore#7701)
     const member_list_t& cur_list = getList();
+    // a map whose members were built again has an index of them whatever their number, frozen or not: find() searches
+    // the first generation without one (see makeIndex())
+    bool rebuilt = !owned_gens.empty();
+    if (rebuilt && !idx) {
+        return "a map whose members were built again has no index";
+    }
     if (!frozen) {
         // the index of a parse (issue #6106; see afterChange())
         if (!idx) {
             return "";
         }
-        if (cur_list.size() < IndexThreshold) {
+        if (cur_list.size() < IndexThreshold && !rebuilt) {
             return "an unfrozen map with " + std::to_string(cur_list.size()) + " members has an index";
         }
         if (idx->size() != cur_list.size()) {
@@ -18245,7 +18271,7 @@ std::string QoreMemberMap::dbgCheckIndex() const {
     if (cur_list.size() >= IndexThreshold && !idx) {
         return "a frozen map with " + std::to_string(cur_list.size()) + " members has no index";
     }
-    if (cur_list.size() < IndexThreshold && idx) {
+    if (cur_list.size() < IndexThreshold && idx && !rebuilt) {
         return "a frozen map with " + std::to_string(cur_list.size()) + " members has an index";
     }
     bool internal = false;

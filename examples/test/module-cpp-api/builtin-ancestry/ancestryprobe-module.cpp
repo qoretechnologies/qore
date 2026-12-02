@@ -1825,6 +1825,22 @@ QoreValue f_late_members(const QoreListNode* args, RuntimeConfig&, ExceptionSink
         rv->setKeyValue("b_data_final", is_final(b), xsink);
         rv->setKeyValue("c_data_final", is_final(c), xsink);
     }
+    // the members of B and C were built again: their maps, smaller than the size from which a map is indexed, have an
+    // index of the new members, which their lookups use (debug builds: qore_dbg_class_member_index_error())
+    typedef QoreStringNode* (*index_error_t)(const QoreClass*);
+    typedef QoreHashNode* (*map_state_t)(const QoreClass*);
+    index_error_t index_error = reinterpret_cast<index_error_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_class_member_index_error"));
+    map_state_t map_state = reinterpret_cast<map_state_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_member_map_state"));
+    if (index_error && map_state) {
+        for (std::pair<const char*, QoreClass*> i : {std::make_pair("a", a), std::make_pair("b", b),
+                std::make_pair("c", c)}) {
+            rv->setKeyValue(std::string(i.first) + "_index_error", index_error(i.second), xsink);
+            ReferenceHolder<QoreHashNode> st(map_state(i.second), xsink);
+            rv->setKeyValue(std::string(i.first) + "_generations", st->getKeyValue("generations").refSelf(), xsink);
+            rv->setKeyValue(std::string(i.first) + "_indexed", st->getKeyValue("indexed").refSelf(), xsink);
+        }
+    }
     return rv.release();
 }
 

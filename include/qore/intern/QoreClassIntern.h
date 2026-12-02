@@ -2500,9 +2500,13 @@ public:
     The members that readers use are those of a generation (MemberGen): the list of the map itself until the members
     of a published class are built again (publishGeneration(), qore#7701: a builtin subclass created while its parent
     class still got base classes gets the members of the later ancestors when the parent class is complete); the new
-    list is then a generation of its own, published with release stores of the generation and of its list (find()
-    and getList() read the list with one load), and the replaced ones are kept with their members until the map is
-    destroyed, so that a reader that holds one (an iterator, or a member found in it) never reads freed memory.
+    list is then a generation of its own, published with release stores of the generation and of its list (getList()
+    reads the list with one load), and the replaced ones are kept with their members until the map is destroyed, so
+    that a reader that holds one (an iterator, or a member found in it) never reads freed memory.  A map whose members
+    were built again always has an index, whatever its size (see makeIndex()): find() searches the map's own list only
+    when it finds no index, so that the lookup of a map whose members are never built again (every user class) reads
+    that list directly, without loading the current generation, and a reader that finds no index reads the members of
+    the first generation, which are kept.
 */
 class QoreMemberMap : protected QoreMemberMapBase<QoreMemberInfo> {
 public:
@@ -2565,12 +2569,16 @@ public:
     /** Small, so that it is inlined as the linear search was: the lookup of the index, which is larger, is a call
         (an inlined hash table lookup made the callers call find() instead, which cost each write of a member of a
         small class about 20 instructions)
+
+        Without an index, the members are those of the map's own list (the first generation): a map whose members
+        were built again always has an index (see makeIndex()), so the list is read directly, without loading the
+        current generation (qore#7701)
     */
     DLLLOCAL QoreMemberInfo* find(const char* name, size_t len) const {
         if (const MemberIndex* idx = index.load(std::memory_order_acquire)) {
             return findIndexed(*idx, name, len);
         }
-        return findInList(getList(), name, len);
+        return findInList(member_list, name, len);
     }
 
     DLLLOCAL bool inList(const char* name) const {
@@ -2764,7 +2772,11 @@ private:
     };
 
     //! Returns the member with the name \a name of \a len bytes in the index, or nullptr
-    DLLLOCAL static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name, size_t len);
+    /** Not inline: inlined in find(), its hash table lookup made the linear search of a small map pay for a stack
+        frame (qore#7701)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name,
+            size_t len);
 
     //! Returns the member with the name \a name of \a len bytes in the list \a l, or nullptr
     DLLLOCAL static QoreMemberInfo* findInList(const member_list_t& l, const char* name, size_t len) {
@@ -2848,9 +2860,13 @@ private:
         return false;
     }
 
-    //! returns a new index of the members of \a l, or nullptr if it has fewer than IndexThreshold members
-    DLLLOCAL static MemberIndex* makeIndex(const member_list_t& l) {
-        if (l.size() < IndexThreshold) {
+    //! returns a new index of the members of \a l, or nullptr if it has fewer than IndexThreshold members and
+    //! \a always is false
+    /** \a always is true for the members of a map whose members were built again (publishGeneration()): find()
+        searches the map's own list, the first generation, when it finds no index (qore#7701)
+    */
+    DLLLOCAL static MemberIndex* makeIndex(const member_list_t& l, bool always) {
+        if (!always && l.size() < IndexThreshold) {
             return nullptr;
         }
         std::unique_ptr<MemberIndex> idx(new MemberIndex);
@@ -2866,9 +2882,13 @@ private:
         class, and a long map (a class in a deep hierarchy has the members of all of its ancestors) is indexed so that
         a member is not found by searching the list: the index is changed in place, without publishing a copy for
         each change, which would take time that grows with the square of the number of members (issue #6106)
+
+        A map whose members were built again keeps an index of the members of its current generation whatever their
+        number, which find() needs (see makeIndex()): it is built again as after the freeze, before it replaces the
+        current one (qore#7701)
     */
     DLLLOCAL void afterChange(const char* name = nullptr, QoreMemberInfo* info = nullptr) {
-        if (frozen) {
+        if (frozen || !owned_gens.empty()) {
             publishIndex();
             return;
         }
@@ -2910,7 +2930,7 @@ private:
         // published before the index that holds the new member, so that a reader that finds the member through the
         // index also sees the flag that it requires (a fold of the lookup is only made without internal entries)
         has_internal_entries.store(internal_sticky || hasInternal(l), std::memory_order_release);
-        MemberIndex* idx = makeIndex(l);
+        MemberIndex* idx = makeIndex(l, !owned_gens.empty());
         const MemberIndex* old = index.exchange(idx, std::memory_order_acq_rel);
         if (old) {
             retired_indexes.emplace_back(old);
@@ -4042,9 +4062,23 @@ public:
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access
         only looks for the accessors of such classes; also set after it is published, when its members are built again
         with the members of later ancestors (qore#7701), before the new members are published and before the data of
-        the class are marked final: readers use mayHaveMemberAccessors(), which reads it after data_final
+        the class are marked final: member access uses mayHaveMemberAccessors(), which reads it with the finality of
+        the data in member_accessor_check; set with setHasMemberAccessors()
     */
     std::atomic<bool> has_member_accessors{false};
+    //! the state that mayHaveMemberAccessors() reads with one load (qore#7701): MAC_HAS (has_member_accessors) and
+    //! MAC_NOT_FINAL (the data of the class are not final: !data_final); 0 for a class that has no member held in
+    //! external storage and whose members are final, every user class among them
+    /** Written with atomic read-modify-write operations only (setHasMemberAccessors(), setDataFinal()), so that the
+        two flags, which different threads can set, are never lost; MAC_NOT_FINAL is cleared with a release store after
+        the new members of the class are published and data_final is set, so that a reader that loads 0 (acquire) sees
+        the final members
+    */
+    std::atomic<uint8_t> member_accessor_check{0};
+    //! set in member_accessor_check when the class declares or inherits a member held in external storage
+    static constexpr uint8_t MAC_HAS = 1;
+    //! set in member_accessor_check while the data of the class are not final
+    static constexpr uint8_t MAC_NOT_FINAL = 2;
     //! Set when code in other threads can reach the class (issue #6422)
     /** A builtin class committed into a namespace (QoreNamespace::addSystemClass()) outside a module's
         initialization, a builtin class committed during a module's initialization once the initialization has
@@ -4072,12 +4106,41 @@ public:
     //! returns true if the class can have a member whose value is held in external storage
     /** False only if the class has none and its members are final (qore#7701): the members of a class whose data are
         not final can be built again with members of later ancestors that have accessors, which are published after
-        the flag is set; data_final is read first (acquire), as it is set after the members are published, so that a
-        class whose data are final is seen with its final flag, and a class whose data are not final is checked member
-        by member
+        the flag is set, so a class whose data are not final is checked member by member.  Both are read with one
+        acquire load of member_accessor_check, whose MAC_NOT_FINAL flag is cleared after the new members are
+        published, so that a class seen without flags is seen with its final members
     */
     DLLLOCAL bool mayHaveMemberAccessors() const {
-        return !data_final.load(std::memory_order_acquire) || has_member_accessors.load(std::memory_order_relaxed);
+        // one load, as the check of has_member_accessors alone was (see member_accessor_check)
+        return member_accessor_check.load(std::memory_order_acquire) != 0;
+    }
+
+    //! marks the class as declaring or inheriting a member whose value is held in external storage
+    /** Written only when it changes: a member added to a published class (module-jni) is added while other threads
+        read the class's flags without a lock
+    */
+    DLLLOCAL void setHasMemberAccessors() {
+        if (!has_member_accessors.load(std::memory_order_relaxed)) {
+            has_member_accessors.store(true, std::memory_order_relaxed);
+        }
+        if (!(member_accessor_check.load(std::memory_order_relaxed) & MAC_HAS)) {
+            member_accessor_check.fetch_or(MAC_HAS, std::memory_order_release);
+        }
+    }
+
+    //! sets data_final and the MAC_NOT_FINAL flag of member_accessor_check accordingly (qore#7701)
+    /** @param final true if the data of the class are final
+        @param order the memory order of the store of data_final (release, or relaxed before the class is published)
+    */
+    DLLLOCAL void setDataFinal(bool final, std::memory_order order = std::memory_order_release) {
+        if (final) {
+            data_final.store(true, order);
+            member_accessor_check.fetch_and(static_cast<uint8_t>(~MAC_NOT_FINAL), order);
+        } else {
+            // set first: a reader that sees data_final false must also take the accessor path
+            member_accessor_check.fetch_or(MAC_NOT_FINAL, order);
+            data_final.store(false, order);
+        }
     }
 
     //! returns the class that registered the member write gate of the class: the class or one of its base classes
@@ -4627,7 +4690,7 @@ public:
         ancestry_closed.store(false, std::memory_order_relaxed);
         ancestry_final.store(false, std::memory_order_relaxed);
         // its data (members) are final once it is finalized (finalizeBuiltinData(), qore#7701)
-        data_final.store(false, std::memory_order_relaxed);
+        setDataFinal(false, std::memory_order_relaxed);
     }
 
     //! Marks the base classes of a class that is never registered as all added; see closeBuiltinAncestry()
@@ -4635,7 +4698,7 @@ public:
     */
     DLLLOCAL static void closeAncestry(QoreClass& qc) {
         qc.priv->closeBuiltinAncestry();
-        qc.priv->data_final.store(true, std::memory_order_release);
+        qc.priv->setDataFinal(true);
     }
 
 #ifdef DEBUG

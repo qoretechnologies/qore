@@ -651,6 +651,20 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
             assertTrue(h.b_data_final);
             assertTrue(h.c_data_final);
         }
+        if (h.hasKey("b_index_error")) {
+            # the index of each map agrees with its members; the maps of B and C, whose members were built again,
+            # have one although they have fewer members than the size from which a map is indexed, and A's, whose
+            # members were never built again, has none (qore#7701)
+            foreach string cls in ("a", "b", "c") {
+                assertEq("", h{cls + "_index_error"}, cls);
+            }
+            assertEq(0, h.a_generations);
+            assertFalse(h.a_indexed);
+            foreach string cls in ("b", "c") {
+                assertEq(1, h{cls + "_generations"}, cls);
+                assertTrue(h{cls + "_indexed"}, cls);
+            }
+        }
     }
 
     lateMembersVirtualTest() {
