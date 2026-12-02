@@ -180,19 +180,33 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         assertEq(43, call_object_method(obj, "add", 3));
         assertStatsDelta(p, before, 1, 1, 1, "call_object_method()");
 
-        # 9. Nested call into the same Program inside an argument expression:
+        # 9. Nested call into the same Program inside a side-effecting argument expression:
         # inner call switches context once, outer call switches context once (2 switches total, no stolen pending entry);
-        # in compiled modes, an uncached CheckCallTarget pre-check before a side-effecting arg adds 1 non-switching
-        # lookup entry on non-module Programs (moduleLifetimeTest checks entries==2 in all 4 modes).
+        # in compiled modes, the permanent CheckCallTarget pre-check (for classes in other non-module Programs where
+        # runtimeMethodLookupIsStable() is false) adds 1 non-switching lookup entry before evaluating args; in AST mode,
+        # the lookup entry is released before side-effecting args and re-entered at the call, giving the exact same
+        # 3 entries, 3 exits, 2 context switches across all 4 modes.
         auto arg_fn = int sub() { return obj.add(2); };
         assertEq(82, callAddWithFn(obj, arg_fn));
         before = getEntryStats(p);
         assertEq(82, callAddWithFn(obj, arg_fn));
-        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
-        int exp_nested_entries = is_ast ? 2 : 3;
-        assertStatsDelta(p, before, exp_nested_entries, exp_nested_entries, 2,
-            "nested cross-Program call in argument expression");
+        assertStatsDelta(p, before, 3, 3, 2,
+            "nested cross-Program call in side-effecting argument expression");
 %endif
+
+        # 9b. Closure-captured variable and reference local variable arguments (must not assert/crash in AST mode
+        # and must release pending entry cleanly before evaluating a reference lvalue):
+        {
+            int captured = 13;
+            code call_with_captured = int sub() { return obj.add(captured); };
+            assertEq(53, call_with_captured());
+            assertBalancedEntries(p, "after closure-captured arg call");
+
+            hash<auto> h = {"k": 14};
+            reference<auto> r = \h.k;
+            assertEq(54, obj.add(r));
+            assertBalancedEntries(p, "after reference local arg call");
+        }
     }
 
     dispatchVariantsTest() {
@@ -377,8 +391,11 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         before = getEntryStatsByControl(mod_pc);
         assertEq(62, callAddWithFn(mod_obj, mod_arg_fn));
         after = getEntryStatsByControl(mod_pc);
-        assertEq(2, after.entries - before.entries, "module-lifetime nested call enters twice");
-        assertEq(2, after.exits - before.exits, "module-lifetime nested call exits twice");
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        # Compiled modes cache CheckCallTarget for module-lifetime classes (2 entries); AST releases the lookup entry
+        # before side-effecting args and re-enters at the call (3 entries); both switch context exactly twice.
+        assertEq(is_ast ? 3 : 2, after.entries - before.entries, "module-lifetime nested call entries");
+        assertEq(is_ast ? 3 : 2, after.exits - before.exits, "module-lifetime nested call exits");
         assertEq(2, after.context_switches - before.context_switches, "module-lifetime nested call switches twice");
 %endif
     }
@@ -416,16 +433,15 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         }
         assertBalancedEntries(p_parse, "after parsePending rejection");
 
-        # 3. Argument expression that starts parsePending on target Program between lookup and call (AST mode:
-        # lookup holds thread_count so parsePending itself refuses with PARSE-ERROR) or before lookup
-        # (IR/JIT/tiered: parsePending succeeds and the call then refuses with PROGRAM-ERROR); both leave entries balanced
+        # 3. Argument expression that starts parsePending on target Program: because AST releases the lookup entry
+        # before side-effecting arguments (matching IR/JIT/tiered), parsePending succeeds and the outer call then
+        # refuses with PROGRAM-ERROR in ALL 4 execution modes.
         auto start_parse_arg = int sub() {
             p_parse.parsePending("int sub extra2() { return 2; }", "pending2");
             return 3;
         };
-        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
         try {
-            assertThrows(is_ast ? "PARSE-ERROR" : "PROGRAM-ERROR", sub() { callAddWithFn(lv, start_parse_arg); });
+            assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(lv, start_parse_arg); });
         } catch (hash<ExceptionInfo> ex) {
             p_parse.parseRollback();
             rethrow;
@@ -433,23 +449,197 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         p_parse.parseRollback();
         assertBalancedEntries(p_parse, "after arg-triggered parsePending rejection");
 
-        # 3b. Argument expression that deletes the target Program between lookup and call (AST mode)
-        # or before lookup (IR/JIT/tiered): must refuse entry with PROGRAM-ERROR and tear down cleanly
+        # 3a. Cross-thread parsePending during argument evaluation must also succeed (no spurious PARSE-ERROR)
+        # and cause the outer call to raise PROGRAM-ERROR in all 4 modes.
+        {
+            Mutex m();
+            Condition c();
+            bool parsed_done = False;
+            *hash<ExceptionInfo> bg_ex;
+            auto cross_parse_arg = int sub() {
+                background sub() {
+                    try {
+                        p_parse.parsePending("int sub extra3() { return 3; }", "pending3");
+                    } catch (hash<ExceptionInfo> ex) {
+                        bg_ex = ex;
+                    }
+                    AutoLock al(m);
+                    parsed_done = True;
+                    c.signal();
+                }();
+                AutoLock al(m);
+                while (!parsed_done) {
+                    c.wait(m);
+                }
+                return 4;
+            };
+            try {
+                assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(lv, cross_parse_arg); });
+            } catch (hash<ExceptionInfo> ex) {
+                p_parse.parseRollback();
+                rethrow;
+            }
+            assertNothing(bg_ex, "cross-thread parsePending during arg evaluation must not fail");
+            p_parse.parseRollback();
+            assertBalancedEntries(p_parse, "after cross-thread arg parsePending rejection");
+        }
+
+        # 3b. Same-thread argument expression that deletes target Program AND calls another object of that Program:
+        # must NOT defer delete or execute code in the deleted Program; nested o2.ping() must raise PROGRAM-ERROR
+        # in all 4 modes.
         Program p_arg_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p_arg_del.parse("
             public class ArgDelTarget {
+                public { static bool ping_ran = False; }
                 int add(int d) { return 10 + d; }
+                int ping() { ping_ran = True; return 7; }
+                static bool didPingRun() { return ping_ran; }
             }
-            public ArgDelTarget sub make_arg_del() { return new ArgDelTarget(); }
+            public list<auto> sub make_pair() { return (new ArgDelTarget(), new ArgDelTarget()); }
         ", "arg_del");
-        auto ad = p_arg_del.callFunction("make_arg_del");
-        assertEq(11, ad.add(1));
-        auto del_arg = int sub() {
+        list<auto> pair = p_arg_del.callFunction("make_pair");
+        auto ad1 = pair[0];
+        auto ad2 = pair[1];
+        assertEq(11, ad1.add(1));
+        bool nested_refused = False;
+        auto del_and_ping_arg = int sub() {
             delete p_arg_del;
+            try {
+                ad2.ping();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PROGRAM-ERROR") {
+                    nested_refused = True;
+                }
+                rethrow;
+            }
             return 5;
         };
-        assertThrows("PROGRAM-ERROR", sub() { ad.add(del_arg()); });
-        assertThrows("PROGRAM-ERROR", sub() { ad.add(1); });
+        assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(ad1, del_and_ping_arg); });
+        assertTrue(nested_refused, "nested call on sibling object of deleted Program during arg eval must fail with PROGRAM-ERROR");
+        assertThrows("PROGRAM-ERROR", sub() { ad1.add(1); });
+
+        # 3c. Cross-thread delete from argument expression (deterministic Mutex/Condition gate, no sleep):
+        # arg() spawns another thread to delete p_xdel and waits for delete to finish; must NOT deadlock
+        # (proves lookup entry is NOT held across side-effecting args) and outer call must raise PROGRAM-ERROR.
+        {
+            Program p_xdel(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_xdel.parse("
+                public class XDelTarget {
+                    int add(int d) { return 20 + d; }
+                }
+                public XDelTarget sub make_xdel() { return new XDelTarget(); }
+            ", "xdel");
+            auto xd = p_xdel.callFunction("make_xdel");
+            assertEq(21, xd.add(1));
+
+            Mutex m();
+            Condition c();
+            bool deleted_done = False;
+            *hash<ExceptionInfo> del_ex;
+            auto xdel_arg = int sub() {
+                background sub() {
+                    try {
+                        delete p_xdel;
+                    } catch (hash<ExceptionInfo> ex) {
+                        del_ex = ex;
+                    }
+                    AutoLock al(m);
+                    deleted_done = True;
+                    c.signal();
+                }();
+                AutoLock al(m);
+                while (!deleted_done) {
+                    c.wait(m);
+                }
+                return 9;
+            };
+            assertThrows("PROGRAM-ERROR", sub() { callAddWithFn(xd, xdel_arg); });
+            assertTrue(deleted_done, "cross-thread delete during arg evaluation completed without deadlock");
+            assertNothing(del_ex, "cross-thread delete during arg evaluation raised no exception");
+        }
+
+        # 3d. Thread spawned from an argument expression + p.getThreadList() must not show caller inside target
+        # during argument evaluation.
+        {
+            Program p_tl(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_tl.parse("
+                public class TLTarget {
+                    int add(int d) { return 30 + d; }
+                }
+                public TLTarget sub make_tl() { return new TLTarget(); }
+            ", "tl");
+            auto tl = p_tl.callFunction("make_tl");
+            int caller_tid = gettid();
+            bool caller_in_target_during_arg = True;
+            int bg_val = 0;
+            auto spawn_arg = int sub() {
+                list<int> tids = p_tl.getThreadList();
+                caller_in_target_during_arg = inlist(caller_tid, tids);
+                Counter done(1);
+                background sub() {
+                    on_exit done.dec();
+                    bg_val = tl.add(3);
+                }();
+                done.waitForZero();
+                return bg_val;
+            };
+            assertEq(63, callAddWithFn(tl, spawn_arg));
+            assertFalse(caller_in_target_during_arg,
+                "caller TID must not appear in target Program's getThreadList() during side-effecting arg eval");
+            assertBalancedEntries(p_tl, "after arg-spawned thread call");
+        }
+
+%ifdef QoreDebug
+        # 3e. Cross-thread delete mid-call using dbg_hold_source_program_call (dbg_source_program_taken hook)
+        {
+            Program p_mid(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p_mid.parse("
+                public class MidTarget {
+                    int get() { return 55; }
+                }
+                public MidTarget sub make_mid() { return new MidTarget(); }
+            ", "mid");
+            auto mid_obj = p_mid.callFunction("make_mid");
+            assertEq(55, callGet(mid_obj));
+
+            dbg_hold_source_program_call(p_mid);
+            Counter call_done(1);
+            *int call_res;
+            *hash<ExceptionInfo> call_ex;
+            background sub() {
+                on_exit call_done.dec();
+                try {
+                    call_res = callGet(mid_obj);
+                } catch (hash<ExceptionInfo> ex) {
+                    call_ex = ex;
+                }
+            }();
+
+            hash<auto> held = dbg_wait_source_program_call_held(5000);
+            bool released = False;
+            on_exit if (held.held && !released) {
+                dbg_continue_source_program_call(5000);
+            }
+            assertTrue(held.held, "thread reached dbg_source_program_taken hold");
+            assertTrue(held.referenced, "held thread holds source-Program reference");
+
+            Counter del_done(1);
+            background sub() {
+                on_exit del_done.dec();
+                delete p_mid;
+            }();
+            released = True;
+            assertTrue(dbg_continue_source_program_call(5000), "released dbg_source_program_taken hold");
+            call_done.waitForZero();
+            del_done.waitForZero();
+            # Depending on whether delete raced ahead of entry, the call either returned 55 or raised PROGRAM-ERROR
+            if (call_ex) {
+                assertEq("PROGRAM-ERROR", call_ex.err);
+            } else {
+                assertEq(55, call_res);
+            }
+        }
+%endif
 
         # 4. Exceptions between lookup and call (RUNTIME-OVERLOAD-ERROR and throwing arg expression)
         # must release any pending Program entry so entries == exits and delete p completes cleanly
@@ -476,13 +666,17 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
     }
 
     sandboxCapabilityTest() {
-        # Trusted host creates an object with a method that uses a genuinely restricted domain (QDOM_FILESYSTEM:
-        # is_dir()) and lends it to a PO_NO_FILESYSTEM sandboxed Program.
+        # Use runtime-discriminating checks: call_function("is_dir", "/") enforces PO_NO_FILESYSTEM at RUN TIME
+        # (raising INVALID-FUNCTION-ACCESS in a PO_NO_FILESYSTEM Program vs returning True in a trusted Program),
+        # and get_parse_options() reads the CURRENT runtime Program's parse options.
         Program host(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         host.parse("
             public class Capability {
-                public bool checkRoot() {
-                    return is_dir('/');
+                public bool checkRootRuntime() {
+                    return call_function('is_dir', '/');
+                }
+                public int getHostPo() {
+                    return get_parse_options() & PO_NO_FILESYSTEM;
                 }
             }
             public Capability sub make_cap() {
@@ -491,26 +685,52 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         ", "host");
         auto cap = host.callFunction("make_cap");
 
-        # Verify PO_NO_FILESYSTEM genuinely blocks direct is_dir() in the sandbox
-        Program blocked(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
-        assertThrows("PARSE-EXCEPTION", sub() {
-            blocked.parse("public bool sub direct_check() { return is_dir('/'); }", "blocked");
-        });
-
-        # Dynamic method call on untyped lent host object succeeds and enters host once
+        # Direction 1: PO_NO_FILESYSTEM sandboxed caller -> trusted host lent object
         Program sandbox(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
         sandbox.parse("
-            public bool sub run_cap(auto c) {
-                return c.checkRoot();
+            public hash<auto> sub run_cap(auto c) {
+                return {
+                    'self_po': get_parse_options() & PO_NO_FILESYSTEM,
+                    'host_po': c.getHostPo(),
+                    'ok': c.checkRootRuntime(),
+                };
+            }
+            public bool sub direct_runtime_fs() {
+                return call_function('is_dir', '/');
             }
         ", "sandbox");
-        assertTrue(sandbox.callFunction("run_cap", cap));
+        assertThrows("INVALID-FUNCTION-ACCESS", sub() { sandbox.callFunction("direct_runtime_fs"); });
+        hash<auto> r = sandbox.callFunction("run_cap", cap);
+        assertEq(PO_NO_FILESYSTEM, r.self_po, "sandbox caller has PO_NO_FILESYSTEM at run time");
+        assertEq(0, r.host_po, "lent host object runs in host Program without PO_NO_FILESYSTEM");
+        assertTrue(r.ok, "lent host object call_function('is_dir', '/') succeeds at run time");
 
 %ifdef QoreDebug
         hash<auto> before = getEntryStats(host);
-        assertTrue(sandbox.callFunction("run_cap", cap));
-        assertStatsDelta(host, before, 1, 1, 1, "lent capability call enters host Program once");
+        assertTrue(sandbox.callFunction("run_cap", cap).ok);
+        assertStatsDelta(host, before, 2, 2, 2, "two lent capability calls enter host Program once each");
 %endif
+
+        # Direction 2: trusted caller -> PO_NO_FILESYSTEM sandboxed target object (proves runtime restriction
+        # is enforced in the target Program and NOT bypassed by the trusted caller's context)
+        Program restricted(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        restricted.parse("
+            public class RestrictedTarget {
+                public bool tryFsRuntime() {
+                    return call_function('is_dir', '/');
+                }
+                public int getTargetPo() {
+                    return get_parse_options() & PO_NO_FILESYSTEM;
+                }
+            }
+            public RestrictedTarget sub make_restricted() {
+                return new RestrictedTarget();
+            }
+        ", "restricted");
+        auto robj = restricted.callFunction("make_restricted");
+        assertEq(PO_NO_FILESYSTEM, robj.getTargetPo(), "sandboxed target object sees PO_NO_FILESYSTEM at run time");
+        assertThrows("INVALID-FUNCTION-ACCESS", sub() { robj.tryFsRuntime(); });
+        assertBalancedEntries(restricted, "after runtime INVALID-FUNCTION-ACCESS in sandboxed target");
     }
 
     inaccessibleMethodContextTest() {

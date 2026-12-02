@@ -3840,35 +3840,6 @@ public:
         return 0;
     }
 
-    //! Re-checks runtime entry conditions for an already-held thread count adopted after AST argument evaluation
-    //! (qore#8207): refuses entry if the argument expression deleted the Program (on this or another thread) or
-    //! started a parse/commit in it.
-    DLLLOCAL int checkAdoptedEntry(int tid, ExceptionSink* xsink) {
-        AutoLocker al(plock);
-        ptid_map_t::iterator ti = tidmap.find(tid);
-        const bool sole_entry = (ti != tidmap.end() && ti->second == 1);
-        const bool sole_entry_refused = sole_entry && (
-            deferred_derefs.find(tid) != deferred_derefs.end()
-            || (ptid && ptid != tid)
-            || (foreign_teardown_tid && tid != foreign_teardown_tid && ptid != tid
-                && tid == q_gettid() && q_thread_is_foreign()));
-        if (!canEnterIntern(tid) || sole_entry_refused) {
-            if (xsink) {
-                xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
-                    "therefore cannot be accessed at runtime");
-            }
-            return -1;
-        }
-        if (refusesRuntimeEntry() || refusedByCommit(tid)) {
-            if (xsink) {
-                xsink->raiseException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
-                    "cannot be accessed at runtime");
-            }
-            return -1;
-        }
-        return 0;
-    }
-
     // throws a QoreStandardException if there is an error
     DLLLOCAL void incThreadCount() {
         int tid = q_gettid();

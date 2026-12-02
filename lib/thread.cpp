@@ -7951,25 +7951,17 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // incThreadCount() is invalid while parsing_in_progress is set.
     const bool skip_thread_count = pp->parsingLocked(td->tid);
     if (!skip_thread_count) {
-        bool adopted_args_evaluated = false;
         if (runtime && td->pending_program_entry && td->pending_program_entry->adopt(pgm, count_pgm, count_tid,
-                thread_count_incremented, module_uncounted, adopted_args_evaluated)) {
+                thread_count_incremented, module_uncounted)) {
             // Adopted the Program entry already acquired during method lookup (qore#8207).
             // If it was a non-uncounted entry into a module Program whose cleanup closed module Programs since
-            // lookup, or if AST argument evaluation ran between lookup and call (which could delete or start
-            // parsing the target Program), re-check before switching context.
-            if (!module_uncounted) {
-                if (pp->module_lifetime.load(std::memory_order_acquire) && qore_module_programs_closed(td)) {
-                    releaseThreadCount(td, pgm);
-                    qore_raise_module_programs_closed(td, xsink);
-                    failed = true;
-                    return;
-                }
-                if (adopted_args_evaluated && pp->checkAdoptedEntry(td->tid, xsink)) {
-                    releaseThreadCount(td, pgm);
-                    failed = true;
-                    return;
-                }
+            // lookup, release the adopted thread count and refuse entry as below.
+            if (!module_uncounted && pp->module_lifetime.load(std::memory_order_acquire)
+                    && qore_module_programs_closed(td)) {
+                releaseThreadCount(td, pgm);
+                qore_raise_module_programs_closed(td, xsink);
+                failed = true;
+                return;
             }
         } else if (runtime && pp->module_lifetime.load(std::memory_order_acquire) && qore_module_uncounted_entry(td)) {
             // the Program of a module is deleted only by the module manager's cleanup, which stops these entries first:
@@ -14280,12 +14272,11 @@ void QoreProgramLookupEntry::release() {
         } else {
             qore_program_private::decThreadCount(*pgm, entered_tid, xsink);
         }
-        args_evaluated = false;
     }
 }
 
 bool QoreProgramLookupEntry::adopt(QoreProgram* pgm, QoreProgram*& out_count_pgm, int& out_count_tid,
-        bool& out_thread_count_incremented, bool& out_module_uncounted, bool& out_args_evaluated) {
+        bool& out_thread_count_incremented, bool& out_module_uncounted) {
     if (!entered_pgm || !with_context || entered_pgm != pgm) {
         return false;
     }
@@ -14299,29 +14290,21 @@ bool QoreProgramLookupEntry::adopt(QoreProgram* pgm, QoreProgram*& out_count_pgm
     out_count_tid = entered_tid;
     out_module_uncounted = module_uncounted;
     out_thread_count_incremented = !module_uncounted;
-    out_args_evaluated = args_evaluated;
     entered_pgm = nullptr;
     source_pgm = nullptr;
     module_uncounted = false;
     with_context = false;
-    args_evaluated = false;
     return true;
 }
 
-QoreSuspendPendingProgramEntry::QoreSuspendPendingProgramEntry() {
-    ThreadData* cur_td = thread_data.get();
-    if (cur_td->pending_program_entry) {
-        td = cur_td;
-        saved = cur_td->pending_program_entry;
-        saved->markArgsEvaluated();
-        cur_td->pending_program_entry = nullptr;
-    }
+bool qore_has_pending_program_entry() {
+    return thread_data.get()->pending_program_entry != nullptr;
 }
 
-QoreSuspendPendingProgramEntry::~QoreSuspendPendingProgramEntry() {
-    if (td) {
-        assert(!td->pending_program_entry);
-        td->pending_program_entry = saved;
+void qore_release_pending_program_entry() {
+    ThreadData* td = thread_data.get();
+    if (td->pending_program_entry) {
+        td->pending_program_entry->release();
     }
 }
 

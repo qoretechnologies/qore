@@ -6494,6 +6494,20 @@ public:
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
 
+    //! Fast check for whether getMethodForEval() may need a cross-Program QoreMethodDispatchEntry hand-over (qore#8207)
+    DLLLOCAL bool mayNeedCrossProgramDispatchEntry(const QoreProgram* obj_pgm,
+            const QoreProgram* explicit_pgm_ctx = nullptr) const {
+        const QoreProgram* cur = getProgram();
+        if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
+            return true;
+        }
+        const QoreProgram* s = spgm.load(std::memory_order_relaxed);
+        if (s && s != cur) {
+            return true;
+        }
+        return obj_pgm && obj_pgm != cur;
+    }
+
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink,
         struct QoreMethodDispatchEntry* dispatch_entry = nullptr,

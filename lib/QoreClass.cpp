@@ -10661,7 +10661,10 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
 
 int qore_class_private::checkMethodForEval(const QoreObject* self, const char* nme,
         const qore_class_private* class_ctx, ExceptionSink* xsink, bool* found_method) const {
-    // the lookup of evalMethod(), up to the evaluation of the arguments
+    // Compiled modes' CheckCallTarget pre-check before evaluating call arguments: intentionally uses a scoped
+    // getMethodForEval() entry without a QoreMethodDispatchEntry hand-over so the target Program's thread_count is
+    // never held across side-effecting argument expressions.  For classes in other non-module Programs
+    // (runtimeMethodLookupIsStable() == false), this pre-check is permanent by design (qore#8207).
     if (!strcmp(nme, "copy")) {
         return 0;
     }
@@ -10708,8 +10711,12 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
     assert(self);
     qore_object_private* self_priv = qore_object_private::get(*self);
     if (self_priv->status != OS_DELETED && strcmp(nme, "copy")) {
-        QoreMethodDispatchEntry dispatch_entry(xsink);
-        const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink, &dispatch_entry, pgm_ctx);
+        std::optional<QoreMethodDispatchEntry> dispatch_entry;
+        if (mayNeedCrossProgramDispatchEntry(self_priv->pgm, pgm_ctx)) {
+            dispatch_entry.emplace(xsink);
+        }
+        const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
+            dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx);
         if (*xsink) {
             return QoreValue();
         }
@@ -10895,8 +10902,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
         else return execCopy(self, xsink);
     }
 
-    QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink, &dispatch_entry, pgm_ctx);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (mayNeedCrossProgramDispatchEntry(self_priv->pgm, pgm_ctx)) {
+        dispatch_entry.emplace(xsink);
+    }
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
+        dispatch_entry ? &*dispatch_entry : nullptr, pgm_ctx);
     if (*xsink) {
         return QoreValue();
     }
@@ -10941,8 +10952,12 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
     // a privately inherited (private, not private:internal) parent class declares raises BASE-CLASS-IS-PRIVATE here,
     // as that edge is also visible to the code of the base classes of the object's class, whose dispatchers can take
     // a method name from their input
-    QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink, &dispatch_entry);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (mayNeedCrossProgramDispatchEntry(self_priv->pgm)) {
+        dispatch_entry.emplace(xsink);
+    }
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink,
+        dispatch_entry ? &*dispatch_entry : nullptr);
     if (*xsink) {
         return QoreValue();
     }
@@ -10950,13 +10965,15 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
         // a public method that the class context reaches through a private:internal parent class of its own, which
         // a lookup without a class context does not follow and which only the code of the class context can follow
         // (qore#6859); a method that is not public is not called
-        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, &dispatch_entry);
+        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, dispatch_entry ? &*dispatch_entry : nullptr);
         if (*xsink) {
             return QoreValue();
         }
         if (w && w->getAccess() != Public) {
             w = nullptr;
-            dispatch_entry.release();
+            if (dispatch_entry) {
+                dispatch_entry->release();
+            }
         }
     }
     if (w) {

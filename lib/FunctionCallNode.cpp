@@ -563,8 +563,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execByNameImpl(Lexic
             return QoreValue();
         }
         const qore_class_private* priv = qore_class_private::get(*o->getClass());
-        QoreMethodDispatchEntry dispatch_entry(xsink);
-        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink, &dispatch_entry);
+        std::optional<QoreMethodDispatchEntry> dispatch_entry;
+        if (priv->mayNeedCrossProgramDispatchEntry(o->getProgram())) {
+            dispatch_entry.emplace(xsink);
+        }
+        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink,
+            dispatch_entry ? &*dispatch_entry : nullptr);
         if (*xsink) {
             return QoreValue();
         }
@@ -1352,8 +1356,12 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
         return QoreValue();
     }
     const qore_class_private* qcp = qore_class_private::get(*qc);
-    QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink, &dispatch_entry);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (qcp->mayNeedCrossProgramDispatchEntry(self->getProgram())) {
+        dispatch_entry.emplace(xsink);
+    }
+    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink,
+        dispatch_entry ? &*dispatch_entry : nullptr);
     if (*xsink) {
         return QoreValue();
     }
@@ -1365,7 +1373,9 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
     }
     if (qore_method_private::get(*m)->isAbstract()) {
         // exec() sets the call site
-        dispatch_entry.release();
+        if (dispatch_entry) {
+            dispatch_entry->release();
+        }
         return execImpl<Lexical>(policy, self, name, ctx, xsink);
     }
     // the location of this call is the location of the call stack frame of the called code

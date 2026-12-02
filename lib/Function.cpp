@@ -1418,15 +1418,37 @@ static void add_args(QoreString &desc, const QoreListNode* args) {
     }
 }
 
+//! Returns true if evaluating AST call arguments \a args cannot run user code, acquire Program locks, or
+//! trigger side effects (only literals/constants and thread-private non-closure, non-reference VT_LOCAL reads;
+//! qore#8207).
+static bool qore_args_are_side_effect_free(const QoreListNode* args) {
+    if (!args || !args->needs_eval()) {
+        return true;
+    }
+    for (size_t i = 0, e = args->size(); i < e; ++i) {
+        QoreValue v = args->retrieveEntry(i);
+        if (!v.needsEval()) {
+            continue;
+        }
+        if (v.getType() == NT_VARREF) {
+            const VarRefNode* vr = v.get<const VarRefNode>();
+            if (vr->getType() == VT_LOCAL && !vr->isGlobalDecl() && !vr->has_effect()
+                    && vr->ref.id && !vr->ref.id->closureUse() && !vr->isRef()) {
+                continue;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 template <typename ListPtr>
 static QORE_INTERN_ALWAYS_INLINE void qore_eval_call_args(QoreListNodeEvalOptionalRefHolder& tmp, ListPtr args) {
-    if (args && args->needs_eval()) {
-        // Suspend any pending lookup Program entry while evaluating AST argument expressions so nested calls inside
-        // arguments cannot steal the outer call's entry, and record that argument evaluation ran so adoption
-        // re-checks Program entry eligibility afterwards (qore#8207).
-        QoreSuspendPendingProgramEntry suspend_entry;
-        tmp.assignEval(args);
-        return;
+    if (args && args->needs_eval() && qore_has_pending_program_entry() && !qore_args_are_side_effect_free(args)) {
+        // Release any pending lookup Program entry before evaluating side-effecting AST argument expressions so
+        // the caller never holds target Program thread_count while arbitrary user code runs (matching the
+        // compiled modes' CheckCallTarget behaviour and preventing deadlocks / deferred-delete re-entry; qore#8207).
+        qore_release_pending_program_entry();
     }
     tmp.assignEval(args);
 }
