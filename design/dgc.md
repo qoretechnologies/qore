@@ -1009,6 +1009,11 @@ waits for the releases that its slots show in progress:
   the thread itself (background threads, the main thread, foreign threads and the signal thread), and
   `QoreThreadList::deleteData()` and its variants unregister it before deleting the data. A scan reads the slots up to
   the highest TID that has registered one: about 0.4 ns per slot per commit that put objects in a set.
+- **fork().** The lock and condition of the waits (`HazardWait`, `"hazard_wait"`) have a fork handler, and its child
+  handler clears the slots of the threads that do not exist in the child, as the scan completion wait's handler
+  resets their scan slots (see design/fork-handlers.md, "What the child repairs"). A release that another thread had
+  published never ends in the child: a scan of the child would wait for it for ever, and a thread of the child that
+  gets its TID would find the slot in use. The reference that it did not drop stays counted in the copy of the object.
 - **Threads with no slot.** A native thread that is not registered with Qore, and a thread whose Qore data is being
   deleted, have no slot; their releases take the locking path, which decides under `rlck` after the decrement and needs
   no slot. `ut_unregistered_thread_release()` checks that a native thread's releases take the locking path, that a
