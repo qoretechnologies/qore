@@ -97,9 +97,10 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
         std::unique_lock<std::shared_mutex> lock(registry.mutex);
         auto i = registry.contexts.find(ref);
         if (i != registry.contexts.end()) {
-            if (creator_id) {
-                i->second->attest_creator_id = creator_id;
-            } else if (~origin_mask) {
+            if (creator_id || ~origin_mask) {
+                if (creator_id) {
+                    i->second->attest_creator_id = creator_id;
+                }
                 i->second->attest_origin_mask &= origin_mask;
             } else {
                 i->second->attest_untrusted = true;
@@ -111,9 +112,8 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
     std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false, false,
         QoreSandboxContext::ModuleCleanupFlagsOnly::Flags));
     context->reference = true;
-    if (creator_id) {
+    if (creator_id || ~origin_mask) {
         context->attest_creator_id = creator_id;
-    } else if (~origin_mask) {
         context->attest_origin_mask = origin_mask;
     } else {
         context->attest_untrusted = true;
@@ -150,16 +150,19 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
         if (!code_mask) {
             return;
         }
+        // both are recorded when both lack bits: the walk ANDs them
+        qore_program_id_t creator_id = 0;
         const QoreProgram* creator = getProgram();
         if (creator && creator != code_pgm && !qore_program_is_module_inline(creator)
                 && (qore_program_private::get(*const_cast<QoreProgram*>(creator))
                     ->attestation_mask.load(std::memory_order_acquire) & code_mask) != code_mask) {
-            qore_tag_call_reference_attest_untrusted(ref, creator->getProgramId());
-            return;
+            creator_id = creator->getProgramId();
         }
         const QoreChainOrigin origin = qore_thread_chain_origin();
-        if (origin.isClean() && (origin.mask & code_mask) != code_mask) {
-            qore_tag_call_reference_attest_untrusted(ref, 0, origin.mask);
+        const uint64_t origin_mask = origin.isClean() && (origin.mask & code_mask) != code_mask
+            ? origin.mask : ~static_cast<uint64_t>(0);
+        if (creator_id || ~origin_mask) {
+            qore_tag_call_reference_attest_untrusted(ref, creator_id, origin_mask);
         }
     }
 }

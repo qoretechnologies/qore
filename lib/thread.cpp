@@ -77,6 +77,7 @@
 #include "qore/intern/QC_Condition.h"
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_Gate.h"
+#include "qore/QoreEmbedding.h"
 #include "qore/intern/QC_Sequence.h"
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_LazySharedValue.h"
@@ -12466,15 +12467,15 @@ bool qore_thread_chain_origin_not_clean() {
     return !td || td->chain_origin.state != QCO_CLEAN;
 }
 
-void qore_thread_external_frame_enter() {
+ThreadData* qore_thread_external_frame_enter() {
     ThreadData* td = thread_data.get();
     if (td) {
         ++td->external_stack_frames;
     }
+    return td;
 }
 
-void qore_thread_external_frame_leave() {
-    ThreadData* td = thread_data.get();
+void qore_thread_external_frame_leave(ThreadData* td) {
     if (td) {
         assert(td->external_stack_frames);
         --td->external_stack_frames;

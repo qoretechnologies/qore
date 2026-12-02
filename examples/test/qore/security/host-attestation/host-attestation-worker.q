@@ -35,6 +35,9 @@ object sub t_job() { return new HostJob(); }
 our HostAttestation A;
 #! a second attestation of the host, whose allowed set has an unrestricted tenant
 our HostAttestation A2;
+#! two more attestations of the host, each with another unrestricted tenant in its allowed set
+our HostAttestation A3;
+our HostAttestation A4;
 
 #! the host service: the reason of the attestation for its caller, "OK" if attested
 string sub svc() {
@@ -44,6 +47,11 @@ string sub svc() {
 #! as svc(), for the second attestation
 string sub svc2() {
     return A2.checkReason();
+}
+
+#! as svc(), for the third attestation
+string sub svc3() {
+    return A3.checkReason();
 }
 
 #! a host class whose method asks the service
@@ -263,6 +271,21 @@ foreach list<auto> t in (("restricted", PO_NO_NETWORK, NOTHING), ("sandboxed", 0
     } catch (hash<ExceptionInfo> ex) {
         results."runwith-other-attestation" = ex.err;
     }
+}
+
+# identity with two attestations: a reference that a tenant in the allowed set of one attestation creates on a thread
+# that a tenant in the allowed set of the other one started records both
+{
+    Program x(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+    x.setExecMode(Modes{mode});
+    x.importFunction("svc3");
+    x.parse("%modern\ncode sub t_ref3() { return \\svc3(); }", "x");
+    Program y = tenant(0, NOTHING, mode);
+    A3 = SandboxManager::createHostAttestation(x);
+    A4 = SandboxManager::createHostAttestation(y);
+    code r3 = y.callFunction("t_thread", auto sub () { return x.callFunction("t_ref3"); });
+    results."identity-two-attestations-ref" = r3();
+    results."identity-allowed-direct" = x.callFunction("t_ref3")();
 }
 
 # nested snapshots

@@ -68,7 +68,18 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
     }
     // the allowed set: the owner and the Programs given, by ID, which is never reused
     std::vector<qore_program_id_t> allowed;
+    // the allowed Programs, referenced while their masks are set (a Program object can be deleted concurrently)
     std::vector<QoreProgram*> pgms;
+    struct ProgramRefs {
+        std::vector<QoreProgram*>& pgms;
+        ExceptionSink* xsink;
+        ~ProgramRefs() {
+            // the first is the owner, which is not referenced here: it runs the calling code
+            for (size_t i = 1; i < pgms.size(); ++i) {
+                pgms[i]->deref(xsink);
+            }
+        }
+    } refs{pgms, xsink};
     try {
         allowed.push_back(owner->getProgramId());
         pgms.push_back(owner);
@@ -91,7 +102,8 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
                 }
                 allowed.push_back(pgm->getProgramId());
                 pgms.push_back(*pgm);
-                // the Program stays alive at least as long as this call: it is referenced by the list
+                // the reference is now the vector's
+                pgm.release();
             }
         }
     } catch (std::bad_alloc&) {
@@ -115,8 +127,18 @@ QoreObject* qore_create_host_attestation_object(const QoreListNode* also_trusted
     if (!qore_host_attestation_used.load(std::memory_order_relaxed)) {
         qore_host_attestation_used.store(true, std::memory_order_release);
     }
-    return new QoreObject(QC_HOSTATTESTATION, getProgram(), new QoreHostAttestation(index, allowed[0],
-        std::move(allowed)));
+    QoreHostAttestation* a = nullptr;
+    try {
+        a = new QoreHostAttestation(index, allowed[0], std::move(allowed));
+        return new QoreObject(QC_HOSTATTESTATION, getProgram(), a);
+    } catch (std::bad_alloc&) {
+        if (a) {
+            a->deref(xsink);
+        }
+        // the index stays used, and the masks keep its bit: nothing can be attested with it
+        xsink->outOfMemory();
+        return nullptr;
+    }
 }
 
 int qore_check_host_attestation(const QoreHostAttestation* a, QoreAttestationReason* reason) {
@@ -190,13 +212,18 @@ const QoreHostAttestation* qore_get_host_attestation(const QoreObject* obj) {
       (a trusted build) is never attested, as nothing below its barrier is known.
     - Callbacks that the host hands to tenants (registered by them in library registries, observers or appenders)
       should be wrapped with untrusted(): a host closure fired later by a clean host event would otherwise be attested.
+      The same holds for a closure or call reference that host code creates while untrusted code is below it on the
+      stack (a host service that a tenant calls, which stores a callback for later): such a value is not marked by
+      itself, as that would need a walk of the stack at every creation; the host marks it with untrusted(), or
+      captures the origin with capture() where it stores it and replays it with runWith().
     - Work queues owned by modules (rather than by the host) do not capture the origin yet: work that a tenant queues
       in such a queue runs on the module's thread, which is attested only if the module started it from an attested
       chain.  Until module queues capture the origin of their work (see \c get_call_context(), qore#6245), the host
       must not rely on the attestation of work that such a queue runs.
     - Unrestricted Programs that are not in the allowed set are not attested, also on a thread that one of them
       started, and neither are the Programs of modules loaded by path (they are not library modules) unless they are
-      added.
+      added.  A call reference that such a Program creates to the code of a library module or to builtin code
+      records nothing of its creator.
     - Objects of a host class that untrusted code created carry no record of their creator for the attestation: a
       method of such an object that the host calls later on a clean thread is attested (see "covers who supplied the
       code, not the data" above).
@@ -360,10 +387,13 @@ auto HostAttestation::runWith(HostAttestationSnapshot snapshot, code call, *soft
 
 //! Returns a call reference that calls the given code and is never attested
 /** For callbacks that the host hands to other code (tenants), which may register them in library registries,
-    observers or appenders, from which a clean host event can fire them later: the code that the returned reference
-    runs, and everything that it calls, is not attested, also when it runs on a clean host thread.  Bindings of the
-    returned reference (@ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()" and the capabilities)
-    keep the mark.
+    observers or appenders, from which a clean host event can fire them later: while the returned reference runs,
+    nothing is attested, also on a clean host thread.  Bindings of the returned reference
+    (@ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()" and the capabilities) keep the mark.  A
+    closure that the code creates while it runs and stores for later is not marked by this; see the class
+    description.
+
+    The returned reference is a binding: an API that requires a plain callback (not a bound one) refuses it.
 
     @param call the code to call
 

@@ -156,6 +156,8 @@ class HostAttestationTest inherits QUnit::Test {
             "allowed-unrestricted-call-other=DISALLOWED-FRAME",
             "allowed-restricted-call=UNTRUSTED-FRAME",
             "runwith-other-attestation=HOST-ATTESTATION-ERROR",
+            "identity-two-attestations-ref=DISALLOWED-FRAME",
+            "identity-allowed-direct=OK",
             "runwith-clean-dirty=UNKNOWN-ROOT",
             "runwith-dirty-clean=PERMISSION-DENIED",
             "untrusted-direct=TAINTED-PROVENANCE",

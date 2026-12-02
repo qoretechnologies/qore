@@ -30,7 +30,8 @@ attestation exists.
 
 - `QoreChainOrigin` (`include/qore/intern/QoreChainOrigin.h`): a 64-bit mask (bit k: the chain is clean for the
   allowed set of attestation k) and a state, `QCO_UNKNOWN` (the zero value), `QCO_UNTRUSTED`, `QCO_CLEAN` or
-  `QCO_WORKER`.  Combining two origins takes the least trusted one and ANDs the masks; `QCO_WORKER` is the identity.
+  `QCO_WORKER`.  Combining two origins takes the least trusted one and ANDs the masks; combined with `QCO_WORKER`,
+  the other origin is the result (two `QCO_WORKER` origins give `QCO_UNKNOWN`).
 - `ThreadData::chain_origin`: the thread's root, narrowed by the captures applied (`QoreChainOriginScope`).  The main
   thread is `QCO_CLEAN` with every bit set; a thread started by `background` or `q_start_thread()` gets the origin
   captured when it was started; a thread started with `QTF_NO_SANDBOX_INHERIT`, a foreign thread and the signal thread
@@ -87,3 +88,11 @@ into it, with the Program that defined the code (then counted as a frame of that
 - An object of a host class that untrusted code created records nothing for the attestation: the attestation covers
   who supplied the code, not the data (host-owned queues use `capture()` and `runWith()`).
 - The host timer callback of the asynchronous I/O controller runs with an unknown origin.
+- A closure or call reference that host code creates while untrusted code is below it on the stack (a host service
+  that stores a callback for a tenant) is not tagged: the tag tests the creating code and the thread's origin only,
+  as a walk at every creation would cost the closure-creation path; hosts use `untrusted()` or `capture()`/`runWith()`.
+- A reference that an unrestricted Program outside the allowed set creates to library module or builtin code records
+  nothing of its creator.
+- The not-clean-thread leg of the tag is not gated on an attestation existing (only on restricted or sandboxed code
+  having existed): before the first attestation every thread but the main thread is unknown, so a process with
+  restricted code tags the closures and references that host code creates on other threads.

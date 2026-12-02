@@ -8312,9 +8312,6 @@ public:
         return rv;
     }
 
-    //! returns the registered Program with the given ID without a reference, or nullptr
-    /** The Program can be used only while the caller holds a reference to it; see getReferencedProgram()
-    */
     //! returns the host attestation mask of the registered Program with the given ID, or 0 (qore#8257)
     /** A registered Program is alive while the registry lock is held (see unregisterLastReference())
     */
@@ -8325,6 +8322,9 @@ public:
             : get(*i->second)->attestation_mask.load(std::memory_order_acquire);
     }
 
+    //! returns the registered Program with the given ID without a reference, or nullptr
+    /** The Program can be used only while the caller holds a reference to it; see getReferencedProgram()
+    */
     DLLLOCAL static QoreProgram* resolveProgramId(qore_program_id_t programId) {
         printd(5, "qore_program_private::resolveProgramId(" QLLD ")\n", (int64)programId);
         QoreAutoRWReadLocker al(&lck_programMap);

@@ -41398,8 +41398,8 @@ extern "C" void* dbg_embedder_thread(void* arg) {
             a->result = rv->getAsBool() ? 1 : 0;
         }
         if (xsink) {
-            QoreValue err = xsink.getExceptionErr();
-            a->error = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "exception";
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            a->error = err->c_str();
             xsink.clear();
         }
         // Qore code has run on the thread: it can no longer be marked clean

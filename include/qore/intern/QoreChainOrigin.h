@@ -159,9 +159,11 @@ DLLLOCAL bool qore_thread_chain_origin_not_clean();
 DLLLOCAL QoreChainOrigin qore_thread_chain_origin();
 
 //! counts a stack location of an external module on the current thread's stack (qore#8257)
-DLLLOCAL void qore_thread_external_frame_enter();
-//! uncounts a stack location of an external module on the current thread's stack (qore#8257)
-DLLLOCAL void qore_thread_external_frame_leave();
+/** @return the thread data that counted it (to give to qore_thread_external_frame_leave()), or nullptr
+*/
+DLLLOCAL ThreadData* qore_thread_external_frame_enter();
+//! uncounts a stack location of an external module that qore_thread_external_frame_enter() counted (qore#8257)
+DLLLOCAL void qore_thread_external_frame_leave(ThreadData* td);
 
 //! returns 0 if the code that calls it is the code of the Program with the ID \a owner_id and the chain is clean
 //! for the attestation with the mask bit \a bit, -1 if not (qore#8257)
