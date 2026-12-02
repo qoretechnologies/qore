@@ -200,14 +200,47 @@ class SprintfYamlEscapesTest inherits QUnit::Test {
         assertEq("UTF-16LE", out.encoding());
         assertEq("\"ス\\r\"|[\"\\t\"]", convert_encoding(out, "UTF-8"));
 
-        # a format string in a stateful encoding
-        fmt = convert_encoding("日%y", "ISO-2022-JP");
-        out = sprintf(fmt, "本\e");
-        assertEq("日\"本\\e\"", convert_encoding(out, "UTF-8"));
 
         # a character that the encoding of the output does not have raises an exception
         assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), "日\t"));
         assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), ("日\t",)));
+
+        # last, as a skip ends the test case: a format string in a stateful encoding; the iconv library of some
+        # platforms (ex: the one of macOS on CI) cannot encode this text in ISO-2022-JP, and then the case is skipped
+        fmt = convert_encoding("日%y", "ISO-2022-JP");
+        try {
+            out = sprintf(fmt, "本\e");
+            assertEq("日\"本\\e\"", convert_encoding(out, "UTF-8"));
+        } catch (hash<ExceptionInfo> ex) {
+            *string reason = iso2022jpUnsupported(ex);
+            if (!reason) {
+                rethrow;
+            }
+            testSkip("%s", reason);
+        }
+    }
+
+    #! returns the reason to skip the ISO-2022-JP case if the iconv library of the platform cannot encode its text
+    /** @param ex the exception that sprintf() raised
+
+        @return a reason to skip, or nothing if the platform can encode the text, so that the exception is a failure
+    */
+    private *string iso2022jpUnsupported(hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            return;
+        }
+        # sprintf() formats in UTF-8 and converts its output to the encoding of the format string (see
+        # qore_sprintf_intern()), so the case is skipped if the platform cannot convert that output
+        try {
+            string encoded = convert_encoding("日\"本\\e\"", "ISO-2022-JP");
+            assertTrue(encoded.size() > 0);
+        } catch (hash<ExceptionInfo> probe) {
+            if (probe.err == "ENCODING-CONVERSION-ERROR") {
+                return sprintf("ISO-2022-JP: skipped: the iconv library of the platform cannot encode the text: %s",
+                    probe.desc);
+            }
+            rethrow;
+        }
     }
 
     qoreRoundTrip() {

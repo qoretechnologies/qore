@@ -32,6 +32,15 @@ class DateLocalTimeConversionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! returns True if the zone data of Europe/Dublin is in the vanguard form
+    /** In the vanguard form (ex: Linux distributions that ship it), the standard offset is +01:00 (IST) and winter
+        time (GMT) is a negative daylight saving time, so a winter date is in daylight saving time; in the rearguard
+        form (ex: macOS), the standard offset is +00:00 (GMT) and summer time (IST) is daylight saving time.
+    */
+    private static bool dublin_vanguard(TimeZone dublin) {
+        return date_info(dublin.date("2026-01-15T12:00:00")).dst;
+    }
+
     #! returns the local time of a date (without the UTC offset)
     private static string local(date d) {
         return d.format(LocalFmt);
@@ -156,12 +165,22 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
         assertEq("2023-03-25T22:59:59.000000-03:00", asuncion.date("2023-03-25T22:59:59").format(Fmt));
         assertEq("2023-03-26T00:00:00.000000-04:00", asuncion.date("2023-03-26T00:00:00").format(Fmt));
 
-        # Europe/Dublin: the standard offset is +01:00 (IST), and winter time (GMT) is a negative daylight saving
-        # time: the gap 2026-03-29 01:00 GMT -> 02:00 IST, the overlap 2026-10-25 02:00 IST -> 01:00 GMT
+        # Europe/Dublin: the gap 2026-03-29 01:00 GMT -> 02:00 IST, the overlap 2026-10-25 02:00 IST -> 01:00 GMT;
+        # in the "vanguard" form of the zone data (ex: Linux distributions that ship it), the standard offset is
+        # +01:00 (IST), and winter time (GMT) is a negative daylight saving time; in the "rearguard" form (ex: macOS),
+        # the standard offset is +00:00 (GMT), and summer time (IST) is daylight saving time, as for Europe/London
         TimeZone dublin("Europe/Dublin");
-        assertEq("2026-03-29T02:30:00.000000+01:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
-        assertEq("2026-10-25T01:30:00.000000+01:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
-        assertEq(2026-10-25T00:30:00Z, dublin.date("2026-10-25T01:30:00"));
+        if (dublin_vanguard(dublin)) {
+            # the standard offset is the summer one: a gap moves forward, an overlap gives the earlier occurrence
+            assertEq("2026-03-29T02:30:00.000000+01:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            assertEq("2026-10-25T01:30:00.000000+01:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
+            assertEq(2026-10-25T00:30:00Z, dublin.date("2026-10-25T01:30:00"));
+        } else {
+            # the standard offset is the winter one: a gap moves back, an overlap gives the later occurrence
+            assertEq("2026-03-29T00:30:00.000000+00:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            assertEq("2026-10-25T01:30:00.000000+00:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
+            assertEq(2026-10-25T01:30:00Z, dublin.date("2026-10-25T01:30:00"));
+        }
         assertEq("2026-10-25T00:59:59.000000+01:00", dublin.date("2026-10-25T00:59:59").format(Fmt));
         assertEq("2026-10-25T02:00:00.000000+00:00", dublin.date("2026-10-25T02:00:00").format(Fmt));
         assertEq("2026-01-15T12:00:00.000000+00:00", dublin.date("2026-01-15T12:00:00").format(Fmt));
@@ -189,8 +208,9 @@ string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
             "Australia/Sydney": True,
             # daylight saving time of 30 minutes
             "Australia/Lord_Howe": True,
-            # the standard offset (IST, +01:00) is the summer one, winter time (GMT) is a negative daylight saving time
-            "Europe/Dublin": False,
+            # in the vanguard form of the zone data, the standard offset (IST, +01:00) is the summer one and winter time
+            # (GMT) is a negative daylight saving time; in the rearguard form, the standard offset is the winter one
+            "Europe/Dublin": !dublin_vanguard(new TimeZone("Europe/Dublin")),
         };
         foreach hash<auto> i in (zones.pairIterator()) {
             TimeZone tz(i.key);
