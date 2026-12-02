@@ -103,12 +103,20 @@ bool waited = call_function(\"dbg_wait_bg_compile_teardown_waiting\", T);
 # none of the Program's data is deleted yet
 string while_waiting = get_destroyed().join(\",\");
 int pending = deleted.getCount();
+# the compile is stopped again at the start of the LLVM phase, where the teardown detaches it, so that it is
+# discarded on every run
+call_function(\"dbg_hold_bg_compile\", \"llvm\", \"f\");
 bool continued = call_function(\"dbg_continue_bg_compile\", T);
+bool held_llvm = call_function(\"dbg_wait_bg_compile_held\", \"llvm\", T);
 deleted.waitForZero();
+# the Program's data is deleted once the compile reads none of it
+string deleted_while_held = get_destroyed().join(\",\");
+bool continued_llvm = call_function(\"dbg_continue_bg_compile\", T);
 call_function(\"dbg_wait_bg_compile_idle\");
 int discarded = call_function(\"dbg_get_bg_compile_discarded_count\") - d0;
-printf(\"sum=%d held=%y waited=%y pending=%d while_waiting=<%s> continued=%y destroyed=<%s> discarded=%d\\n\", sum,
-    held, waited, pending, while_waiting, continued, get_destroyed().join(\",\"), discarded);
+printf(\"sum=%d held=%y waited=%y pending=%d while_waiting=<%s> continued=%y held_llvm=%y \"
+    \"deleted_while_held=<%s> continued_llvm=%y discarded=%d\\n\", sum, held, waited, pending, while_waiting, continued,
+    held_llvm, deleted_while_held, continued_llvm, discarded);
 ";
     }
 
@@ -136,8 +144,9 @@ printf(\"sum=%d held=%y waited=%y pending=%d while_waiting=<%s> continued=%y des
             "the teardown waited for the compile stopped at the start of its lowering");
         assertRegex(" while_waiting=<> ", r.output,
             "no constant or global variable of the Program was deleted while its code was being lowered");
-        assertRegex(" continued=True destroyed=<constant,global> discarded=1", r.output,
-            "the Program's data was deleted after the lowering, and the compile was discarded");
+        assertRegex(" continued=True held_llvm=True deleted_while_held=<constant,global> continued_llvm=True "
+            "discarded=1", r.output,
+            "the Program's data was deleted after the lowering, and the compile was detached and discarded");
         assertNRegex("compiled 'f@[^']*' and promoted", r.output, "no compiled code of the function was installed");
     }
 
