@@ -386,11 +386,27 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   whose count was released while code that it called ran (the thread-local count of releases,
   `submission_releases`, changed) makes the stopping check again under the controller's lock before it submits the
   operation, as the controller may have been stopped meanwhile (by that code or by another thread), and the stop
-  dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, the submission is
-  refused as one that finds the controller stopping (`refuseReleasedSubmission()`: the entry is removed, the socket
-  closed, a stream operation completed and an SSE stream ended), also when the controller was deleted meanwhile (the
-  connection is then closed without its members), so no operation is registered after a stop or into a deleted
-  controller. The release removes only the wait for submissions from a cycle of waits; concurrent stops of a
+  dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, or the controller
+  was started again after such a stop (its `start_gen` is not the one that the submission read when it was counted;
+  a `start()` of the running controller in that code changes it too, and the connection is then closed as well), the
+  submission is refused as one that finds the controller stopping (`refuseReleasedSubmission()`: the entry is removed,
+  the socket closed, a stream operation completed and an SSE stream ended). The re-check is static and takes the
+  controller (`*HttpAsyncSocketIoController`), as no method of a deleted controller can be called: when the
+  controller was deleted meanwhile (by that code, whose `delete` runs the destructor's stop, or by another thread),
+  it is no value for the class-typed parameter (a deleted object is no value for a class type, qore#7760), or, if it
+  is deleted after the call, its lock and members raise `OBJECT-ALREADY-DELETED`; the submission is then refused with
+  the connection closed once without the controller
+  (`closeRefusedConnection()`); the destructor's stop dropped the entry and reported the end of an SSE stream, whose
+  end is reported once in any case (its close callback is taken). No operation is thus registered after a stop, after
+  a restart that followed it, or into a deleted controller. The count of the submission is ended exactly once on every
+  path, after the refusal or the submission, and on an exception. The re-check is defensive: in a build of the
+  library without debugging, no code that can stop a controller runs between the count's push and the operation's
+  `controller.submit()` in `submitConnectionOpIntern()` but a logger's appenders, on paths that return without a
+  submission (an unknown state, a missing stream operation), or for the trace of `QORE_HTTP_ACCEPT_TRACE` (debugging
+  code only); the test hook (`dbgSetConnectionSubmitHook()`) runs there only in a debug build of the library. A stop
+  in the code that runs after `controller.submit()` (a logger's appenders) finds the operation registered and cancels
+  it with the connection's other operations (by owner), as it cancels every operation submitted before it. The
+  release removes only the wait for submissions from a cycle of waits; concurrent stops of a
   controller, such as one in a callback of the async I/O controller and one in a pool task, do not wait for each
   other because the second joins the first (`joinStop()`, qore#8109: a stop in a callback returns at once, and a
   stop in a pool task no longer counts as an active task of the pool). A wait that is interrupted (the stopping thread is cancelled)
@@ -532,4 +548,9 @@ checks that a first stop waits for a pending submission, that stops in submissio
 stop in a pool task with a stop in the submission that it waits for all return, and that an `HttpServer` deleted or
 stopped in a submission while the submission's controller is stopped by another thread or a callback returns
 (qore#8097 with qore#8109); after each of those stops the submission is refused, its connection closed and no
-operation left, and a submission that resumes after the deletion of its controller ends without an error.
+operation left. Two tests call code in the submission (in a pool task) that deletes its controller (`delete`, so the
+submission resumes on the deleted controller) and that stops and starts the controller again: the submission is
+refused, as the test hook of the refusal reports (`HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook()`, with
+whether the controller was deleted), its connection closed, no operation is submitted after the stop (none completes
+without the connection's entry, which the debug log reports) and, on the restarted controller, the request's result is
+handled without an error (the result hook is not called with a deleted controller).

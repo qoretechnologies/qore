@@ -171,6 +171,10 @@ public class HttpAsyncSocketIoController {
         #! their stopping check (see dbgSetStopSubmitWaitHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController)> dbg_stop_submit_wait_hook;
 
+        #! the test hook that a submission of a connection operation calls when it is refused after its count was
+        #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
+        static *code<nothing(string, bool)> dbg_submission_refused_hook;
+
         #! The submissions of connection operations that passed their stopping check and have not been made yet
         /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
             operation is either refused by the check or submitted before the cancellation (qore#8097)
@@ -712,6 +716,29 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_stop_submit_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a submission of a connection operation calls when it is refused after its count was
+    #! released (debug builds of the library only)
+    /** For tests: the hook runs in the submitting thread when the submission, whose count a stop in code that it
+        called released, finds its controller stopped, started again after a stop, or deleted, and refuses the
+        operation (qore#8097).  It is process-wide (it is called by every controller in the process), so only trusted
+        code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the unique hash of the connection and @ref True if the controller was
+        deleted, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetSubmissionRefusedHook(*code<nothing(string, bool)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the submission refusal hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the submission refusal hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_submission_refused_hook = hook;
     }
     #! @endcond
 %endif
@@ -1326,7 +1353,8 @@ public class HttpAsyncSocketIoController {
         passed their stopping check before it, so that none is made after the stop cancelled the connections'
         operations or into a deleted controller (qore#8097); a stop made in code that a submission calls (of any
         controller) releases the counts of the thread's submissions while it runs, so that no two stops, and no stop
-        and a wait for it, wait for each other.
+        and a wait for it, wait for each other; such a submission checks its controller again when it resumes, and is
+        refused if the controller was stopped, started again after a stop, or deleted meanwhile.
 
         The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
         is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
@@ -5713,7 +5741,8 @@ public class HttpAsyncSocketIoController {
     /** The check and the submission are atomic with respect to a stop: a stop sets its flag, then waits for the
         counted submissions (waitConnectionSubmissions()) before it cancels the connections' operations, so that an
         operation is either refused by the check or submitted before the cancellation, which cancels it; none is
-        submitted after it, also when the controller is deleted (qore#8097)
+        submitted after it, also when the controller is deleted (qore#8097).  A submission whose count a stop in code
+        that it calls released checks the controller again (refuseReleasedSubmission())
     */
     private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         # a local reference: the count ends also if the submission raises an exception
@@ -5723,21 +5752,24 @@ public class HttpAsyncSocketIoController {
         push Priv::submitting_conn_counts, count;
         # the releases of the thread's counts so far: a release in code that the submission calls is seen below
         int releases = Priv::submission_releases ?? 0;
+        # the run of the controller that the submission's check was made in, read without the lock: while the
+        # submission is counted, no stop can end and no stopped controller be started again, except in code that the
+        # submission calls, which releases the count and is seen below
+        int gen = start_gen;
         try {
             # test hook (a debug build of the library only, qore#8097)
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
                 HttpAsyncSocketIoController::callConnectionSubmitHook(self, uh);
             }
             # code that the submission called made a stop or waited for one with this submission's count released: the
-            # controller may have been stopped meanwhile, the stop having dropped the connection's entry and closed its
-            # socket, so the stopping check is made again, and the submission is refused as one that finds the
-            # controller stopping (qore#8097)
-            if ((Priv::submission_releases ?? 0) != releases && refuseReleasedSubmission(uh, cinfo)) {
-                pop Priv::submitting_conn_counts;
-                count.dec();
-                return;
+            # controller may have been stopped (and started again), or deleted, meanwhile, the stop having dropped the
+            # connection's entry and closed its socket, so the stopping check is made again, and the submission is
+            # refused as one that finds the controller stopping (qore#8097); static, as the method of a deleted object
+            # cannot be called
+            if ((Priv::submission_releases ?? 0) == releases
+                    || !HttpAsyncSocketIoController::refuseReleasedSubmission(self, gen, uh, cinfo)) {
+                submitConnectionOpIntern(uh, cinfo);
             }
-            submitConnectionOpIntern(uh, cinfo);
         } catch (hash<ExceptionInfo> ex) {
             pop Priv::submitting_conn_counts;
             count.dec();
@@ -5747,33 +5779,67 @@ public class HttpAsyncSocketIoController {
         count.dec();
     }
 
-    #! Refuses a submission whose count was released while code that it called ran, if the controller was stopped
-    #! meanwhile (see submitCountedConnectionOp(), qore#8097)
+    #! Refuses a submission whose count was released while code that it called ran, if the controller was stopped,
+    #! started again or deleted meanwhile (see submitCountedConnectionOp(), qore#8097)
     /** The stop dropped the connection's entry and closed its socket, so an operation submitted now would be
         registered for a connection that no stop or destructor cancels, or fail on the closed socket: the connection is
         ended as by a submission that finds the controller stopping (see submitConnectionOp()).  A controller that was
-        deleted meanwhile refuses the submission as well
+        started again after the stop (its run, \c start_gen, is not \a gen) is not stopping, but the stop dropped the
+        entry all the same (a start() of the running controller in that code changes the run too, and the connection
+        is then closed as well).  A controller that was deleted meanwhile (no value here, as a deleted object is no
+        value for a class type, qore#7760, or one deleted after the call, whose lock and members raise
+        \c OBJECT-ALREADY-DELETED; the destructor's stop dropped the entry) refuses the submission as well: the
+        connection is closed once, without the controller.  Static, as no method of a deleted controller can be
+        called
+
+        @param ctrl the controller of the submission; no value if it was deleted
+        @param gen the run of the controller that the submission's check was made in
+        @param uh the connection's key
+        @param cinfo the connection's entry as the submission has it
 
         @return @ref True if the submission is refused
     */
-    private:internal bool refuseReleasedSubmission(string uh, hash<HttpActiveConnectionInfo> cinfo) {
-        try {
-            {
-                AutoWriteLock al(m);
-                if (!stopping && !has_been_stopped) {
+    private:internal static bool refuseReleasedSubmission(*HttpAsyncSocketIoController ctrl, int gen, string uh,
+            hash<HttpActiveConnectionInfo> cinfo) {
+        # the controller was deleted while the submission's code ran
+        bool deleted = !ctrl;
+        if (!deleted) {
+            try {
+                AutoWriteLock al(ctrl.m);
+                if (!ctrl.stopping && !ctrl.has_been_stopped && ctrl.start_gen == gen) {
                     return False;
                 }
-                remove connections{uh};
+                remove ctrl.connections{uh};
+            } catch (hash<ExceptionInfo> ex) {
+                # the controller was deleted after the call
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+                deleted = True;
             }
-            closeRefusedConnection(cinfo);
-            endConnectionSseStream(uh, cinfo);
-        } catch (hash<ExceptionInfo> ex) {
-            # the controller was deleted while the submission's code ran: its members are gone, and the connection is
-            # ended without them
-            if (ex.err != "OBJECT-ALREADY-DELETED") {
-                rethrow;
+        }
+        HttpAsyncSocketIoController::closeRefusedConnection(cinfo);
+        # test hook (a debug build of the library only, qore#8097)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_submission_refused_hook) {
+            *code<nothing(string, bool)> hook = dbg_submission_refused_hook;
+            if (hook) {
+                try {
+                    hook(uh, deleted);
+                } catch () {
+                }
             }
-            HttpAsyncSocketIoController::closeRefusedConnection(cinfo);
+        }
+        if (!deleted) {
+            # the stream's end is reported once (the close callback is taken); a controller deleted after the check
+            # cannot report it, and its destructor's stop reported it, as the connection's entry was in the stop's
+            # snapshot (endSseStreams())
+            try {
+                ctrl.endConnectionSseStream(uh, cinfo);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
         }
         return True;
     }

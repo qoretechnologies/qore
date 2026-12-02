@@ -266,6 +266,24 @@ class FailureSignal inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Pushes the log messages of the completion of an operation whose connection has no entry: an operation submitted
+#! after a stop dropped the connection's entry (logged at the debug level)
+class LateOperationSignal inherits LoggerAppenderWithLayout {
+    public {
+        Queue late();
+    }
+
+    constructor() : LoggerAppenderWithLayout("late", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /connection gone for/) {
+            late.push(params);
+        }
+    }
+}
+
 #! A server whose async target is a ListenerTarget and whose async I/O controller is a PoolController
 class TestServer inherits HttpServer {
     public {
@@ -301,6 +319,10 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             "wait for the submission", \serverDeleteInSubmissionTest());
         addTestCase("h1: a server stopped in a submission does not wait for a callback whose stop waits for the "
             "submission", \serverStopInSubmissionTest());
+        addTestCase("h1: a submission whose code deletes its controller is refused",
+            \controllerDeleteInSubmissionTest());
+        addTestCase("h1: a submission whose code stops and restarts its controller is refused",
+            \controllerRestartInSubmissionTest());
         set_return_value(main());
     }
 
@@ -338,7 +360,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
 
     #! Starts a server with the stop handler on /stop and the given handler on \a path, on two listeners
     /** @return the server, the controller, the ports of the listener of the stop request ("stop_port") and of the
-        other one ("port"), and the signal of failures ("sig")
+        other one ("port"), the signal of failures ("sig"), and the server's logger ("logger")
     */
     private hash<auto> startServer(StopHandler h, *AbstractHttpRequestHandler other, *string path) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -358,7 +380,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         srv.waitForAsyncIo();
         PoolController ctl = srv.getPoolController();
         h.ctl = ctl;
-        return {"srv": srv, "ctl": ctl, "port": li.port, "stop_port": stop_li.port, "sig": sig};
+        return {"srv": srv, "ctl": ctl, "port": li.port, "stop_port": stop_li.port, "sig": sig, "logger": logger};
     }
 
     #! Request A stops the controller while request B is queued in the held pool; returns the listener of B
@@ -929,5 +951,104 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq(0, x.getStats().connections, "controller X has no connection");
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
         noFailureCheck(s1);
+    }
+
+    #! Calls \a action with the controller in the submission of request B's result (in B's pool task); checks that
+    #! the submission is refused (on a deleted controller if \a deletes): B's connection is closed, its result handled
+    #! without an error (not reported for a deleted controller), and no operation is submitted or left (qore#8097)
+    private releasedSubmissionCheck(code<nothing(PoolController)> action, string what, bool deletes) {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        # an operation submitted for the connection after the stop dropped its entry completes without the entry
+        LateOperationSignal late();
+        {
+            Logger logger = s.logger;
+            logger.setLevel(LoggerLevel::getLevelDebug());
+            logger.addAppender(late);
+        }
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+        # request B runs in the handler pool
+        srv.lt.no_inline = True;
+
+        Queue done();
+        bool armed;
+        # the connection of request B
+        string b_uh;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == ctl && armed && gettid() == h.b_tid) {
+                    armed = False;
+                    b_uh = uh;
+                    try {
+                        action(ctl);
+                        done.push("done");
+                    } catch (hash<ExceptionInfo> ex) {
+                        done.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+
+        # receives "handled" when B's result has been handled without an error (a submission that fails, or that
+        # raises an exception on the deleted controller, ends the dispatch on its error path, which does not call the
+        # hook)
+        Queue b_result();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == h.b_tid) {
+                    b_result.push("handled");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+        # receives whether the controller was deleted when B's submission is refused
+        Queue refused();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook",
+            sub (string uh, bool deleted) {
+                if (uh == b_uh) {
+                    refused.push(deleted);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetSubmissionRefusedHook");
+
+        Socket b();
+        on_exit b.close();
+        armed = True;
+        b.connect("127.0.0.1:" + s.port, HangTimeout);
+        b.send("GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface bl = srv.lt.listener.get(HangTimeout);
+        assertEq("done", done.get(HangTimeout), what);
+        # B's submission resumes after the action, and is refused: its connection is closed, and no operation is left
+        closedCheck(b, "the connection of request B is closed");
+        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s);
+        assertEq(NOTHING, late.late.size() ? late.late.get() : NOTHING, "no operation was submitted after the stop");
+        # the submission was refused (and not ended by an exception: a method of a deleted controller cannot be called)
+        assertEq((deletes,), refused.size() ? (refused.get(),) : (), "B's submission was refused");
+        # the hook is not called with a deleted controller
+        if (!deletes) {
+            assertEq(1, b_result.size(), "the result of request B was handled without an error");
+        }
+    }
+
+    controllerDeleteInSubmissionTest() {
+        # the controller is really deleted in the submission (not only stopped): the submission resumes on the
+        # deleted controller
+        releasedSubmissionCheck(sub (PoolController ctl) {
+            delete ctl;
+        }, "the controller is deleted in the submission", True);
+    }
+
+    controllerRestartInSubmissionTest() {
+        # the controller is stopped and started again in the submission: the stop dropped the connection's entry and
+        # closed its socket, and the restarted controller is not stopping
+        releasedSubmissionCheck(sub (PoolController ctl) {
+            ctl.stop();
+            ctl.start();
+            assertTrue(ctl.running(), "the controller runs again");
+        }, "the controller is stopped and started in the submission", False);
     }
 }
