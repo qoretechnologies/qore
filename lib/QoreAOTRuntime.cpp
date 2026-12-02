@@ -9233,7 +9233,7 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     }
 
     // Re-lower to IR (fresh AST from re-parsed source → same IR → same walk order)
-    QoreIRFunction* ir_func = new QoreIRFunction(name);
+    std::unique_ptr<QoreIRFunction> ir_func(new QoreIRFunction(name));
     ir_func->source_variant = uvb->getAbstractFunctionVariant();
 
     // Record pre-instantiated locals from signature
@@ -9250,7 +9250,7 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
         }
     }
 
-    QoreIRBuilder builder(ir_func);
+    QoreIRBuilder builder(ir_func.get());
     auto* entry = ir_func->createBlock("entry");
     builder.setBlock(entry);
 
@@ -9264,7 +9264,6 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     std::string lower_error;
     if (!lowering.lowerStatementBlock(statements, lower_error)) {
         printd(1, "AOT: buildContextForVariant '%s': IR lowering failed: %s\n", name, lower_error.c_str());
-        delete ir_func;
         return nullptr;
     }
     // Ensure terminator
@@ -9279,7 +9278,6 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     std::string verify_error;
     if (!QoreIRVerifier::verify(*ir_func, verify_error)) {
         printd(1, "AOT: buildContextForVariant '%s': verification failed: %s\n", name, verify_error.c_str());
-        delete ir_func;
         return nullptr;
     }
 
@@ -9289,9 +9287,9 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     removeSignatureLocalsFromBodyLocals(ir_func->all_body_locals, sig);
 
     // Build the context from the fresh IR (same walk order → same slot indices)
-    QoreAOTContext* ctx = buildAOTContext(*ir_func, aot_func.num_locals,
+    std::unique_ptr<QoreAOTContext> ctx(buildAOTContext(*ir_func, aot_func.num_locals,
         aot_func.num_globals, aot_func.num_exprs, aot_func.num_stmts,
-        qore_aot_func_num_regex_cases(aot_func));
+        qore_aot_func_num_regex_cases(aot_func)));
     if (ctx) {
         ctx->pgm = pgm;
         ctx->uses_argv = qore_aot_func_uses_argv(aot_func);
@@ -9309,12 +9307,10 @@ static QoreAOTContext* buildContextForVariant(UserVariantBase* uvb, const char* 
     }
     if (ctx && ctx->num_lv_path_insts > 0) {
         // Keep IR function alive — LValuePath instructions reference path data in it
-        ctx->lv_path_ir_func.reset(ir_func);
-    } else {
-        delete ir_func;
+        ctx->lv_path_ir_func = std::move(ir_func);
     }
 
-    return ctx;
+    return ctx.release();
 }
 
 //! Skip a single slot map entry (header + all variable-length fields)
@@ -12981,7 +12977,12 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
         qore_program_private* pp = qore_program_private::get(*local_pgm);
         int registered = 0;
         qore_ns_private* root_ns = qore_ns_private::get(*pp->RootNS);
-        registerAOTFunctionsInNamespace(root_ns, local_pgm, func_map, registered);
+        try {
+            registerAOTFunctionsInNamespace(root_ns, local_pgm, func_map, registered);
+        } catch (const std::bad_alloc&) {
+            local_pgm->waitForTerminationAndDeref(nullptr);
+            return new QoreStringNode("out of memory registering AOT functions");
+        }
 
         printd(1, "AOT module '%s': registered %d/%d pre-compiled functions\n",
             mod_name, registered, num_functions);

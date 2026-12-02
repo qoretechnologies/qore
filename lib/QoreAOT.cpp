@@ -37319,7 +37319,8 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
     }
 
     // Pass 2: Counts match, allocate context and fill with refs
-    QoreAOTContext* ctx = new QoreAOTContext();
+    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContext* ctx = ctx_owner.get();
     ctx->num_locals = num_locals;
     ctx->num_globals = num_globals;
     ctx->num_exprs = num_exprs;
@@ -37833,7 +37834,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
         }
     }
 
-    return ctx;
+    return ctx_owner.release();
 }
 
 //! Helper: get type path string for a QoreTypeInfo (empty string if null)

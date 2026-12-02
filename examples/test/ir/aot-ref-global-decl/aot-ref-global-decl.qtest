@@ -164,5 +164,34 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
                 assertEq("MEMORY-ALLOCATION-ERROR\n", r.stdout, sprintf("%s n=%d", tc.fn, n));
             }
         }
+
+        # Exercise the source-parsed AOT registration path (qore_aot_module_init -> buildContextForVariant ->
+        # buildAOTContext -> QoreAOTContext::allocate) via the aotv1ok test module if present in QORE_MODULE_DIR.
+        if (ENV.QORE_MODULE_DIR && ENV.QORE_MODULE_DIR =~ /aotv1ok/) {
+            File dep();
+            dep.open2(tmp.path + "/AotV1Dep.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            dep.write("%modern\nmodule AotV1Dep { version = \"1.0\"; desc = \"d\"; author = \"t\"; license = \"MIT\"; }\n");
+            dep.close();
+            string child = tmp.path + "/run_v1_alloc.q";
+            File cf();
+            cf.open2(child, O_CREAT | O_WRONLY | O_TRUNC);
+            cf.write(sprintf("%%modern\n%%no-child-restrictions\n"
+                "%%prepend-module-path %y\n"
+                "if (!Option::HAVE_LIBRARY_DEBUGGING) { exit(0); }\n"
+                "try {\n"
+                "    call_function(\"dbg_fail_allocation\", 1, -5);\n"
+                "    on_exit call_function(\"dbg_fail_allocation\", 0, -5);\n"
+                "    load_module(\"aotv1ok\");\n"
+                "    printf(\"NO-ERR\\n\");\n"
+                "} catch (hash<ExceptionInfo> ex) {\n"
+                "    printf(\"%%s:%%s\\n\", ex.err, ex.desc);\n"
+                "}\n", tmp.path));
+            cf.close();
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s %s -b --enable-debug %s", env, qore_bin, child));
+            assertEq(0, r.rc, sprintf("source-parsed v1 alloc fail: exit status (output: %y)", r.out));
+            assertEq("INIT-ERROR:out of memory registering AOT functions\n", r.stdout,
+                "source-parsed v1 alloc fail");
+        }
     }
 }
