@@ -20326,7 +20326,12 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     continue;
                 }
                 auto uses_it = phi_uses.find(inc.value.id);
-                if (uses_it == phi_uses.end() || uses_it->second != 1
+                // the element of a functional loop whose IteratorNext releases the Phi keeps its slot: the Phi takes
+                // a reference of its own (qore#8258)
+                auto def_it = value_definitions.find(inc.value.id);
+                bool element_kept = def_it != value_definitions.end()
+                    && qore_ir_phi_released_with_element(def_it->second, phi->result.id);
+                if (element_kept || uses_it == phi_uses.end() || uses_it->second != 1
                         || (used_elsewhere.count(inc.value.id) && !taken_over_after_uses(phi, inc.value.id))) {
                     temps = false;
                 } else {
