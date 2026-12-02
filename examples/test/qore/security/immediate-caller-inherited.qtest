@@ -26,10 +26,15 @@
     it calls, as host code, and ends the run of trusted code.  A sandbox that trusts its code with uncontrolled APIs
     makes the tenant's threads and tasks restricted as its direct calls are.  Library code whose immediate caller is
     library code is the same on the tenant's threads, tasks and asynchronous I/O callbacks as in its calls: a grant of
-    HttpClientCreatorProof that library code makes is taken by the library code that it calls in its window there too.  The checks are in
+    HttpClientCreatorProof that library code makes is taken by the library code that it calls in its window there too.
+    The run of trusted code below library code on a tenant's thread, task or asynchronous I/O callback takes in only
+    library code: the host's code there is restricted.  A completion callback of a poll operation that a tenant
+    submitted runs for the tenant as its threads do; a sandboxed tenant (also one whose sandbox trusts its code
+    with uncontrolled APIs) cannot set a signal handler.  The checks are in
     immediate-caller/immediate-caller-inherited-worker.q, which asks from the host Program's code, directly and
     through library code (immediate-caller/lib, a trusted module directory), and is run in each execution mode, on the
-    IR tier and as a program compiled with qcc.
+    IR tier and as a program compiled with qcc, and in immediate-caller/immediate-caller-callbacks-worker.q (the
+    callbacks), which runs with signal handling.
 */
 class ImmediateCallerInheritedTest inherits QUnit::Test {
     public {
@@ -57,6 +62,10 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "sandboxed-task-window=True",
             "sandboxed-timer-window=True",
             "sandboxed-timer-module=host restricted=True trusted_frame=no",
+            "sandboxed-call-library-run=1",
+            "sandboxed-thread-library-run=0",
+            "sandboxed-task-library-run=0",
+            "sandboxed-timer-library-run=0",
             "trusting-call-module=host restricted=False trusted_frame=yes",
             "trusting-call-direct=other restricted=True trusted_frame=no",
             "trusting-thread-module=host restricted=True trusted_frame=no",
@@ -75,6 +84,10 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "trusting-task-window=True",
             "trusting-timer-window=True",
             "trusting-timer-module=host restricted=True trusted_frame=no",
+            "trusting-call-library-run=1",
+            "trusting-thread-library-run=0",
+            "trusting-task-library-run=0",
+            "trusting-timer-library-run=0",
             "restricted-call-module=host restricted=False trusted_frame=yes",
             "restricted-call-direct=other restricted=True trusted_frame=no",
             "restricted-thread-module=host restricted=True trusted_frame=no",
@@ -91,6 +104,9 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "restricted-call-window=True",
             "restricted-thread-window=True",
             "restricted-task-window=True",
+            "restricted-call-library-run=1",
+            "restricted-thread-library-run=0",
+            "restricted-task-library-run=0",
             "unrestricted-call-module=host restricted=False trusted_frame=yes",
             "unrestricted-call-direct=other restricted=False trusted_frame=yes",
             "unrestricted-thread-module=host restricted=False trusted_frame=yes",
@@ -109,6 +125,32 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "unrestricted-task-window=True",
             "unrestricted-timer-window=True",
             "unrestricted-timer-module=host restricted=False trusted_frame=yes",
+            "unrestricted-call-library-run=3",
+            "unrestricted-thread-library-run=2",
+            "unrestricted-task-library-run=2",
+            "unrestricted-timer-library-run=2",
+        );
+
+        #! the output of the callbacks worker (the signal cases need signal handling)
+        const CallbackExpected = (
+            "sandboxed-poll-module=host restricted=True run=none",
+            "sandboxed-poll-direct=other restricted=True run=none",
+            "sandboxed-poll-library=other restricted=False run=0",
+            "sandboxed-signal-module=refused: SANDBOX-REGISTRATION-ERROR",
+            "sandboxed-signal-direct=refused: SANDBOX-REGISTRATION-ERROR",
+            "sandboxed-signal-library=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-poll-module=host restricted=True run=none",
+            "trusting-poll-direct=other restricted=True run=none",
+            "trusting-poll-library=other restricted=False run=0",
+            "trusting-signal-module=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-signal-direct=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-signal-library=refused: SANDBOX-REGISTRATION-ERROR",
+            "unrestricted-poll-module=host restricted=False run=1",
+            "unrestricted-poll-direct=other restricted=False run=0",
+            "unrestricted-poll-library=other restricted=False run=2",
+            "unrestricted-signal-module=host restricted=False run=1",
+            "unrestricted-signal-direct=other restricted=False run=0",
+            "unrestricted-signal-library=other restricted=False run=2",
         );
     }
 
@@ -122,6 +164,7 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
     constructor() : QUnit::Test("ImmediateCallerInheritedTest", "1.0", \ARGV) {
         addTestCase("each execution mode", \testModes());
         addTestCase("qcc executables", \testCompiled());
+        addTestCase("callbacks that restricted code registers", \testCallbacks());
         set_return_value(main());
     }
 
@@ -150,6 +193,22 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
         }
         assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
             + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+    }
+
+    #! the callbacks worker in each execution mode: it runs with signal handling if this test does (not under -b, as
+    #! with valgrind), and checks the signal cases only then
+    testCallbacks() {
+        string expected = (map $1 + "\n", CallbackExpected, Option::HAVE_SIGNAL_HANDLING || $1 !~ /-signal-/).join("");
+        # the worker has signal handling exactly when this test has it
+        string opts = (Option::HAVE_SIGNAL_HANDLING ? "" : " -b") + " --enable-debug";
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "immediate-caller-callbacks-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + opts + " --exec-mode=" + mode
+                + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + opts + " --exec-mode=tiered "
+            + worker + " ir"), ExecModeHarness::IRTierName);
     }
 
     #! the worker compiled with qcc
