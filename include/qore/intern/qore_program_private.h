@@ -1723,7 +1723,13 @@ public:
 
     //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present,
     //! qore_owner_rules_present)
+    /** The manager that denies every policy access is created first (qore#8286): the gate of sandboxed code is never
+        open without it, so that the policy lookup of code whose policy cannot be resolved never allocates
+
+        @throw std::bad_alloc the manager that denies every policy access cannot be created; nothing is changed
+    */
     DLLLOCAL void setSandboxedFlag() {
+        qore_sandbox_prepare_deny_all();
         // before the Program's flag: a reader that finds the Program sandboxed (acquire) finds both process-wide
         // flags set (qore#6842, qore#7374)
         qore_note_sandbox_seen();

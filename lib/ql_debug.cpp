@@ -28702,6 +28702,97 @@ static QoreValue f_dbg_sandbox_drop_policy(const QoreListNode* params, RuntimeCo
     return call->invoke(nullptr, xsink);
 }
 
+//! Makes the creation of the manager that denies every policy access fail in this thread while it is in scope
+//! (qore#8286)
+class DbgSandboxDenyAllFailHelper {
+public:
+    DLLLOCAL DbgSandboxDenyAllFailHelper() : old(qore_sandbox_dbg_set_deny_all_fails(true)) {
+    }
+
+    DLLLOCAL ~DbgSandboxDenyAllFailHelper() {
+        qore_sandbox_dbg_set_deny_all_fails(old);
+    }
+
+    DbgSandboxDenyAllFailHelper(const DbgSandboxDenyAllFailHelper&) = delete;
+    DbgSandboxDenyAllFailHelper& operator=(const DbgSandboxDenyAllFailHelper&) = delete;
+
+private:
+    bool old;
+};
+
+//! Describes the manager that denies every policy access and the gate of sandboxed code (qore#8286)
+/** Returns a hash with \c deny_all (the manager exists) and \c gate_open (code in the process is sandboxed:
+    qore_sandbox_owner_rules_active()); the manager exists whenever the gate is open
+*/
+static QoreValue f_dbg_sandbox_deny_all_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+    rv->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+    return rv.release();
+}
+
+//! Calls \a call while the creation of the manager that denies every policy access fails in this thread (qore#8286)
+/** A std::bad_alloc that leaves the call is raised as a \c DEBUG-ALLOCATION-FAILURE exception
+*/
+static QoreValue f_dbg_sandbox_deny_all_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    try {
+        DbgSandboxDenyAllFailHelper fail;
+        return call->invoke(nullptr, xsink);
+    } catch (const std::bad_alloc&) {
+        return xsink->raiseException("DEBUG-ALLOCATION-FAILURE", "the manager that denies every policy access could "
+            "not be created");
+    }
+}
+
+//! Gives a new Program a sandbox manager with the C++ API while the creation of the manager that denies every policy
+//! access fails, then again without the failure (qore#8286)
+/** Returns a hash with the state before (\c before: \c deny_all, \c gate_open), after the failed attempt (\c failed:
+    \c threw, \c deny_all, \c gate_open, \c sandboxed, \c policy) and after the second attempt (\c retried: the
+    same keys); \c sandboxed is qore_program_is_sandboxed() and \c policy qore_program_has_policy_sandbox() of the
+    Program.  The failure is only seen in a process in which no code was sandboxed before.
+*/
+static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+        h->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+        rv->setKeyValue("before", h.release(), xsink);
+    }
+    // the Program is released however the function ends
+    auto pgm_deleter = [xsink](QoreProgram* p) {
+        p->waitForTerminationAndDeref(xsink);
+    };
+    std::unique_ptr<QoreProgram, decltype(pgm_deleter)> pgm(
+        new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)), pgm_deleter);
+    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, xsink);
+    auto attempt = [&](bool fail, const char* key) {
+        bool threw = false;
+        try {
+            if (fail) {
+                DbgSandboxDenyAllFailHelper fh;
+                pgm->setSandboxManager(*sm);
+            } else {
+                pgm->setSandboxManager(*sm);
+            }
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("threw", threw, xsink);
+        h->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+        h->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+        h->setKeyValue("sandboxed", qore_program_is_sandboxed(pgm.get()), xsink);
+        h->setKeyValue("policy", qore_program_has_policy_sandbox(pgm.get()), xsink);
+        rv->setKeyValue(key, h.release(), xsink);
+    };
+    attempt(true, "failed");
+    attempt(false, "retried");
+    return rv.release();
+}
+
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
 /** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
     system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
@@ -44426,6 +44517,12 @@ void init_debug_functions(QoreNamespace& qns) {
         "name");
     qns.addBuiltinVariant("dbg_sandbox_drop_policy", f_dbg_sandbox_drop_policy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_state", f_dbg_sandbox_deny_all_state, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_fail", f_dbg_sandbox_deny_all_fail, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_fail_set_manager", f_dbg_sandbox_deny_all_fail_set_manager,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
