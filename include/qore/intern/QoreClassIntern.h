@@ -6527,6 +6527,9 @@ public:
         return !released_spgm_id.load() && ownedByProgram(pgm);
     }
 
+    //! Returns true if this class's namespace belongs to a Program other than \a cur (qore#8207)
+    DLLLOCAL bool nsProgramDiffers(const QoreProgram* cur) const;
+
     //! Fast check for whether getMethodForEval() may need a cross-Program QoreMethodDispatchEntry hand-over (qore#8207)
     DLLLOCAL bool mayNeedCrossProgramDispatchEntry(const QoreProgram* obj_pgm,
             const QoreProgram* explicit_pgm_ctx = nullptr) const {
@@ -6534,11 +6537,19 @@ public:
         if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
             return true;
         }
-        const QoreProgram* s = spgm.load(std::memory_order_relaxed);
+        // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s store of
+        // released_spgm_id before clearing spgm, ensuring we never dereference ns on a released class.
+        const QoreProgram* s = spgm.load(std::memory_order_acquire);
         if (s && s != cur) {
             return true;
         }
-        return obj_pgm && obj_pgm != cur;
+        if (obj_pgm && obj_pgm != cur) {
+            return true;
+        }
+        // Builtin/system or dynamically created classes have spgm == nullptr and may still run in their
+        // namespace's Program (qore_get_method_pgm_context()).  Only inspect ns when the class has not been
+        // released by a torn-down source Program (whose namespace may be destroyed concurrently).
+        return !s && !released_spgm_id.load(std::memory_order_acquire) && ns && nsProgramDiffers(cur);
     }
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,

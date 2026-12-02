@@ -873,6 +873,11 @@ bool qore_class_private::ownedByProgram(const QoreProgram* pgm) const {
     return owner == pgm;
 }
 
+bool qore_class_private::nsProgramDiffers(const QoreProgram* cur) const {
+    const QoreProgram* nspgm = ns ? ns->getProgram() : nullptr;
+    return nspgm && nspgm != cur;
+}
+
 QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm) {
     const qore_class_private* c = qore_class_private::get(cls);
