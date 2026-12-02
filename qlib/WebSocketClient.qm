@@ -5911,20 +5911,28 @@ ws.setEventQueue();
             # ALPN (H1/H2) and Alt-Svc (H3). We use the same stream for the
             # WS handshake — no probe-and-discard.
             HttpClientIo::HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline));
+                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline),
+                    \expired_before_wait);
             } catch (hash<ExceptionInfo> ex) {
                 if (handshake_canceled) {
                     rethrow;
                 }
-                # the deadline ended the acquisition: final, with the error of an attempt retried before it
+                # the deadline ended the acquisition: final, with the error of an attempt retried before it;
+                # if the deadline expired before this acquisition started waiting, report the same timeout as
+                # when the deadline passed right after the previous attempt failed (qore#8309)
                 if (ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (retried_error) {
-                        if (retried_stream && !retried_stream.isSubmitted() && !exists ex.arg.stages
-                                && connectDeadlinePassed(deadline)) {
-                            hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
-                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
-                                retried_error);
+                        if (expired_before_wait) {
+                            if (retried_stream && !retried_stream.isSubmitted()) {
+                                hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
+                                    retried_error);
+                            }
+                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to "
+                                "%s was acquired within the request's time: the time ran out when an attempt failed",
+                                getHcioTargetKey()), NOTHING, retried_error);
                         }
                         throwRetriedConnectTimeout(ex, retried_error);
                     }

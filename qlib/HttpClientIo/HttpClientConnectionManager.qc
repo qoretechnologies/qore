@@ -439,6 +439,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! checked (see dbgSetBeforeAcquireHook(); qore#8309)
         static *code<nothing(string, *int)> dbg_before_acquire_hook;
 
+        #! The test hook called right after claimCreationLocked() claims creating{key} (see
+        #! dbgSetCreationClaimedHook(); qore#8309)
+        static *code<nothing(string)> dbg_creation_claimed_hook;
+
         #! The code called once when the first request is submitted on a connection (see setFirstConnectionCallback())
         *code<nothing()> first_connection_callback;
 
@@ -1087,9 +1091,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-CAPACITY-ERROR if no connection can be acquired
         @throw HTTPCLIENT-TIMEOUT \a timeout_ms ran out before a connection was acquired (since HttpClientIo 1.0)
     */
-    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms) {
+    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+            *reference<bool> expired_before_wait) {
         return acquireStreamUntil(url, non_blocking,
-            timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING);
+            timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING,
+            \expired_before_wait);
     }
 
     #! Acquires a stream handle for the given URL by a deadline
@@ -2767,6 +2773,13 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             "managers", hook);
         dbg_before_acquire_hook = hook;
     }
+
+    #! Sets the test hook called after claimCreationLocked() claims creating{key}; debug build only (qore#8309)
+    static dbgSetCreationClaimedHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the creation-claimed hook of HTTP client connection "
+            "managers", hook);
+        dbg_creation_claimed_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -2839,6 +2852,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             dbg_before_acquire_hook(url, deadline);
         } catch (hash<ExceptionInfo> hex) {
             log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s", get_exception_string(hex));
+        }
+    }
+
+    #! Calls the creation-claimed test hook, if any (a debug build of the library only; qore#8309)
+    private callCreationClaimedHook(string key) {
+        try {
+            dbg_creation_claimed_hook(key);
+        } catch (hash<ExceptionInfo> hex) {
+            log(LoggerLevel::ERROR, "the creation-claimed test hook raised an exception: %s",
+                get_exception_string(hex));
         }
     }
 
@@ -3427,6 +3450,9 @@ printf("%d connection(s) migrated\n", migrated);
                     AutoLock al(create_mutex);
                     releaseCreationLocked(key, claim);
                 }
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_creation_claimed_hook) {
+                callCreationClaimedHook(key);
             }
 
             # We are the designated creator for this key.
