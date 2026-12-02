@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the character functions of encodings of the platform's iconv
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
