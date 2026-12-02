@@ -18119,13 +18119,31 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
     // contains the block, as the AST interpreter makes the event of a block before its statements; the location that
     // the code stored before is restored after it, so that the code without a debugger, which stores no location for
     // the event, continues in the same location as the code with one (qore#6646)
-    const QoreProgramLocation* event_loc = nullptr;
-    if (!folded_host) {
-        event_loc = synthetic ? inst->stmt_loc : inst->loc;
-        if (event_loc) {
-            emitRuntimeLocationStore(event_loc);
-        }
+    // the location stored before the event: a statement's or a block's own location, or for an operation's step event
+    // the statement's location, not the operation's, which the code of the operation stored before the hook (see
+    // emitRuntimeLocationUpdate())
+    const QoreProgramLocation* event_loc = folded_host ? (synthetic ? nullptr : inst->loc)
+        : (synthetic ? inst->stmt_loc : inst->loc);
+    // the location restored after the event: the operation then runs in its own runtime location if it differs, as
+    // after a DebugStatement instruction; otherwise the code's, as the event stores the statement's location
+    // (qore_rt_dbg_step())
+    const QoreProgramLocation* restore_loc = folded_host
+        ? ((folded_host->stmt_loc && inst->loc && folded_host->stmt_loc != inst->loc) ? folded_host->stmt_loc
+            : nullptr)
+        : last_runtime_loc;
+    // the locations are stored in the slots of the frame only, as emitRuntimeLocationStore() stores them
+    if (!loc_cache_ptr) {
+        event_loc = nullptr;
+        restore_loc = nullptr;
     }
+    // the statement, which lives as long as the parse tree that the function was lowered from, which outlives the
+    // native code; while a debugger is attached, it is the current statement of the frame, which the frames of its
+    // calls record (QoreThreadList::getCallStackHash())
+    const AbstractStatement* statement = synthetic ? nullptr
+        : static_cast<const QoreIRDebugStatementInstruction*>(inst)->statement;
+    const AbstractStatement* frame_statement = stmt_cache_ptr ? statement : nullptr;
+    llvm::Value* file_ptr = nullptr;
+    llvm::Value* line_val = nullptr;
     if (synthetic) {
         // the entered block, which the parse tree outlives the native code with; without it, the block is resolved
         // from the marker's file and line
@@ -18139,43 +18157,67 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
         }
         const int64_t abs_line = static_cast<int64_t>(inst->cached_start_line) + inst->loc->offset;
         // the file name is interned and stable; no file means that the block is given
-        llvm::Value* file_ptr = builder->CreateIntToPtr(
+        file_ptr = builder->CreateIntToPtr(
                 llvm::ConstantInt::get(i64_type, block ? 0 : reinterpret_cast<uint64_t>(inst->loc->getFile())),
                 ptr_type);
-        llvm::Value* line_val = llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line));
-        auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step",
-                llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type, ptr_type}, false));
-        builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, xsink_arg});
-    } else {
-        // the statement lives as long as the parse tree that the function was lowered from, which outlives the
-        // native code
-        const AbstractStatement* statement = static_cast<const QoreIRDebugStatementInstruction*>(inst)->statement;
-        llvm::Value* stmt_ptr = builder->CreateIntToPtr(
-                llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(statement)), ptr_type);
-        // while a debugger is attached, the statement is the current statement of the frame, which the frames of
-        // its calls record (QoreThreadList::getCallStackHash())
-        if (stmt_cache_ptr && statement) {
-            builder->CreateStore(stmt_ptr, stmt_cache_ptr);
-        }
-        auto fn = module.getOrInsertFunction("qore_rt_dbg_step",
-                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type}, false));
-        // the event of an operation's step event is made in the statement's location, not in the operation's,
-        // which the code of the operation stored before the hook (see emitRuntimeLocationUpdate())
-        if (folded_host && inst->loc) {
-            emitRuntimeLocationStore(inst->loc);
-        }
-        builder->CreateCall(fn, {stmt_ptr, sb_ptr, xsink_arg});
+        line_val = llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line));
     }
-    // Honor a debugger-raised exception (the only flow-control signal honored
-    // mid-native-frame); routes to the instruction's exception target or the
-    // function-level error-return block.
-    emitExceptionCheck(module, llvm_func, inst);
-    // the operation then runs in its own runtime location if it differs, as after a DebugStatement instruction
-    if (folded_host && folded_host->stmt_loc && inst->loc && folded_host->stmt_loc != inst->loc) {
-        emitRuntimeLocationStore(folded_host->stmt_loc);
-    } else if (!folded_host && last_runtime_loc) {
-        // the event stores the statement's location (qore_rt_dbg_step()): the code's is restored
-        emitRuntimeLocationStore(last_runtime_loc);
+    auto make_ptr = [this](const void* p) -> llvm::Value* {
+        return p ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(p)), ptr_type)
+            : llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
+    };
+    // Honor a debugger-raised exception (the only flow-control signal honored mid-native-frame): it routes to the
+    // instruction's exception target or the function-level error-return block.  Where emitExceptionCheck() makes the
+    // check (not where the checks are deferred, nor right after an invoke whose normal edge has a clear sink), one
+    // runtime call makes the stores, the event and the test of the sink, so that the cold block is a call and a branch
+    // (qore#8186); the location is restored after the branch, on the path without an exception, as before.  A step
+    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies
+    const bool checked = !(deferred_exception_checking && !inst->exception_target) && !skip_next_exception_check
+        && !inst->result.isValid();
+    if (checked) {
+        llvm::Value* pending;
+        if (synthetic) {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step_event",
+                llvm::FunctionType::get(llvm::Type::getInt1Ty(ctx),
+                    {ptr_type, i64_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::CallInst* call = builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, make_ptr(event_loc),
+                xsink_arg});
+            call->addRetAttr(llvm::Attribute::ZExt);
+            pending = call;
+        } else {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_step_event",
+                llvm::FunctionType::get(llvm::Type::getInt1Ty(ctx),
+                    {ptr_type, ptr_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::CallInst* call = builder->CreateCall(fn, {make_ptr(statement), sb_ptr, make_ptr(event_loc),
+                make_ptr(frame_statement), xsink_arg});
+            call->addRetAttr(llvm::Attribute::ZExt);
+            pending = call;
+        }
+        emitExceptionBranch(module, llvm_func, inst, false, pending);
+        if (restore_loc) {
+            emitRuntimeLocationStore(restore_loc);
+        }
+    } else {
+        if (event_loc) {
+            emitRuntimeLocationStore(event_loc);
+        }
+        if (synthetic) {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, xsink_arg});
+        } else {
+            if (frame_statement) {
+                builder->CreateStore(make_ptr(frame_statement), stmt_cache_ptr);
+            }
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_step",
+                    llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(fn, {make_ptr(statement), sb_ptr, xsink_arg});
+        }
+        // consumes the deferral or the skip as before
+        emitExceptionCheck(module, llvm_func, inst);
+        if (restore_loc) {
+            emitRuntimeLocationStore(restore_loc);
+        }
     }
     builder->CreateBr(cont);
     builder->SetInsertPoint(cont);
@@ -18218,7 +18260,8 @@ void QoreIRToLLVM::removeRedundantRuntimeLocationStores(llvm::Function* llvm_fun
             return true;
         }
         llvm::StringRef name = callee->getName();
-        return name == "qore_rt_dbg_step" || name == "qore_rt_dbg_synthetic_block_step";
+        return name == "qore_rt_dbg_step" || name == "qore_rt_dbg_synthetic_block_step"
+            || name == "qore_rt_dbg_step_event" || name == "qore_rt_dbg_synthetic_block_step_event";
     };
     std::unordered_set<const llvm::BasicBlock*> unknown_exit;
     for (llvm::BasicBlock& bb : *llvm_func) {
