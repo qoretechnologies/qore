@@ -162,6 +162,8 @@ private:
 */
 class SocketPollSocketOperationBase : public SocketPollOperationBase, public SocketPollOperationMembers {
     friend class qore_socket_poll_socket_operation_base_ops;
+    //! the release of the operation's claim on its socket (include/qore/intern/QC_SocketPollOperation.h; qore#8298)
+    friend class qore_socket_poll_claim;
 public:
     //! Creates the operation with a QoreObject self reference (for Qore-space ops)
     DLLEXPORT SocketPollSocketOperationBase(QoreObject* self);
@@ -206,16 +208,6 @@ protected:
 
     //! Base abort implementation; caller must hold the socket lock.
     DLLEXPORT void abortLocked(ExceptionSink* xsink);
-
-    //! Releases the operation's claim on its socket (the socket's non-blocking mode in the operation's direction) once
-    /** The flag of the socket and the operation's ownership bit (\c set_non_block) change in one transition under the
-        socket's lock: an operation that has released its claim never clears that of a later operation on the socket
-        (qore#8298).  The caller holds the socket's lock.
-    */
-    DLLLOCAL void releaseNonBlockClaimLocked();
-
-    //! releaseNonBlockClaimLocked() with the socket's lock taken here
-    DLLLOCAL void releaseNonBlockClaim();
 };
 
 //! Non-blocking TCP connect (with optional TLS upgrade)
