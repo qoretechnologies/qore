@@ -1786,46 +1786,58 @@ struct QoreJITReferenceModule {
 };
 
 //! Lowers the code of a compile into a module in the given mode; returns false with \a error set if it fails
+/** \a reductions receives the reductions of the size of the code that the lowerings made
+    (QoreIRToLLVM::getSizeReductions())
+*/
 using qore_jit_lower_t = std::function<bool(llvm::LLVMContext& ctx, llvm::Module& module, bool reference,
-    std::string& error)>;
+    QoreIRToLLVM::SizeReductions& reductions, std::string& error)>;
+
+//! Returns the size that the LLVM budget of a module is checked on: that of the module, or of its largest function
+//! for a split function (see jit_check_llvm_budget(), jit_check_llvm_function_budget())
+static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_helpers) {
+    if (!split_helpers) {
+        return static_cast<size_t>(module.getInstructionCount());
+    }
+    size_t size = 0;
+    for (const llvm::Function& f : module) {
+        // not a cancellation point: bounded by the size of the module, as in jit_check_llvm_function_budget()
+        if (!f.isDeclaration()) {
+            size = std::max(size, static_cast<size_t>(f.getInstructionCount()));
+        }
+    }
+    return size;
+}
 
 //! Returns the module that the LLVM budget of a compile is checked on (qore#8186)
 /** The budget (QoreJIT::getMaxJITLLVMInstructions()) bounds the size of the code that the lowering makes before any
     reduction of its size: a lowering that reduces the size of the code that the JIT generates emits the form that it
-    replaces in the size reference mode (QoreIRToLLVM::setSizeReferenceMode()), so that the reduction makes the
-    functions that compile natively cheaper without making more functions compile natively.  This is the one place
-    where that size is taken:
-    - a lowered \a module larger than the budget is checked as it is: a reduction only makes code smaller;
-    - one of at most a quarter of the budget is checked as it is as well: the reductions together remove less than
-      three quarters of the code of any function;
-    - between the two, the code is lowered again with \a lower in the size reference mode, into a module of its own
-      in a context of its own, and that module is checked; nothing of it reaches the compile.
-
-    The size is that of the module, or of its largest function for a split function (see jit_check_llvm_budget(),
-    jit_check_llvm_function_budget()).
+    replaces in the size reference mode (QoreIRToLLVM::setSizeReferenceMode()) and records the reduction
+    (QoreIRToLLVM::getSizeReductions()), so that the reductions make the functions that compile natively cheaper
+    without making more functions compile natively.  This is the one place where that size is taken, exactly, from
+    the reductions that the lowering of the compile made (\a reductions):
+    - none: the lowered \a module is the module of the size reference mode, and is checked;
+    - only step events of a debugger, which make the code smaller by a number of instructions that they bound, in a
+      function that is not split: the lowered \a module is checked if its size is over the budget (the code of the
+      size reference mode is larger) or if its size plus the most instructions that the step events save is within
+      the budget (the code of the size reference mode is within it as well);
+    - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
+      function, or a size in the bounds of the step events around the budget), the code is lowered again with
+      \a lower in the size reference mode, into a module of its own in a context of its own, and that module is
+      checked; nothing of it reaches the compile.
 
     @return the module to check: \a module or the module of \a ref, or nullptr if the reference lowering failed or
     threw an exception, with \a error set: the function then stays on the IR tier
 */
 static const llvm::Module* qore_jit_budget_module(const std::string& func_name, const llvm::Module& module,
-        size_t split_helpers, const llvm::DataLayout& data_layout, const qore_jit_lower_t& lower,
-        QoreJITReferenceModule& ref, std::string& error) {
+        size_t split_helpers, const QoreIRToLLVM::SizeReductions& reductions, const llvm::DataLayout& data_layout,
+        const qore_jit_lower_t& lower, QoreJITReferenceModule& ref, std::string& error) {
     const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
-    if (!budget) {
+    if (!budget || !reductions.any()) {
         return &module;
     }
-    size_t size = 0;
-    if (split_helpers) {
-        for (const llvm::Function& f : module) {
-            // not a cancellation point: bounded by the size of the module, as in jit_check_llvm_function_budget()
-            if (!f.isDeclaration()) {
-                size = std::max(size, static_cast<size_t>(f.getInstructionCount()));
-            }
-        }
-    } else {
-        size = static_cast<size_t>(module.getInstructionCount());
-    }
-    if (size <= budget / 4 || size > budget) {
+    const size_t size = qore_jit_budget_size(module, split_helpers);
+    if (!split_helpers && !reductions.table_exits
+            && (size > budget || (reductions.step_saved_max <= budget && size <= budget - reductions.step_saved_max))) {
         return &module;
     }
     std::string ref_error;
@@ -1834,7 +1846,10 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         ref.ctx = std::make_unique<llvm::LLVMContext>();
         ref.module = std::make_unique<llvm::Module>("qore_jit_reference_" + func_name, *ref.ctx);
         ref.module->setDataLayout(data_layout);
-        ok = lower(*ref.ctx, *ref.module, true, ref_error);
+        QoreIRToLLVM::SizeReductions ref_reductions;
+        ok = lower(*ref.ctx, *ref.module, true, ref_reductions, ref_error);
+        // the size reference mode makes no reduction
+        assert(!ok || !ref_reductions.any());
     } catch (const std::exception& e) {
         ref_error = e.what();
     }
@@ -1849,10 +1864,23 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         }
         return nullptr;
     }
+    const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
+#ifdef DEBUG
+    // the step events save a number of instructions in the bounds that they record
+    if (!split_helpers && !reductions.table_exits) {
+        assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
+    }
+#endif
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions, %zu as lowered\n",
-            func_name.c_str(), static_cast<size_t>(ref.module->getInstructionCount()),
-            static_cast<size_t>(module.getInstructionCount()));
+        if (split_helpers) {
+            fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions in its largest function, "
+                "%zu as lowered (module: %zu, %zu as lowered)\n", func_name.c_str(), ref_size, size,
+                static_cast<size_t>(ref.module->getInstructionCount()),
+                static_cast<size_t>(module.getInstructionCount()));
+        } else {
+            fprintf(stderr, "[JIT] size reference lowering of '%s': %zu LLVM instructions, %zu as lowered\n",
+                func_name.c_str(), ref_size, size);
+        }
     }
     return ref.module.get();
 }
@@ -2247,7 +2275,8 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     module->setDataLayout(jit->getDataLayout());
 
     // the lowering of the function into a module, also in the size reference mode (see qore_jit_budget_module())
-    auto lower = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference, std::string& lerror) -> bool {
+    auto lower = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference,
+            QoreIRToLLVM::SizeReductions& reductions, std::string& lerror) -> bool {
         // the helpers of a split function are lowered first, so that the calls of the coordinator bind to their
         // definitions, and are never inlined: inlined, they would make the function that the split bounds again
         for (const auto& helper : split_helpers) {
@@ -2257,6 +2286,7 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
             if (!lowering.lowerFunction(*helper, lmodule, lerror)) {
                 return false;
             }
+            reductions.add(lowering.getSizeReductions());
             if (llvm::Function* f = lmodule.getFunction(helper->name)) {
                 f->addFnAttr(llvm::Attribute::NoInline);
             }
@@ -2276,15 +2306,20 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         if (symbol_name) {
             lowering.setSymbolName(*symbol_name);
         }
-        return lowering.lowerFunction(func, lmodule, lerror);
+        if (!lowering.lowerFunction(func, lmodule, lerror)) {
+            return false;
+        }
+        reductions.add(lowering.getSizeReductions());
+        return true;
     };
-    if (!lower(*ctx, *module, false, error)) {
+    QoreIRToLLVM::SizeReductions reductions;
+    if (!lower(*ctx, *module, false, reductions, error)) {
         return false;
     }
 
     // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186)
     QoreJITReferenceModule reference;
-    const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count,
+    const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count, reductions,
         jit->getDataLayout(), lower, reference, error);
 
     // the optimization level is read from the Program while the lowering phase lasts
@@ -2705,7 +2740,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     // compiled alone instead; \a syms and \a abis receive the symbols and the fast entry ABIs that the module defines
     auto lower_batch = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference,
             std::vector<std::string>& syms, std::vector<std::pair<std::string, std::string>>& abis,
-            std::string& lerror) -> int {
+            QoreIRToLLVM::SizeReductions& reductions, std::string& lerror) -> int {
         // Forward-declare all callee functions in the module so they can be referenced
         // before their bodies are lowered.  All JIT functions share the same signature:
         // uint64_t fname(ExceptionSink* xsink)
@@ -2832,7 +2867,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
             fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
                 nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
-            return fast_lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
+            if (!fast_lowering.lowerFunction(*callee.ir_func, lmodule, lerror)) {
+                return false;
+            }
+            reductions.add(fast_lowering.getSizeReductions());
+            return true;
         };
 
         // Lower bodies for callees that aren't already compiled
@@ -2847,7 +2886,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 // Callees also get the batch map so they can call each other directly
                 lowering.setBatchCallees(&batch_callee_map);
                 lowering.setSharedDebugInfo(&di_builder, di_cu);
-                if (!lowering.lowerFunction(*callee.ir_func, lmodule, lerror)) {
+                const bool lowered = lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
+                if (lowered) {
+                    reductions.add(lowering.getSizeReductions());
+                }
+                if (!lowered) {
                     if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
                         return 0;
                     }
@@ -2914,6 +2957,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             if (!lowering.lowerFunction(root_func, lmodule, lerror)) {
                 return 0;
             }
+            reductions.add(lowering.getSizeReductions());
         }
 
         // A caller may request an owning entry after an earlier batch compiled the borrowing entry. Lower
@@ -2974,8 +3018,9 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
         return 1;
     };
+    QoreIRToLLVM::SizeReductions reductions;
     {
-        int rc = lower_batch(*ctx, *module, false, new_batch_symbols, new_fast_entry_abis, error);
+        int rc = lower_batch(*ctx, *module, false, new_batch_symbols, new_fast_entry_abis, reductions, error);
         if (!rc) {
             return false;
         }
@@ -2988,11 +3033,13 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186); a member
     // that fails to lower in the size reference mode leaves the batch on the IR tier, as an exception there does
     QoreJITReferenceModule reference;
-    const llvm::Module* budget_module = qore_jit_budget_module(root_func_name, *module, 0, jit->getDataLayout(),
-        [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool ref, std::string& lerror) -> bool {
+    const llvm::Module* budget_module = qore_jit_budget_module(root_func_name, *module, 0, reductions,
+        jit->getDataLayout(),
+        [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool ref, QoreIRToLLVM::SizeReductions& ref_reductions,
+                std::string& lerror) -> bool {
             std::vector<std::string> syms;
             std::vector<std::pair<std::string, std::string>> abis;
-            int rc = lower_batch(lctx, lmodule, ref, syms, abis, lerror);
+            int rc = lower_batch(lctx, lmodule, ref, syms, abis, ref_reductions, lerror);
             if (rc < 0 && lerror.empty()) {
                 lerror = "a member of the batch failed to lower";
             }

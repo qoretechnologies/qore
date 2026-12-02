@@ -1219,18 +1219,35 @@ measured on the code that the lowering makes without the reductions of the size 
 the code, so that a reduction makes the functions that compile natively cheaper
 without making more functions compile natively (a function of 1600 top-level
 statements that stayed on the IR tier compiled in 17 s with the reductions above,
-#8143). `qore_jit_budget_module()` is the one place that takes that size: a lowered
-module (of a function, a split function or a batch) over the budget, or at most a
-quarter of it, is checked as it is; between the two, the code is lowered again with
-`QoreIRToLLVM::setSizeReferenceMode()` into a module and a context of their own,
-which the budget is checked on and which are then destroyed; a failure or an
-exception of that lowering keeps the function on the IR tier. `QORE_JIT_TIMING`
-reports it as a size reference lowering. **Every lowering that reduces the size of
-the code that the JIT generates must emit the form it replaces in the size reference
-mode**: `emitDebugStepHook()` emits the inline step event, and `getExitPhiBudget()` is
-`getCleanupPhiBudget()` there; nested lowerings inherit the mode
-(`lowerNestedFunction()`). The quarter assumes that the reductions together remove
-less than three quarters of the code of any function.
+#8143). `qore_jit_budget_module()` is the one place that takes that size, exactly,
+from the reductions that the lowerings of the compile recorded
+(`QoreIRToLLVM::getSizeReductions()`, which includes those of nested lowerings):
+- none: the lowered module (of a function, a split function or a batch) is the code
+  of the size reference mode, and is checked as it is;
+- only step events of a debugger, which make the code smaller by a number of
+  instructions in bounds that they record (the four instructions of the test of the
+  sink and the store of the frame's statement, and the store of the event location
+  unless `removeRedundantRuntimeLocationStores()` removes it), in a function that is
+  not split: the lowered module is checked if it is over the budget, or if it is
+  within the budget with the most instructions that they save;
+- otherwise (the release of locals or iterators with the cleanup table, whose saving
+  has no bound, a split function, or a size in the bounds around the budget), the
+  code is lowered again with `QoreIRToLLVM::setSizeReferenceMode()` into a module and
+  a context of their own, which the budget is checked on and which are then
+  destroyed; a failure or an exception of that lowering keeps the function on the IR
+  tier. A debug build asserts that a reference lowering of step events alone is in
+  their bounds.
+
+`QORE_JIT_TIMING` reports the second lowering as a size reference lowering (for a
+split function, the sizes of the largest function and of the modules). **Every
+lowering that reduces the size of the code that the JIT generates must emit the form
+it replaces in the size reference mode and record the reduction in its
+`SizeReductions`, with bounds of the instructions that it saves where it has them**:
+`emitDebugStepHook()` emits the inline step event and records its bounds, and
+`prepareBoxedExitCleanupArray()` and `prepareIteratorCleanupArray()` record a table
+that the size reference mode would not take (`getExitPhiBudget()` is
+`getCleanupPhiBudget()` there); nested lowerings inherit the mode
+(`lowerNestedFunction()`).
 
 `prepareIteratorCleanupArray()` applies the identical treatment to
 `iterator_cleanup_allocas` and `qore_rt_iterator_cleanup_frame()`. Iterator

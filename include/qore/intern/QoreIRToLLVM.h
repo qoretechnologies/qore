@@ -337,11 +337,46 @@ public:
         reduction of the size of the lowered code, so that a reduction makes the functions that it compiles cheaper
         without making more functions compile natively (see qore_jit_reference_instruction_count() in QoreJIT.cpp).
         Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
-        this mode: the step events of a debugger (emitDebugStepHook()) and the release of the locals and iterators
-        with the cleanup table below getCleanupPhiBudget() (getExitPhiBudget()) do.
+        this mode, and record the reduction otherwise (see getSizeReductions()): the step events of a debugger
+        (emitDebugStepHook()) and the release of the locals and iterators with the cleanup table below
+        getCleanupPhiBudget() (getExitPhiBudget()) do.
     */
     void setSizeReferenceMode(bool v) {
         size_reference_mode = v;
+    }
+
+    //! The reductions of the size of the code that a lowering made (see setSizeReferenceMode())
+    /** A lowering that made none made the code of the size reference mode.  The step events of a debugger are made
+        smaller by a number of instructions in the bounds that they record; the release of the locals and iterators
+        with the cleanup table has no such bound.
+    */
+    struct SizeReductions {
+        //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline
+        size_t table_exits = 0;
+        //! the step events of a debugger made with the step-event helper
+        size_t step_events = 0;
+        //! the fewest instructions that the step events save
+        size_t step_saved_min = 0;
+        //! the most instructions that the step events save
+        size_t step_saved_max = 0;
+
+        //! true if a reduction was made
+        bool any() const {
+            return table_exits || step_events;
+        }
+
+        //! adds the reductions of another lowering
+        void add(const SizeReductions& r) {
+            table_exits += r.table_exits;
+            step_events += r.step_events;
+            step_saved_min += r.step_saved_min;
+            step_saved_max += r.step_saved_max;
+        }
+    };
+
+    //! Returns the reductions of the size of the code that this lowering made, those of its nested lowerings included
+    const SizeReductions& getSizeReductions() const {
+        return size_reductions;
     }
 
     //! Enable deferred exception checking for code proven not to observe exceptions
@@ -2337,6 +2372,10 @@ private:
     bool emit_debug_info = true;
     //! true when lowering the code that the JIT's size budget is measured on (see setSizeReferenceMode())
     bool size_reference_mode = false;
+    //! the reductions of the size of the code that the lowering made (see getSizeReductions())
+    SizeReductions size_reductions;
+    //! true if the size reference mode would keep the inline release of \a count entries at \a edges exit edges
+    bool referenceKeepsInlineExit(size_t count, size_t edges) const;
     // Owned DIBuilder for single-function-per-module case
     std::unique_ptr<llvm::DIBuilder> di_builder;
     // Shared DIBuilder/CU for multi-function-per-module case (AOT/batch)

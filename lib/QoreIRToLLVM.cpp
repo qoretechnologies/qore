@@ -4917,6 +4917,13 @@ size_t QoreIRToLLVM::getExitPhiBudget() const {
         : jit_default_budget;
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::referenceKeepsInlineExit(size_t count, size_t edges) const {
+    // the budget of the size reference mode (see getExitPhiBudget()); 0 makes no table
+    const size_t budget = getCleanupPhiBudget();
+    return !budget || !count || edges <= budget / count;
+}
+
 bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
     iterator_cleanup_table.clear();
     iterator_cleanup_unpositioned_table.clear();
@@ -4959,6 +4966,9 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         iterator_cleanup_unpositioned_table.active = true;
     }
     iterator_cleanup_table.active = true;
+    if (referenceKeepsInlineExit(count, exits)) {
+        ++size_reductions.table_exits;
+    }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT-LLVM: array-iterator-cleanup iterators=%zu exits=%zu\n",
             count, exits);
@@ -5306,6 +5316,9 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         }
     }
     boxed_exit_cleanup_table.active = true;
+    if (referenceKeepsInlineExit(count, exit_edges)) {
+        ++size_reductions.table_exits;
+    }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
             count, exit_edges, llvm_func->getName().str().c_str());
@@ -17382,6 +17395,8 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
         error = "'" + name + "' lowering failed: " + nested_error;
         return nullptr;
     }
+    // the size reductions of the nested function are those of the module (see setSizeReferenceMode())
+    size_reductions.add(nested_lowering.getSizeReductions());
     llvm::Function* fn = module.getFunction(name);
     if (!fn) {
         error = "'" + name + "' was not emitted";
@@ -18203,6 +18218,13 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
     const bool checked = !(deferred_exception_checking && !inst->exception_target) && !skip_next_exception_check
         && !inst->result.isValid() && !size_reference_mode;
     if (checked) {
+        // the size reduction: the size reference mode stores the event location (if any; a store that the location
+        // has already can be removed afterwards, see removeRedundantRuntimeLocationStores()) and the frame's
+        // statement (if any), makes the event and tests the sink with four instructions (emitPendingExceptionTest());
+        // this makes one call instead, and the rest of the block is the same in both
+        ++size_reductions.step_events;
+        size_reductions.step_saved_min += (frame_statement ? 1 : 0) + 4;
+        size_reductions.step_saved_max += (event_loc ? 1 : 0) + (frame_statement ? 1 : 0) + 4;
         llvm::Value* pending;
         if (synthetic) {
             auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step_event",
