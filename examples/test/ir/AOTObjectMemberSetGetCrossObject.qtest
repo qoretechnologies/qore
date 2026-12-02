@@ -46,7 +46,8 @@ mkdir(consumer_dir);
 string provider_path = root + "/provider.qr";
 string provider_source = "%modern
 
-class CrossObjectBox<T> {
+# final: a call of a method that an override can replace gives its value boxed (qore#8037)
+final class CrossObjectBox<T> {
     private {
         T value;
     }

@@ -1503,10 +1503,14 @@ private:
     DLLLOCAL void emitForeachElementExceptionRestore(QoreIRBasicBlock* block, QoreIRBasicBlock* next,
             QoreIRValue old_element, const QoreProgramLocation* loc);
 
+    //! Emits the exception cleanup block of a foreach statement or a functional operator
+    /** @param first_values values released before the element: the Phis of the predicate of a map-select or a hash
+        map-select that give the element, which the AST interpreter holds no reference of its own to (qore#8006)
+    */
     DLLLOCAL void emitForeachExceptionCleanup(QoreIRBasicBlock* cleanup_block, QoreIRBasicBlock* outer_target,
             QoreIRValue iterator, QoreIRValue list, QoreIRValue element, const LVList* lvars,
             const QoreProgramLocation* loc, QoreIRValue partial_result = QoreIRValue(),
-            const std::vector<QoreIRValue>& element_values = {});
+            const std::vector<QoreIRValue>& element_values = {}, const std::vector<QoreIRValue>& first_values = {});
 
     //! Top-level handlers saved before block_handlers is erased
     /** Used by compileAllHandlerIRs() to iterate over handlers that would otherwise

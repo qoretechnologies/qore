@@ -1711,7 +1711,16 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
     %Program on the call stack count, not only those of the nearest one, except those of a %Program with
     @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
-    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The restrictions that count
+    for a Program created now, by these rules, also count for the Programs created in the threads, pool tasks, timers
+    and asynchronous I/O work that the code that runs now starts or submits, at any depth, and for those created by the
+    objects of builtin or module classes, the closures of module code and the call references to builtin or module
+    code that it creates: also when that code is the code of a %Program without restrictions that restricted code
+    calls, or that runs in a thread or task started for restricted code, or in an object or call reference that such
+    code created; such code cannot remove them, and only the exception above leaves any of them out.  The closures and
+    the objects of the classes of a %Program that is not a module's record nothing: their code is that %Program's
+    code, which runs with that %Program on the call stack, where its own options decide.  The initialization of a
+    library
     module is not a call by the code that loads it, the code of a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
     as the code that created the capability, and the Program of a library module has the restrictions of the %Program
@@ -1743,7 +1752,28 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     loaded (\c PARSE-EXCEPTION), as its source is refused.  A
     module that code with restrictions has loaded that way
     (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
-    module of the module path.
+    module of the module path.  A module directory that restricted code adds to its own module path (with
+    @ref prepend-module-path "%prepend-module-path" or @ref append-module-path "%append-module-path"), which the
+    Programs that it creates inherit, is that code's choice, also when trusted code parses the code, and wherever the
+    directory points: it is never a directory of library code (also when it is a subdirectory or another spelling of
+    one).  A module that the search for a name finds there cannot take the name of a module of the module path, and
+    one with a name of its own is the restricted Program's own, which no other Program gets (another restricted
+    Program that requires a module of that name from a directory of its own included), whatever code requests the
+    name: a parse directive of the Program (\c %requires, \c %try-module), trusted code that loads the module into the
+    Program, or a module that one of them loads.  The same holds for a module that a parse directive of the
+    restricted Program's source requests by its path (\c %requires or \c %try-module with a path): it is never
+    library code and is the Program's own.  Library code that trusted code loads for a restricted Program is loaded
+    as for the Program's own code: it does not search the directories that the Program's code added for its own
+    dependencies, while those that the host added stay available to it.  A module directory that the trusted code
+    itself added, and that the restricted Programs that it creates inherit, stays its choice, and a module that
+    trusted code loads into a restricted Program by its path (Program::loadModule()) is its own choice.  Directories
+    are recorded by the spelling that the directive gives: a restricted Program that adds a directory of library code
+    to its own module path no longer gets library modules found there by name, except a module whose name the
+    process-wide module path finds first in that directory, when the directive spells the directory as the
+    process-wide module path does: that module is the library module of the name, which every other user gets, and is
+    library code (for example a dependency in the process-wide module path that a module that restricted code loads
+    by its path finds through its own directive).  The directories that a compiled
+    script or module restores for a restricted Program are recorded as the parse directives that they come from.
     @par
     The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
     takes from restricted code and compiles later, outside the call of that code (from a queue, a timer, a thread of

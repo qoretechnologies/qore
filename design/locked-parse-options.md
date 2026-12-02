@@ -64,6 +64,25 @@ caller that a parse hid, the restrictions that module code runs with) keeps none
 known (fails closed).  A caller whose restrictions do not count (a Program with `PO_NO_CHILD_PO_RESTRICTIONS` whose code is
 not restricted sandboxed code) leaves the module the options of its loader.
 
+The restrictions of the code on the call stack count for a Program created by any code there
+(`qore_caller_program_creation_restrictions()` in `lib/thread.cpp`), except those of a Program with
+`PO_NO_CHILD_PO_RESTRICTIONS` whose code is not restricted sandboxed code.  For code that runs later, where that code
+is no longer on the stack (a thread that it starts, a pool task, a timer or an asynchronous I/O step that it submits,
+a `QoreSandboxCapture`, an object of a builtin or module class and a call reference to builtin or module code that it
+creates), a `QoreProgramCreationRecord` records what a Program created by that code would take, with the Programs
+that it leaves out, so that it holds only while each of them still may lift the restrictions of its children
+(`holds()`).  A record that does not hold, or that could not be made, gives the restrictions recorded with it and
+every restriction that it found (`QoreProgramCreationRecord::full`).  Whatever counts for a Program created now counts
+for what the code that runs now starts, submits or creates for later, also code without restrictions of its own
+(`qore_thread_carries_program_creation()`, qore#8023): the restrictions that the thread carries (its record, and the
+restrictions of the code that started it or submitted its work), the records of the objects and call references whose
+code runs now, and the restrictions of the Programs on the call stack (restricted code that calls unrestricted code;
+this walk runs only once a Program ever had a restriction, `qore_program_restrictions_seen`).  So a thread that
+unrestricted code starts in a thread of restricted code, or when restricted code calls it, or in an object or
+reference that it made there, carries the restrictions of that code, at any depth, and only the exception above leaves
+any of them out.  The closures and the objects of the classes of a Program that is not a module's record nothing: their
+code runs with that Program on the call stack, whose own options decide for it.
+
 What may still be disabled on a locked Program:
 
 - free options (`QoreParseOptions::FREE_OPTIONS`), which have no effect on code access or safety;
@@ -115,6 +134,11 @@ as `system()` does.
   Program takes the restrictions of the code that creates it; a child keeps the restrictions it was created with;
 - `examples/test/qore/classes/Program/independent-restrictions-sandboxed.qtest`: a creator with
   `PO_NO_CHILD_PO_RESTRICTIONS` gives an independent Program the options it wants unless it is sandboxed;
+- `examples/test/qore/classes/Program/nested-thread-restrictions.qtest` and
+  `examples/test/module-cpp-api/sandbox-capture/nested-thread-capture.qtest`: the Programs created in the threads,
+  pool tasks, timers, asynchronous I/O steps and captures that unrestricted code starts or makes in a thread of
+  restricted code, and by the objects and references that it creates there, take the restrictions of that code at
+  every depth, and that code cannot remove them;
 - `examples/test/qore/security/backquote-sandbox.qtest`: a sandbox that does not allow the shell denies the backquote
   operator and `backquote()` in every execution mode;
 - `examples/test/qore/classes/Program/locked-options-replace.qtest`: `Program::replaceParseOptions()` cannot drop a
