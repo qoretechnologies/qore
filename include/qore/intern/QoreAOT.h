@@ -37,6 +37,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <climits>
+#include <map>
+#include <stdexcept>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -615,6 +618,12 @@ struct AOTSlotMap {
         bool pseudo = false;
     };
 
+    //! the call targets of the overrides that the code calls inline (#5578 step 5a-1), which have no expression: their
+    //! slots are in the index space of the expressions, by slot
+    std::map<int32_t, DotEvalDirectTarget> additional_method_targets;
+    //! the slots of additional_method_targets, by variant
+    std::unordered_map<const AbstractQoreFunctionVariant*, int32_t> additional_method_slots;
+
     std::unordered_map<const void*, int32_t> local_slots;   //!< LocalVar* -> slot index
     std::unordered_map<const void*, int32_t> global_slots;  //!< Var* -> slot index
     std::unordered_map<uint64_t, int32_t> expr_slots;       //!< NaN-boxed expr bits -> slot index
@@ -676,9 +685,36 @@ struct AOTSlotMap {
         if (it != expr_slots.end()) {
             return it->second;
         }
-        int32_t slot = static_cast<int32_t>(expr_slots.size());
+        int32_t slot = allocateExprSlot();
         expr_slots[expr_bits] = slot;
         return slot;
+    }
+
+    //! Returns the slot of the call target of a method variant that has no expression, assigning it if needed
+    /** The call target of an override that the code calls inline (#5578 step 5a-1): its slot is in the index space of
+        the expressions and is serialized as a DOT_EVAL_TARGET record (see extractAOTSlotIdentities())
+
+        @param target the class, method and variant of the call target
+
+        @return the slot
+
+        @throw std::length_error if the slot table would exceed the size of the context
+    */
+    int32_t getAdditionalMethodSlot(const DotEvalDirectTarget& target) {
+        assert(target.qc && target.method && target.variant && !target.pseudo);
+        auto it = additional_method_slots.find(target.variant);
+        if (it != additional_method_slots.end()) {
+            return it->second;
+        }
+        int32_t slot = allocateExprSlot();
+        additional_method_targets.emplace(slot, target);
+        additional_method_slots.emplace(target.variant, slot);
+        return slot;
+    }
+
+    //! Returns the size of the expression and call target tables, including the slots without expressions
+    int32_t getNumExprSlots() const {
+        return next_expr_slot;
     }
 
     //! Get or assign a slot for a QoreIRLValuePathInstruction*
@@ -701,6 +737,20 @@ struct AOTSlotMap {
         int32_t slot = static_cast<int32_t>(regex_case_slots.size());
         regex_case_slots[regex_case] = slot;
         return slot;
+    }
+
+private:
+    //! the next slot of the expression index space (getExprSlot(), getAdditionalMethodSlot())
+    int32_t next_expr_slot = 0;
+
+    //! returns the next slot of the expression index space
+    /** @throw std::length_error if the slot table would exceed the size of the context
+    */
+    int32_t allocateExprSlot() {
+        if (next_expr_slot == INT32_MAX) {
+            throw std::length_error("AOT expression slot table exceeds the context size limit");
+        }
+        return next_expr_slot++;
     }
 };
 
@@ -1242,6 +1292,30 @@ DLLLOCAL int qore_aot_initialize_module(const char* name, ExceptionSink& xsink);
     referenced by public module methods).
  */
 DLLLOCAL std::string qore_aot_encode_class_ref(const QoreClass* qc, bool pseudo = false);
+
+//! Returns true while the code of a per-file object (\c qcc \c -c) is generated in this thread
+/** The object is linked into a module by a metadata-only compile (\c qcc \c -m \c --from-objects), which writes the
+    slot tables of its code from the slot map walk alone, so its code imports no override (#5578 step 5a-1), whose
+    call target slot only the code generation assigns (AOTSlotMap::getAdditionalMethodSlot())
+*/
+DLLLOCAL bool qore_aot_compiling_per_file_object();
+
+//! Marks the code generated in this thread as that of a per-file object for its lifetime; see
+//! qore_aot_compiling_per_file_object()
+class QoreAOTPerFileObjectGuard {
+public:
+    //! Marks the code generated in this thread as that of a per-file object if \a per_file is true
+    DLLLOCAL explicit QoreAOTPerFileObjectGuard(bool per_file);
+
+    //! Restores the previous state
+    DLLLOCAL ~QoreAOTPerFileObjectGuard();
+
+    QoreAOTPerFileObjectGuard(const QoreAOTPerFileObjectGuard&) = delete;
+    QoreAOTPerFileObjectGuard& operator=(const QoreAOTPerFileObjectGuard&) = delete;
+
+private:
+    bool prev;
+};
 
 //! Returns the newline that ends the class reference at the start of @a ref, or nullptr if there is none
 /** A class reference of qore_aot_encode_class_ref() has no newline but the one after the module of a module class

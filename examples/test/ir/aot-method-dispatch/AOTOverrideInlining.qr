@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# The calls of the methods with overrides that AOT code calls inline (#5578 step 5a-1): typed parameter, local and
+# expression receivers of the base class and of each override's class, int and float families, a family with more
+# overrides than inlined, an overloaded method, a deleted receiver and a receiver of a class of another Program; each
+# result is the same in every execution mode.
+%modern
+
+class OiBase {
+    int next(int v) { return v + 1; }
+    float half(float v) { return v / 2.0; }
+    int many(int v) { return v + 10; }
+}
+class OiA inherits OiBase {
+    int next(int v) { return v + 2; }
+    float half(float v) { return v / 4.0; }
+    int many(int v) { return v + 11; }
+}
+class OiB inherits OiBase {
+    int next(int v) { return v * 3; }
+    int many(int v) { return v + 12; }
+}
+class OiC inherits OiA {
+    int next(int v) { return v - 5; }
+    int many(int v) { return v + 13; }
+}
+class OiD inherits OiBase {
+    int many(int v) { return v + 14; }
+}
+class OiOverload {
+    int ov(int v) { return v; }
+    int ov(string s) { return s.size(); }
+}
+
+int sub oiParam(OiBase receiver, int v) { return receiver.next(v); }
+int sub oiLocal(OiBase receiver, int v) { OiBase r = receiver; int x = r.next(v); return x; }
+int sub oiTernary(OiBase a, OiBase b, int v) { return (v % 2 ? a : b).next(v); }
+float sub oiFloat(OiBase receiver, float v) { return receiver.half(v); }
+int sub oiMany(OiBase receiver, int v) { return receiver.many(v); }
+int sub oiLoop(OiBase a, OiBase b, int count) {
+    int t = 0;
+    for (int i = 0; i < count; ++i) {
+        t += (i % 2 ? a : b).next(i);
+    }
+    return t;
+}
+string sub oiDeleted(OiBase receiver, int v) {
+    # the alias keeps the deleted object, which a call refuses
+    OiBase alias = receiver;
+    delete receiver;
+    try {
+        return sprintf("%d", alias.next(v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+int sub oiOverload(OiOverload o, int v) { return o.ov(v); }
+
+list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
+list<string> out = ();
+foreach OiBase r in (receivers) {
+    out += sprintf("%s:%d:%d:%d:%y:%d", r.className(), oiParam(r, 7), oiLocal(r, 7), oiTernary(r, receivers[1], 7),
+        oiFloat(r, 8.0), oiMany(r, 7));
+}
+out += sprintf("loop:%d:%d", oiLoop(receivers[1], receivers[3], 10), oiLoop(receivers[2], receivers[0], 10));
+out += sprintf("deleted:%s", oiDeleted(new OiC(), 7));
+out += sprintf("overload:%d", oiOverload(new OiOverload(), 7));
+# an object of a class of another Program (a child Program's copy of a class with the same ID) takes the ordinary
+# call
+Program child(PO_NO_INHERIT_USER_CLASSES | PO_NO_CHILD_PO_RESTRICTIONS);
+child.importClass("OiBase");
+child.importClass("OiA");
+child.parse("%modern\nOiBase sub make() { return new OiA(); }\n", "child");
+out += sprintf("child:%d", oiParam(child.callFunction("make"), 7));
+printf("%s\n", out.join("\n"));
+printf("override-inlining: ok\n");

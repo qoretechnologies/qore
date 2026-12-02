@@ -2574,6 +2574,26 @@ int qore_rt_object_has_exact_aot_target_class(QoreAOTContext* ctx, int32_t slot,
 int qore_rt_object_has_exact_aot_target_class_only(QoreAOTContext* ctx, int32_t slot,
         uint64_t value);
 
+//! Returns non-zero if a receiver of a method call is of exactly the class of an override that AOT code calls inline
+/** The guard of an override branch of AOT code (#5578 step 5a-1): the call's target, \a base_slot, is a method whose
+    overrides that the compilation selected (BatchCalleeInfo::scalar_overrides) have call targets of their own,
+    \a target_slot.  The receiver must be an object of exactly the override's class, with a class ID other than the
+    base class's (a copy of a class with the same ID keeps the method resolved at parse time), that a call can enter
+    (qore_object_private::checkFastCallEntry(): not being destroyed or deleted), without sandbox provenance, and of
+    the context's Program, in which the override's body runs (its variant's Program and the source Program of its
+    class).  Raises nothing: a receiver that fails takes the ordinary call of the slot, which raises what the AST
+    interpreter would.  Weak in generated code, which checks it for null (no AOT format version needed).
+
+    @param ctx the AOT context that owns both slots
+    @param base_slot the slot of the call's target
+    @param target_slot the slot of the override's call target
+    @param value the receiver, borrowed
+
+    @return non-zero if the override's body can be called inline for the receiver
+*/
+int qore_rt_object_has_exact_aot_override_v1(QoreAOTContext* ctx, int32_t base_slot, int32_t target_slot,
+        uint64_t value);
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);

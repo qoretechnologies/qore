@@ -677,6 +677,10 @@ struct BatchCalleeInfo {
     AOTScalarLeafInfo scalar_leaf;       //!< Importable pure scalar body summary
     AOTIntExpressionInfo int_expression; //!< Importable bounded pure native-int/bool expression
     AOTFloatExpressionInfo float_expression; //!< Importable bounded pure native-float expression
+    //! the public overrides of a unary int or float method that AOT code calls inline behind a guard of the receiver's
+    //! class (at most 3, each with a pure body summary in this compilation; #5578 step 5a-1, see
+    //! collectAOTScalarOverrides())
+    std::vector<const AbstractQoreFunctionVariant*> scalar_overrides;
     AOTFixedHashRemapInfo fixed_hash_remap; //!< Importable two-key hash remap body
     AOTStringOpInfo string_op;            //!< Importable encoding-aware string operation
     AOTStringExpressionInfo string_expression; //!< Importable bounded typed string expression

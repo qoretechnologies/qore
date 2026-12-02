@@ -958,6 +958,24 @@ extern void qoreAOTCollectBackgroundHelperParams(const QoreIRFunction& func, std
 
 static constexpr const char* AOT_CLASS_REF_MODULE_PREFIX = "@qore-module:";
 
+//! true while the code of a per-file object is generated in this thread; see QoreAOTPerFileObjectGuard
+static thread_local bool qore_aot_per_file_object = false;
+
+// documented in QoreAOT.h
+bool qore_aot_compiling_per_file_object() {
+    return qore_aot_per_file_object;
+}
+
+// documented in QoreAOT.h
+QoreAOTPerFileObjectGuard::QoreAOTPerFileObjectGuard(bool per_file) : prev(qore_aot_per_file_object) {
+    qore_aot_per_file_object = prev || per_file;
+}
+
+// documented in QoreAOT.h
+QoreAOTPerFileObjectGuard::~QoreAOTPerFileObjectGuard() {
+    qore_aot_per_file_object = prev;
+}
+
 std::string qore_aot_encode_class_ref(const QoreClass* qc, bool pseudo) {
     if (!qc) {
         return std::string();
@@ -6819,7 +6837,7 @@ static bool compileModuleInitClosureAsInitFunc(const QoreValue& init_c, const ch
     cif.llvm_symbol = ir_func->name;
     cif.num_locals = static_cast<int>(slots.local_slots.size());
     cif.num_globals = static_cast<int>(slots.global_slots.size());
-    cif.num_exprs = static_cast<int>(slots.expr_slots.size());
+    cif.num_exprs = slots.getNumExprSlots();
     cif.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
     cif.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
     extractAOTSlotIdentities(*ir_func, slots, uvb, cif.slot_ids, const_reverse_map, pgm);
@@ -15272,6 +15290,109 @@ const QoreProgramLocation* qore_ir_get_body_location(const QoreIRFunction& func)
     return first;
 }
 
+//! Selects the overrides of the unary int and float methods of a batch that AOT code calls inline (#5578 step 5a-1)
+/** A method is a candidate if it is a public, non-static, non-abstract method of a class without type parameters,
+    with a fast entry that takes one native int (or float) argument, the same type as its declared parameter and
+    return type, and a pure body summary (a scalar leaf, or an int or float expression), and if the variant that a
+    call with an argument of that type selects is the method itself.  The candidates are grouped by name and type;
+    a group of more than 8 is not used, so that the comparison of their classes stays linear.  Each candidate gets the
+    public strict subclasses' candidates of its group as its overrides (BatchCalleeInfo::scalar_overrides), at most 3
+    (a method with more gets none); the code generator checks each again (context independence is only known after
+    the body summaries).
+
+    @return false if cancelled
+*/
+static bool collectAOTScalarOverrides(
+        const std::vector<std::pair<const AbstractQoreFunctionVariant*, const QoreIRFunction*>>& functions,
+        std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& callees) {
+    using Variant = const AbstractQoreFunctionVariant*;
+    struct Bucket {
+        std::vector<Variant> variants;
+        bool overflow = false;
+    };
+    std::unordered_map<std::string, Bucket> buckets;
+    size_t count = 0;
+    for (const auto& [variant, func] : functions) {
+        if (++count % 10 == 0 && qore_check_cancel(nullptr, "AOT scalar override indexing")) {
+            return false;
+        }
+        auto found = callees.find(variant);
+        if (!func || found == callees.end()) {
+            continue;
+        }
+        BatchCalleeInfo& info = found->second;
+        info.scalar_overrides.clear();
+        const auto* mv = dynamic_cast<const MethodVariantBase*>(variant);
+        if (!mv || !info.approach_b_eligible || !info.implicit_self_method || info.generic_specialized_fast_entry
+                || info.preloaded_fast_entry || info.preloaded_body_contract || info.num_params != 1
+                || info.param_kinds.size() != 1 || mv->getAccess() != Public || mv->isAbstract()
+                || !mv->isStaticallyFastMethodCallEligible()) {
+            continue;
+        }
+        const QoreMethod* method = mv->method();
+        if (method->isStatic() || method->getAccess() != Public || method->getClass()->hasTypeParameters()
+                || variant->getSignature()->needsTypeParameterSubstitution()) {
+            continue;
+        }
+        bool floating = info.return_kind == BatchCalleeReturnKind::NativeFloat;
+        const QoreTypeInfo* type = floating ? floatTypeInfo : bigIntTypeInfo;
+        if ((!floating && info.return_kind != BatchCalleeReturnKind::NativeInt)
+                || info.param_kinds[0] != (floating ? BatchCalleeParamKind::NativeFloat : BatchCalleeParamKind::NativeInt)
+                || variant->getSignature()->getParamTypeInfo(0) != type || variant->getReturnTypeInfo() != type
+                || (info.scalar_leaf.kind == AOTScalarLeafKind::None
+                    && !(floating ? static_cast<bool>(info.float_expression)
+                        : static_cast<bool>(info.int_expression)))) {
+            continue;
+        }
+        // a method with one variant can still inherit overloads: the variant that a call with an argument of the type
+        // of the branch's argument selects must be the method itself
+        ExceptionSink xsink;
+        auto* mf = qore_method_private::get(*method)->getFunction();
+        const AbstractQoreFunctionVariant* selected = mf->runtimeFindVariant(&xsink, type_vec_t{type}, nullptr);
+        if (xsink || selected != variant) {
+            xsink.clear();
+            continue;
+        }
+        Bucket& bucket = buckets[method->getNameStr() + (floating ? "\nfloat" : "\nint")];
+        if (!bucket.overflow) {
+            if (bucket.variants.size() == 8) {
+                bucket.variants.clear();
+                bucket.overflow = true;
+            } else {
+                bucket.variants.push_back(variant);
+            }
+        }
+    }
+    for (auto& [key, bucket] : buckets) {
+        if (++count % 100 == 0 && qore_check_cancel(nullptr, "AOT scalar override families")) {
+            return false;
+        }
+        // a deterministic order of the branches
+        std::sort(bucket.variants.begin(), bucket.variants.end(), [](Variant a, Variant b) {
+            return a->getClass()->getNamespacePath(true) < b->getClass()->getNamespacePath(true);
+        });
+        for (Variant base : bucket.variants) {
+            std::vector<Variant>& alternatives = callees.at(base).scalar_overrides;
+            for (Variant child : bucket.variants) {
+                if (++count % 10 == 0 && qore_check_cancel(nullptr, "AOT scalar override hierarchy")) {
+                    return false;
+                }
+                if (base == child || base->getClass()->getID() == child->getClass()->getID()) {
+                    continue;
+                }
+                ClassAccess access = Public;
+                if (child->getClass()->inHierarchyStrict(*base->getClass(), access) && access == Public) {
+                    alternatives.push_back(child);
+                }
+            }
+            if (alternatives.size() > 3) {
+                alternatives.clear();
+            }
+        }
+    }
+    return true;
+}
+
 bool qore_ir_resolve_batch_function_summaries(
         const std::vector<std::pair<const AbstractQoreFunctionVariant*,
             const QoreIRFunction*>>& functions,
@@ -16999,6 +17120,11 @@ bool qore_ir_resolve_batch_function_summaries(
             info.context_int = AOTContextIntInfo();
             info.global_int = AOTGlobalIntInfo();
         }
+    }
+    // the overrides need the final body summaries
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT")
+            && !collectAOTScalarOverrides(functions, batch_callees)) {
+        return false;
     }
     return !collect_body_dependency_provenance
         || resolveAOTBatchBodyDependencyProvenance(functions,
@@ -21371,7 +21497,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
         cf.llvm_symbol = llvm_symbol;
         cf.num_locals = static_cast<int>(slots.local_slots.size());
         cf.num_globals = static_cast<int>(slots.global_slots.size());
-        cf.num_exprs = static_cast<int>(slots.expr_slots.size());
+        cf.num_exprs = slots.getNumExprSlots();
         cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
         cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
         cf.const_reverse_map_exclude_fqns =
@@ -21438,6 +21564,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
     if (fatal_error && !fatal_error->empty()) {
         return;
     }
+    // the code of a per-file object is linked into a module whose slot tables a metadata-only compile writes
+    QoreAOTPerFileObjectGuard per_file_object_guard(!metadata_only
+        && hasCompileFileFilter(compile_file, compile_files));
 
     std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> local_aot_batch_callee_map;
     bool owns_aot_batch_callee_map = !aot_batch_callee_map;
@@ -23824,7 +23953,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     cf.llvm_symbol = ir_func->name;
                     cf.num_locals = static_cast<int>(slots.local_slots.size());
                     cf.num_globals = static_cast<int>(slots.global_slots.size());
-                    cf.num_exprs = static_cast<int>(slots.expr_slots.size());
+                    cf.num_exprs = slots.getNumExprSlots();
                     cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
                     cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
                     cf.const_reverse_map_exclude_fqns = pending_init_constant_fqn_list;
@@ -23868,7 +23997,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     }
                     printd(2, "AOT: compiled function '%s' to LLVM IR (locals=%d, globals=%d, exprs=%d)\n",
                         variant_key.c_str(), (int)slots.local_slots.size(), (int)slots.global_slots.size(),
-                        (int)slots.expr_slots.size());
+                        slots.getNumExprSlots());
                 } else {
                     printd(2, "AOT: LLVM lowering failed for '%s': %s\n", variant_key.c_str(), llvm_error.c_str());
                     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -24344,7 +24473,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         cf.llvm_symbol = ir_func->name;
                         cf.num_locals = static_cast<int>(slots.local_slots.size());
                         cf.num_globals = static_cast<int>(slots.global_slots.size());
-                        cf.num_exprs = static_cast<int>(slots.expr_slots.size());
+                        cf.num_exprs = slots.getNumExprSlots();
                         cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
                         cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
                         cf.const_reverse_map_exclude_fqns = pending_init_constant_fqn_list;
@@ -24389,11 +24518,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                             fprintf(stderr, "AOT: compiled method '%s' to LLVM IR (locals=%d, globals=%d, exprs=%d)\n",
                                 variant_key.c_str(), (int)slots.local_slots.size(),
-                                (int)slots.global_slots.size(), (int)slots.expr_slots.size());
+                                (int)slots.global_slots.size(), slots.getNumExprSlots());
                         }
                         printd(2, "AOT: compiled method '%s' to LLVM IR (locals=%d, globals=%d, exprs=%d)\n",
                             variant_key.c_str(), (int)slots.local_slots.size(),
-                            (int)slots.global_slots.size(), (int)slots.expr_slots.size());
+                            (int)slots.global_slots.size(), slots.getNumExprSlots());
                     } else {
                         printd(2, "AOT: LLVM lowering failed for '%s': %s\n",
                             variant_key.c_str(), llvm_error.c_str());
@@ -24565,7 +24694,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             cif.llvm_symbol = ir_func->name;
             cif.num_locals = static_cast<int>(slots.local_slots.size());
             cif.num_globals = static_cast<int>(slots.global_slots.size());
-            cif.num_exprs = static_cast<int>(slots.expr_slots.size());
+            cif.num_exprs = slots.getNumExprSlots();
             cif.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
             cif.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
             cif.const_reverse_map_exclude_direct_fqn = direct_exclude_fqn;
@@ -24654,7 +24783,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 fprintf(stderr, "AOT: compiled init function '%s' (globals=%d, exprs=%d"
                     ", %zu helpers)\n", init_name.c_str(),
                     (int)slots.global_slots.size(),
-                    (int)slots.expr_slots.size(),
+                    slots.getNumExprSlots(),
                     outlined_helpers.size());
             }
         } else {
@@ -27153,7 +27282,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     cf.llvm_symbol = ir_func->name;
                     cf.num_locals = static_cast<int>(slots.local_slots.size());
                     cf.num_globals = static_cast<int>(slots.global_slots.size());
-                    cf.num_exprs = static_cast<int>(slots.expr_slots.size());
+                    cf.num_exprs = slots.getNumExprSlots();
                     cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
                     cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
                     // Extract slot identities (no uvb for toplevel)
@@ -27222,7 +27351,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     toplevel_ok = true;
                     printd(2, "AOT: compiled _toplevel to LLVM IR (locals=%d, globals=%d, exprs=%d)\n",
                         (int)slots.local_slots.size(), (int)slots.global_slots.size(),
-                        (int)slots.expr_slots.size());
+                        slots.getNumExprSlots());
                 } else {
                     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                         fprintf(stderr, "AOT: LLVM lowering failed for _toplevel: %s\n",
@@ -38982,6 +39111,21 @@ bool serializeExprTreeToBlob(QoreValue v, const AOTSlotMap& slots, std::vector<u
     Uses AOTExprKind::UNSUPPORTED only as a compile-time sentinel; the serializer
     rejects it before writing any fallback marker.
 */
+//! Returns the slot identity of the call target of an override that the code calls inline (#5578 step 5a-1)
+/** It has no expression: its identity is that of a DOT_EVAL_TARGET of a call of the method on a receiver of the
+    override's class, which every reader resolves from the record alone (qore_aot_read_dot_target()), so the slot
+    needs no AOT format change
+*/
+static AOTExprSlotId classifyAdditionalMethodTarget(const AOTSlotMap::DotEvalDirectTarget& target) {
+    AOTExprSlotId id;
+    id.kind = AOTExprKind::DOT_EVAL_TARGET;
+    id.ref1 = qore_aot_encode_class_ref(target.qc, false);
+    id.ref2 = qore_aot_dot_method_ref(target.method->getName(), target.method, target.variant, false);
+    id.flags = qore_aot_dot_target_flags(target.method, false, false);
+    id.ref3 = qore_aot_encode_class_ref(target.method->getClass(), false);
+    return id;
+}
+
 static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         const AOTConstantReverseMap* const_reverse_map) {
     AOTExprSlotId id;
@@ -40476,7 +40620,8 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
     // (e.g. IR optimisation passes) may remove entries without compacting.
     // Resize to max(slot)+1 so indexed writes never go out of bounds.
     {
-        int32_t max_slot = -1;
+        // the slots without expressions (additional_method_targets) are counted too
+        int32_t max_slot = slots.getNumExprSlots() - 1;
         for (auto& [bits, slot] : slots.expr_slots) {
             if (slot > max_slot) {
                 max_slot = slot;
@@ -40559,6 +40704,21 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
                 out.has_closure_exprs = true;
             }
         }
+    }
+
+    // the call targets of the overrides that the code calls inline (#5578 step 5a-1)
+    size_t additional_count = 0;
+    for (const auto& [slot, target] : slots.additional_method_targets) {
+        if (++additional_count % 100 == 0
+                && qore_check_cancel(nullptr, "AOT additional method target serialization")) {
+            out.has_unsupported_exprs = true;
+            out.unsupported_expr_details.push_back("cancelled while serializing additional method targets");
+            return;
+        }
+        if (static_cast<size_t>(slot) >= out.exprs.size()) {
+            out.exprs.resize(static_cast<size_t>(slot) + 1);
+        }
+        out.exprs[static_cast<size_t>(slot)] = classifyAdditionalMethodTarget(target);
     }
 
     std::unordered_map<const void*, uint32_t> body_local_ordinals;
