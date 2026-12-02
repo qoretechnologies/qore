@@ -200,8 +200,13 @@ class SprintfYamlEscapesTest inherits QUnit::Test {
         assertEq("UTF-16LE", out.encoding());
         assertEq("\"ス\\r\"|[\"\\t\"]", convert_encoding(out, "UTF-8"));
 
-        # a format string in a stateful encoding; the iconv library of some platforms (ex: the one of macOS on CI)
-        # cannot encode this text in ISO-2022-JP, and then the case is skipped
+
+        # a character that the encoding of the output does not have raises an exception
+        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), "日\t"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), ("日\t",)));
+
+        # last, as a skip ends the test case: a format string in a stateful encoding; the iconv library of some
+        # platforms (ex: the one of macOS on CI) cannot encode this text in ISO-2022-JP, and then the case is skipped
         fmt = convert_encoding("日%y", "ISO-2022-JP");
         try {
             out = sprintf(fmt, "本\e");
@@ -211,12 +216,8 @@ class SprintfYamlEscapesTest inherits QUnit::Test {
             if (!reason) {
                 rethrow;
             }
-            testSkip(reason);
+            testSkip("%s", reason);
         }
-
-        # a character that the encoding of the output does not have raises an exception
-        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), "日\t"));
-        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), ("日\t",)));
     }
 
     #! returns the reason to skip the ISO-2022-JP case if the iconv library of the platform cannot encode its text
