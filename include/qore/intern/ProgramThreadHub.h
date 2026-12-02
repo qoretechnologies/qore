@@ -191,6 +191,10 @@ public:
     */
     DLLLOCAL void addActivityInterest();
 
+    //! removes the interest of a subscription in ACTIVITY events; also for a subscription that fails before
+    //! subscribe() takes over the interest
+    DLLLOCAL void removeActivityInterest();
+
     //! subscribes a queue to the hub's events
     /** @param queue the queue, which must have no maximum size; the reference is taken, also on error
         @param events the event bits to deliver (QORE_PTE_*); if QORE_PTE_ACTIVITY is set, addActivityInterest()
@@ -297,9 +301,6 @@ private:
 
     //! true if the Program was idle at activity_gen
     bool activity_idle = true;
-
-    //! removes the interest of a subscription in ACTIVITY events
-    DLLLOCAL void removeActivityInterest();
 
     DLLLOCAL ~ProgramThreadHub();
 

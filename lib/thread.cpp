@@ -168,6 +168,24 @@ std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_hook{nullptr};
 std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_before_count_hook{nullptr};
 std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook{nullptr};
 std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook{nullptr};
+std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_fast_entry_publish_hook{nullptr};
+
+//! true if the thread takes the locked entry into Programs; see dbg_fast_program_entries()
+static thread_local bool qore_dbg_fast_entries_disabled = false;
+//! the entries of the thread into Programs that took the locked path; see dbg_program_locked_entries()
+static thread_local int64 qore_dbg_locked_entries = 0;
+
+void qore_dbg_set_fast_program_entries_disabled(bool disabled) {
+    qore_dbg_fast_entries_disabled = disabled;
+}
+
+int64 qore_dbg_program_locked_entries() {
+    return qore_dbg_locked_entries;
+}
+
+void qore_program_private::dbgNoteLockedEntry() {
+    ++qore_dbg_locked_entries;
+}
 
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
@@ -1473,6 +1491,76 @@ DLLLOCAL size_t q_dbg_primary_stack_size_limit(bool have, uint64_t cur, bool inf
 
 static int initial_thread = -1;
 
+//! A thread's entry into a Program without the Program's lock (a fast entry; see "Fast entries" in
+//! design/program-teardown-lifetime.md)
+/** Written only by the thread that owns it; read by other threads with the lock of the registry of the records held
+    (see QoreFastProgramEntries)
+*/
+struct QoreFastProgramEntry {
+    //! the Program entered, or nullptr if the record is free
+    /** Published and cleared with sequentially consistent stores, which pair with the store of the Program's
+        fast_closed and the loads of the threads that check the records (qore_program_private::fastEntryScan())
+    */
+    std::atomic<qore_program_private*> pp{nullptr};
+    //! the number of entries that the record stands for: an entry into the Program that the thread made while it held
+    //! the record (a nested entry) adds to it; written only by the owner, read by Program::getThreadCount()
+    std::atomic<unsigned> depth{0};
+};
+
+//! the records of a thread's fast entries into Programs; a member of the thread's data
+/** The records of every thread that is not a foreign thread are in a registry with a leaf lock of its own
+    (qore_fast_entry_registry()), which the threads that check the records of a Program take with the Program's lock
+    held (the teardown of the Program, and the readers of its threads).  A full array makes the entry take the locked
+    path.
+*/
+class QoreFastProgramEntries {
+public:
+    //! the number of records of a thread
+    static constexpr unsigned Size = 8;
+
+    QoreFastProgramEntry slot[Size];
+    //! the records below this index can be in use; read and written only by the owner
+    unsigned hwm = 0;
+    //! the owner's TID
+    int tid = -1;
+    //! the links of the registry; changed with its lock held
+    QoreFastProgramEntries* prev = nullptr;
+    QoreFastProgramEntries* next = nullptr;
+    //! true while the records are in the registry
+    bool registered = false;
+
+    //! returns the owner's record of the given Program, or nullptr; called by the owner
+    DLLLOCAL QoreFastProgramEntry* find(const qore_program_private* pp) {
+        for (unsigned i = 0; i < hwm; ++i) {
+            if (slot[i].pp.load(std::memory_order_relaxed) == pp) {
+                return &slot[i];
+            }
+        }
+        return nullptr;
+    }
+
+    //! clears the owner's record; called by the owner
+    /** The sequentially consistent store pairs with the store of the Program's fast_closed: the owner loads it after
+        this, and calls the Program if it is set (see qore_program_private::fastExitSlow())
+    */
+    DLLLOCAL void clear(QoreFastProgramEntry& e) {
+        e.depth.store(0, std::memory_order_relaxed);
+        e.pp.store(nullptr, std::memory_order_seq_cst);
+        while (hwm && !slot[hwm - 1].pp.load(std::memory_order_relaxed)) {
+            --hwm;
+        }
+    }
+
+    //! adds the records to the registry; for a thread that is not a foreign thread
+    DLLLOCAL void registerThread(int n_tid);
+
+    //! removes the records from the registry when the thread's data is deleted
+    /** No record is left then: every entry is left by the destructor of the object that made it.  A release build
+        leaves a record that is left all the same, so that the teardown of its Program cannot wait for it forever.
+    */
+    DLLLOCAL void unregisterThread();
+};
+
 // this structure holds all thread-specific data
 class DLLLOCAL ThreadData {
 public:
@@ -1515,6 +1603,9 @@ public:
     //! the number of entries of the thread into Programs with module lifetime that took no thread count; see
     //! qore_module_uncounted_entry(); written by the thread, read by qore_stop_module_uncounted_entries()
     std::atomic<unsigned> module_uncounted{0};
+    //! the records of the thread's fast entries into Programs (see QoreFastProgramEntries); written by the thread,
+    //! read by the threads that check the records of a Program
+    QoreFastProgramEntries fast_entries;
     //! non-zero while the thread runs work that the module cleanup handed over (a ThreadPool task that the cleanup
     //! thread submitted, a background thread that it started, or such work of such work): the Programs of the modules,
     //! which the cleanup closes to other threads, stay open to it; see qore_close_module_programs().  Only the thread
@@ -2243,6 +2334,10 @@ public:
             // the thread runs the Program's code from its start
             qore_publish_type_epoch(type_epoch);
         }
+        // a foreign thread takes the locked entry into Programs (see qore_program_private::fastEnter())
+        if (!n_foreign) {
+            fast_entries.registerThread(ptid);
+        }
 #ifdef QORE_MANAGE_STACK
         if (n_flags & QTF_NO_STACK_GUARD) {
             // No stack guard for lightweight threads (e.g. dedicated async I/O threads)
@@ -2512,6 +2607,8 @@ public:
             aot_dispatch_reader = nullptr;
         }
         aot_dispatch_reader_done = true;
+        // last: the code run above can enter Programs
+        fast_entries.unregisterThread();
     }
 
     //! runs the exit cleanups of the thread's QoreThreadLocalObject objects, last registered first
@@ -7636,6 +7733,331 @@ void qore_module_uncounted_exit(ThreadData* td) {
         module_uncounted_entries().notify();
     }
 }
+}
+
+namespace {
+//! the registry of the records of the fast entries of the threads into Programs (see QoreFastProgramEntries)
+/** Its lock is a leaf lock: a thread that holds it takes no other lock; the threads that check the records of a
+    Program take it with the Program's lock held
+*/
+struct QoreFastEntryRegistry {
+    std::mutex m;
+    //! the first records in the registry
+    QoreFastProgramEntries* head = nullptr;
+};
+
+QoreFastEntryRegistry& qore_fast_entry_registry() {
+    // never destroyed: threads can end while static objects are destroyed
+    static QoreFastEntryRegistry* r = new QoreFastEntryRegistry;
+    return *r;
+}
+
+//! the fork handler of the registry of the records of the fast entries: only the forking thread's records are kept
+/** The other threads of the parent do not exist in the child: their records would make the teardown of a Program that
+    they had entered wait forever (their data is not deleted in the child, see ThreadEntry::abandonAfterFork())
+*/
+class QoreFastEntryRegistryForkHandler : public QoreForkHandler {
+public:
+    QoreFastEntryRegistryForkHandler() : QoreForkHandler(QFLR_LEAF, "fast_program_entries") {
+    }
+
+    void prepare() noexcept override {
+        qore_fast_entry_registry().m.lock();
+    }
+
+    void parent() noexcept override {
+        qore_fast_entry_registry().m.unlock();
+    }
+
+    void child() noexcept override {
+        QoreFastEntryRegistry& r = qore_fast_entry_registry();
+        int tid = qore_fork_get_tid();
+        QoreFastProgramEntries* own = nullptr;
+        for (QoreFastProgramEntries* e = r.head; e; e = e->next) {
+            if (e->tid == tid) {
+                own = e;
+            } else {
+                e->registered = false;
+            }
+        }
+        r.head = own;
+        if (own) {
+            own->prev = own->next = nullptr;
+        }
+        // held by this thread since prepare(): released, as QoreForkThreadLock::child() does (issue #6817)
+        r.m.unlock();
+    }
+};
+
+QoreFastEntryRegistryForkHandler qore_fast_entry_registry_fork_handler;
+
+//! calls \a f with the TID, the depth and the Program of each record in use; \a f returns true to stop
+/** Called with the lock of the Program checked held: the registry's lock is taken after it
+*/
+template <typename F>
+void qore_fast_entry_scan(F f) {
+    QoreFastEntryRegistry& r = qore_fast_entry_registry();
+    std::lock_guard<std::mutex> l(r.m);
+    for (QoreFastProgramEntries* e = r.head; e; e = e->next) {
+        for (unsigned i = 0; i < QoreFastProgramEntries::Size; ++i) {
+            // pairs with the stores of fastEnter() and QoreFastProgramEntries::clear() (see fast_closed)
+            qore_program_private* pp = e->slot[i].pp.load(std::memory_order_seq_cst);
+            if (pp && f(e->tid, pp, e->slot[i].depth.load(std::memory_order_relaxed))) {
+                return;
+            }
+        }
+    }
+}
+}
+
+void QoreFastProgramEntries::registerThread(int n_tid) {
+    assert(!registered);
+    tid = n_tid;
+    QoreFastEntryRegistry& r = qore_fast_entry_registry();
+    std::lock_guard<std::mutex> l(r.m);
+    prev = nullptr;
+    next = r.head;
+    if (next) {
+        next->prev = this;
+    }
+    r.head = this;
+    registered = true;
+}
+
+void QoreFastProgramEntries::unregisterThread() {
+    // no entry is left: each is left by the destructor of the object that made it, also when the thread is cancelled
+    // or ends with an exception
+    for (unsigned i = 0; i < hwm; ++i) {
+        qore_program_private* pp = slot[i].pp.load(std::memory_order_relaxed);
+        assert(!pp);
+        if (pp) {
+            // a release build leaves it, so that the teardown of the Program does not wait for it forever; the entry
+            // held the Program allocated, and still does
+            clear(slot[i]);
+            if (pp->fast_closed.load(std::memory_order_seq_cst)) {
+                bool c = false;
+                pp->decFastThreadCount(tid, c);
+            }
+        }
+    }
+    if (!registered) {
+        return;
+    }
+    QoreFastEntryRegistry& r = qore_fast_entry_registry();
+    std::lock_guard<std::mutex> l(r.m);
+    if (prev) {
+        prev->next = next;
+    } else {
+        assert(r.head == this);
+        r.head = next;
+    }
+    if (next) {
+        next->prev = prev;
+    }
+    prev = next = nullptr;
+    registered = false;
+}
+
+qore_program_private::FastEntryResult qore_program_private::fastEnter(int tid, bool context) {
+    ThreadData* td = thread_data.get();
+    // a foreign thread takes the locked path (foreign_tids); so does an entry into a Program with module lifetime,
+    // which the module cleanup closes to other threads (moduleClosedIntern()), and is entered without its thread count
+    // at run time already (qore_module_uncounted_entry())
+    if (!td || td->tid != tid || td->foreign || module_lifetime.load(std::memory_order_relaxed)) {
+        return FER_LOCKED;
+    }
+#ifdef DEBUG
+    if (qore_dbg_fast_entries_disabled) {
+        return FER_LOCKED;
+    }
+#endif
+    QoreFastProgramEntries& fe = td->fast_entries;
+    QoreFastProgramEntry* e = nullptr;
+    for (unsigned i = 0; i < fe.hwm; ++i) {
+        qore_program_private* p = fe.slot[i].pp.load(std::memory_order_relaxed);
+        if (p == this) {
+            // a nested entry: the thread is in the Program, which its teardown waits for; a parse or commit refuses
+            // the code of the Program to it all the same, which the locked path decides
+            if (context && (parsing_in_progress.load(std::memory_order_seq_cst)
+                    || commit_entry_restricted.load(std::memory_order_seq_cst))) {
+                return FER_LOCKED;
+            }
+            fe.slot[i].depth.store(fe.slot[i].depth.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+#ifdef DEBUG
+            dbgNoteEntry();
+#endif
+            return FER_ENTERED;
+        }
+        if (!p && !e) {
+            e = &fe.slot[i];
+        }
+    }
+    if (!e) {
+        if (fe.hwm == QoreFastProgramEntries::Size) {
+            return FER_LOCKED;
+        }
+        e = &fe.slot[fe.hwm++];
+    }
+    e->depth.store(1, std::memory_order_relaxed);
+    // published before fast_closed is loaded (sequentially consistent): either this thread sees that new fast entries
+    // are closed, or the thread that closed them sees the record when it checks the records afterwards
+    e->pp.store(this, std::memory_order_seq_cst);
+#ifdef DEBUG
+    // a test can hold the thread here, after the record is published and before the check
+    if (qore_dbg_program_entry_hook_t hook = qore_dbg_fast_entry_publish_hook.load()) {
+        hook(pgm);
+    }
+#endif
+    // a subscription to the ACTIVITY events of the Program follows the entries as counted ones, and a parse or commit
+    // refuses the code of the Program to other threads: the locked path decides then (the adoption of the records
+    // when the interest is recorded, and the check of the threads before a parse, close new fast entries first)
+    if (fast_closed.load(std::memory_order_seq_cst) || !thread_hub || thread_hub->hasActivityInterest()
+            || (context && (parsing_in_progress.load(std::memory_order_seq_cst)
+                || commit_entry_restricted.load(std::memory_order_seq_cst)))) {
+        // the record is cleared by fastWithdrawIntern() with plock held
+        return FER_WITHDRAW;
+    }
+#ifdef DEBUG
+    dbgNoteEntry();
+#endif
+    return FER_ENTERED;
+}
+
+void qore_program_private::fastWithdrawIntern(int tid, ProgramThreadActivityPublisher& activity) {
+    ThreadData* td = thread_data.get();
+    assert(td && td->tid == tid);
+    QoreFastProgramEntry* e = td->fast_entries.find(this);
+    assert(e);
+    assert(e->depth.load(std::memory_order_relaxed) == 1);
+    td->fast_entries.clear(*e);
+    // a thread may have adopted the record meanwhile: the entry that it counted is left
+    std::set<int>::iterator i = fast_adopted.find(tid);
+    if (i != fast_adopted.end()) {
+        {
+            std::lock_guard<std::mutex> cl(threadContainerLock());
+            fast_adopted.erase(i);
+        }
+        updateFastClosedIntern();
+        bool clear = false;
+        // the thread has not deleted the Program while in it with this entry (it has just made it), and a thread that
+        // deleted it while in it otherwise is still in it (see deferDerefIfRunning())
+        unsigned derefs = decThreadCountIntern(tid, clear, activity);
+        assert(!derefs);
+        (void)derefs;
+    } else if (thread_waiting) {
+        pcond.broadcast();
+    }
+}
+
+bool qore_program_private::fastLeave(int tid, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (!td || td->tid != tid) {
+        return false;
+    }
+    QoreFastProgramEntry* e = td->fast_entries.find(this);
+    if (!e) {
+        return false;
+    }
+#ifdef DEBUG
+    dbgNoteExit();
+#endif
+    unsigned depth = e->depth.load(std::memory_order_relaxed);
+    if (depth > 1) {
+        e->depth.store(depth - 1, std::memory_order_relaxed);
+        return true;
+    }
+    td->fast_entries.clear(*e);
+    // loaded after the record is cleared (sequentially consistent): a thread that checked the records with fast_closed
+    // set and found this one, adopting it or waiting for it, is woken or leaves the adopted entry
+    if (fast_closed.load(std::memory_order_seq_cst)) {
+        fastExitSlow(tid, xsink);
+    }
+    return true;
+}
+
+bool qore_program_private::hasOwnFastEntry(int tid) const {
+    ThreadData* td = thread_data.get();
+    return td && td->tid == tid && td->fast_entries.find(this);
+}
+
+bool qore_program_private::fastEntryOfIntern(int tid) const {
+    bool rv = false;
+    qore_fast_entry_scan([this, tid, &rv](int t, qore_program_private* pp, unsigned) -> bool {
+        if (t == tid && pp == this) {
+            rv = true;
+            return true;
+        }
+        return false;
+    });
+    return rv;
+}
+
+bool qore_program_private::otherFastEntryIntern(int tid) const {
+    bool rv = false;
+    qore_fast_entry_scan([this, tid, &rv](int t, qore_program_private* pp, unsigned) -> bool {
+        if (t != tid && pp == this) {
+            rv = true;
+            return true;
+        }
+        return false;
+    });
+    return rv;
+}
+
+void qore_program_private::fastEntryTidsIntern(std::vector<int>& tids, bool not_counted) const {
+    // an exception (std::bad_alloc) releases the registry's lock; the TIDs appended until then stay
+    qore_fast_entry_scan([&](int t, qore_program_private* pp, unsigned) -> bool {
+        if (pp == this && (!not_counted || tidmap.find(t) == tidmap.end())) {
+            tids.push_back(t);
+        }
+        return false;
+    });
+}
+
+unsigned qore_program_private::fastEntryCountIntern() const {
+    unsigned count = 0;
+    qore_fast_entry_scan([&](int t, qore_program_private* pp, unsigned depth) -> bool {
+        if (pp == this) {
+            // an adopted record is counted once in thread_count
+            count += depth - (fast_adopted.find(t) != fast_adopted.end() && depth ? 1 : 0);
+        }
+        return false;
+    });
+    return count;
+}
+
+void qore_program_private::adoptFastEntriesIntern(ProgramThreadActivityPublisher& activity) {
+    // new fast entries take the locked path from now on, and a thread that leaves a fast entry calls the Program, so
+    // that the entries found below are left as counted ones
+    FastEntryWatch fast_watch(*this);
+    std::vector<int> tids;
+    // also those of the threads that are counted in the Program already
+    fastEntryTidsIntern(tids, false);
+    for (int tid : tids) {
+        if (fast_adopted.find(tid) == fast_adopted.end()) {
+            adoptFastEntryIntern(tid, activity);
+        }
+    }
+}
+
+void qore_program_private::adoptFastEntryIntern(int tid, ProgramThreadActivityPublisher& activity) {
+    assert(fast_adopted.find(tid) == fast_adopted.end());
+    {
+        std::lock_guard<std::mutex> cl(threadContainerLock());
+        fast_adopted.insert(tid);
+    }
+    try {
+        countThreadEntryIntern(tid, false);
+    } catch (...) {
+        std::lock_guard<std::mutex> cl(threadContainerLock());
+        fast_adopted.erase(tid);
+        throw;
+    }
+    // set before the owner can see that the record is cleared: it holds plock then
+    updateFastClosedIntern();
+    if (!thread_count++) {
+        activityTransitionIntern(activity, false);
+    }
 }
 
 //! raises the exception of an entry into a module's Program that qore_close_module_programs() refuses
