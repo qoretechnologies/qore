@@ -673,8 +673,8 @@ int QoreFile::chown(uid_t owner, gid_t group, ExceptionSink* xsink) {
             // an open File without a name (for example after File::redirect() to a standard stream, or a pipe)
             // cannot be checked against the filesystem policy; refuse it when the policy restricts filesystem access
             // (qore#8334)
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot change the owner of a file without a name "
-                "under a sandbox filesystem policy");
+            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to unnamed file denied: cannot change the "
+                "owner of a file without a name under a sandbox filesystem policy");
             return -1;
         }
     }

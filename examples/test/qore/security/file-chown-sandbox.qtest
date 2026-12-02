@@ -239,7 +239,7 @@ sm_allow.setFilesystemDefaultPolicy(True);
 # 4. allow-all (no filesystem restrictions) -> must succeed
 printf(\"allow_all=%s\\n\", run_case(sm_allow));
 
-# 5. callWithSystemPolicy() barrier -> must succeed
+# 5. createSystemPolicyCall() capability -> must succeed
 printf(\"barrier=%s\\n\", run_case(sm_restrict, True));
 
 # 6. no sandbox -> must succeed
@@ -269,7 +269,7 @@ printf(\"unsandboxed=%s\\n\", run_case(NOTHING));
         assertRegex("^FILESYSTEM-ACCESS-DENIED: ", res.deny, "redirected stdin refused under default-allow + denied path");
         assertRegex("^FILESYSTEM-ACCESS-DENIED: ", res.composed, "redirected stdin refused under composed policy");
         assertEq("ok", res.allow_all, "redirected stdin allowed under allow-all sandbox");
-        assertEq("ok", res.barrier, "redirected stdin allowed inside callWithSystemPolicy()");
+        assertEq("ok", res.barrier, "redirected stdin allowed inside createSystemPolicyCall() capability");
         assertEq("ok", res.unsandboxed, "redirected stdin allowed without sandbox");
     }
 
