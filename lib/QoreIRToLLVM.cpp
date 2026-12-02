@@ -945,7 +945,7 @@ size_t QoreIRToLLVM::expandFloatToIntForTarget(llvm::Module& module, const llvm:
 }
 
 //! the least number of GEPs of an alloca used outside of the entry block that sinkFrameSlotAddresses() copies
-static constexpr size_t QORE_FRAME_SINK_MIN_SLOTS = 64;
+static constexpr size_t QORE_FRAME_SINK_MIN_SLOTS = 16;
 
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::sinkFrameSlotAddresses(llvm::Module& module) {

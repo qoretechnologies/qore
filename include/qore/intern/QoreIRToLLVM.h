@@ -179,8 +179,11 @@ public:
         of slots had thousands of such registers, which made machine sinking and register allocation superlinear
         (qore#6299), where the allocas that the slots replaced were frame indexes in every block.  A copy of the GEP
         in the block of each of its users folds into a frame index and offset there.  Applies to the static allocas
-        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (64), which leaves ordinary functions as they are; run after
-        the optimization passes, which would merge the copies back.
+        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (16), which leaves ordinary functions as they are; run after
+        the optimization passes, which would merge the copies back.  The cost of the registers is in the number of
+        GEPs times the size of the function, so a large function with a few dozen slots has it as well: with 64, a
+        function of 4,500 instructions and 337 blocks whose frame went from 65 slots to 62 cost 29% more to compile
+        (qore#8233).
         @return the number of GEPs copied
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
