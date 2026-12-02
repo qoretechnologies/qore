@@ -315,6 +315,19 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         }
     }
 
+    #! Checks that the server closes the connection (it is not kept open by an operation that no stop cancels)
+    private closedCheck(Socket s, string what) {
+        string err = readToEnd(s);
+        assertEq("closed", err == "SOCKET-TIMEOUT" ? "kept open" : "closed", what);
+    }
+
+    #! Checks that no submission of a connection operation of the server failed and that no completion ran on a
+    #! deleted controller (a submission made after a stop is refused instead, qore#8097)
+    private noFailureCheck(hash<auto> s) {
+        FailureSignal sig = s.sig;
+        assertEq(NOTHING, sig.failed.size() ? sig.failed.get() : NOTHING, "no submission failed");
+    }
+
     #! Stops the server, whose controller may be gone
     private static stopServer(HttpServer srv) {
         try {
@@ -653,8 +666,16 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # both stops return
         list<string> stopped = (events.get(HangTimeout), events.get(HangTimeout));
         assertEq(("c1 stopped", "c2 stopped"), sort(stopped), "both stops return");
-        # the connections are not checked: a submission whose stop in its own thread released its count can be made
-        # after that stop's cancellation
+        # each submission, whose stop in its own thread released its count, finds its controller stopped by the other
+        # thread when it resumes, and is refused: its connection is closed, and no operation is left (qore#8097)
+        closedCheck(a, "the connection of the first controller is closed");
+        closedCheck(b, "the connection of the second controller is closed");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, c1.getStats().connections, "the first controller has no connection");
+        assertEq(0, c2.getStats().connections, "the second controller has no connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s1);
+        noFailureCheck(s2);
     }
 
     nestedPoolStopTest() {
@@ -698,6 +719,17 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             }
         }
 
+        # the lingering close of request A's connection, whose response is sent after its stop (qore#8088)
+        Queue a_closed();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                # the hook is called by every controller in the process
+                if (c == ctl) {
+                    a_closed.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook");
+
         # T1: request A, in the pool, waits in its handler
         Socket a();
         on_exit a.close();
@@ -717,9 +749,20 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         h.release.dec();
         assertEq(Type::Int, h.stopped.get(HangTimeout).type(), "the stop of request A returns");
         assertEq("returned", t2_returned.get(HangTimeout), "the stop in the submission of request B returns");
-        # the connections are not checked: request A's response is sent after its stop, and its connection is
-        # lingering-closed (qore#8088), and request B's submission, which a stop in its own thread released, can be
-        # made after the cancellation
+        # request A is answered after the stop and its connection lingering-closed (qore#8088); the client closes its
+        # side, which ends the lingering close
+        hash<auto> resp = a.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "request A is answered");
+        a.recv(resp."content-length".toInt(), HangTimeout);
+        a.close();
+        a_closed.get(HangTimeout);
+        # request B's submission, whose stop in its own thread released its count, finds the controller stopped when
+        # it resumes, and is refused: its connection is closed, and no operation is left (qore#8097)
+        closedCheck(b, "the connection of request B is closed");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s);
     }
 
     serverDeleteInSubmissionTest() {
@@ -768,6 +811,18 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
 
+        # receives "handled" when B's result has been handled without an error: a submission that resumes after the
+        # deletion of the controller is refused; one that ran into the deleted controller failed, and the dispatch
+        # ended on its error path, which does not call the hook
+        Queue b_result();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == h.b_tid) {
+                    b_result.push("handled");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+
         Socket b();
         on_exit b.close();
         armed = True;
@@ -787,6 +842,13 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         }();
         assertEq("deleted", deleted.get(HangTimeout), "the server is deleted in the submission");
         assertEq("stopped", stop_done.get(HangTimeout), "the stop of the server returns");
+        # B's submission resumes after the server's stop and deletion, and is refused: its connection is closed, and
+        # no operation is left (qore#8097)
+        closedCheck(b, "the connection of request B is closed");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s);
+        assertEq(1, b_result.size(), "the result of request B was handled without an error");
     }
 
     serverStopInSubmissionTest() {
@@ -859,5 +921,13 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq("returned", t_returned.get(HangTimeout), "the stop of server 2 in B's submission returns");
         assertEq(Type::Int, h3.stopped.get(HangTimeout).type(), "the stop of controller X in the callback returns");
         assertFalse(x.running(), "controller X is stopped");
+        # B's submission resumes after U's stop of X, and is refused: its connection is closed (qore#8097)
+        closedCheck(b, "the connection of request B is closed");
+        # server 3 keeps U's connection; it is stopped, and then no operation is left
+        stopServer(srv3);
+        AsyncIoController::flushCallbacks();
+        assertEq(0, x.getStats().connections, "controller X has no connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        noFailureCheck(s1);
     }
 }

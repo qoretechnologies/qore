@@ -382,12 +382,18 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   nested in the stop, such as a destructor that the stop runs, releases nothing twice): the thread makes
   no submission until its stop has returned, so no stop's wait for submissions waits for a thread whose own stop
   waits, whether for a submission (two stops in submissions of each other's controllers) or for the controller's
-  handler pool (a stop in a pool task waits for the pool's other active tasks, `peers.waitForZero()`); such a
-  submission can be made after the stop's cancellation, or after the controller's deletion (it then fails with
-  `OBJECT-ALREADY-DELETED` in the submitting thread). The release removes only the wait for submissions from a cycle
-  of waits: two concurrent first stops of a controller, one in a callback of the async I/O controller (whose
-  `stopWait()` waits for the handler pool's tasks) and one in a pool task (whose `flushCallbacks()` waits for every
-  callback), wait for each other with or without it. A wait that is interrupted (the stopping thread is cancelled)
+  handler pool (a stop in a pool task waits for the pool's other active tasks, `peers.waitForZero()`). A submission
+  whose count was released while code that it called ran (the thread-local count of releases,
+  `submission_releases`, changed) makes the stopping check again under the controller's lock before it submits the
+  operation, as the controller may have been stopped meanwhile (by that code or by another thread), and the stop
+  dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, the submission is
+  refused as one that finds the controller stopping (`refuseReleasedSubmission()`: the entry is removed, the socket
+  closed, a stream operation completed and an SSE stream ended), also when the controller was deleted meanwhile (the
+  connection is then closed without its members), so no operation is registered after a stop or into a deleted
+  controller. The release removes only the wait for submissions from a cycle of waits; concurrent stops of a
+  controller, such as one in a callback of the async I/O controller and one in a pool task, do not wait for each
+  other because the second joins the first (`joinStop()`, qore#8109: a stop in a callback returns at once, and a
+  stop in a pool task no longer counts as an active task of the pool). A wait that is interrupted (the stopping thread is cancelled)
   is logged, and the stop goes on with its other steps, each of which handles its own error (in a cancelled thread
   these are interrupted too, as before). Other submissions of the controller (accepts, TLS handshakes) are covered by
   the stop's cancellation by listener and its second pass, as before.
@@ -525,4 +531,5 @@ deleted, whose stop waits for it (`HttpAsyncSocketIoController::dbgSetStopSubmit
 checks that a first stop waits for a pending submission, that stops in submissions of each other's controllers and a
 stop in a pool task with a stop in the submission that it waits for all return, and that an `HttpServer` deleted or
 stopped in a submission while the submission's controller is stopped by another thread or a callback returns
-(qore#8097 with qore#8109).
+(qore#8097 with qore#8109); after each of those stops the submission is refused, its connection closed and no
+operation left, and a submission that resumes after the deletion of its controller ends without an error.
