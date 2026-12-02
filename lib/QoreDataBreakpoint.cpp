@@ -225,37 +225,38 @@ void dw_note_foreign(const void* anchor, const QoreProgram* pgm) {
 struct DataWatchNote {
     const void* anchor = nullptr;
     const QoreProgram* pgm = nullptr;
-    //! the registry of \a pgm
-    const QoreDataWatchRegistry* reg = nullptr;
 };
 
 //! notes the write of a watched anchor (a Var or a QoreObject) for the current thread; returns the record for the
 //! other Programs, if one is to be made
+/** The record is decided here, while the thread runs the code of its Program, whose registry is read: always for a
+    writer that cannot be stopped, and for a thread at the events of a Program with watches only if another Program
+    has watches of global variables or members.  A Program that adds its first such watch after this test, before the
+    value is stored, gets the record of the write when the thread records its writes again at its next event (see
+    QoreDataWatchRegistry::check())
+*/
 DataWatchNote dw_note_pre(const void* anchor) {
     ThreadLocalProgramData* tlpd = get_thread_local_program_data();
     // a thread with no debugger event of its Program, or at the events of a Program with no watch, which compare
     // nothing, cannot be stopped: a foreign writer for every Program (decision 3)
     if (!tlpd || !tlpd->dbgIsAttached() || !qore_program_private::get(*tlpd->pgm)->data_watches.active()) {
-        return {anchor, nullptr, nullptr};
+        return {anchor, nullptr};
     }
     // the thread compares the watches of its Program at its next event; the write is a foreign write for the other
     // Programs that watch the anchor
-    if (data_watch_writes.add(anchor, tlpd->pgm)) {
-        return {anchor, tlpd->pgm, &qore_program_private::get(*tlpd->pgm)->data_watches};
+    if (data_watch_writes.add(anchor, tlpd->pgm)
+            && dw_others_watch(qore_program_private::get(*tlpd->pgm)->data_watches)) {
+        return {anchor, tlpd->pgm};
     }
     return {};
 }
 
-//! makes the record of dw_note_pre() for the other Programs: always for a writer that cannot be stopped, and for a
-//! thread at the events of a Program with watches only if another Program has watches of global variables or members
-/** The registry of the record's Program is alive: the thread runs the code of the Program, which made the write (the
-    lvalue whose lock makes a deferred record is released in the code of that Program)
+//! makes the record of dw_note_pre() for the other Programs, if it returned one
+/** Reads nothing of the record's Program, whose address is only stored: a deferred record is made after the lvalue
+    has left the Program of a reference that it was reached through, which can then be deleted
 */
 void dw_publish(const DataWatchNote& n) {
-    if (!n.anchor) {
-        return;
-    }
-    if (!n.pgm || dw_others_watch(*n.reg)) {
+    if (n.anchor) {
         dw_note_foreign(n.anchor, n.pgm);
     }
 }
@@ -660,11 +661,11 @@ DataWatchPendingNote qore_data_watch_note_object_write_pre(const QoreObject* obj
     if (!n.anchor) {
         return {};
     }
-    return {obj, n.pgm, n.reg};
+    return {obj, n.pgm};
 }
 
 void qore_data_watch_publish_object_write(const DataWatchPendingNote& note) {
-    dw_publish({note.obj, note.pgm, note.reg});
+    dw_publish({note.obj, note.pgm});
 #ifdef DEBUG
     data_watch_note_gate();
 #endif

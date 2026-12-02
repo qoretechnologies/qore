@@ -175,8 +175,12 @@ was destroyed.
   watched flags; the count is raised before the flag is set and lowered after it is cleared, and the state is loaded
   before and after the count, so the registry is left out of the count only when both loads give the same state with
   the flag set; otherwise the record is made, which no other Program may need), so that the writes of the Program that
-  a debugger debugs alone add no records, which could make the ring overflow.  A record whose making is deferred until
-  after the store is tested when it is made, with the registry of the writer's Program, whose code runs the write.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
+  a debugger debugs alone add no records, which could make the ring overflow.  The test is made when the write is
+  noted, while the thread runs the code of its Program, also for a record that is made after the store, which reads
+  nothing of the Program then (the lvalue can have left the Program of a reference that it was reached through, which
+  can be deleted then); a Program that adds its first such watch between the test and the store gets the record when
+  the thread records its writes again at its next event.  Each registry keeps the last sequence number it processed
+  (`foreign_seen`); an event of
   any debugged thread of the Program compares the watches of the anchors recorded by other Programs' code or with no
   Program (all watches of global variables and members if more records than the ring keeps were missed), and reports
   their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits whose `foreign` is
