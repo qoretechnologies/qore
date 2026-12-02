@@ -2333,6 +2333,19 @@ nothing Program::parseRollback() {
 //! Calls a function in the program object and returns the return value
 /** The function runs with the permissions of the Program object containing the function.
 
+    An unqualified name first matches a function in the @ref Qore "Qore" namespace or its subnamespaces,
+    preferring the shallowest match. If there is no match there, the function in the shallowest matching
+    namespace of the target Program is called. Functions imported with Program::importFunction() participate
+    under their imported names. A direct function call such as <tt>f()</tt> also checks the namespace being parsed
+    before the program-wide search (see @ref unqualified_symbol_resolution). The method has no such local namespace.
+
+    The @ref broken-namespace-resolution "%broken-namespace-resolution" setting at the method call site skips
+    the preference for the Qore namespace. A function parsed in the target Program uses its own lexical setting
+    for calls in its body. For example, if the target declares a root function <tt>abs()</tt> that returns 123
+    and uses the legacy setting, its own <tt>abs(-7)</tt> returns 123. A caller using default resolution gets
+    7 from <tt>pgm.callFunction("abs", -7)</tt>. Use a @ref qualified_symbol_resolution "namespace path" to select
+    the desired function explicitly.
+
     @param name The name of the function to call
     @param ... The remaining arguments passed to the method are passed to the function to be called
 
@@ -2340,7 +2353,10 @@ nothing Program::parseRollback() {
 
     @par Example:
     @code{.py}
-auto result = pgm.callFunction("func_name", arg1, arg2);
+Program pgm();
+pgm.parse("int sub abs(int n) { return 123; }", "example");
+pgm.callFunction("abs", -7);    # returns 7 with default namespace resolution
+pgm.callFunction("::abs", -7);  # returns 123 from the root namespace
     @endcode
 
     @throw INVALID-FUNCTION-ACCESS @ref parse_options "Parse options" do not allow this builtin function to be called
@@ -2381,6 +2397,9 @@ auto Program::callFunction(string name, ...) {
 
 //! Calls a function in the program object giving the arguments to the function as a list and returns the return value
 /** The function runs with the permissions of the Program object containing the function.
+
+    The function name follows the same namespace lookup and call-site compatibility setting as
+    Program::callFunction(), including for qualified and imported names.
 
     @param function_name The name of the function to call
     @param arguments The arguments to the function to be called
