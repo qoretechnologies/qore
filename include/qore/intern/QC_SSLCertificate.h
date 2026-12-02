@@ -38,6 +38,7 @@ DLLEXPORT extern QoreClass* QC_SSLCERTIFICATE;
 DLLLOCAL QoreClass* initSSLCertificateClass(QoreNamespace& ns);
 
 #include <qore/QoreSSLCertificate.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <vector>
 
@@ -109,6 +110,7 @@ struct qore_sslcert_private {
     }
 
     DLLLOCAL QoreStringNode* getPublicKeyAlgorithm() {
+        QoreOpenSSLErrorScope err_scope;
 #ifdef HAVE_X509_GET_SIGNATURE_NID
         EVP_PKEY* pkey = getPublicKey();
         int nid;

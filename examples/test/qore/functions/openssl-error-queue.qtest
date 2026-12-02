@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - runs in-process OpenSSL error-queue checks and also spawns a child without the legacy provider
+# test-platform: macos - OpenSSL error queue isolation across crypto and TLS wrappers
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class OpenSSLErrorQueueTest
+
+#! Verifies that OpenSSL wrappers in libqore drain/scope the thread's OpenSSL error queue (qore#8271)
+public class OpenSSLErrorQueueTest inherits QUnit::Test {
+    private {
+        *string baseline_cert_err;
+        *string baseline_key_err;
+    }
+
+    constructor() : Test("OpenSSLErrorQueueTest", "1.0") {
+        addTestCase("repeated DER cert and key errors drain the full OpenSSL queue", \repeatedDerErrorsTest());
+        addTestCase("failed digest, HMAC, cipher, KDF, and PEM calls do not pollute later OpenSSL errors",
+            \cryptoAndPemErrorIsolationTest());
+        addTestCase("valid PEM cert with trailing whitespace and cipher key-length fallback leave clean queue",
+            \successPathErrorIsolationTest());
+        addTestCase("failed legacy MD4 digest without legacy provider does not pollute later OpenSSL errors",
+            \missingLegacyProviderDigestTest());
+        set_return_value(main());
+    }
+
+    private ensureBaselines() {
+        if (!exists baseline_cert_err) {
+            baseline_cert_err = getCertError();
+        }
+        if (!exists baseline_key_err) {
+            baseline_key_err = getKeyError();
+        }
+    }
+
+    private string getCertError() {
+        try {
+            new SSLCertificate(binary("not a certificate"));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSLCERTIFICATE-CONSTRUCTOR-ERROR", ex.err);
+            return ex.desc;
+        }
+        fail("expected SSLCERTIFICATE-CONSTRUCTOR-ERROR");
+        return "";
+    }
+
+    private string getKeyError() {
+        try {
+            new SSLPrivateKey(binary("not a private key"));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", ex.err);
+            return ex.desc;
+        }
+        fail("expected SSLPRIVATEKEY-CONSTRUCTOR-ERROR");
+        return "";
+    }
+
+    private assertCleanQueue(string label) {
+        ensureBaselines();
+        assertEq(baseline_cert_err, getCertError(), label + " (SSLCertificate DER error)");
+        assertEq(baseline_key_err, getKeyError(), label + " (SSLPrivateKey DER error)");
+    }
+
+    repeatedDerErrorsTest() {
+        # d2i_X509 and d2i_AutoPrivateKey push multiple ASN.1 errors onto the queue;
+        # every consecutive call must report the same initial error, not leftovers from the previous call.
+        ensureBaselines();
+        assertTrue(baseline_cert_err.size() > 0, "baseline cert error is non-empty");
+        assertTrue(baseline_key_err.size() > 0, "baseline key error is non-empty");
+        for (int i = 0; i < 4; ++i) {
+            assertCleanQueue(sprintf("repeated DER failure %d", i + 1));
+        }
+    }
+
+    cryptoAndPemErrorIsolationTest() {
+        # 1. Unknown digest lookup (EVP_MD_fetch)
+        assertFalse(has_digest("nonexistent-digest-8271"));
+        assertCleanQueue("after has_digest(unknown)");
+
+        assertThrows("DIGEST-ERROR", sub() { digest("nonexistent-digest-8271", "x"); });
+        assertCleanQueue("after digest(unknown)");
+
+        assertThrows("DIGEST-ERROR", sub() { new Digest("nonexistent-digest-8271"); });
+        assertCleanQueue("after new Digest(unknown)");
+
+        # 2. Failed HMAC (EVP_MAC_init)
+        assertThrows("DIGEST-ERROR", sub() { hmac("nonexistent-digest-8271", "x", "k"); });
+        assertCleanQueue("after hmac(unknown)");
+
+        # 3. Unknown cipher lookup (EVP_CIPHER_fetch)
+        assertNothing(get_cipher_info("nonexistent-cipher-8271"));
+        assertCleanQueue("after get_cipher_info(unknown)");
+
+        binary key16 = binary("0123456789abcdef");
+        assertThrows("ENCRYPT-ERROR", sub() { encrypt("nonexistent-cipher-8271", "x", key16); });
+        assertCleanQueue("after encrypt(unknown)");
+
+        # 4. Failed CBC decrypt (bad padding in EVP_CipherFinal_ex)
+        binary iv16 = binary("fedcba9876543210");
+        assertThrows("DECRYPT-ERROR", sub() {
+            decrypt_to_binary("aes-128-cbc", binary("not-valid-ciphertext"), key16, iv16);
+        });
+        assertCleanQueue("after failed aes-128-cbc decrypt_to_binary");
+
+        # 5. Failed GCM decrypt (authentication tag mismatch in EVP_CipherFinal_ex)
+        binary iv12 = binary("0123456789ab");
+        binary bad_tag = binary("0000000000000000");
+        assertThrows("DECRYPT-ERROR", sub() {
+            decrypt_to_binary("aes-128-gcm", binary("ciphertext"), key16, iv12, bad_tag);
+        });
+        assertCleanQueue("after failed aes-128-gcm decrypt_to_binary");
+
+        # 6. Failed PBKDF2 (EVP_KDF_derive with unknown digest)
+        assertThrows("PBKDF2-ERROR", sub() { pbkdf2("nonexistent-digest-8271", "pw", "salt", 1, 16); });
+        assertCleanQueue("after failed pbkdf2(unknown)");
+
+        # 7. Failed PEM certificate and private key parsing
+        assertThrows("SSLCERTIFICATE-CONSTRUCTOR-ERROR", sub() { new SSLCertificate("not a pem"); });
+        assertCleanQueue("after failed SSLCertificate(PEM)");
+
+        assertThrows("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", sub() { new SSLPrivateKey("not a pem"); });
+        assertCleanQueue("after failed SSLPrivateKey(PEM)");
+    }
+
+    successPathErrorIsolationTest() {
+        # 1. Valid PEM certificate with trailing newlines: PEM_read_bio_X509 chain loop hits PEM_R_NO_START_LINE
+        string cert_path = get_script_dir() + "/../classes/SSLTrustStore/other-ca.pem";
+        assertTrue(is_file(cert_path), "test certificate fixture exists: " + cert_path);
+        string pem = ReadOnlyFile::readTextFile(cert_path) + "\n\n";
+        SSLCertificate cert(pem);
+        assertTrue(cert.getPEM().size() > 0, "loaded valid PEM cert");
+        assertCleanQueue("after valid SSLCertificate(PEM with trailing newlines)");
+
+        # Exercise additional cert accessors, incremental Digest, and random helpers
+        assertTrue(cert.getDER().size() > 0);
+        assertTrue(cert.getPublicKey().size() > 0);
+        assertTrue(cert.getPublicKeyAlgorithm().size() > 0);
+        assertTrue(cert.getSerialNumberHex().size() > 0);
+        assertCleanQueue("after SSLCertificate accessors");
+
+        Digest d("sha256");
+        d.update("hello");
+        Digest d2 = d.copy();
+        assertEq(d.getDigest(), d2.getDigest());
+        d.reset();
+        assertCleanQueue("after Digest operations");
+
+        assertEq(16, get_random_bytes(16).size());
+        assertCleanQueue("after get_random_bytes()");
+
+        # 2. Cipher with oversized key triggers EVP_CIPHER_CTX_set_key_length fallback retry in CryptoTransform
+        binary key32 = binary("0123456789abcdef0123456789abcdef");
+        binary iv16 = binary("fedcba9876543210");
+        binary ct = encrypt("aes-128-cbc", "hello", key32, iv16);
+        assertTrue(ct.size() > 0, "encrypted with oversized key fallback");
+        assertCleanQueue("after encrypt() with oversized key fallback retry");
+    }
+
+    missingLegacyProviderDigestTest() {
+        # Exact qore#8271 scenario: failed MD4("x") without OpenSSL legacy provider must not pollute
+        # a subsequent SSLCertificate(binary("not a certificate")) error.
+        TmpDir empty_mod("qore-8271-empty-ossl-");
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string mode_arg;
+        switch (new Program(PO_MODERN).getExecMode()) {
+            case EM_AST: mode_arg = "--exec-mode=ast"; break;
+            case EM_IR: mode_arg = "--exec-mode=ir"; break;
+            case EM_JIT: mode_arg = "--exec-mode=jit"; break;
+            default: mode_arg = "--exec-mode=tiered"; break;
+        }
+        string env = sprintf("OPENSSL_MODULES=%y", empty_mod.path);
+        hash<ExecModeHarness::ModeRunResult> probe = ExecModeHarness::run_command(
+            sprintf("%s -b %s -e 'exit(0);'", qore_bin, mode_arg), True, env);
+        if (probe.rc != 0) {
+            testSkip("interpreter requires OpenSSL legacy provider at startup (pre-#8222 debug assert)");
+        }
+
+        string script = empty_mod.path + "/check.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(
+                "%modern\n"
+                "string sub cert_err() {\n"
+                "    try { new SSLCertificate(binary(\"not a certificate\")); }\n"
+                "    catch (hash<ExceptionInfo> ex) { return ex.desc; }\n"
+                "    return \"\";\n"
+                "}\n"
+                "string base = cert_err();\n"
+                "string md4_err = \"\";\n"
+                "try { MD4(\"x\"); } catch (hash<ExceptionInfo> ex) { md4_err = ex.err; }\n"
+                "string after = cert_err();\n"
+                "if (md4_err != \"MD4-DIGEST-ERROR\") {\n"
+                "    printf(\"FAIL: expected MD4-DIGEST-ERROR, got %y\\n\", md4_err);\n"
+                "    exit(1);\n"
+                "}\n"
+                "if (after != base) {\n"
+                "    printf(\"FAIL: cert error polluted: expected %y, got %y\\n\", base, after);\n"
+                "    exit(1);\n"
+                "}\n"
+                "printf(\"OK\\n\");\n"
+            );
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s -b %s %y", qore_bin, mode_arg, script), True, env);
+        assertEq(0, r.rc, "child process without legacy provider: " + r.out);
+        assertEq("OK\n", r.stdout, "MD4 failure did not pollute subsequent SSLCertificate error");
+    }
+}
