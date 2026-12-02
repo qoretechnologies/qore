@@ -89,6 +89,20 @@ DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op,
 */
 DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
 
+//! Reports the refusal of a nested step to the caller of the outer step (qore_socket_poll_op_continue()), for a wrapper
+//! that makes the nested step with a refusal report of its own (qore#8311)
+DLLLOCAL void qore_socket_poll_step_report_rejected();
+
+//! the outcome of a request for an abort (requestAbort() of a socket poll operation; qore#8311)
+enum : int {
+    //! the caller makes the abort now
+    QORE_POLL_ABORT_NOW = 0,
+    //! a step runs: its end makes the abort
+    QORE_POLL_ABORT_DEFERRED = 1,
+    //! an abort is pending or runs already: the request is merged with it
+    QORE_POLL_ABORT_COALESCED = 2,
+};
+
 //! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
 DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
 
@@ -105,6 +119,8 @@ enum class QoreDbgPollStepHoldPoint : int {
     ControllerStepped = 1,
     //! an admitted step has passed the check of its terminal state and is about to call the operation
     Checked = 2,
+    //! a step has ended and is about to make the abort that waited for it
+    AbortDeferred = 3,
 };
 
 //! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)

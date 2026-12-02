@@ -17764,6 +17764,9 @@ private:
             SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
         }
         if (outcome & QORE_POLL_STEP_ABORT) {
+#ifdef DEBUG
+            qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::AbortDeferred, poll_op);
+#endif
             // the abort that another caller requested while the step ran; its exceptions are the step's
             poll_op->abort(xsink);
             op.finishAbort();
@@ -17816,12 +17819,19 @@ private:
 //! takes an abort for the shared abort entry, or leaves it to the step that runs; see qore_socket_poll_op_abort()
 template <typename T>
 void qore_socket_poll_op_abort_intern(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink) {
-    if (ops.requestAbort()) {
+    // a deferred abort is made by the step's end; a pending or running one is the same abort
+    if (ops.requestAbort() != QORE_POLL_ABORT_NOW) {
         return;
     }
     op->abort(xsink);
     ops.finishAbort();
 }
+}
+
+void qore_socket_poll_step_report_rejected() {
+    if (qore_poll_step_rejected_out) {
+        *qore_poll_step_rejected_out = true;
+    }
 }
 
 QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected) {
@@ -17860,9 +17870,9 @@ struct QoreDbgPollStepHolds {
     QoreThreadLock m;
     QoreCondition cond;
     //! per point: the operation armed, whether a thread is held there, whether it is released
-    const SocketPollOperationBase* armed[3] = {nullptr, nullptr, nullptr};
-    bool held[3] = {false, false, false};
-    bool released[3] = {false, false, false};
+    const SocketPollOperationBase* armed[4] = {nullptr, nullptr, nullptr, nullptr};
+    bool held[4] = {false, false, false, false};
+    bool released[4] = {false, false, false, false};
 };
 
 QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
@@ -17991,14 +18001,18 @@ int qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOper
     return outcome;
 }
 
-bool qore_socket_poll_socket_operation_base_ops::requestAbortImpl(SocketPollSocketOperationBase* b) {
+int qore_socket_poll_socket_operation_base_ops::requestAbortImpl(SocketPollSocketOperationBase* b) {
     if (!b->sock) {
-        return false;
+        return QORE_POLL_ABORT_NOW;
     }
     AutoLocker al(b->sock->priv->m);
-    // set while the abort runs too, so that no step begins before it has ended
+    if (b->abort_pending) {
+        return QORE_POLL_ABORT_COALESCED;
+    }
+    // set while the abort runs too, so that no step begins before it has ended, and no other terminal path disposes
+    // of the claim, which the abort owns: it decides whether the socket is closed
     b->abort_pending = true;
-    return b->step_active;
+    return b->step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
 }
 
 void qore_socket_poll_socket_operation_base_ops::finishAbortImpl(SocketPollSocketOperationBase* b) {
@@ -18006,6 +18020,8 @@ void qore_socket_poll_socket_operation_base_ops::finishAbortImpl(SocketPollSocke
         return;
     }
     AutoLocker al(b->sock->priv->m);
+    // the claim that the abort did not release (it releases it with its close decision) is released now
+    qore_socket_poll_claim::releaseLocked(b);
     b->abort_pending = false;
     // an aborted operation has ended: its state could drive a socket that another operation owns by now
     b->ended_with_error = true;
@@ -18017,7 +18033,8 @@ void qore_socket_poll_socket_operation_base_ops::endWithErrorImpl(SocketPollSock
     }
     AutoLocker al(b->sock->priv->m);
     b->ended_with_error = true;
-    if (!b->step_active) {
+    // an active step's end releases the claim, and a pending abort disposes of it
+    if (!b->step_active && !b->abort_pending) {
         qore_socket_poll_claim::releaseLocked(b);
     }
 }
@@ -18029,8 +18046,8 @@ void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketP
         return;
     }
     AutoLocker al(b->sock->priv->m);
-    // a step that runs in another thread decides for itself
-    if (b->step_active || (!error && !b->goalReached())) {
+    // a step that runs in another thread decides for itself, and a pending abort disposes of the claim
+    if (b->step_active || b->abort_pending || (!error && !b->goalReached())) {
         return;
     }
     qore_socket_poll_claim::releaseLocked(b);

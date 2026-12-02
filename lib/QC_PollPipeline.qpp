@@ -1438,9 +1438,18 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             ExceptionSink poll_xsink;
             // a delegate step's operation is the caller's (addDelegate()), which can still reference and step it:
             // its step is made at the shared step boundary, whose refusal is the pipeline's (qore#8311)
+            bool rejected = false;
             QoreHashNode* poll_info = qore_poll_pipeline_ops(this).isDelegateOp(current_op)
-                ? qore_socket_poll_op_continue(current_op, &poll_xsink)
+                ? qore_socket_poll_op_continue(current_op, &poll_xsink, &rejected)
                 : current_op->continuePoll(&poll_xsink);
+            if (rejected) {
+                // the delegate step's operation is driven by another caller: the refusal is the refusal of this
+                // pipeline's step, reported to its caller; the pipeline's state and result action stay for the step
+                // that follows (qore#8311)
+                qore_socket_poll_step_report_rejected();
+                xsink->assimilate(poll_xsink);
+                return nullptr;
+            }
             if (poll_xsink) {
                 QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
                 QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());

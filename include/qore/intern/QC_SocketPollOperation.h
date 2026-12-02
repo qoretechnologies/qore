@@ -556,8 +556,8 @@ public:
             return;
         }
         AutoLocker al(sock->priv->m);
-        // a step that runs in another thread decides for itself
-        if (step_active || (!error && !goalReached())) {
+        // a step that runs in another thread decides for itself, and a pending abort disposes of the claim
+        if (step_active || abort_pending || (!error && !goalReached())) {
             return;
         }
         releaseAcceptClaimLocked();
@@ -629,13 +629,16 @@ public:
 
     //! takes an abort for the shared abort entry: returns true if a step runs, which makes it when it ends (see
     //! qore_socket_poll_socket_operation_base_ops::requestAbortImpl(); qore#8311)
-    DLLLOCAL bool requestAbort() {
+    DLLLOCAL int requestAbort() {
         if (!sock) {
-            return false;
+            return QORE_POLL_ABORT_NOW;
         }
         AutoLocker al(sock->priv->m);
+        if (abort_pending) {
+            return QORE_POLL_ABORT_COALESCED;
+        }
         abort_pending = true;
-        return step_active;
+        return step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
     }
 
     //! ends an abort that requestAbort() took: the operation has ended (qore#8311)
@@ -644,6 +647,8 @@ public:
             return;
         }
         AutoLocker al(sock->priv->m);
+        // the claim that the abort did not release is released now
+        releaseAcceptClaimLocked();
         abort_pending = false;
         ended_with_error = true;
     }
@@ -656,7 +661,8 @@ public:
         }
         AutoLocker al(sock->priv->m);
         ended_with_error = true;
-        if (!step_active) {
+        // an active step's end releases the claim, and a pending abort disposes of it
+        if (!step_active && !abort_pending) {
             releaseAcceptClaimLocked();
         }
     }
@@ -701,7 +707,7 @@ public:
         // a step that another caller runs now decides for itself when it ends (qore#8298)
         if (sock) {
             AutoLocker al(sock->priv->m);
-            if (!step_active) {
+            if (!step_active && !abort_pending) {
                 releaseAcceptClaimLocked();
             }
         }

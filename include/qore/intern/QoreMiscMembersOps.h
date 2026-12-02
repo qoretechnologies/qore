@@ -698,10 +698,11 @@ public:
     DLLLOCAL int endStep(bool error) {
         return endStepImpl(b, error);
     }
-    //! takes an abort for the shared abort entry under the socket's lock: returns true if a step runs, which makes
-    //! the abort when it ends; otherwise the caller makes it and then calls finishAbort() (qore#8311)
-    DLLLOCAL static bool requestAbortImpl(SocketPollSocketOperationBase* b);
-    DLLLOCAL bool requestAbort() {
+    //! takes an abort for the shared abort entry under the socket's lock: returns a QORE_POLL_ABORT_* outcome (the
+    //! caller makes it and then calls finishAbort(), a step that runs makes it when it ends, or an abort that is
+    //! pending or runs is the same abort); a pending abort owns the disposal of the claim (qore#8311)
+    DLLLOCAL static int requestAbortImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL int requestAbort() {
         return requestAbortImpl(b);
     }
     //! ends an abort that requestAbort() took: the operation has ended and is not continued again (qore#8311)
