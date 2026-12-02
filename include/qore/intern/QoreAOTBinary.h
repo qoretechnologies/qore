@@ -6038,6 +6038,19 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
 
+//! Write the inner lvalue expression of a ParseReferenceNode, encoding any global/thread-local VarRefNewObjectNode at
+//! the lvalue root as ASSIGN(GLOBAL_VARREF, constructor) using existing AOTExprKind tags so the variable identity is
+//! preserved across AOT serialization without changing the binary format (qore#8291)
+bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
+        const std::vector<AOTLocalSlotId>& parent_locals,
+        const std::vector<AOTGlobalSlotId>& parent_globals,
+        const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Normalize the inner lvalue expression read for a ParseReferenceNode: mark local VarRefNode roots thread-safe and
+//! reconstruct any ASSIGN(GLOBAL_VARREF, init_expr) root emitted by qore_aot_write_parse_ref_lvalue() into an
+//! AOTGlobalVarRefInitNode (qore#8291)
+void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner);
+
 //! Write a default-argument value payload for AOT metadata without a fallback marker
 /** Writes either a direct QoreAOTValueTag payload or a VT_EXPR_NATIVE payload.
     Unsupported defaults are fatal: the function returns false and sets a

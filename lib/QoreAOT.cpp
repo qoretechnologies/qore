@@ -36403,6 +36403,31 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     uint64_t bits;
                     memcpy(&bits, &ii->expr, sizeof(bits));
                     recordInvokeExprSlot(bits, inst->opcode, ii->invoke_opcode);
+                    if (ii->invoke_opcode == QoreIROpcode::CreateParseRef) {
+                        if (auto* prn = dynamic_cast<const ParseReferenceNode*>(ii->expr.getInternalNode())) {
+                            QoreValue cur = prn->getLVExp();
+                            while (cur.hasNode()) {
+                                if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+                                    if ((vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)
+                                            && vrn->ref.var) {
+                                        slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
+                                    }
+                                    break;
+                                }
+                                if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(
+                                        cur.getInternalNode())) {
+                                    cur = sq->getLeft();
+                                    continue;
+                                }
+                                if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(
+                                        cur.getInternalNode())) {
+                                    cur = hd->getLeft();
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                    }
                     if (ii->invoke_opcode == QoreIROpcode::CallDirect) {
                         recordCallRelocation(bits, QoreAOTCallRelocationTargetKind::FUNCTION);
                     } else if (ii->invoke_opcode == QoreIROpcode::CallStaticDirect) {
@@ -36646,6 +36671,31 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                             auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(
                                 lv_expr.getInternalNode());
                             if (hd && hd->getLeft().hasNode() && hd->getLeft().getType() == NT_SELF_VARREF) {
+                                break;
+                            }
+                        }
+                        // Register the global slot for any global/thread-local VarRefNewObjectNode at the
+                        // lvalue root so qore_aot_write_parse_ref_lvalue() can encode it by slot index (qore#8291).
+                        {
+                            QoreValue cur = lv_expr;
+                            while (cur.hasNode()) {
+                                if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+                                    if ((vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)
+                                            && vrn->ref.var) {
+                                        slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
+                                    }
+                                    break;
+                                }
+                                if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(
+                                        cur.getInternalNode())) {
+                                    cur = sq->getLeft();
+                                    continue;
+                                }
+                                if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(
+                                        cur.getInternalNode())) {
+                                    cur = hd->getLeft();
+                                    continue;
+                                }
                                 break;
                             }
                         }
