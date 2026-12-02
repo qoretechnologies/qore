@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that it starts in each execution mode
+# test-platform: macos - the environment that a process is started with, read when the library is initialized
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class StartupEnvironmentTest
+
+#! get_startup_environment(): the read-only copy of the environment at library initialization (qore#8215)
+/** The worker (\c startup-environment/startup-environment-worker.q) runs in each execution mode and on the IR tier
+    in an environment that the test gives completely (\c env -i): the copy must hold exactly that environment, also
+    when the worker changed the environment (setenv(), unsetenv()) before it first read the copy, and after it
+    changed its \c ENV and a copy that it was given; code restricted from external information is refused it (when
+    parsed, called by name, and through a host Program lent to it).  The worker prints only the values of the test's
+    own variables and a digest of all of them (without the names that start with two underscores, which the platform
+    reserves).
+*/
+class StartupEnvironmentTest inherits QUnit::Test {
+    public {
+        #! the test's own variables, given to the worker
+        const Vars = {
+            "QORE_TEST_STARTUP_ENV_A": "alpha",
+            "QORE_TEST_STARTUP_ENV_B": "",
+            "QORE_TEST_STARTUP_ENV_C": "x=y z",
+        };
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        # live-provider-optin: the directory of the library, no credential
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "startup-environment" + DirSep + "startup-environment-worker.q";
+    }
+
+    constructor() : QUnit::Test("StartupEnvironmentTest", "1.0", \ARGV) {
+        addTestCase("every execution mode reads the environment that the process was started with", \testModes());
+        addTestCase("the IR tier reads the environment that the process was started with", \testIrTier());
+        set_return_value(main());
+    }
+
+    testModes() {
+%ifdef Windows
+        testSkip("Windows");
+%endif
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<string, string> env = workerEnv(ExecModeHarness::TraceEnv);
+            assertEq(expected(env), ExecModeHarness::run(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
+                envCommand(env), quote(qore_bin), mode, quote(worker), mode)), mode);
+        }
+    }
+
+    testIrTier() {
+%ifdef Windows
+        testSkip("Windows");
+%endif
+        hash<string, string> env = workerEnv(ExecModeHarness::IRTierEnv);
+        assertEq(expected(env), ExecModeHarness::run_ir_tier(sprintf("%s %s -b --enable-debug "
+            "--exec-mode=tiered %s ir",
+            envCommand(env), quote(qore_bin), quote(worker))));
+    }
+
+    #! returns the whole environment of the worker: the test's variables, the library path and the trace settings
+    private hash<string, string> workerEnv(string trace_env) {
+        hash<string, string> env = Vars + {
+            "LD_LIBRARY_PATH": libqore_dir,
+            "DYLD_LIBRARY_PATH": libqore_dir,
+        };
+        # the settings of the harness, which the worker gets only if they are given to it after env -i
+        foreach string setting in (trace_env.split(" ")) {
+            int eq = setting.find("=");
+            env{setting.substr(0, eq)} = setting.substr(eq + 1);
+        }
+        return env;
+    }
+
+    #! returns the command prefix that starts a process with exactly the given environment
+    private string envCommand(hash<string, string> env) {
+        return "env -i " + (foldl $1 + " " + $2, (map sprintf("%s=%s", $1.key, quote($1.value)), env.pairIterator()));
+    }
+
+    #! returns the output that the worker must print in the given environment
+    private string expected(hash<string, string> env) {
+        string all = foldl $1 + $2, (map sprintf("%s=%s\n", $1, env{$1}), sort(keys env));
+        string digest = SHA256(all);
+        string vars = foldl $1 + $2, (map sprintf("%%s %s=%y\n", $1, Vars{$1}), sort(keys Vars));
+        return "getenv A=\"changed\" C=null NEW=\"added\"\n"
+            + "type=hash<string, string>\n"
+            + sprintf(vars, "start", "start", "start")
+            + sprintf("start digest=%s\n", digest)
+            + "env-equal=True\n"
+            + sprintf(vars, "after", "after", "after")
+            + sprintf("after digest=%s\n", digest)
+            + "threads=True\n"
+            + "noext-parse=PARSE-EXCEPTION\n"
+            + "noext-dynamic=\"INVALID-FUNCTION-ACCESS\"\n"
+            + "host=\"alpha\"\n"
+            + "noext-lent=\"INVALID-FUNCTION-ACCESS\"\n";
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
