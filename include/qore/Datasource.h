@@ -35,6 +35,9 @@
 
 #define _QORE_DATASOURCE_H
 
+#include <qore/QoreParseOptions.h>
+#include <qore/QoreEncoding.h>
+
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreQueue.h>
 

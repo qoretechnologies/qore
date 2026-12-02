@@ -33,6 +33,15 @@
 
 #define _QORE_QORETYPESAFEREFERENCEHELPER_H
 
+class AutoVLock;
+
+class ReferenceNode;
+class ExceptionSink;
+class QoreValue;
+class QoreTypeInfo;
+
+#include <qore/common.h>
+
 //! helper class to manage variable references passed to functions and class methods, stack only, cannot be dynamically allocated
 /**
     Takes care of safely accessing ReferenceNode objects, for example when they are passed

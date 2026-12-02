@@ -33,6 +33,8 @@
 
 #define _QORE_BINARYNODE_H
 
+#include <qore/ReferenceHolder.h>
+
 #include <qore/AbstractQoreNode.h>
 
 //! holds arbitrary binary data
