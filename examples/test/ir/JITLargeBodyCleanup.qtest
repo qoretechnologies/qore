@@ -119,9 +119,14 @@ printf(\"rv:%d destroyed:%d order:%s\\n\", rv, destroyed.size(),
     }
 
     #! A body that never trips the budget must keep the inline per-local cleanup.
+    /** The statistics name the function: the top-level code of the script, which has more locals and exit edges
+        than the small body, uses the table form with the JIT's budget (qore#8186)
+    */
     testSmallBodyKeepsInlineCleanup() {
         string out = runScript(getCode(2, -1), "jit", "QORE_IR_OPT_STATS=1");
-        assertFalse(out =~ /array-exit-cleanup/,
+        # the statistics of the function with the large body are printed when it is compiled
+        assertRegex("IR-OPT-LLVM: temp-exit-cleanup function=big@", out, "the small body is compiled");
+        assertFalse(out =~ /array-exit-cleanup slots=[0-9]+ exit-edges=[0-9]+ function=big@/,
             "a small body keeps its locals promotable to SSA");
     }
 

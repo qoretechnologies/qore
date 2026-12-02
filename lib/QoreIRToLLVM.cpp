@@ -4871,32 +4871,48 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
     }
 }
 
-size_t QoreIRToLLVM::getCleanupPhiBudget() {
-    static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
-        constexpr size_t default_budget = 4096;
+//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET, or -1 if it is not set or is no valid number
+static long long qore_jit_cleanup_phi_budget_setting() {
+    static constinit QoreLazyValue<long long> setting([]() -> long long {
         QoreEnvironmentValue env_holder("QORE_JIT_CLEANUP_PHI_BUDGET");
         const char* env = env_holder.c_str();
         if (!env || !*env) {
-            return default_budget;
+            return -1;
         }
         char* end = nullptr;
         unsigned long long value = strtoull(env, &end, 10);
         if (!end || end == env || *end
-                || value > static_cast<unsigned long long>(
-                    std::numeric_limits<size_t>::max())) {
-            return default_budget;
+                || value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())
+                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+            return -1;
         }
-        return static_cast<size_t>(value);
+        return static_cast<long long>(value);
     });
-    const size_t budget = budget_setting.get();
-    return budget;
+    return setting.get();
+}
+
+size_t QoreIRToLLVM::getCleanupPhiBudget() {
+    constexpr size_t default_budget = 4096;
+    const long long setting = qore_jit_cleanup_phi_budget_setting();
+    return setting < 0 ? default_budget : static_cast<size_t>(setting);
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitPhiBudget() const {
+    // the PHI operands of the exits from which the JIT keeps the locals and iterators in the tables of the cleanup
+    // frame (qore#8186): the jitcost probe of qore#8142 with 48 statements has 8 locals and 122 exit edges,
+    // whose PHIs made its compile grow with the square of its size (78M host instructions per statement at level 3
+    // between 48 and 96 statements, 14M in the table form); the hot functions of the perf rows have at most 168
+    // operands (run_tc() of the tc row: 8 locals, 21 edges), and keep their locals in SSA form below this budget
+    constexpr size_t jit_default_budget = 192;
+    return aot_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget() : jit_default_budget;
 }
 
 bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
     iterator_cleanup_table.clear();
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
-    const size_t budget = getCleanupPhiBudget();
+    const size_t budget = getExitPhiBudget();
     if (!llvm_func || !budget || !count || !exits) {
         return false;
     }
@@ -5219,7 +5235,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     // exit that is no exception their values were released already, and they are released again as no value
     const std::vector<ExitReleaseEntry> slots = getExitReleaseSequence(true, true);
     const size_t count = slots.size();
-    const size_t budget = getCleanupPhiBudget();
+    const size_t budget = getExitPhiBudget();
     if (!llvm_func || !budget || !count || !exit_edges) {
         return false;
     }
@@ -5282,8 +5298,8 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     }
     boxed_exit_cleanup_table.active = true;
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu\n",
-            count, exit_edges);
+        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
+            count, exit_edges, llvm_func->getName().str().c_str());
     }
     return true;
 }

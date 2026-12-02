@@ -2677,6 +2677,13 @@ private:
     */
     static size_t getCleanupPhiBudget();
 
+    //! The PHI-operand budget of the exits above which the locals and iterators are released with the tables of the
+    //! cleanup frame (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray())
+    /** getCleanupPhiBudget() in AOT code and where QORE_JIT_CLEANUP_PHI_BUDGET is set; otherwise 192 in the JIT,
+        whose compile time the PHIs dominate long before the 4096 of getCleanupPhiBudget() (qore#8186)
+    */
+    size_t getExitPhiBudget() const;
+
     //! Tracked-local count at which the temp-boundary reload-chain flush switches
     //! from inline branches to runtime helper calls.
     /** The inline form costs two basic blocks per tracked local at every temp
