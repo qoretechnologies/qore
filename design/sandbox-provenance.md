@@ -271,11 +271,12 @@ initialization, also in a first load inside a lent method, or for nobody is not 
 code (loaded by its path or found through a module path that a Program added) has no barrier when unrestricted code
 loads it, as its code runs with the restrictions of that code; every `QoreModuleInitSandboxBarrierHelper` therefore
 also marks the load and initialization of any module with its `QoreModuleStateInitMarker` member, which sets
-`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation). As every barrier is set
-by such a helper just after its mark, the mark also stands for the innermost barrier: `qore_creation_by_lending_code()`
-reads only the mark, and treats one newer than the innermost capability frame as it treated a barrier: the objects
-created then are the module's state, which every Program that requires the module reaches, and are not lent
-(qore#7870).
+`ThreadData::module_init_seq` (a `grant_seq` number, saved and restored, with no allocation), as does the lazy run of
+a qcc-compiled module constant's initializer (`qore_aot_run_pending_constant_init()`), which sets no barrier. As every
+barrier is set by such a helper just after its mark, the mark also stands for the innermost barrier:
+`qore_creation_by_lending_code()` reads only the mark, and treats one newer than the innermost capability frame as it
+treated a barrier: the objects created then are the module's state, which every Program that requires the module
+reaches, and are not lent (qore#7870).
 
 The grant is not set per call: `ProgramThreadCountContextHelper::set()` with the receiver (the method-call entry points:
 `CodeEvaluationHelper`, the JIT fast method paths and the IR interpreter's inline method calls) pushes a
@@ -354,6 +355,41 @@ lent state). Decided once per serialization or formatted object, after `chainSan
 keep the rule of #7146. Reflection needs nothing: its private member access already applies to any code whose parse
 options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
 examples/test/qore/security/lent-object-format.qtest.
+
+The owner rules of the non-public members and methods of objects (qore#6842, qore#7033, qore#7102) apply to an object
+with lent state for the code of a class that code restricted from a lent domain declared (qore#8007):
+`qore_object_private::sandboxedWriterDeniedIntern()` and `heldReaderDeniedIntern()` answer for a class that sandboxed
+code did not declare with `lentStateDenied()`: the object has `lent_state`, a Program ever restricted a domain
+(`qore_program_restrictions_seen`), the object is not of the class or of a subclass of it (by class ID: the restricted
+code's own object), and the parse options of the class's source Program restrict a lent domain
+(`qore_program_restricts_lent_domain()`; a builtin class is trusted; a released class is judged by the options that its
+Program had then, `released_lent_restricted`). It is a rule of the class, as the sandboxed one, not of the caller walk:
+the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes
+that code's restrictions as its own options (`QoreModuleDependencyRestrictionHelper`), so its classes are restricted
+code too for this rule. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+calls of every execution mode refuse it, through the paths that already check sandboxed classes;
+`QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
+either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
+`qore_owner_rules_present`, which `setSandboxedFlag()` sets, and, for the classes of a Program whose options restrict
+a lent domain, `qore_program_lent_gate()` (a class that takes a set gate) and `SyncParseOptions::openLentGate()` (a
+Program that may have classes, before `store()` publishes such options) set: one load where no code was ever sandboxed
+and no such class exists. Once it is set and no code is sandboxed, the gate is the class's
+(`qore_owner_rules_active(class_ctx)`, and `qore_owner_rules_active_for_context()` for the hooks that take no class
+context, with the thread's class context, which is the one that the checks use): `qore_class_private::lent_gate`, a flag
+that the class shares with the options of its source Program (`SyncParseOptions::lent_gate`, created with a Program's
+options and set before they publish options that restrict a lent domain, never cleared). Every constructor of a class
+takes it from the class's `spgm` (a default member initializer, so the copies of a class share it with their source); a
+class declared before its Program was restricted has it set when the Program is, and a released class keeps it. So only
+the code of a class whose source Program ever restricted a lent domain takes the checked paths (the outlined method
+call, the dispatch of the getters and setters that AOT code inlines, the cold member checks); the code of every other
+class pays the gate's load and the class context's flag; the process-wide flag is set only once such a class exists (a
+class that takes a set gate, or a Program that may have classes before it sets theirs), so a process whose restricted
+Programs declare no class pays nothing more. A method call reference that the code of such a class creates is called in
+the class context of its creator (`qore_call_ref_lent_ctx()` in `CallReferenceNode.cpp`), so that the check of the
+non-public method that it selects is the creator's, also when code without a class context or trusted code (a callback)
+calls it. The rules of sandboxed code only (object ownership at creation, deletion, whole-object reads without a class
+context) keep their own gate, `qore_sandbox_owner_rules_active()` (`qore_sandboxed_code_present`). Tests:
+examples/test/qore/security/lent-object-private-access.qtest.
 
 ## The immediate caller of library code (qore#7302)
 

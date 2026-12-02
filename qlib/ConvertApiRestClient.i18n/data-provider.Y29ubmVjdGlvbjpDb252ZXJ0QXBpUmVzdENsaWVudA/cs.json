@@ -24,7 +24,7 @@
           "message": "1. Zaregistrujte se nebo se přihlaste na https://www.convertapi.com/a\n2. Otevřete stránku **Authentication** svého účtu\n3. Zkopírujte token API (nebo vytvořte nový) a vložte jej do pole **Token API**\n\n**Poznámka:** každá konverze spotřebovává kredity konverzí; zbývající zůstatek zkontrolujte ve svém účtu ConvertAPI."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

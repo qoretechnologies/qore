@@ -510,7 +510,7 @@ public class XeroRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "payroll_region": <ConnectionOptionInfo>{
-                    "display_name": "Payroll Region",
+                    "display_name": "Payroll region",
                     "short_desc": "Which regional payroll API to use",
                     "type": "string",
                     "desc": "Which regional payroll API the employee actions use.\n\n"

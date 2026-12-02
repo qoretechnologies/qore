@@ -260,7 +260,7 @@ public class ShippoRestConnection inherits RestClient::RestConnection {
                     "default_value": ShippoRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "Shippo API token for authentication",
                     "type": "string",
                     "desc": "Your Shippo API token used for authentication.\n\n"

@@ -16,7 +16,7 @@
           "message": "대상 역할이 필요로 하는 경우 AWS STS에 전송되는 외부 ID."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "STS 외부 ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "명시적 자격 증명용 AWS 액세스 키 ID입니다. 이 항목과 `aws_secret`를 비워두면 AWS 환경, ECS 작업 역할 또는 IMDSv2 자격 증명 체인을 사용합니다."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Access Key ID",
+          "source": "AWS access key ID",
           "message": "AWS 액세스 키 ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.short_desc": {
@@ -280,7 +280,7 @@
           "message": "기본 자격 증명을 해결한 후 가정할 AWS 역할 ARN. 생성된 임시 자격 증명이 Bedrock 요청에 서명합니다."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "STS 역할 ARN"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -292,7 +292,7 @@
           "message": "`aws_role_arn`이 설정된 경우 AWS STS에 전송되는 세션 이름."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "STS 역할 세션 이름"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
@@ -304,7 +304,7 @@
           "message": "`aws_keyid`과 짝지어지는 AWS 비밀 액세스 키. 두 필드를 모두 비워두면 표준 AWS 자격 증명 체인을 사용합니다."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret Access Key",
+          "source": "AWS secret access key",
           "message": "AWS 시크릿 액세스 키"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "임시 액세스 키 자격 증명과 함께 제공된 AWS 세션 토큰입니다."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Session Token",
+          "source": "AWS session token",
           "message": "AWS 세션 토큰"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.short_desc": {

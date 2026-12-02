@@ -16,7 +16,7 @@
           "message": "Der Basispfad der API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Path",
+          "source": "API path",
           "message": "API-Pfad"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Hugging Face-API-Schlüssel zur Authentifizierung; wird als Header `Authorization: Bearer` gesendet.\n\nHolen Sie sich Ihren Schlüssel unter [Hugging Face Einstellungen](https://huggingface.co/settings/tokens)"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

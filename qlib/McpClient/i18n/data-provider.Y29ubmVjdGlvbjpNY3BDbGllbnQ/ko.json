@@ -16,7 +16,7 @@
           "message": "초기화 중 MCP 서버에 보고할 이 클라이언트의 이름"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
+          "source": "Client name",
           "message": "클라이언트 이름"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
@@ -28,7 +28,7 @@
           "message": "초기화 중 MCP 서버에 보고할 이 클라이언트의 버전"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
+          "source": "Client version",
           "message": "클라이언트 버전"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {

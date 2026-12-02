@@ -16,7 +16,7 @@
           "message": "La chiave API di Freshsales utilizzata per l'autenticazione con token.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Freshsales\n2. Clicca sulla tua immagine del profilo nell'angolo in alto a destra\n3. Vai su **Impostazioni** > **Impostazioni API**\n4. Copia la tua chiave API\n\nLimite di richiesta: 1.000 richieste API all'ora per account"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Il dominio del tuo account Freshsales.\n\nPuoi fornire:\n- Solo il sottodominio (es. `mycompany`)\n- Il dominio completo (es. `mycompany-org.myfreshworks.com`)\n- Un URL completo (es. `https://mycompany-org.myfreshworks.com/crm/sales`)\n\nIl sottodominio o il dominio vengono estratti automaticamente"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.display_name": {
-          "source": "Freshsales Domain",
+          "source": "Freshsales domain",
           "message": "Dominio Freshsales"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.short_desc": {

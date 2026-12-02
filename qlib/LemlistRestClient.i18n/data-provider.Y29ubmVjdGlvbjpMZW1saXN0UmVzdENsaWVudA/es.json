@@ -32,7 +32,7 @@
           "message": "La clave de API de Lemlist utilizada para la autenticación.\n\nPara encontrar tu clave de API, inicia sesión en Lemlist y ve a **Configuración** → **Integraciones** → **API y Webhooks**, luego haz clic en **Generar clave**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -123,6 +123,7 @@ module HttpServerUtil {
     |\c response-encoding|*string|the response encoding chosen from any \c "Accept-Charset" in the request (see @ref Qore::get_http_accept_charset() "get_http_accept_charset()")
     |\c root_path|*string|the root URL path matched if the request was matched by a URL prefix
     |\c session_token|string|the opaque session token of the request's connection (for HTTP/3, of its QUIC session): the same for every request of the connection and different for every connection; it names the persistent session of an HTTP/1.x connection to @ref HttpServer::HttpListenerInterface::signalPersistentSessionClose() "HttpListenerInterface::signalPersistentSessionClose()", and it is not the internal key of the connection, which the request context does not have; not given to a stream request or REST class of restricted code that a trusted handler dispatches the request to
+    |\c persistent_session_attempt|string|opaque identity of this initial HTTP/1.x dispatch, supplied to its trusted handler for @ref HttpServer::HttpListenerInterface::signalPersistentSessionAttemptClose() "signalPersistentSessionAttemptClose()"
     |\c sock_key|string|deprecated: the same value as \c session_token, which replaces it
     |\c socket|string|the bind address used to bind the listener (\c "socket-info" provides more detailed information)
     |\c socket-info|hash|information about the listening socket as returned by @ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()"
@@ -288,6 +289,8 @@ module HttpServerUtil {
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - a trusted handler can close an initial HTTP/1.x session attempt with
+      @ref HttpServer::HttpListenerInterface::signalPersistentSessionAttemptClose() "signalPersistentSessionAttemptClose()" (issue #8134)
     - a request to a handler whose authenticator (@ref HttpServer::AbstractHttpRequestHandler::auth "auth") was
       deleted fails closed with the response of an authenticator that raises an exception, instead of being served
       without authentication (see
@@ -2532,6 +2535,17 @@ public class HttpListenerInterface inherits AbstractLogger {
     signalPersistentSessionClose(softstring uh, AbstractHttpRequestHandler handler) {
         signalPersistentSessionClose(uh);
     }
+
+    #! Closes the HTTP/1.x persistent session being set up or served for this attempt and handler
+    /** Call from a different thread with the initial request's \c cx.persistent_session_attempt and its handler.
+        A close during setup is remembered. The call waits for owner-thread cleanup up to the listener's close
+        timeout. A completed attempt or a different handler has no effect, including on a reused connection.
+        A listener that does not supply attempt identities has nothing to close.
+
+        @since HttpServerUtil 1.6
+    */
+    signalPersistentSessionAttemptClose(string attempt, AbstractHttpRequestHandler handler) {
+    }
 }
 
 # for backwared compatibility, calls to deprecated methods are made below
@@ -3676,7 +3690,7 @@ public class AbstractStreamRequest {
             @since HttpServerUtil 1.6
         */
         const ServerContextKeys = ("auth", "client-cert", "listener", "logger", "peer-info-future",
-            "session_token", "sock_key", "socket", "socket-info", "uctx");
+            "persistent_session_attempt", "session_token", "sock_key", "socket", "socket-info", "uctx");
 
         #! The keys of the \c "peer-info" hash of the request context that the code serving the request gets
         /** The address of the client, for logging and rate limits; an allowlist
@@ -6804,7 +6818,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         remove rcx.auth;
         # the objects of the server and of its host, as the request filter withholds them; the handler's own request
         # (its socket, the socket's information and its session key) stays (qore#7303)
-        remove rcx{"logger", "listener", "peer-info-future", "client-cert"};
+        remove rcx{"logger", "listener", "peer-info-future", "client-cert", "persistent_session_attempt"};
         return <HttpFilteredRequestInfo>{
             "cx": rcx,
             "hdr": filtered.hdr,

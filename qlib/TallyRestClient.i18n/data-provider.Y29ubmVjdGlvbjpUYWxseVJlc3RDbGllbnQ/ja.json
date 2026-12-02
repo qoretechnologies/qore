@@ -24,7 +24,7 @@
           "message": "認証に使用される Tally API キー；`Authorization: Bearer` ヘッダーとして送信されます。\n\n[Tally アカウント設定](https://tally.so/settings/api)から API キーを取得してください"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

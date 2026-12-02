@@ -1193,6 +1193,21 @@ authenticate();
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
 
+    @anchor sandbox_lent_object_private_access
+    The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
+    host grant lends (the file system, the network or external information) declared, also when only its parse options
+    restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), for an object of a class that trusted code declared that the
+    host lends it (see @ref sandbox_lent_objects; also an object that such an object's methods create, and a copy of
+    one): its subclass of the object's class cannot read, write or change a non-public member of the object, read it
+    with the object's other members or format it, or call a non-public method of the object, through its private access
+    to the class (\c SANDBOX-OBJECT-ACCESS-ERROR, or the public members only), in every execution mode; a call reference
+    to such a method that the code of its subclass creates is called as the subclass's call wherever it is called from.
+    The objects that the restricted code creates itself, of its class and of the trusted class, are not lent and are
+    unchanged, as are the trusted class's own code, the code of the classes of trusted code and of unrestricted code,
+    and the code of a class restricted only from other domains.  A library module that restricted code loads first takes
+    its restrictions, so the classes of such a module are restricted code for this rule as well.
+
     Trusted code that changes state of an object that other code relies on for its caller can decide in the same way
     for the code that calls it: @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()" refuses a sandboxed
     caller whose sandbox did not create the object, with
@@ -1606,7 +1621,8 @@ authenticate();
       capability): the grant does not outlive itself
     - the non-public state of a lent object of a class that trusted code declared is not formatted, serialized or set
       by deserialization for the code that the object is lent to, unless that code is the object's own class's (see
-      @ref sandbox_serialization)
+      @ref sandbox_serialization), and the code of a subclass that the restricted code declares does not reach the
+      object's non-public members and methods (see @ref sandbox_lent_object_private_access)
     - a sandbox that governs the calling code still governs the method's code (its policy, limits and interrupts);
       only the restrictions of the calling code's functional domains are lent: the file-system and network policy of
       the sandbox also applies to the paths and locations that the host configured the object with, so that a host
@@ -2361,9 +2377,10 @@ pgm.setTempDir(tmp);
       if that sandbox does not govern the %Program that the call enters; so does a reference or closure that the
       %Program's own code creates while sandboxed code called it, while
       @ref Qore::Program::callFunction() "Program::callFunction()" of the same user function still gives the
-      %Program; a builtin in an argument expression of a call of such a closure or reference to user code that enters
-      another %Program is the calling code's call, and a call of a reference to a builtin method or static method
-      that such code made is judged as a whole
+      %Program; a builtin in an argument expression of a call of such a closure or reference to user code (with no
+      builtin variant) is the calling code's call in every execution mode, also when the call enters the calling
+      code's own %Program (a default argument value of the called code then gives \c nullptr), and a call of a
+      reference to a builtin method or static method that such code made is judged as a whole
     - a builtin that a \c background expression calls is the code of the %Program that the expression runs in,
       unless the sandbox of the code that started the expression does not govern that %Program
     - library code is not resolved to the code that it serves: a builtin that a module's code calls reports the

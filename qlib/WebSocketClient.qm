@@ -5594,29 +5594,6 @@ ws.setEventQueue();
         }
     }
 
-    #! Applies incoming extension transforms in reverse order
-    private data applyIncomingExtensions(data msg, hash<WsMsgInfo> h) {
-        if (!active_extensions) {
-            return msg;
-        }
-
-        hash<auto> ctx = {
-            "op": h.op,
-            "max_message_size": max_message_size,
-            "fin": h.fin,
-            "rsv1": h.rsv1,
-            "rsv2": h.rsv2,
-            "rsv3": h.rsv3,
-        };
-
-        # Apply transforms in reverse order
-        for (int i = active_extensions.size() - 1; i >= 0; --i) {
-            msg = active_extensions[i].transformIncoming(msg, ctx);
-        }
-
-        return msg;
-    }
-
     private handlePing(hash<auto> h) {
         # In async I/O mode, the poll operation already sent the pong reply
     }
@@ -6925,7 +6902,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Sets the data serialization option",
                     "type": "string",
                     "desc": "Sets the data serialization option",
@@ -6953,7 +6930,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": False,
                 },
                 "raise_ping_events": <ConnectionOptionInfo>{
-                    "display_name": "Raise Ping Events?",
+                    "display_name": "Raise ping events?",
                     "short_desc": "Raise events for WebSocket pings?",
                     "type": "bool",
                     "desc": "Raise events for WebSocket pings?",
@@ -6967,14 +6944,14 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                         "`Cookie` header with the initial HTTP WebSocket upgrade request",
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token",
                     "type": "string",
                     "desc": "Any token to use for the initial HTTP request to authenticate with the server",
                     "sensitive": True,
                 },
                 "token_type": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token Type",
+                    "display_name": "Authorization token type",
                     "short_desc": "The type of authorization token",
                     "type": "string",
                     "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -6982,7 +6959,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": "Bearer",
                 },
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "WebSocket Version",
+                    "display_name": "WebSocket version",
                     "short_desc": "Sets the WebSocket protocol version",
                     "type": "int",
                     "desc": "The WebSocket protocol version to use in the client",

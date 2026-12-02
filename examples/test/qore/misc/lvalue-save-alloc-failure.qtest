@@ -1,0 +1,258 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - runs its code in child processes of every execution mode and qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) has one owner also when the
+# vector of saved values cannot grow (issue #8081): the dbg_fail_allocation() hook (debug builds of the library only)
+# makes the growth fail.  Room for a save is made before the value is taken from its holder or its slot is changed, so
+# an operation that cannot make it changes nothing and raises MEMORY-ALLOCATION-ERROR; the value that it was given, or
+# one that it had already taken, is released after the lock.  Checked: an assignment, a list assignment, a member
+# assignment and number += (whose value is still installed in the member when it is saved) change nothing; hash -=
+# releases the member that it took after the lock; the value of a failed assignment is released after the lock (its
+# destructor reads the lvalue); a weak assignment, whose source and value are both owned, keeps both; a native compound
+# assignment of a member of self releases the member that it took; in every execution mode and in qcc executables.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class LvalueSaveAllocFailureTest
+
+#! the code checked in every execution mode and compiled with qcc
+/** Each function returns the number of destructors of the saved values that ran and the exception of the operation,
+    if any
+*/
+const Code = "%modern
+%allow-weak-references
+our int dtors;
+our list<auto> gl;
+our hash<auto> gh;
+our auto g;
+our hash<auto!> th;
+
+class Reader {
+    destructor() {
+        ++dtors;
+    }
+}
+
+# reads the list that held it: the lock of the list is released when the object is destroyed
+class LockReader {
+    destructor() {
+        ++dtors;
+        push gh.sizes, gl.size();
+    }
+}
+
+# makes the next save of a value by an lvalue helper in this thread fail
+sub arm(int n = 1) {
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", n, -2);
+}
+
+sub disarm() {
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 0, -2);
+}
+
+hash<auto> sub run(code c, int n = 1) {
+    dtors = 0;
+    *string err;
+    arm(n);
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    disarm();
+    return {\"dtors\": dtors, \"err\": err};
+}
+
+hash<auto> sub assign() {
+    g = new Reader();
+    return run(sub () { g = 1; }) + {\"kept\": g instanceof Reader};
+}
+
+hash<auto> sub list_assign() {
+    gl = (new Reader(), 1);
+    return run(sub () { gl = (1,); }) + {\"size\": gl.size()};
+}
+
+hash<auto> sub hash_minus() {
+    gh = {\"a\": new Reader(), \"b\": 1};
+    return run(sub () { gh -= \"a\"; }) + {\"keys\": keys gh};
+}
+
+hash<auto> sub member_assign() {
+    g = {\"a\": new Reader(), \"b\": 1};
+    return run(sub () { g.a = 1; }) + {\"kept\": g.a instanceof Reader};
+}
+
+# the number is still installed in the member when it is saved: it stays there, valid, if the save fails
+hash<auto> sub number_plus() {
+    gh = {\"f\": 1.5n};
+    return run(sub () { gh.f += 1n; }) + {\"f\": gh.f};
+}
+
+# a weak assignment holds two references, the source and the value, which both have an owner when it fails
+hash<auto> sub weak_assign() {
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { g := h; });
+    remove h;
+    return r + {\"dtors_after\": dtors};
+}
+
+# the same, with the save of the source failing: the value and the source are kept (two values)
+hash<auto> sub weak_assign_source() {
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { g := h; }, 2);
+    remove h;
+    return r + {\"dtors_after\": dtors};
+}
+
+class Holder {
+    public {
+        hash<auto> h = {};
+    }
+
+    minusA() {
+        h -= \"a\";
+    }
+}
+
+# a compound assignment of a member of self, which native code makes with a helper that takes over the value
+hash<auto> sub self_member_minus() {
+    Holder o();
+    o.h = {\"a\": new Reader(), \"b\": 1};
+    return run(sub () { o.minusA(); }) + {\"keys\": keys o.h};
+}
+
+# the type of the lvalue converts the value to a copy (hash<auto!> strips the type of a hash that another holder
+# holds), whose save fails in the conversion: the value given to the assignment is released after the lock, and the
+# container when it is removed
+hash<auto> sub conversion_copy() {
+    # hash<string, object<Reader>>
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { th = h; });
+    remove h;
+    return r + {\"dtors_after\": dtors, \"th\": th.size()};
+}
+
+# the value assigned is released after the lock when the assignment fails: its destructor reads the lvalue
+hash<auto> sub input_released_after_lock() {
+    gh = {\"sizes\": ()};
+    gl = (1, 2);
+    return run(sub () { gl = (new LockReader(),); }) + {\"sizes\": gh.sizes, \"size\": gl.size()};
+}
+";
+
+#! the result of each function of the code: every saved value released once, after the lock, and no exception
+const Expected = {
+    "assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
+    "list_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "size": 2},
+    # the member is taken from the hash before it is saved: the helper owns it and releases it after the lock
+    "hash_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
+    "member_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
+    "number_plus": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "f": 1.5n},
+    # the value of a conversion that fails: released after the lock (held by the source until it is removed)
+    "conversion_copy": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1, "th": 0},
+    "input_released_after_lock": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "sizes": (2,), "size": 2},
+    # the source and the value of the weak assignment are released after the lock; the container when it is removed
+    "weak_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
+    "weak_assign_source": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
+    # the member is taken from the hash before it is saved, also by native code: released after the lock
+    "self_member_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
+};
+
+public class LvalueSaveAllocFailureTest inherits QUnit::Test {
+    private {
+        string dir;
+        string src;
+        string expected;
+    }
+
+    constructor() : Test("lvalue save allocation failure", "1.0", \ARGV) {
+        foreach string m in (ExecModeHarness::ExecModes) {
+            # a variable of each iteration: the closure keeps it
+            string mode = m;
+            addTestCase("lvalue save allocation failure: " + mode, sub () { checkMode(mode); });
+        }
+        addTestCase("lvalue save allocation failure: qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+        src = dir + "/lvalue-save-alloc-failure.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Code);
+        # each function twice: the second call runs native code once it is compiled
+        for (int i = 0; i < 2; ++i) {
+            foreach string func in (keys Expected) {
+                f.printf("printf(\"%%s: %%y\\n\", %y, %s());\n", func, func);
+            }
+        }
+        # the globals hold no objects when the program ends
+        f.write("g = NOTHING;\ngl = ();\ngh = {};\nth = {};\n");
+        f.close();
+        for (int i = 0; i < 2; ++i) {
+            foreach hash<auto> c in (Expected.pairIterator()) {
+                expected += sprintf("%s: %y\n", c.key, c.value);
+            }
+        }
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private checkMode(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        # native compilation is synchronous with the harness's environment, so the functions run native code in the
+        # jit and tiered modes
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+            shellQuote(TestInterpreter::qore_interpreter()), mode, shellQuote(src)));
+        assertEq(0, r.rc, mode + ": exit status: " + r.out);
+        assertEq(expected, r.stdout, mode);
+        assertEq("", r.stderr, mode + ": stderr");
+    }
+
+    private checkQcc() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        foreach int opt in ((0, 3)) {
+            string program = sprintf("%s/lvalue-save-alloc-failure-O%d", dir, opt);
+            string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
+                shellQuote(program), shellQuote(src)));
+            assertTrue(is_file(program), sprintf("-O%d: compiled: %s", opt, output));
+            # the program runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%d", opt) + ": exit status: " + r.out);
+            assertEq(expected, r.stdout, sprintf("qcc -O%d", opt));
+            assertEq("", r.stderr, sprintf("qcc -O%d", opt) + ": stderr");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

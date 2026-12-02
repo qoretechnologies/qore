@@ -291,7 +291,7 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "model": <ConnectionOptionInfo>{
-                    "display_name": "Model Name",
+                    "display_name": "Model name",
                     "short_desc": "The model served by the target SGLang instance",
                     "type": "string",
                     "desc": "The model name served by the target SGLang instance; SGLang "
@@ -301,7 +301,7 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "API key for SGLang servers with authentication enabled",
                     "type": "string",
                     "desc": "Optional API key for SGLang deployments that enable "
@@ -311,7 +311,7 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "OpenAI-Compatible API Version",
+                    "display_name": "OpenAI-compatible API version",
                     "short_desc": "The OpenAI-compatible API version segment",
                     "desc": "The OpenAI-compatible API version segment used for "
                         "`/v1/*` routing.  Defaults to `v1`; SGLang currently exposes "

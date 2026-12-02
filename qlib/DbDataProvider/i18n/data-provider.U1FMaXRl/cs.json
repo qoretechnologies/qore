@@ -8,7 +8,7 @@
           "message": "Znaková sada pro připojení (např. utf8)"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Znaková sada"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Maximální počet připojení v fondu"
         },
         "app.U1FMaXRl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Maximální velikost fondu"
         },
         "app.U1FMaXRl.connection.option.bWF4.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Minimální počet připojení v fondu"
         },
         "app.U1FMaXRl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Minimální velikost fondu"
         },
         "app.U1FMaXRl.connection.option.bWlu.short_desc": {

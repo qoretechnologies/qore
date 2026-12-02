@@ -18,7 +18,7 @@
 
 %exec-class InlineHandlerFlowLoopPart3
 
-#! runs part 3 of 3 of the cases of InlineHandlerFlowLoopBase: qcc -O3
+#! runs part 3 of 6 of the cases of InlineHandlerFlowLoopBase: qcc -O3
 class InlineHandlerFlowLoopPart3 inherits InlineHandlerFlowLoopBase {
     constructor() : InlineHandlerFlowLoopBase("InlineHandlerFlowLoopPart3", 3) {
     }

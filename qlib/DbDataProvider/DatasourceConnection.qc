@@ -59,13 +59,13 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         #! Connection options
         const ConnectionOptions = {
             "min": <ConnectionOptionInfo>{
-                "display_name": "Min Pool Size",
+                "display_name": "Min pool size",
                 "short_desc": "Minimum pool connections",
                 "type": "int",
                 "desc": "Minimum number of connections in the pool",
             },
             "max": <ConnectionOptionInfo>{
-                "display_name": "Max Pool Size",
+                "display_name": "Max pool size",
                 "short_desc": "Maximum pool connections",
                 "type": "int",
                 "desc": "Maximum number of connections in the pool",

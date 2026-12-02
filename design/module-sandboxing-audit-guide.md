@@ -126,6 +126,56 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
 - such code cannot load a module from outside the directories of library code (by path, through its own module
   paths, or from source) under the name of a library module (`findTrustedModule()`, which looks for every form that
   the module search loads, with no pattern matching); the load raises `LOAD-MODULE-ERROR`;
+- a directory that such code adds to its own module path (`%prepend-module-path`, `%append-module-path`, and the
+  compiled directives that an AOT script image or module restores: `applyModulePathListsToProgram()`,
+  `inheritAOTModulePathLists()`) is recorded in `qore_program_private::tenant_module_paths`, by its spelling, which
+  the Programs and module Programs that take the lists copy, and the directories that the host's code added are not:
+  the search marks a module found there (`QoreModuleFoundIn::tenant_path`), which `isTrustedModulePath()` never
+  treats as library code, wherever the directory points (a subdirectory or another spelling of a library directory;
+  a library directory that the code adds itself makes the library modules found there by name refused to it).  The
+  one exception is a directory of the process-wide module path that it adds by the same spelling, for a name whose
+  module is found first there among the directories of library code (`findTrustedModule()`, compared by canonical
+  path): the module found is then the library module of the name, the one that every other user gets, so the search
+  does not mark it, and a dependency that the code's own module finds through its own module path directive in the
+  process-wide module path is library code; the same directory for a name that another library directory has first
+  stays the code's choice (`tenant-dir-library-dependency.qtest`).  `findTrustedModule(name, &dir, true)` finds the
+  first directory as the search finds the module (`qore_find_build_qmod()` for an AOT module, which in a build tree
+  skips a link into another build that this build does not have and finds a link whose target is gone when it has),
+  so that the two agree; the check of a library module's name (`checkShadowingLoad()`) also counts the AOT modules
+  that the search skips (fails closed).  The lists of a Program (`prepended_module_paths`, `appended_module_paths`,
+  `tenant_module_paths`) are read and changed only under its `module_path_lock`, as a parse in it can add to them
+  while another thread searches.  The module path directives in the metadata of an AOT module that is not library
+  code, which the loader applies for the module's dependencies before the module is mapped (`QoreModulePathScope`),
+  are the choice of code that is not trusted that loads it or that it is loaded for (a restricted target Program),
+  as they are once its Program exists: such a scope reports them as directories that the code added
+  (`qore_program_private::getEffectiveTenantModulePaths()`), for a `.qmod` and for a statically linked module.
+  Cases that stay refused although the module loaded could be the library module, as the check does not repeat the
+  search's other decisions (fails closed): a source module that the search falls back to from an AOT module that is
+  out of date or that cannot be loaded, when the source is in another tenant-added directory than the first
+  directory of the name, and a load into a Program container (`mpgm`), for which the search passes over the binary
+  forms in a directory; neither is needed for a library module, which the process-wide module path gives the code
+  without its own directive;
+- a path that a parse directive of such a target's source gives (`%requires <path>`, `%try-module <path>`;
+  `QoreModuleManager::parseLoadModule()` records the directive's Program for the load) is the target's choice in the
+  same way (`qore_module_path_is_target_directive_choice()`); a path that trusted code gives `Program::loadModule()`
+  is the trusted loader's;
+- the `LOAD-MODULE-ERROR` of such a load says where the module comes from as the check judged it: "from a module
+  directory that it added to its module path itself" for a module found in such a directory, "by a path that a parse
+  directive of its own gives" for a target's directive path (both whatever they point to, also a directory of the
+  module path or another spelling of one), and "outside the module path" for any other path that is not library code;
+- trusted code that parses code in, or loads a module into, a Program of such code is the loader: the decisions of
+  the module loader leave that Program out while it is the switched-in target
+  (`qore_caller_is_untrusted_module_loader()`).  A module found in a directory of the target's code is still the
+  target's choice (`qore_switch_target_is_untrusted_module_loader()`, the walk with the target counted): it cannot
+  take a library module's name, and with a name of its own it is tenant-chosen, owned by the target (the current
+  Program), so no other Program gets it (`mayUseTenantModule()` counts the target too); a module requested by its
+  path is the trusted loader's;
+- library code that trusted code loads for such a target is loaded as for the target's own code
+  (`qore_caller_or_switch_target_is_untrusted_module_loader()`: the `untrusted_loader` of the source loaders, the
+  `path_pgm` of the binary loader and the module initialization barrier's `loader_untrusted`): it does not take the
+  directories that the target's code added (`inheritModulePathLists(..., host_dirs_only)`), so the names that it
+  requests are not searched there, while the directories that the host added stay available to it; a compiled
+  (`.qmod`) library module gets none of the target's lists, as the binary loader clears `path_pgm`;
 - a module that such code did load from outside them is marked when it is registered
   (`QoreAbstractModule::isTenantChosen()`, with the loader's sandbox as `tenantOwner()`, a reference, and, for code
   with no sandbox, its Program as `tenantOwnerProgramId()`), and `loadModuleIntern()` gives it only to code that is
@@ -199,6 +249,20 @@ application's sandbox even though the I/O executes in the module's program.
   the access. Interrupt checks and thread-slot reservations include all contributing managers.
 - If neither the Program stack nor active or inherited provenance contributes a manager, the helper resolves
   to false and the operation runs unrestricted.
+- A `Policy` lookup **fails closed** (issue #6942): when it resolves no manager while the current Program is
+  governed by a policy sandbox (`qore_program_has_policy_sandbox()`), it retries the lookup once and then returns a
+  deny-all manager, so every check made with it is refused instead of allowed.  Code that no policy sandbox governs
+  (also a Program created in a system-policy capability) and a library's module initialization
+  (`qore_module_init_library()`, as for sockets, #6913) still get no manager.  The
+  rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
+  in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
+  `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
+  Every place that resolves a policy without the helper applies the same rule
+  (`qore_sandbox_policy_fail_closed()`): a capture of the sandbox (`QoreSandboxCapture`, the context that a thread,
+  task or operation continues), the creator policy of a Program that the code creates, and the policy that a
+  datasource records for the code that configures it.  The `Policy` check of uncontrolled APIs
+  (`qore_sandbox_allows_uncontrolled_apis()`, which visits the managers without combining them) refuses them when
+  no manager is visited for such code.
 - The explicit `QoreSandboxManagerHelper(QoreProgram* pgm)` constructor still means "this
   specific program" and does **not** walk the stack; use the no-arg form for I/O on behalf
   of user code.
@@ -472,19 +536,24 @@ calls it.
   must govern the Program, restrictions need a restricted Program, a library module's Program is the module's code)
   for each builtin frame of the walk and for the frame of the calling code.  The record holds the Program that the
   calling code runs in (`ThreadData::current_pgm`, which its builtin calls record; the frame of that code records the
-  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in (a
-  closure's own Program, a function's Program, the Program that defines the class of the method that the call runs;
-  `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a Program
-  inherited or imported from another one (qore#8010); the calling code's for a builtin, as the own frame of a builtin
-  method or static method that a reference calls records the calling code's Program.  A builtin call that reports the
-  calling code's Program, of a call that enters another Program, is an argument expression of the call (which the
-  calling code evaluates inside the call or before it, depending on the mode and path; the called code and its default
-  argument values run in the Program that it enters) and is not judged by the record.  Every other builtin call of a
-  recorded call is judged: a call of a builtin as a whole, and a call that enters the calling code's own Program,
-  where an argument evaluated inside the call cannot be told from a default argument value of the called code (it
-  fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()` (debug builds)
-  makes the next records fail as if no memory could be allocated, for the test of the lost state.  A `background`
-  expression's builtin fails closed if the sandbox that its thread inherited
+  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in
+  (for a closure created in the code of a class the source Program of that class, its class context, as for a method,
+  which is not the Program of the closure's object when that is an object of a subclass that another Program declares;
+  for another closure its own Program; a function's Program; the Program that defines the class of the method that the
+  call runs; `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a
+  Program inherited or imported from another one (qore#8010, qore#8025); the calling code's for a method whose call
+  can run a variant inherited from another class, as the variant and its Program are chosen only when the call is
+  dispatched (qore#8025: such a variant runs as code of the Program that compiled it in the Program of the subclass,
+  which the API reports, and the records judge that report as well); the calling code's for a builtin, as the own
+  frame of a builtin method or static method that a reference calls records the calling code's Program.  A builtin
+  call that reports the calling code's Program, of a call that enters another Program, is an argument expression of
+  the call (which the calling code evaluates inside the call or before it, depending on the mode and path; the called
+  code and its default argument values run in the Program that it enters) and is not judged by the record.  Every
+  other builtin call of a recorded call is judged: a call of a builtin as a whole, and a call that enters the calling
+  code's own Program, where an argument evaluated inside the call cannot be told from a default argument value of the
+  called code (it fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()`
+  (debug builds) makes the next records fail as if no memory could be allocated, for the test of the lost state.  A
+  `background` expression's builtin fails closed if the sandbox that its thread inherited
   (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A reference or closure that
   a Program's own code creates while sandboxed code called it records that sandbox, so it fails closed too, while
   `Program::callFunction()` of the same user function by that sandboxed code still reports the Program (its builtin
@@ -745,7 +814,8 @@ is no unreadable state; a module that gets the policy another way and cannot rea
 
 ### Key Principle: Sandbox Manager May Be Absent
 
-When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active. Modules must:
+When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active (a `Policy` lookup for code governed by a
+policy sandbox never evaluates to false: it fails closed with a deny-all manager, see above). Modules must:
 - Check for this and use fast paths when no sandbox is present
 - Never fail or behave incorrectly when sandboxing is disabled
 

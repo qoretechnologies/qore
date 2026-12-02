@@ -57,7 +57,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethod_call_VV_impl(Lexica
     if (reflection_check_method_access(caller, m->m, xsink)) {
         return QoreValue();
     }
-    QoreReflectionCallCheckHelper call_check(caller, m->pgm);
+    QoreReflectionCallCheckHelper call_check(caller, m->pgm, m->m->getClass());
     // the method ptr must be valid
     if constexpr (Lexical) return qore_lexical_reflection_method(policy, nullptr, *m->m, m->m->getClass(), nullptr, args, xsink);
     else return QoreObject::evalStaticMethod(*m->m, m->m->getClass(), args, xsink);
@@ -92,7 +92,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue StaticMethod_callArgs_C15_softli
     if (reflection_check_method_access(caller, m->m, xsink)) {
         return QoreValue();
     }
-    QoreReflectionCallCheckHelper call_check(caller, m->pgm);
+    QoreReflectionCallCheckHelper call_check(caller, m->pgm, m->m->getClass());
     // the method ptr must be valid
     if constexpr (Lexical) return qore_lexical_reflection_method(policy, nullptr, *m->m, m->m->getClass(), nullptr, argv, xsink);
     else return QoreObject::evalStaticMethod(*m->m, m->m->getClass(), argv, xsink);

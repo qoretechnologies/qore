@@ -24,7 +24,7 @@
           "message": "HTTP Basic認証のユーザー名として使用されるChargebee APIキーです。\n\n**APIキーの取得手順:**\n1. Chargebeeサイトにログイン\n2. 設定 > Chargebeeの設定 > APIキー（API & Webhooksの下）\n3. 既存のAPIキーをコピーするか、新しいキーを作成\n\n**注意:** 開発時はテストサイトのキー、本番環境では本番サイトのキーを使用してください。"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "あなたのChargebeeサイト名です。これはChargebeeのURLのサブドメインです。\n\nたとえば、ChargebeeのURLが https://acme-test.chargebee.com の場合、サイト名は 'acme-test' です。"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "サイト名"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

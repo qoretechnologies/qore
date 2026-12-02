@@ -32,7 +32,7 @@
           "message": "L’environnement Paddle ciblé par cette connexion, qui détermine également l’URL cible.\n\n- `api`: **Production** - `https://api.paddle.com`\n- `sandbox-api`: **Sandbox** - `https://sandbox-api.paddle.com`\n\nLes deux environnements sont entièrement séparés : ils stockent des données différentes et acceptent des clés API distinctes, donc cette valeur doit correspondre à la clé dans `token`.\n\nPar défaut, **sandbox**, donc une connexion créée sans définir cette option communique avec des données de test plutôt que facturer des clients réels."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Type d'Instance"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Une clé API Paddle (`pdl_live_apikey_…` ou `pdl_sdbx_apikey_…`), envoyée en tant que jeton porteur.\n\n**Pour en obtenir une :**\n1. Connectez-vous au tableau de bord Paddle pour l’environnement ciblé par cette connexion\n2. Allez dans Paddle > Outils pour développeurs > Authentification\n3. Créez une clé API et accordez-lui les autorisations nécessaires à cette intégration\n\n**Remarque :** une clé appartient à un seul environnement ; une clé de sandbox est rejetée par la production et inversement. Définissez `instance_type` pour correspondre."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

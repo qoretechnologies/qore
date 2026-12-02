@@ -20,7 +20,7 @@
           "message": "Verzia rozhrania API, ktorú použiť."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Kľúč Jina AI API používaný pre overenie cez Bearer. Získajte kľúč z [panelu Jina AI](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Vstupný model Jina AI pre vektorizáciu, ktorý sa používa klientmi vektorizácie, keď je toto spojenie vybrané pre vektorizáciu; odoslaný ako parameter `model` na koncový bod `/embeddings`.\n\nPríklad hodnôt: `jina-embeddings-v3` (multilungválny, úloha-vedomý; predvolený), `jina-embeddings-v2-base-en` (len angličtina v2), `jina-embeddings-v2-base-code` (kód-specializovaný)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model pre vektorizáciu"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Vstupný model Jina AI pre re-ranking, ktorý sa používa klientmi re-rankingu, keď je toto spojenie vybrané pre re-ranking; odoslaný ako parameter `model` na koncový bod `/rerank`.\n\nModely re-rankingu tvoria samostatnú skupinu od modelov vektorizácie a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `jina-reranker-v2-base-multilingual` (multilungválny cross-encoder; predvolený), `jina-colbert-v2` (late-interaction, multi-vektor)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pre preradenie"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

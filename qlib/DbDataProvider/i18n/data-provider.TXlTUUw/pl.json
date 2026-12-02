@@ -8,7 +8,7 @@
           "message": "Zestaw znaków do użycia w połączeniu (np. utf8)"
         },
         "app.TXlTUUw.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Zestaw znaków"
         },
         "app.TXlTUUw.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Ścieżka do pliku JAR sterownika JDBC"
         },
         "app.TXlTUUw.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "Ścieżka klas JDBC"
         },
         "app.TXlTUUw.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Maksymalna liczba połączeń w puli"
         },
         "app.TXlTUUw.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Maksymalny rozmiar puli"
         },
         "app.TXlTUUw.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Minimalna liczba połączeń w puli"
         },
         "app.TXlTUUw.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Minimalny rozmiar puli"
         },
         "app.TXlTUUw.connection.option.bWlu.short_desc": {

@@ -171,6 +171,10 @@ IntBox<int> explicit_box(2);
 # IntBox<string> invalid("x");  # PARSE-TYPE-ERROR
     @endcode
 
+    All specializations of a generic class share its static variables and constants.
+    Their declared types and initializer expressions therefore cannot use the class's type parameters.
+    Methods can declare and use their own type parameters.
+
     Static methods on source-defined generic classes can use class type
     parameters when the call target is parameterized:
 

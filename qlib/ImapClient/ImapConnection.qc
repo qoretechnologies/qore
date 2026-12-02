@@ -51,7 +51,7 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
             },
             "options": {
                 "auth_mechanism": <ConnectionOptionInfo>{
-                    "display_name": "Auth Mechanism",
+                    "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
                     "type": "string",
                     "desc": "Forces a specific SASL authentication mechanism instead of selecting one "
@@ -86,21 +86,21 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
                     ),
                 },
                 "connect_timeout": <ConnectionOptionInfo>{
-                    "display_name": "Connect Timeout",
+                    "display_name": "Connect timeout",
                     "short_desc": "The connect timeout in milliseconds",
                     "type": "timeout",
                     "desc": "The connect timeout in milliseconds",
                     "default_value": DefaultConnectTimeout.durationMilliseconds(),
                 },
                 "io_timeout": <ConnectionOptionInfo>{
-                    "display_name": "I/O Timeout",
+                    "display_name": "I/O timeout",
                     "short_desc": "The I/O timeout in milliseconds",
                     "type": "timeout",
                     "desc": "The I/O timeout in milliseconds",
                     "default_value": DefaultIoTimeout.durationMilliseconds(),
                 },
                 "max_response_size": <ConnectionOptionInfo>{
-                    "display_name": "Maximum Response Size",
+                    "display_name": "Maximum response size",
                     "short_desc": "The maximum accepted size of a single IMAP response in bytes",
                     "type": "int",
                     "desc": "The maximum accepted size of a single IMAP response in bytes.\n\n"
@@ -124,7 +124,7 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
                         "secure",
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",
                     "type": "string",
                     "desc": "An OAuth2 bearer token to use for authentication.\n\n"

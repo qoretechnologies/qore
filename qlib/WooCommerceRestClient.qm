@@ -267,7 +267,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "consumer_key": <ConnectionOptionInfo>{
-                    "display_name": "Consumer Key",
+                    "display_name": "Consumer key",
                     "short_desc": "WooCommerce consumer key for authentication",
                     "type": "string",
                     "desc": "The WooCommerce REST API consumer key used as the username for HTTP Basic Auth.\n\n"
@@ -282,7 +282,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "consumer_secret": <ConnectionOptionInfo>{
-                    "display_name": "Consumer Secret",
+                    "display_name": "Consumer secret",
                     "short_desc": "WooCommerce consumer secret for authentication",
                     "type": "string",
                     "desc": "The WooCommerce REST API consumer secret used as the password for HTTP Basic Auth.\n\n"

@@ -36,7 +36,7 @@
           "message": "HMAC-SHA256署名の計算に使用されるUnleashed API Keyです。\n\n**API Keyを取得するには：**\n1. アカウント所有者としてUnleashedにログイン\n2. 設定 > 統合 > APIアクセスに移動\n3. **API Key**をコピー\n\n**注意：** API資格情報にアクセスできるのはアカウント所有者だけです。\nAPI Keyは安全に保管してください。これはアカウントの全APIアクセスを許可します。"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

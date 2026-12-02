@@ -524,6 +524,23 @@ static inline bool is_auto_vti(const QoreTypeInfo* ti) {
     return ti == autoTypeInfo || ti == autoNoNarrowTypeInfo;
 }
 
+qore_type_t QoreAcceptSpec::getFastType(const QoreTypeSpec& spec) {
+    switch (spec.getTypeSpec()) {
+        case QTS_TYPE:
+            return spec.getRuntimeBaseType();
+        // the spec's type is the type of the container's values: auto accepts every value as it is; not auto!, as a
+        // union with such a member keeps a value as it is only through an exact member (hasExactMember()), which
+        // auto! is not, so that the fast path would not give the result of the full acceptance there (a soft list
+        // spec always has a map, so it never has a fast type)
+        case QTS_COMPLEXHASH:
+            return spec.getComplexHash() == autoTypeInfo ? NT_HASH : static_cast<qore_type_t>(-1);
+        case QTS_COMPLEXLIST:
+            return spec.getComplexList() == autoTypeInfo ? NT_LIST : static_cast<qore_type_t>(-1);
+        default:
+            return -1;
+    }
+}
+
 typedef std::map<const QoreTypeInfo*, QoreTypeInfo*> tmap_t;
 tmap_t ch_map,          // complex hash map
    chon_map,            // complex hash or nothing map
@@ -6763,6 +6780,10 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     // The resulting hash carries the selected member type, including when the declaration is a union.
     const QoreTypeInfo* complex_type = qore_get_complex_hash_type(uTi());
     if (!h->is_unique()) {
+        // room for the save first: the copy replaces the value before it is saved (qore#8081)
+        if (lvhelper) {
+            lvhelper->reserveTemp();
+        }
         AbstractQoreNode* p = n.assign(h = qore_hash_private::get(*h)->copy(complex_type));
         if (lvhelper) {
             lvhelper->saveTemp(p);
@@ -6838,6 +6859,10 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     qore_list_private* lp;
     if (!l->is_unique()) {
         // the copy is a list value, so it gets the list type even when the target type is a soft list
+        // room for the save first: the copy replaces the value before it is saved (qore#8081)
+        if (lvhelper) {
+            lvhelper->reserveTemp();
+        }
         AbstractQoreNode* p = n.assign(l = qore_list_private::get(*l)->copy(qore_get_complex_list_type(uTi())));
         if (lvhelper) {
             lvhelper->saveTemp(p);
@@ -6939,6 +6964,10 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
         return true;
     }
 
+    // room for the save first: the list replaces the value before it is saved (qore#8081)
+    if (lvhelper) {
+        lvhelper->reserveTemp();
+    }
     AbstractQoreNode* old = n.assign(list.release());
     if (lvhelper) {
         lvhelper->saveTemp(old);
@@ -7607,6 +7636,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 bool needs_nullable_copy = false;
                 ok = qore_complex_buffer_accepts_runtime(uTi(), *b, needs_nullable_copy);
                 if (needs_nullable_copy) {
+                    // room for the save first, before the copy is made: the copy replaces the value before it is
+                    // saved (qore#8081)
+                    if (lvhelper) {
+                        lvhelper->reserveTemp();
+                    }
                     QoreBufferNode* copy = qore_buffer_node_private(b).copy(true, xsink);
                     if (!copy) {
                         return true;
@@ -8713,7 +8747,8 @@ static bool qore_runtime_type_arg_satisfies_bound(const char* bound_type, const 
     return res != QTI_NOT_EQUAL && !may_not_match;
 }
 
-static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& cscope, bool or_nothing) {
+static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& cscope, bool or_nothing,
+        const QoreProgramLocation* loc, int& err) {
     if (cscope.size() != 1) {
         return nullptr;
     }
@@ -8744,6 +8779,13 @@ static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& c
         for (size_t i = 0, e = qc->getTypeParamCount(); i < e; ++i) {
             const char* param = qc->getTypeParamName(i);
             if (!strcmp(name, param)) {
+                if (auto* decl = DeclarationTypeParamScopeHelper::getSharedDeclaration(qc->cls)) {
+                    parseException(*loc, "PARSE-TYPE-ERROR", "%s '%s::%s' is shared by all specializations and "
+                        "cannot use class type parameter '%s'", decl->getKind(), qc->cls->getName(), decl->getName(),
+                        param);
+                    err = -1;
+                    return autoTypeInfo;
+                }
                 return qore_get_type_parameter_type(qc->cls, i, param, or_nothing);
             }
         }
@@ -9697,7 +9739,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAny(const QoreProgramLocation* loc
         return resolveSubtype(loc, err);
     }
 
-    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(*cscope, or_nothing);
+    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(*cscope, or_nothing, loc, err);
     if (type_param) {
         return type_param;
     }
@@ -9715,7 +9757,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAndDelete(const QoreProgramLocatio
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* loc, const NamedScope& cscope,
         bool or_nothing, int& err) {
-    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(cscope, or_nothing);
+    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(cscope, or_nothing, loc, err);
     if (type_param) {
         return type_param;
     }
@@ -9994,16 +10036,22 @@ void map_get_plain_hash_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper*
     // issue #2889 do not pass a QoreValue to LValueHelper::saveTemp() as it will remove the node from the QoreValue
     // instead pass an AbstractQoreNode*
     QoreHashNode* h = n.get<QoreHashNode>();
-    lvhelper->saveTemp(h);
-    n.assign(copy_strip_complex_types(h));
+    // the copy is made first, and the value stays in n until the save has succeeded: a failure changes nothing
+    // (qore#8081)
+    ReferenceHolder<AbstractQoreNode> copy(copy_strip_complex_types(h), xsink);
+    lvhelper->saveTempKept(h);
+    n.assign(copy.release());
 }
 
 void map_get_plain_list_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper* lvhelper) {
     // issue #2889 do not pass a QoreValue to LValueHelper::saveTemp() as it will remove the node from the QoreValue
     // instead pass an AbstractQoreNode*
     QoreListNode* l = n.get<QoreListNode>();
-    lvhelper->saveTemp(l);
-    n.assign(copy_strip_complex_types(l));
+    // the copy is made first, and the value stays in n until the save has succeeded: a failure changes nothing
+    // (qore#8081)
+    ReferenceHolder<AbstractQoreNode> copy(copy_strip_complex_types(l), xsink);
+    lvhelper->saveTempKept(l);
+    n.assign(copy.release());
 }
 
 void map_get_plain_hash(QoreValue& n, ExceptionSink* xsink) {
@@ -11198,6 +11246,10 @@ void QoreTypeInfo::acceptDeadValue(ExceptionSink* xsink, const char* arg_type, b
     if (!runtimeTakesNothing(this)) {
         doAcceptError(false, arg_type, obj, param_num, param_name, n, xsink);
         return;
+    }
+    // room for the save first (qore#8081)
+    if (lvhelper) {
+        lvhelper->reserveTemp();
     }
     QoreValue old = n;
     n = QoreValue();

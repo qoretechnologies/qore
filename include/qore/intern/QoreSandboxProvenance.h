@@ -6,6 +6,7 @@
 
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -384,11 +385,36 @@ DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx,
     @return 0 if resolved, -1 if not (the restrictions recorded with it must count then: fails closed)
 */
 DLLLOCAL int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code = false);
+//! set once a Program ever had a restriction of a functional domain, never cleared (see SyncParseOptions.h)
+DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
+//! qore_thread_carries_program_creation() once a Program ever had a restriction (qore#8023)
+DLLLOCAL bool qore_thread_carries_program_creation_seen();
+//! Returns true if the code that runs now on the current thread runs for restrictions for the creation of Programs
+//! (qore#8023)
+/** The restrictions of the code that started the thread or submitted the work that it runs, the thread's record of
+    the restrictions for the Programs created on it (ThreadData::thread_program_creation), the records of the objects
+    and call references whose code runs now, and the restrictions of the Programs on the call stack (restricted code
+    that calls code without restrictions of its own; looked up only once a Program ever had a restriction): they count
+    for every Program created now, whatever code creates it, and so for what the code makes for later (threads, work,
+    objects and call references of builtin or module code), which records them also when that code has no restrictions
+    of its own
+
+    Every such restriction comes from the options of a Program, so none exists while no Program ever had one
+    (qore_program_restrictions_seen, set once and never cleared): the check then costs one load and a branch on the
+    paths that create objects and call references
+*/
+DLLLOCAL inline bool qore_thread_carries_program_creation() {
+    return qore_program_restrictions_seen.load(std::memory_order_relaxed) && qore_thread_carries_program_creation_seen();
+}
 //! Captures a runtime call reference without changing the public subclass layout.
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 //! Returns a referenced context, or nullptr.
 DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref);
+
+//! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
+//! qore_get_call_reference_provenance() would return them; takes no reference
+DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

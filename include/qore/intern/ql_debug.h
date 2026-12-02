@@ -305,9 +305,10 @@ DLLLOCAL void qore_dbg_note_is_http2_poll();
 //! stream for this read of the count (0 when no progress is simulated for the stream)
 DLLLOCAL int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id);
 
-//! Returns the progress that dbg_http_ws_simulate_send_progress() simulates for the sends of the HTTP/1.1 WebSocket
-//! server connections at the given time of the monotonic clock in milliseconds, or -1 when none is simulated
-DLLLOCAL int64_t qore_dbg_ws_simulated_send_progress(int64_t now_ms);
+//! Returns the progress that dbg_http_ws_simulate_send_progress() simulates for a send of an HTTP/1.1 WebSocket
+//! server connection after the given time of waiting that its minimum rate window has charged to the peer, in
+//! milliseconds, or -1 when none is simulated
+DLLLOCAL int64_t qore_dbg_ws_simulated_send_progress(int64_t waited_ms);
 //! the accounting of the stream credit that the HTTP/2 and HTTP/3 clients defer until the application consumes the
 //! data (issue #5820), for dbg_http_stream_credit_stats(): after every stream has ended, deferred == credited +
 //! settled (a byte is credited when it is consumed, or settled with its stream when the stream or its session ends
@@ -337,6 +338,12 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
 //! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with H3_NO_ERROR
+//! (RESET_STREAM without STOP_SENDING; issue #8105); see dbg_quic_next_cancel_resets_send_no_error()
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error;
+//! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with the error code
+//! of the cancel (RESET_STREAM without STOP_SENDING; issue #8113); see dbg_quic_next_cancel_resets_send_only()
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only;
 //! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
 //! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
 DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
@@ -413,6 +420,10 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_sync_release_taken;
 //! the number of sets of references of synchronous operations that their callers refused, as their waits had ended,
 //! and that went to a callback worker; read by dbg_async_io_sync_release_counts()
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_sync_release_refused;
+
+//! the number of exceptions that callback workers raised and dropped when they called getAndClearDataReadyStreams()
+//! after a step of a poll operation; read by dbg_async_io_data_ready_streams_dropped() (qore#8132)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_data_ready_streams_dropped;
 
 //! holds the thread that converts the end of a synchronous socket call's operation (canceled, or ended with an error)
 //! into an error, before it checks the thread's pending cancellation, when dbg_hold_socket_cancel_conversion() has armed
