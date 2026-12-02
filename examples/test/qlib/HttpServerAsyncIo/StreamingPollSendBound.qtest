@@ -51,6 +51,8 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             \testH2HeldBesideActive());
         addTestCase("HTTP/2: a verdict of a streamed response also resets the connection's pumped bodies",
             \testH2VerdictEndsPumpedBodies());
+        addTestCase("HTTP/2: a verdict of a streamed response leaves a body whose end is buffered to the connection",
+            \testH2VerdictLeavesBufferedEnd());
         addTestCase("HTTP/2: Http2PollOperation: a client at the rate receives a response that takes longer than the "
             "timeout", \testH2PollOperationAtRate());
         addTestCase("HTTP/3: a client that acknowledges nothing ends the streamed response", \testH3NoProgress());
@@ -308,6 +310,62 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         }
     }
 
+    #! a buffered body whose END_STREAM frame is in the connection's send buffer (the connection's writes are held)
+    #! and a streamed response whose client gives it no credit: the verdict of the streamed response's check ends only
+    #! the streamed response (STREAM-SEND-TIMEOUT); the body, which only the end of the connection can end, is left to
+    #! the connection's own operation, which ends the connection with HTTP2-SEND-BOUND-ERROR at once
+    testH2VerdictLeavesBufferedEnd() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        Socket ls = listenH2();
+        Counter client_done(1);
+        # the server is released also if the client fails
+        on_exit if (client_done.getCount()) {
+            client_done.dec();
+        }
+        Queue result = startH2ServerWith(ls, 2, client_done, hash<auto> sub (Socket s, list<int> ids) {
+            s.setHttp2InputStreamSendBound(MinRate, RateWindow);
+            # the test case skips without a debug build of the library
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                # the client reads nothing of the connection: its output stays in the send buffer
+                call_function("dbg_socket_hold_h2_writes", s, True);
+            }
+            on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+                try {
+                    call_function("dbg_socket_hold_h2_writes", s, False);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a connection that has ended has no session whose writes are held
+                    if (ex.err != "DBG-ARGUMENT-ERROR") {
+                        rethrow;
+                    }
+                }
+            }
+            # the first stream has credit for its whole body, whose END_STREAM frame is serialized into the held
+            # send buffer
+            s.submitHttp2Response(ids[0], 200, NOTHING, binary(strmul("x", 16384)));
+            AbstractPollOperation op = s.startPollSendHttp2StreamingResponse(ids[1], 200, NOTHING,
+                new BinaryInputStream(binary(strmul("x", 1024 * 1024))));
+            hash<auto> h = execSend(s, op, 30s);
+            # the operation holds the socket's non-blocking mode until it is deleted
+            delete op;
+            # the connection's own operation
+            h.conn = execSend(s, s.startPollReadHttp2Request(), 4000);
+            return h;
+        });
+        RawHttp2Client c(ls.getPort(), True, 0);
+        on_exit c.close();
+        # the credit of the first stream comes before the second request, so that the server has it when it sends
+        int buffered = c.get("/");
+        c.credit(buffered, 16384);
+        c.get("/");
+        hash<auto> h = result.get(30s);
+        client_done.dec();
+        assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the streamed response ended for the rate: %y", h));
+        assertEq("HTTP2-SEND-BOUND-ERROR", h.conn.err, sprintf("the connection's operation ended it: %y", h.conn));
+        assertLt(2000, h.conn.ms, "at once, not with the operation's timeout");
+    }
+
     #! Http2PollOperation::startSendResponse() with an InputStream, run in the I/O controller: the client takes the
     #! response at 4 times the minimum rate for about twice the operation's timeout, whose renewal the operation
     #! forwards from its send
@@ -457,9 +515,29 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
             err.ms = (clock_get_monotonic_us() - start) / 1000;
             # the client is told when the operation ends
             op.abort();
+            client = result.get(30s);
+        } else {
+            client = driveUntilResult(op, result);
         }
-        client = result.get(30s);
         return err;
+    }
+
+    #! serves the connection of @p op after its response was handed to QUIC, until the client's result is in
+    #! @p result, which is returned: the data that the client has not acknowledged yet (lost datagrams, the rest
+    #! after its flow-control credit) is sent only while an operation processes the connection
+    private hash<auto> driveUntilResult(Http3ServerPollOperation op, Queue result, timeout limit = 60s) {
+        op.startReadNextRequest();
+        int deadline = clock_get_monotonic_us() + limit * 1000;
+        while (!result.size()) {
+            if (op.isClosed() || op.hasError() || clock_get_monotonic_us() > deadline) {
+                break;
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+        return result.get(30s);
     }
 
     #! the client acknowledges nothing: the response ends after about the window
@@ -565,8 +643,10 @@ class StreamingPollSendBoundTest inherits QUnit::Test {
         if (h.err) {
             # the client is told when the operation ends
             op.abort();
+            h.client = result.get(60s);
+        } else {
+            h.client = driveUntilResult(op, result);
         }
-        h.client = result.get(60s);
         return h;
     }
 

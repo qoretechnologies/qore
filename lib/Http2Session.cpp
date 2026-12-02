@@ -4932,8 +4932,49 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
     }
 }
 
+void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (rate_ended_bodies.empty()) {
+        return;
+    }
+    QoreStringMaker reason("the client took less than the minimum rate of %lld bytes/s",
+        (long long)pump_send_rate.getMinRate());
+    // the bodies left for the connection's operation
+    std::vector<int32_t> left;
+    std::vector<int32_t> ended;
+    ended.swap(rate_ended_bodies);
+    for (int32_t stream_id : ended) {
+        auto i = bound_bodies.find(stream_id);
+        if (i == bound_bodies.end()) {
+            continue;
+        }
+        if (i->second.end_pos_set || i->second.reset_pending) {
+            left.push_back(stream_id);
+            continue;
+        }
+        ExceptionSink end_xsink;
+        endBoundBody(stream_id, reason.c_str(), &end_xsink);
+        if (end_xsink) {
+            // the RST_STREAM could not be submitted: the connection's operation ends the connection
+            QoreStringValueHelper desc(end_xsink.getExceptionDesc());
+            if (deferred_bound_error.empty()) {
+                deferred_bound_error = desc->c_str();
+            }
+            end_xsink.clear();
+        }
+    }
+    rate_ended_bodies.insert(rate_ended_bodies.end(), left.begin(), left.end());
+}
+
 void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error found outside the connection's operation ends the connection now (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        if (!*xsink) {
+            xsink->raiseException("HTTP2-SEND-BOUND-ERROR", "%s", deferred_bound_error.c_str());
+        }
+        deferred_bound_error.clear();
+    }
     if (!pump_bound_set && send_rate_waiters.empty() && rate_ended_bodies.empty()) {
         return;
     }

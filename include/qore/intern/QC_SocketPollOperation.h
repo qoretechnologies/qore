@@ -1023,9 +1023,10 @@ private:
     DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, Http2Session& session, ExceptionSink* xsink);
     //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
     //! while the operation waited
-    DLLLOCAL bool endClientWait(Http2Session& session, ExceptionSink* xsink);
-    //! Ends the connection's other bodies that a verdict of this operation ended, and sends their RST_STREAM frames
-    DLLLOCAL void endRateEndedBodies(Http2Session& session, ExceptionSink* xsink);
+    DLLLOCAL bool endClientWait(Http2Session& session);
+    //! Ends the connection's other bodies that a verdict of this operation ended and whose end is not buffered yet,
+    //! and sends their RST_STREAM frames; raises no error (qore#7280)
+    DLLLOCAL void endRateEndedBodies(Http2Session& session);
     //! Resets the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate
     DLLLOCAL void endForRate(Http2Session& session, ExceptionSink* xsink);
     //! Ends the operation's wait for the client without a verdict when it is aborted or released

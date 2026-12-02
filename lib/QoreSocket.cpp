@@ -23796,7 +23796,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
             if (*xsink) {
                 endRateWaitOnRelease();
             } else {
-                endClientWait(*session, xsink);
+                endClientWait(*session);
             }
         }
     }
@@ -23835,9 +23835,9 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreH
     bool verdict;
     bool ended = session.checkStreamSendRate(stream_id, true, 0, 0, verdict);
     if (verdict) {
-        endRateEndedBodies(session, xsink);
+        endRateEndedBodies(session);
     }
-    if (ended || *xsink) {
+    if (ended) {
         rv->deref(xsink);
         endForRate(session, xsink);
         return nullptr;
@@ -23850,7 +23850,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreH
     return rv;
 }
 
-bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session, ExceptionSink* xsink) {
+bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session) {
     if (!rate_waiting) {
         return false;
     }
@@ -23858,17 +23858,18 @@ bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& 
     bool verdict;
     bool rv = session.checkStreamSendRate(stream_id, false, 0, 0, verdict);
     if (verdict) {
-        endRateEndedBodies(session, xsink);
+        endRateEndedBodies(session);
     }
     return rv;
 }
 
-void SocketHttp2SendStreamingResponsePollOperation::endRateEndedBodies(Http2Session& session, ExceptionSink* xsink) {
-    // a verdict of this operation also ends the connection's other waiting bodies, which only a check on the I/O
-    // thread ends: this operation runs on it, and the connection's own operation may not run before the client sends
-    // something; their RST_STREAM frames are sent at once.  A body whose end is already in the connection's send
-    // buffer ends the connection (HTTP2-SEND-BOUND-ERROR), which is this operation's error as well
-    session.checkSendBounds(xsink);
+void SocketHttp2SendStreamingResponsePollOperation::endRateEndedBodies(Http2Session& session) {
+    // a verdict of this operation also ends the connection's other waiting bodies, which otherwise wait for the
+    // connection's own operation: this operation runs on the I/O thread, so it resets those whose end is not in the
+    // connection's send buffer yet and sends their RST_STREAM frames at once.  A body whose end is already buffered
+    // can only be ended with the connection: it is left for the connection's operation, which ends the connection
+    // with HTTP2-SEND-BOUND-ERROR; this operation reports only its own error
+    session.endRateEndedBodiesWithoutBufferedEnd();
     ExceptionSink send_xsink;
     session.sendPendingData(0, &send_xsink);
     // an error writing the frames is the connection's; it is found by its next operation
@@ -24056,7 +24057,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                     if (poll_rv == 0) {
                         // the response waits for its source, not for its client, which a verdict reached while it
                         // waited for the client ends all the same (qore#7280)
-                        if (endClientWait(*session, xsink)) {
+                        if (endClientWait(*session)) {
                             endForRate(*session, xsink);
                             return nullptr;
                         }

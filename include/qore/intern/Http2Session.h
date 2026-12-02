@@ -1600,6 +1600,9 @@ private:
     //! the bodies that a check of a handler thread found below the connection's minimum rate, which the I/O thread
     //! ends (ending one can end the connection)
     std::vector<int32_t> rate_ended_bodies;
+    //! the error that ends the connection, found when a body could not be ended outside the connection's operation;
+    //! raised by the next check of the bounds in the connection's operation (qore#7280)
+    std::string deferred_bound_error;
 #ifdef DEBUG
     //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
     std::atomic<bool> dbg_hold_writes{false};
@@ -1790,16 +1793,14 @@ public:
         return pump_send_rate.enabled() ? static_cast<int>(pump_send_rate.getCheckIntervalMs()) : -1;
     }
 
-    //! Checks the bounds of the connection's response bodies on the I/O thread, as its operation does (qore#7280)
-    /** Ends the bodies that a verdict of a send's check ended (and those of the client below the bounds); for a
-        streaming poll operation, whose verdict would otherwise wait for the connection's next operation
-
-        @throw HTTP2-SEND-BOUND-ERROR a body whose end is in the connection's send buffer was ended: the connection
-        must end
+    //! Ends the bodies that a verdict of a send's check ended whose end is not in the connection's send buffer yet
+    /** For a streaming poll operation on the I/O thread, whose verdict would otherwise wait for the connection's next
+        operation: their streams are reset and their data released.  A body whose end (END_STREAM or RST_STREAM) is
+        already in the send buffer can only be ended with the connection; it is left for the connection's operation,
+        whose check of the bounds ends the connection with HTTP2-SEND-BOUND-ERROR, as is a body whose RST_STREAM
+        cannot be submitted.  No error is raised here (qore#7280)
     */
-    DLLLOCAL void checkSendBounds(ExceptionSink* xsink) {
-        checkInputStreamSendBound(xsink);
-    }
+    DLLLOCAL void endRateEndedBodiesWithoutBufferedEnd();
 
     //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
     /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
