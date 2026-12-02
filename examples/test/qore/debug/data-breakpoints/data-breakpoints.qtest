@@ -330,6 +330,7 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("imported variable", \importedTest());
         addTestCase("imported variable watched by two programs", \twoProgramsTest());
         addTestCase("a set of writes that overflowed for another program", \overflowOtherProgramTest());
+        addTestCase("a set of writes that overflowed for two programs", \overflowTwoProgramsTest());
         addTestCase("recursion", \recursionTest());
         addTestCase("exception", \exceptionTest());
         addTestCase("writing thread stops", \threadTest());
@@ -868,6 +869,44 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(id1, ev[1].hits[0].id);
         assertEq(0, ev[1].hits[0].old_value);
         assertEq(1, ev[1].hits[0].new_value);
+        assertEq((), d.foreignEvents());
+    }
+
+    #! the set of writes overflows at the events of one program and then at those of another, with no event of the
+    #! first between them: each program compares all its data breakpoints at its next event
+    overflowTwoProgramsTest() {
+        Program p1(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p1.parse("our int a1 = 0; our int a2 = 0; our int a3 = 0; our int a4 = 0; our int a5 = 0; our int a6 = 0; "
+            "our int a7 = 0; our int a8 = 0; our int a9 = 0; "
+            "sub write_then_call(object p2) { ((a1, a2, a3, a4, a5, a6, a7, a8, a9) = (1, 2, 3, 4, 5, 6, 7, 8, 9), "
+            "p2.callFunction(\"write_all\")); int n = 1; n++; }", "data-breakpoints-p1");
+        Program p2(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p2.parse("our int g1 = 0; our int g2 = 0; our int g3 = 0; our int g4 = 0; our int g5 = 0; our int g6 = 0; "
+            "our int g7 = 0; our int g8 = 0; our int g9 = 0; "
+            "sub write_all() { (g1, g2, g3, g4, g5, g6, g7, g8, g9) = (11, 12, 13, 14, 15, 16, 17, 18, 19); "
+            "int z = 1; z++; }", "data-breakpoints-p2");
+        # initializes the global variables
+        p1.run();
+        p2.run();
+        DataDebugger d();
+        d.addProgram(p1.getProgram());
+        on_exit d.removeProgram(p1.getProgram());
+        d.addProgram(p2.getProgram());
+        on_exit d.removeProgram(p2.getProgram());
+        list<int> ids1 = map d.addDataBreakpoint(p1.getProgram(), <DataBreakpointTarget>{"var": "a" + $1}),
+            xrange(1, 10);
+        list<int> ids2 = map d.addDataBreakpoint(p2.getProgram(), <DataBreakpointTarget>{"var": "g" + $1}),
+            xrange(1, 10);
+
+        p1.callFunction("write_then_call", p2);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(2, ev.size());
+        # the other program, whose writes the set could not hold, compared all its data breakpoints
+        assertEq(ids2, (map $1.id, ev[0].hits));
+        assertEq((11, 12, 13, 14, 15, 16, 17, 18, 19), (map $1.new_value, ev[0].hits));
+        # this program's mark of overflow was kept for its next event
+        assertEq(ids1, (map $1.id, ev[1].hits));
+        assertEq((1, 2, 3, 4, 5, 6, 7, 8, 9), (map $1.new_value, ev[1].hits));
         assertEq((), d.foreignEvents());
     }
 

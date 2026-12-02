@@ -140,7 +140,12 @@ was destroyed.
   entries with the Program whose code wrote them; a write that it cannot hold sets the thread's mark of overflow in
   that Program, `ThreadLocalProgramData::dbg_writes_overflow`, which makes the thread compare all the watches of
   global variables and members of the Program at its next event of the Program; the entries of the other Programs are
-  kept until their own events, and each mark is freed with the thread's data in its Program).  It runs while
+  kept until their own events, and each mark is freed with the thread's data in its Program).  An entry of a
+  Program whose next event the thread never has (a Program deleted or no longer debugged while another Program watches
+  the anchor) stays in the set while the anchor is watched; a set full of such entries makes the thread compare all
+  the watches of global variables and members of each Program at each of its events, which costs time and can report
+  the change of another thread as a stop of this one, but loses no change.  A mark is lost when a Program's teardown
+  deletes the thread's data in it and code of the Program then runs in the thread again.  It runs while
   the variable's lock is held: it never allocates, never fails and never calls the debugger.  At the thread's next
   event, `QoreDataWatchRegistry::check()` takes the set and compares only the watches of those variables.  So the
   thread that made the change stops, not another thread that happens to step first.  A read through an lvalue (an
