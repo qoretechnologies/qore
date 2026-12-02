@@ -506,6 +506,14 @@ constexpr int SPS_ACCEPTING = 1;
 constexpr int SPS_ACCEPTING_SSL = 2;
 constexpr int SPS_ACCEPTED = 3;
 
+//! the refusals of the begin of a step (beginStep() of a socket poll operation; 0: the step is admitted; qore#8311)
+enum : int {
+    //! the operation has ended, or an abort is pending or runs: it is never continued again
+    QORE_POLL_BEGIN_ENDED = -1,
+    //! another caller runs a step of the operation
+    QORE_POLL_BEGIN_BUSY = -2,
+};
+
 //! the outcome bits of the end of a step (endStep() of a socket poll operation; qore#8311)
 enum : int {
     //! the operation was marked ended while the step ran
@@ -575,11 +583,11 @@ public:
         AutoLocker al(sock->priv->m);
         if (ended_with_error || abort_pending) {
             raiseEnded(xsink);
-            return -1;
+            return QORE_POLL_BEGIN_ENDED;
         }
         if (step_active) {
             raiseStepActive(xsink);
-            return -1;
+            return QORE_POLL_BEGIN_BUSY;
         }
         step_active = true;
         return 0;
@@ -627,7 +635,7 @@ public:
         return outcome;
     }
 
-    //! takes an abort for the shared abort entry: returns true if a step runs, which makes it when it ends (see
+    //! takes an abort for the shared abort entry: returns a QORE_POLL_ABORT_* outcome (see
     //! qore_socket_poll_socket_operation_base_ops::requestAbortImpl(); qore#8311)
     DLLLOCAL int requestAbort() {
         if (!sock) {

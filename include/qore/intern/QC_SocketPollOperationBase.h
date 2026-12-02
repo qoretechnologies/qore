@@ -76,9 +76,11 @@ DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase
     @param xsink for the exceptions of the step
     @param rejected if not null, set to true if the step was refused (the operation ended, or another thread runs a
     step)
+    @param terminal if not null, set to true if the step was refused because the operation has ended or is being
+    aborted (it is never continued again), false if another caller runs its step (qore#8311)
 */
 DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
-        bool* rejected = nullptr);
+        bool* rejected = nullptr, bool* terminal = nullptr);
 
 //! Aborts a poll operation at the boundary that every caller of abort() from outside the operation uses (the
 //! Qore-language abort(), the asynchronous I/O controller, a DelegatingPollOperation; qore#8311)

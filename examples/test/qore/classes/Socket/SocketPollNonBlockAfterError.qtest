@@ -68,6 +68,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         addTestCase("a lingering close aborted while a step that passed its check runs", \abortDuringCheckedStepTest());
         addTestCase("a pipeline submitted while another thread runs its delegate step's operation",
             \pipelineRejectedDelegateTest());
+        addTestCase("a pipeline and a delegate around an aborted operation settle with its error",
+            \terminalDelegateTest());
         addTestCase("a deferred abort keeps the claim against a descriptor end and a second abort",
             \deferredAbortOwnsClaimTest());
         set_return_value(main());
@@ -687,6 +689,49 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         q2.get(30s);
         assertTrue(future.isDone(), "the pipeline set its result");
         assertFalse(future.isError(), "the pipeline's result is not an error");
+    }
+
+    #! a pipeline and a DelegatingPollOperation around an operation that was aborted: its refusal is terminal, unlike
+    #! that of an operation whose step another caller runs, so each wrapper settles: the pipeline ends and sets its
+    #! result to the error, and the delegate's completion gets it; neither closes the socket (qore#8311)
+    terminalDelegateTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        op.abort();
+        PollPipeline pp(client);
+        pp.addDelegate(op);
+        Promise promise();
+        Future future = promise.getFuture();
+        pp.setResultPromise(promise);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s).ex.err, "the pipeline's step reports the ended operation");
+        assertTrue(future.isDone(), "the pipeline settled its result");
+        assertTrue(future.isError(), "the pipeline's result is the error");
+
+        AbstractPollOperation op2 = client.startPollRecvString(4);
+        op2.abort();
+        Queue dq();
+        DelegatingPollOperation d(op2, sub (hash<SocketPollResultInfo> r) { dq.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": d,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", dq.get(30s).ex.err,
+            "the delegate's completion gets the ended operation");
+        # nothing closed the socket: it still talks to its peer
+        server.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the socket stays open");
     }
 
     #! an abort that waits for a step owns the claim until it has run: neither the controller's end of the operation for

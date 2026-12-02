@@ -17777,10 +17777,16 @@ private:
 
 //! makes an admitted step of @p op, whose begin and end @p ops makes
 template <typename T>
-QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink, bool* rejected) {
-    if (ops.beginStep(xsink)) {
+QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink, bool* rejected,
+        bool* terminal) {
+    if (int rc = ops.beginStep(xsink)) {
         if (rejected) {
             *rejected = true;
+        }
+        // the operation has ended (or is being aborted) and will never be continued, unlike one whose step another
+        // caller runs
+        if (terminal) {
+            *terminal = rc == QORE_POLL_BEGIN_ENDED;
         }
         return nullptr;
     }
@@ -17834,7 +17840,11 @@ void qore_socket_poll_step_report_rejected() {
     }
 }
 
-QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected) {
+QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected,
+        bool* terminal) {
+    if (terminal) {
+        *terminal = false;
+    }
     // a step nested in a wrapper's step reports a refusal to the wrapper's caller
     bool* out = rejected ? rejected : qore_poll_step_rejected_out;
     if (rejected) {
@@ -17843,10 +17853,10 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
     QorePollStepRejectedScope scope(out);
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        return qore_socket_poll_op_step(op, ops, xsink, out);
+        return qore_socket_poll_op_step(op, ops, xsink, out, terminal);
     }
     if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_op_step(op, *accept_op, xsink, out);
+        return qore_socket_poll_op_step(op, *accept_op, xsink, out, terminal);
     }
     return op->continuePoll(xsink);
 }
@@ -17951,11 +17961,11 @@ int qore_socket_poll_socket_operation_base_ops::beginStepImpl(SocketPollSocketOp
     AutoLocker al(b->sock->priv->m);
     if (b->ended_with_error || b->abort_pending) {
         SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
-        return -1;
+        return QORE_POLL_BEGIN_ENDED;
     }
     if (b->step_active) {
         SocketAcceptPollSocketOperationBase::raiseStepActive(xsink);
-        return -1;
+        return QORE_POLL_BEGIN_BUSY;
     }
     b->step_active = true;
     return 0;
