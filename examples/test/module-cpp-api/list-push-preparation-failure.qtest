@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires cppapiuser
+%requires QUnit
+
+%exec-class ListPushPreparationFailureTest
+
+#! a push to a list whose preparation of the value fails leaves the list unchanged (qore#7950)
+/** QoreListNode::push() of a list or hash that a weak reference designates pushes a copy of its own (qore#7342); the
+    allocation of the copy can fail (debug builds: dbg_fail_allocation()).  The entry was committed before the copy
+    was made, so that a failed push left an entry with no value in the list; the value is prepared first now, and the
+    list keeps the size that it had
+
+    A push to a typed list whose conversion of the value (a number pushed to a list<softstring>) fails with
+    std::bad_alloc released the value from its holder before the conversion, so that it was lost: the value goes back
+    to its holder now, which releases it (qore#8071)
+*/
+class ListPushPreparationFailureTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ListPushPreparationFailure", "1.0", \ARGV) {
+        addTestCase("a push whose copy fails", \copyFails());
+        addTestCase("a push that succeeds", \pushSucceeds());
+        addTestCase("a push whose conversion fails", \conversionFails());
+        set_return_value(main());
+    }
+
+    copyFails() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        hash<auto> h = {"a": 1};
+        # a weak reference designates the hash: a push gives the list a copy of its own
+        auto w := h;
+        # the creation of the copy's member fails
+        call_function("dbg_fail_allocation", 1, -1);
+        on_exit call_function("dbg_fail_allocation", 0, -1);
+        hash<auto> rv = cpp_api_list_push_size(\h);
+        call_function("dbg_fail_allocation", 0, -1);
+        assertTrue(rv.failed, "the push fails");
+        assertEq(1, rv.size, "the list is unchanged");
+        assertEq({"a": 1}, w, "the hash is unchanged");
+    }
+
+    pushSucceeds() {
+        hash<auto> h = {"a": 1};
+        auto w := h;
+        assertEq({"size": 2, "failed": False}, cpp_api_list_push_size(\h));
+        string str = "value";
+        assertEq({"size": 2, "failed": False}, cpp_api_list_push_size(\str));
+    }
+
+    conversionFails() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        # a number made at run time, so that only the variable holds it (a literal, also one that the parser folds
+        # from constants, is held by the Program as well)
+        number one = 1n;
+        number n = one + 0.25n;
+        # the allocation of the converted string's storage fails (the probe arms the hook right before the push)
+        on_exit call_function("dbg_fail_allocation", 0, 1);
+        hash<auto> rv = cpp_api_softstring_list_push(\n, True);
+        assertTrue(rv.failed, "the push fails");
+        assertEq(0, rv.size, "the list is unchanged");
+        assertEq(1, rv.refs, "the value is released, not lost");
+        assertEq(1.25n, n);
+        # the same push without the failure converts the value
+        assertEq({"size": 1, "failed": False, "refs": 1}, cpp_api_softstring_list_push(\n));
+    }
+}

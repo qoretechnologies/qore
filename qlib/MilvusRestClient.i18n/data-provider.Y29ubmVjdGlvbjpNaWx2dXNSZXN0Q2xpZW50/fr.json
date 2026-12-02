@@ -16,7 +16,7 @@
           "message": "Jeton Bearer. Pour Milvus local, il s'agit du combo d'authentification `<user>:<password>` ; pour Zilliz Cloud, il s'agit de la clé API du cluster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

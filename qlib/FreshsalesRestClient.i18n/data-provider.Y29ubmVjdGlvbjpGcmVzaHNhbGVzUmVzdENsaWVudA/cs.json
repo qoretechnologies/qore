@@ -16,7 +16,7 @@
           "message": "Klíč rozhraní Freshsales API používaný pro ověření tokenem.\n\n**Jak získat svůj klíč API:**\n1. Přihlaste se k účtu Freshsales\n2. Klikněte na ikonu profilu v pravém horním rohu\n3. Přejděte na **Nastavení** > **Nastavení API**\n4. Zkopírujte svůj klíč API\n\nOmezení rychlosti: 1 000 požadavků API za hodinu na účet"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Doména vašeho účtu Freshsales.\n\nMůžete zadat buď:\n- Pouze poddoménu (např. `mycompany`)\n- Plnou doménu (např. `mycompany-org.myfreshworks.com`)\n- Plnou adresu URL (např. `https://mycompany-org.myfreshworks.com/crm/sales`)\n\nPoddoména nebo doména se extrahuje automaticky"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.display_name": {
-          "source": "Freshsales Domain",
+          "source": "Freshsales domain",
           "message": "Freshsales doména"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.short_desc": {

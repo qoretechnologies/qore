@@ -290,10 +290,12 @@ bool QoreSerializationCaller::restricts(const qore_class_private& decl, bool int
         }
         // the code of a class that trusted code declared, for the declarations that it has private access to: all of
         // its own, and the private declarations of its parent and child classes, not those of other classes of an
-        // object's hierarchy (such as a sibling base class)
+        // object's hierarchy (such as a sibling base class); for an object with lent state, not the code of a class
+        // that code restricted from a domain that the object is lent for declared, unless the object is of that
+        // class (the owner rule of its members, qore#8007)
         if (class_ctx && (decl.isClassContext(class_ctx)
             || (!internal && decl.runtimeCheckPrivateClassAccess(class_ctx)))) {
-            return false;
+            return obj && qore_object_private::get(*obj)->lentStateDenied(*class_ctx);
         }
         // any other code: withheld if restricted code is in the chain of callers (qore#7737)
         if (chainSandboxed()) {

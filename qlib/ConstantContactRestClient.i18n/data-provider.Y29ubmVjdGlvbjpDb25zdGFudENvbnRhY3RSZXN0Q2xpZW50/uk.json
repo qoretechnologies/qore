@@ -16,7 +16,7 @@
           "message": "Ключ API Constant Contact або токен доступу, що використовується для автентифікації типу Bearer замість OAuth2"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key / Access Token",
+          "source": "API key / access token",
           "message": "Ключ API / Токен доступу"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8752,19 +8752,22 @@ static void cleanup_qcc_temp_dir(const std::string& temp_dir) {
     rmdir(temp_dir.c_str());
 }
 
-//! Mirror QoreAOT.cpp's scriptBatchSourceId() for batch `.qo` output names.
+//! The batch `.qo` output name of a source: libqore's batch compile names it with the same identity
+//! (qore_aot_script_source_id(), bounded so that it fits in a file name whatever the length of the path).
 static bool get_batch_object_path(const std::string& source_path,
         const std::string& output_dir, std::string& object_path,
         std::string& error) {
-    char* resolved = realpath(source_path.c_str(), nullptr);
+    std::unique_ptr<char, decltype(&free)> resolved(realpath(source_path.c_str(), nullptr), &free);
     if (!resolved) {
         error = "cannot resolve source file '" + source_path + "': "
             + strerror(errno);
         return false;
     }
-    std::string canon = resolved;
-    free(resolved);
-    object_path = output_dir + "/" + sanitize_c_identifier(canon) + ".qo";
+    std::string source_id;
+    if (!qore_aot_script_source_id(resolved.get(), source_id, error)) {
+        return false;
+    }
+    object_path = output_dir + "/" + source_id + ".qo";
     return true;
 }
 
@@ -10708,6 +10711,30 @@ int main(int argc, char** argv) {
             opt_level, target_triple, include_source,
             load_modules, stub_files, parse_defines,
             parse_option_flags, &compiled_count, false);
+        // the object names are derived while the library is still initialized: a long source path is named with
+        // a SHA-256 digest (qore_aot_script_source_id()), and qore_cleanup() unloads the OpenSSL providers
+        std::vector<std::string> object_paths;
+        if (ok) {
+            object_paths.reserve(target_files.size());
+            for (const auto& source : target_files) {
+                std::string object_path;
+                if (!get_batch_object_path(source, temp_dir, object_path, error)) {
+                    qore_cleanup();
+                    fprintf(stderr,
+                        "error: multi-source executable object collection failed "
+                        "for output '%s' and source '%s': %s\n",
+                        output_path, source.c_str(), error.c_str());
+                    if (save_temps) {
+                        fprintf(stderr, "qcc: temporary files saved in '%s'\n",
+                            temp_dir.c_str());
+                    } else {
+                        cleanup_qcc_temp_dir(temp_dir);
+                    }
+                    return 1;
+                }
+                object_paths.push_back(std::move(object_path));
+            }
+        }
         qore_cleanup();
         if (!ok) {
             fprintf(stderr,
@@ -10723,29 +10750,14 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        std::vector<std::string> object_paths;
-        object_paths.reserve(target_files.size());
-        for (const auto& source : target_files) {
-            std::string object_path;
-            if (!get_batch_object_path(source, temp_dir, object_path, error)) {
-                fprintf(stderr,
-                    "error: multi-source executable object collection failed "
-                    "for output '%s' and source '%s': %s\n",
-                    output_path, source.c_str(), error.c_str());
-                if (save_temps) {
-                    fprintf(stderr, "qcc: temporary files saved in '%s'\n",
-                        temp_dir.c_str());
-                } else {
-                    cleanup_qcc_temp_dir(temp_dir);
-                }
-                return 1;
-            }
+        for (size_t i = 0; i < object_paths.size(); ++i) {
+            const std::string& object_path = object_paths[i];
             if (!is_file(object_path)) {
                 fprintf(stderr,
                     "error: multi-source executable object collection failed "
                     "for output '%s': expected temporary object '%s' for "
                     "source '%s' was not generated\n",
-                    output_path, object_path.c_str(), source.c_str());
+                    output_path, object_path.c_str(), target_files[i].c_str());
                 if (save_temps) {
                     fprintf(stderr, "qcc: temporary files saved in '%s'\n",
                         temp_dir.c_str());
@@ -10754,7 +10766,6 @@ int main(int argc, char** argv) {
                 }
                 return 1;
             }
-            object_paths.push_back(std::move(object_path));
         }
 
         std::string glue_path = join_path(temp_dir, "qcc-main.cpp");

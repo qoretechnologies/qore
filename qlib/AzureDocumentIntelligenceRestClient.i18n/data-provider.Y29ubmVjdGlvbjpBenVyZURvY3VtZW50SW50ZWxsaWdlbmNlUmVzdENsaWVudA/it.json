@@ -16,7 +16,7 @@
           "message": "Chiave di sottoscrizione Azure Document Intelligence — inviata come intestazione `Ocp-Apim-Subscription-Key`."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "Subscription Key",
+          "source": "Subscription key",
           "message": "Chiave di sottoscrizione"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Token di accesso per `https://cognitiveservices.azure.com/.default`. Usalo al posto della chiave di sottoscrizione e aggiornalo prima della scadenza."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.display_name": {
-          "source": "Entra Bearer Token",
+          "source": "Entra bearer token",
           "message": "Token Bearer Entra"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.short_desc": {

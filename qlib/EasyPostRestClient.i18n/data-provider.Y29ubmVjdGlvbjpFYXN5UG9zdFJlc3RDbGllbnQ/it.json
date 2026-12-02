@@ -24,7 +24,7 @@
           "message": "La tua chiave API di EasyPost. Le chiavi di test sono prefissate con `EZTK...` e restituiscono solo dati mockati per etichette/tracciamento; le chiavi di produzione sono prefissate con `EZAK...` e addebitano il portafoglio per spedizioni reali. Ottieni una chiave su https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

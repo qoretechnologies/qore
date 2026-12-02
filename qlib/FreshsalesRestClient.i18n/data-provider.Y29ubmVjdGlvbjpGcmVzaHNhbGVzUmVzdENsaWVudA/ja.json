@@ -16,7 +16,7 @@
           "message": "トークン認証に使用する Freshsales API キー。\n\n**API キーの取得手順：**\n1. Freshsales アカウントにログイン\n2. 右上隅のプロフィール画像をクリック\n3. **設定** > **API 設定** へ移動\n4. API キーをコピー\n\nレート制限：アカウントあたり1時間に1,000回のAPIリクエスト"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Your Freshsales accountのドメイン。\n\n以下のいずれかを指定できます：\n- サブドメインのみ（例：`mycompany`）\n- 完全なドメイン（例：`mycompany-org.myfreshworks.com`）\n- 完全なURL（例：`https://mycompany-org.myfreshworks.com/crm/sales`）\n\nサブドメインまたはドメインは自動的に抽出されます"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.display_name": {
-          "source": "Freshsales Domain",
+          "source": "Freshsales domain",
           "message": "Freshsales ドメイン"
         },
         "connection.RnJlc2hzYWxlc1Jlc3RDbGllbnQ.scheme.RnJlc2hzYWxlc1Jlc3RDb25uZWN0aW9u.option.ZG9tYWlu.short_desc": {

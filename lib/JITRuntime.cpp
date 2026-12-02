@@ -5128,21 +5128,23 @@ static void qore_rt_store_global_impl(Var* var, uint64_t value, ExceptionSink* x
         });
 }
 
-extern "C" DLLEXPORT void qore_rt_store_global(Var* var, uint64_t value, ExceptionSink* xsink) {
+// a store that fails for lack of memory raises MEMORY-ALLOCATION-ERROR, as in the interpreters; the helper of the
+// store keeps the value until its locks are released (qore#8081)
+extern "C" DLLEXPORT void qore_rt_store_global(Var* var, uint64_t value, ExceptionSink* xsink) try {
     qore_rt_store_global_impl(var, value, xsink, false);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT uint64_t qore_rt_store_global_mode(Var* var, uint64_t value, int32_t mode,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue converted;
     qore_rt_store_global_impl(var, value, xsink, false, qore_rt_store_mode(mode), &converted);
     return qore_rt_store_converted_result(converted, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT void qore_rt_store_global_eval_weak(Var* var, uint64_t value,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     qore_rt_store_global_impl(var, value, xsink, true);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT uint64_t qore_rt_load_closure(ClosureVarValue* var, ExceptionSink* xsink) {
     if (!var) {
@@ -7095,7 +7097,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_push_implicit_arg(uint64_t value_bits, Exc
     // a value of NOTHING gives no list, as the AST interpreter's SingleArgvContextHelper and the IR interpreter do, so
     // that $$ is NOTHING (qore#5804); NULL is a value.  The single-element list is one of the thread's spare lists, if
     // it has one (qore#5694); it is pushed with pushIntern() to preserve complex types (e.g., hash<string, bool>)
-    const QoreListNode* old_argv = thread_push_single_implicit_arg(value.refSelf(), false, xsink);
+    // a value that owns nothing (an int, for example) needs no reference; an enum value holds a reference to its
+    // declaration without a node, and needsRef() is true for it as for a node (qore#7917)
+    const QoreListNode* old_argv = thread_push_single_implicit_arg(value.needsRef() ? value.refSelf() : value, false,
+        xsink);
     // the current implicit args are saved for restoration with a reference of their own, which
     // qore_rt_pop_implicit_arg() releases
     QoreValue old_context = old_argv ? const_cast<QoreListNode*>(old_argv)->refSelf() : QoreValue();
@@ -7142,7 +7147,10 @@ extern "C" DLLEXPORT void qore_rt_pop_implicit_arg(uint64_t old_context_bits, Ex
     // context, which qore_rt_set_implicit_argv / qore_rt_push_implicit_arg refSelf'd to keep it alive while it was
     // saved. Now that it's restored to current_implicit_arg, the extra ref is released. The pointer remains valid
     // because the caller (ArgvContextHelper or argvid on the lvstack) still holds its own ref.
-    QoreListNode* old_argv = old_context.get<QoreListNode>();
+    // the saved context is a list or NOTHING: it is read from the value's node, without the type dispatch of
+    // QoreValue::get<>() (qore#7917)
+    assert(old_context.isNothing() || old_context.getType() == NT_LIST);
+    QoreListNode* old_argv = old_context.isPointer() ? static_cast<QoreListNode*>(old_context.getPtr()) : nullptr;
     thread_pop_implicit_args(old_argv, xsink);
     if (old_argv) {
         old_argv->deref(xsink);
@@ -14594,9 +14602,9 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to bypass checkVal/stripVal which strips complex types
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
-    // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
-    // back to them when the call has returned if the called code kept no reference to it (qore#8056)
-    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
+    // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
+    // them when the call has returned if the called code kept no reference to it (qore#8056)
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args(nargs) : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
@@ -16815,18 +16823,6 @@ static bool qore_rt_try_call_function_reference(const AbstractQoreNode* node, ui
 //! the number of calls through references to AOT functions made through their call-reference entries (qore#5578),
 //! for the tests (dbg_function_reference_native_calls())
 DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_native_calls{0};
-#endif
-
-#ifndef NDEBUG
-//! returns true if sandbox provenance is recorded for the reference (qore_get_call_reference_provenance())
-static bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref) {
-    QoreSandboxContext* context = qore_get_call_reference_provenance(ref);
-    if (!context) {
-        return false;
-    }
-    context->deref();
-    return true;
-}
 #endif
 
 //! the outcome of qore_rt_call_ref_t()
@@ -21605,13 +21601,13 @@ static uint64_t qore_rt_lv_path_compound_impl(QoreIRLValuePathInstruction* inst,
 
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound(
         QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
-        uint64_t rhs_bits, ExceptionSink* xsink) {
+        uint64_t rhs_bits, ExceptionSink* xsink) try {
     if (*xsink) {
         return toBits(QoreValue());
     }
     ValueHolder rhs_holder(fromBits(rhs_bits).refSelf(), xsink);
     return qore_rt_lv_path_compound_impl(inst, dyn_vals, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Applies a compound assignment to an lvalue path, taking over the caller's reference to the value
 /** As qore_rt_lv_path_compound(), except that the value's reference passes to this function in every case, as with
@@ -21621,14 +21617,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound(
 */
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound_consume(
         QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
-        uint64_t rhs_bits, ExceptionSink* xsink) {
+        uint64_t rhs_bits, ExceptionSink* xsink) try {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_lv_path_compound_impl(inst, dyn_vals, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 //! Makes an integer compound assignment to an element of a list<int> that a local variable holds in place
 /** The change is made only where the generic lvalue path (qore_rt_lv_path_compound_impl()) would change the same
     element of the same list and store the same value: the variable is on the current thread's local variable stack
@@ -21739,13 +21735,13 @@ static uint64_t qore_rt_self_member_compound_impl(const char* member_name, int32
 
 extern "C" DLLEXPORT uint64_t qore_rt_self_member_compound(
         const char* member_name, int32_t compound_op, uint64_t rhs_bits,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (*xsink) {
         return toBits(QoreValue());
     }
     ValueHolder rhs_holder(fromBits(rhs_bits).refSelf(), xsink);
     return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! As qore_rt_self_member_compound(), taking over the caller's reference to the value; see
 //! qore_rt_lv_path_compound_consume()
@@ -21754,7 +21750,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_compound_consume(
         ExceptionSink* xsink) {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
-    return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    // a failure for lack of memory raises MEMORY-ALLOCATION-ERROR, as for qore_rt_self_member_compound() (qore#8081)
+    try {
+        return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 // documented in JITRuntime.h
@@ -21802,14 +21801,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_update(
 // container's type (NT_HASH or NT_OBJECT); `last_step` is the terminal
 // HashKeySlice step with `slice_values` populated.
 //! hands a value that a slice removal removed to \a lvh, which releases it after the lvalue locks, when the removal is
-//! left with an exception (qore#7763); if the helper cannot keep it, the value is released here
+//! left with an exception (qore#7763); the helper keeps it also when it cannot save it (qore#8081)
 static __attribute__((noinline, cold)) void qore_lv_save_removed_temp(LValueHelper& lvh, QoreValue v,
         ExceptionSink* xsink) {
     try {
         lvh.saveTemp(v);
-    } catch (...) {
-        // saveTemp() took the node only in its own copy of the value
-        v.discard(xsink);
+    } catch (std::bad_alloc&) {
+        // the helper keeps the value all the same and releases it after the locks (qore#8081)
     }
 }
 
@@ -25996,15 +25994,6 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         result = toBits(QoreValue());
         return true;
     }
-    // copy() must go through dispatch_method_on_object → execCopy to create a new object; the length and the bytes
-    // of the name are compared inline (a std::string == const char* that the compiler leaves out of line calls
-    // strlen() at every call)
-    {
-        const std::string& name = method->getNameStr();
-        if (name.size() == 4 && !memcmp(name.data(), "copy", 4)) {
-            return false;
-        }
-    }
     // the variant of an overloaded static method called through an object is the one resolved at parse time, which
     // the arguments may not match at run time: the slow path resolves it again, as the AST call does (qore#5990)
     if (method->isStatic() && qore_method_private::get(*method)->getFunction()->numVariants() != 1) {
@@ -26013,6 +26002,12 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     const UserVariantBase* uvb = variant->getUserVariantBase();
     if (!uvb) {
         // Builtin method — fall back to slow path for proper soft type coercion
+        return false;
+    }
+    // copy() must go through dispatch_method_on_object → execCopy to create a new object (a builtin copy() has no
+    // user variant and has returned above); known from the method's flag, so that the call does not compare its name
+    // (issue #8060)
+    if (__builtin_expect(qore_method_private::isCopy(*method), 0)) {
         return false;
     }
     if (!qore_rt_method_fast_call_eligible(variant) || qore_rt_debugger_attached(uvb)) {
@@ -26350,7 +26345,7 @@ DLLLOCAL bool qore_rt_try_dispatch_method_given_by_name(QoreObject* o, const Qor
     // the calls that dispatch_method_on_object() makes by name: of a method that is not static and not copy(), of an
     // object of another class than the one resolved and than the method's
     if (method->isStatic() || qore_rt_same_class(o->getClass(), qc)
-            || qore_rt_same_class(o->getClass(), method->getClass()) || !strcmp(method->getName(), "copy")) {
+            || qore_rt_same_class(o->getClass(), method->getClass()) || qore_method_private::isCopy(*method)) {
         return false;
     }
     // as the slow path of qore_rt_dot_eval_method_direct_impl() and dispatch_method_on_object() make it, but with the
@@ -26379,8 +26374,9 @@ static uint64_t dispatch_method_on_object(QoreObject* o, const QoreMethod* metho
         QoreListNode* arg_list, ExceptionSink* xsink,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
     // copy() is a special operation that creates a new object — must use execCopy,
-    // not regular method dispatch which would call the copy variant as a normal method
-    if (!strcmp(method->getName(), "copy")) {
+    // not regular method dispatch which would call the copy variant as a normal method; decided when the method was
+    // created, so that each call does not compare the name (issue #8060)
+    if (qore_method_private::isCopy(*method)) {
         return toBits(o->getClass()->execCopy(o, xsink));
     }
     // a static method called through an object is bound to the receiver's declared class, whatever the class of the

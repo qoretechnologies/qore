@@ -32,7 +32,7 @@
           "message": "App API での Bearer トークン認証に使用される Customer.io App API キーです。\n\n**App API キーを取得するには：**\n1. [Customer.io](https://fly.customer.io) にログイン\n2. [設定 > API 資格情報](https://fly.customer.io/settings/api_credentials?keyType=app) へ移動\n3. App API キーを作成またはコピー\n\n**注意：** App API キーはデータの読み取りおよびメッセージの送信に使用されます。"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "App API キー"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Track API Basic認証のパスワードとして使用されるCustomer.io Tracking APIキーです。\n\n**Tracking APIキーの確認方法：**\n1. [Customer.io](https://fly.customer.io)にログインします\n2. [設定 > API資格情報](https://fly.customer.io/settings/api_credentials)に移動します\n3. Tracking APIキーの下にAPIキーが表示されます"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "トラッキングAPIキー"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

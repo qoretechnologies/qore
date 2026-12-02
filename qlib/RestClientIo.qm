@@ -52,7 +52,7 @@ module RestClientIo {
     url = "https://qore.org";
     license = "MIT";
     # the module's own code waits between request retries with usleep()
-    # and defers thread cancellation while it completes a request (defer_thread_cancel())
+    # and defers thread cancellation while it completes or cancels a request (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
@@ -564,9 +564,24 @@ hash<RestResponseInfo> resp = f.get(30s);
             underlying stream handle to send a protocol-level cancellation (RST_STREAM,
             STOP_SENDING, etc.) and reject the internal Promise.
 
+            The cancellation completes even when the calling thread has already been cancelled or its
+            @ref Qore::Program "Program" interrupted, as when a wait for the response ends with \c THREAD-CANCELLED:
+            it runs with thread cancellation deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()"),
+            so the locks it takes cannot end it before the request is cancelled, and the request is not left running.
+            The pending cancellation is raised at the next cancellation point after this method returns.  Callers,
+            including code of a @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" Program, therefore need no
+            thread control of their own to cancel a request when a wait for it ends.
+
             @return True if the cancellation was initiated, False if already complete
         */
         bool cancel() {
+            # the module's own code, deferred for any caller: a short cleanup that takes locks but performs no
+            # remote I/O, which a pending cancellation must not interrupt
+            return defer_thread_cancel(\cancelIntern());
+        }
+
+        #! Cancels the in-flight HTTP request; called with thread cancellation deferred
+        private bool cancelIntern() {
             if (raw_future.isDone()) {
                 return False;
             }

@@ -16,7 +16,7 @@
           "message": "Версія протоколу JSON-RPC для використання (\"1.0\", \"1.1\" або \"2.0\")"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "JSON-RPC Version",
+          "source": "JSON-RPC version",
           "message": "Версія JSON-RPC"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

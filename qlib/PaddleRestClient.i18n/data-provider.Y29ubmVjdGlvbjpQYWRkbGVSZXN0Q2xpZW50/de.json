@@ -32,7 +32,7 @@
           "message": "Die Paddle-Umgebung, gegen die diese Verbindung arbeitet, was auch die Ziel-URL bestimmt.\n\n- `api`: **Produktion** - `https://api.paddle.com`\n- `sandbox-api`: **Sandbox** - `https://sandbox-api.paddle.com`\n\nDie beiden Umgebungen sind vollständig getrennt: Sie speichern unterschiedliche Daten und akzeptieren unterschiedliche API-Schlüssel, daher muss dies mit dem Schlüssel in `token` übereinstimmen.\n\nStandardmäßig ist **Sandbox** aktiv, sodass eine Verbindung, die dieses Feld nicht setzt, mit Testdaten arbeitet und nicht echte Kunden abrechnet."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Instanztyp"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Ein Paddle-API-Schlüssel (`pdl_live_apikey_…` oder `pdl_sdbx_apikey_…`), gesendet als Bearer-Token.\n\n**So erhalten Sie einen:**\n1. Melden Sie sich im Paddle-Dashboard für die Umgebung an, gegen die diese Verbindung gerichtet ist\n2. Gehen Sie zu Paddle > Entwickler-Tools > Authentifizierung\n3. Erstellen Sie einen API-Schlüssel und gewähren Sie ihm die Berechtigungen, die diese Integration benötigt\n\n**Hinweis:** Ein Schlüssel gehört nur einer Umgebung; ein Sandbox-Schlüssel wird von der Produktion abgelehnt und umgekehrt. Setzen Sie `instance_type` entsprechend."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

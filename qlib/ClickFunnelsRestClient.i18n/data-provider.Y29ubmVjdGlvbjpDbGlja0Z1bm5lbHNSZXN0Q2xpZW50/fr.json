@@ -32,7 +32,7 @@
           "message": "Le jeton Bearer de l’API ClickFunnels pour l’authentification. Générez ce jeton dans ClickFunnels sous **Liste des équipes > Votre équipe > Paramètres de l’équipe > Portail développeur**"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Le sous-domaine de l'équipe ClickFunnels utilisé pour construire l'URL de l'API. Par exemple, si votre URL ClickFunnels est `https://myteam.myclickfunnels.com`, la valeur de l'équipe est `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "Sous-domaine de l'équipe"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

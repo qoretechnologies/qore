@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <set>
@@ -280,6 +281,14 @@ DLLLOCAL inline const QoreParseOptions& qore_noted_program_parse_options(const Q
     return po;
 }
 
+//! Returns true if the given parse options restrict a functional domain that the host lends with an object (file
+//! system, network or external information; qore#7052, qore#8007)
+DLLLOCAL bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po);
+
+//! Opens the process-wide gate of the owner rules of the non-public members and methods of objects
+//! (qore_owner_rules_present; qore#8007): for a class whose code is subject to them
+DLLLOCAL void qore_open_owner_rules_gate();
+
 class SyncParseOptions {
 public:
     DLLLOCAL SyncParseOptions() : SyncParseOptions(QoreParseOptions()) {
@@ -294,9 +303,19 @@ public:
 
     //! marks the options as a Program's own: their restrictions set qore_program_restrictions_seen (qore#7052)
     DLLLOCAL void trackProgramRestrictions() {
+        // the gate of the Program's classes exists before the Program can declare one (qore#8007)
+        lent_gate = std::make_shared<std::atomic<bool>>(false);
         program_options = true;
         noteProgramOptions(loadShared());
+        // the Program has no class yet: a class that it declares opens the process-wide gate
+        openLentGate(loadShared(), false);
     }
+
+    //! the lent-domain gate of the classes of the Program (qore#8007; see qore_class_private::lent_gate)
+    /** Created by trackProgramRestrictions() (the options of a Program only), set before options that restrict a lent
+        domain are published and never cleared; the classes of the Program share it
+    */
+    std::shared_ptr<std::atomic<bool>> lent_gate;
 
     //! returns the Program kinds that its options have ever had (a mask of ProgramOptionsSeen) (qore#7052)
     /** Monotonic: a kind is set when the options gain it, and never cleared; read with one relaxed load where a call
@@ -446,6 +465,20 @@ private:
     //! the kinds that the options of the Program have had (see optionsSeen())
     std::atomic<unsigned> options_seen{0};
 
+    //! sets the lent-domain gate of the Program's classes if the options restrict a lent domain (qore#8007)
+    /** @param classes_exist the Program can have classes already, whose code the process-wide gate of the owner rules
+        (qore_owner_rules_present) must be open for: it is opened first; else a class that the Program declares opens it
+        when it takes the gate (qore_program_lent_gate())
+    */
+    DLLLOCAL void openLentGate(const QoreParseOptions& po, bool classes_exist) {
+        if (lent_gate && !lent_gate->load(std::memory_order_relaxed) && qore_parse_options_restrict_lent_domain(po)) {
+            if (classes_exist) {
+                qore_open_owner_rules_gate();
+            }
+            lent_gate->store(true, std::memory_order_release);
+        }
+    }
+
     //! records what optionsSeen() reports for the given options of the Program
     DLLLOCAL void noteProgramOptions(const QoreParseOptions& po) {
         unsigned seen = (qore_note_program_parse_options(po) ? POS_DOMAIN_RESTRICTED : 0)
@@ -468,6 +501,15 @@ private:
         assert(!overlays.load(std::memory_order_relaxed) || q_shared_parse_options_write
             || !q_parse_overlay_find(this));
 #endif
+        // the restrictions of a Program's options open their gates before the options are published, so that code
+        // that finds them finds the gates open (qore_program_restrictions_seen, the lent-domain gate of its classes
+        // and qore_owner_rules_present; qore#8007);
+        // a gate opened for options that cannot be stored only costs a check
+        if (program_options) {
+            qore_note_program_parse_options(po);
+            // the classes that the Program declared already are subject to the owner rules from now on
+            openLentGate(po, true);
+        }
         // the insertion is never under way when the process is copied by fork() (issue #6177)
         qore_note_parse_options_stored(po);
         // the restrictions of a Program's options are noted before the options are published: a thread that sees the

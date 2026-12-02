@@ -257,7 +257,7 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The SAP S/4 Hana API key",
                     "type": "string",
                     "desc": "The SAP S/4 Hana API key",

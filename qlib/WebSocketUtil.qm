@@ -66,6 +66,9 @@ module WebSocketUtil {
     @section websocketutil_relnotes WebSocketUtil Module Release History
 
     @subsection wsu_v16 v1.6
+    - @ref ws_read_message() returns text frames as UTF-8 regardless of the socket encoding and raises
+      \c WEBSOCKET-INVALID-PAYLOAD for invalid UTF-8 in a complete text frame with no extension bits
+      (<a href="https://github.com/qoretechnologies/qore/issues/6756">issue 6756</a>)
     - @ref ws_read_message() and @ref ws_parse_frame() raise \c WEBSOCKET-FRAME-ERROR for a close frame with a
       one-byte payload, which they took as a close frame without a status code, or with a close code that a close
       frame may not have (RFC 6455 section 7.4), and \c WEBSOCKET-INVALID-PAYLOAD for a close reason that is not
@@ -345,6 +348,12 @@ hash<WsMsgInfo> h = ws_read_message(sock);
         @throw WEBSOCKET-INVALID-PAYLOAD the reason of a close frame is not valid UTF-8: the connection fails with
         @ref WSCC_InvalidData
 
+        @throw WEBSOCKET-INVALID-PAYLOAD a complete text frame with no extension bits contains invalid UTF-8.
+        Fail the connection with @ref WSCC_InvalidData.
+
+        @note Text frames use UTF-8 regardless of the socket encoding. For fragmented or extension-encoded
+        messages, validate the complete text after reassembly and extension decoding.
+
         @since WebSocketUtil 1.5 added \c rsv1, \c rsv2, \c rsv3 fields
         @since WebSocketUtil 1.6 added the \c max_frame_size parameter
     */
@@ -415,8 +424,13 @@ hash<WsMsgInfo> h = ws_read_message(sock);
         h.info{"b1"} = b1;
         if (h.op == WSOP_Close) {
             data = ws_parse_close_payload(\h, data);
-        } else if (op == WSOP_Text)
-            data = data.toString(sock.getEncoding());
+        } else if (op == WSOP_Text) {
+            string text = (data ?? binary()).toString("UTF-8");
+            if (fin && !(rsv1 || rsv2 || rsv3) && !text.isEncodingValid()) {
+                throw "WEBSOCKET-INVALID-PAYLOAD", "WebSocket text frame is not valid UTF-8";
+            }
+            data = text;
+        }
 
         #printf("DEBUG: h: %y data: %y\n", h, data);
         h.msg = data;
@@ -425,7 +439,8 @@ hash<WsMsgInfo> h = ws_read_message(sock);
 
     #! Parses a WebSocket frame from binary data
     /** @param buf the binary data containing the WebSocket frame
-        @param encoding the character encoding to use for text messages
+        @param encoding the encoding to assign to a text frame's payload (default: UTF-8). The caller is responsible
+        for checking the text's validity after reassembly and extension decoding.
 
         @return a hash with the following keys:
         - \c op: the operation code (one of @ref opcodes)

@@ -286,7 +286,7 @@ public class BitbucketRestConnection inherits RestClient::RestConnection {
                     "default_value": BitbucketRestClientBase::DefaultPingPath,
                 }),
                 "token": connection_option_override(RestConnection::ConnectionScheme.options."token", {
-                    "display_name": "Access Token",
+                    "display_name": "Access token",
                     "short_desc": "A Bitbucket repository, project or workspace access token",
                     "desc": "A Bitbucket access token, sent as a bearer token.\n\n"
                         "**To obtain one:** open the repository, project or workspace **Settings > "

@@ -16,7 +16,7 @@
           "message": "Tajný klíč Stripe (`sk_live_…` nebo `sk_test_…`) nebo omezený klíč (`rk_live_…` nebo `rk_test_…`), odesílaný jako token Bearer.\n\n**Jak získat:**\n1. Přihlaste se do řídicího panelu Stripe\n2. Přejděte na Vývojáři > Klíče API\n3. Zobrazte tajný klíč nebo vytvořte omezený klíč omezený na prostředky potřebné této integraci\n\n**Poznámka:** klíč v režimu testu vidí pouze testovací data, což ho činí správnou volbou při vývoji integrace. Nechte ho prázdný, pokud se ověřujete pomocí OAuth2 toku Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "ID účtu Stripe Connect (`acct_…`), kterým každý požadavek přes tuto připojení působí jako zástupce, odesílaný v hlavičce `Stripe-Account`.\n\nNechte to prázdné, pokud pracujete s vlastním účtem. Nastavte, pokud platforma spravuje jeden připojený účet prostřednictvím této připojení; pokud platforma pracuje s mnoha účty, měla by toto pole nechat prázdné a účet poskytovat na úrovni jednotlivých požadavků."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Propojený účet"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Verze API Stripe odesílaná v hlavičce `Stripe-Version` s každým požadavkem.\n\nStripe mění strukturu odpovědí mezi verzemi, proto jsou požadavky explicitně přiřazeny k verzi, nikoli následují výchozí verzi účtu. Výchozí hodnota zde je verze, kterou popisují akce aplikace **Stripe**.\n\n**Změna této hodnoty není podporována**: přesměrování připojení na jinou verzi způsobí nesoulad mezi deklarovanými typy odpovědí a tím, co Stripe skutečně vrátí."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

@@ -16,7 +16,7 @@
           "message": "Tavily APIキー（Bearerトークンとして送信）。キーは `tvly-` で始まります。[Tavilyダッシュボード](https://app.tavily.com/) から取得してください。\n\n接続のピングは、このキーを使用したアカウントのクレジット使用状況を読み取ります。Tavilyが受け入れないキーでは、接続が正常に見えず失敗します。"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
