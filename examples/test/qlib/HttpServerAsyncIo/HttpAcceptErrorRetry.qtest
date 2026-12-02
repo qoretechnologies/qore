@@ -109,6 +109,12 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         return accept_counts{owner} ?? 0;
     }
 
+    #! True if the listener has stopped accepting connections
+    bool isStoppedAccepting(string owner) {
+        AutoReadLock al(m);
+        return stopped_accepting{owner} ?? False;
+    }
+
     #! the submission of the controller itself, which this class replaces by a record
     realSubmit(hash<auto> args, int registration) {
         HttpAsyncSocketIoController::submitAcceptOp(args.listener, args.target, args.ssl, args.cert, args.key,
@@ -196,6 +202,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("a connection is refused when published under a registration that is no longer the listener's",
             \publishTest());
         addTestCase("a connection accepted while the listener has no entry is closed", \absentTest());
+        addTestCase("a result of an earlier registration whose target was deleted neither decrements the count of nor "
+            "stops the current registration", \staleDeletedTargetTest());
         addTestCase("a connection whose listener was removed after the match is refused when it is published",
             \matchedThenRemovedTest());
         addTestCase("a result that names no registration still matches a present listener", \legacyPresentTest());
@@ -540,6 +548,53 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         hash<auto> h = ctrl.handoffs.get(HangGuard);
         assertEq(cur.registration, h.registration, "handed off with the current listener's configuration");
         assertEq(BodyLimit, h.max_request_body_size, "the stored configuration of the matched registration is used");
+        ctrl.removeListener(old.listener);
+    }
+
+    staleDeletedTargetTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        # the listener is removed and added again under the same hash (a new registration)
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+        assertTrue(cur.registration > old.registration, "the new registration is later");
+        ctrl.realSubmit(old, cur.registration);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "an operation of the current registration is counted");
+
+        # the canceled operation of the earlier registration whose target was deleted (the cancel of its removal):
+        # the registration is matched first, and a stale result decrements nothing
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"canceled": True}, old.listener, NOTHING, old.ssl, old.cert,
+            old.key, old.http_version, old.owner, old.registration);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "a canceled stale result does not decrement the current count");
+        assertFalse(ctrl.isStoppedAccepting(old.owner), "a canceled stale result does not stop the listener");
+
+        # a connection that an operation of the earlier registration accepted after its target was deleted (no value
+        # for its type, qore#7760): closed, without touching the current registration (qore#8011, qore#8199)
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            NOTHING, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection of the earlier registration is closed");
+        assertEq(1, ctrl.getAcceptCount(old.owner), "the count of the current registration is not decremented");
+        assertFalse(ctrl.isStoppedAccepting(old.owner), "the current registration keeps accepting");
+        assertEq(0, ctrl.handoffs.size(), "nothing is handed off");
+
+        # the same result for the current registration stops its accepts and refuses the connection
+        hash<auto> pair2 = socketPair();
+        on_exit pair2.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, old.listener,
+            NOTHING, old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
+        assertFalse(pair2.server.isOpen(), "the connection of the current registration is refused");
+        assertEq(0, ctrl.getAcceptCount(old.owner), "the count of the current registration is decremented");
+        assertTrue(ctrl.isStoppedAccepting(old.owner), "the current registration stops accepting");
         ctrl.removeListener(old.listener);
     }
 

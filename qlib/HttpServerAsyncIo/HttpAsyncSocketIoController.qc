@@ -3895,7 +3895,7 @@ public class HttpAsyncSocketIoController {
         # a deleted target can serve no connection: the listener accepts no more (qore#8011); tested first, while
         # the parameter needs no reload, with the handling in a method of its own, out of the path of every accept
         if (!target) {
-            endAcceptOfDeletedTarget(result, owner);
+            endAcceptOfDeletedTarget(result, owner, registration);
             return;
         }
 
@@ -4064,24 +4064,52 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles the result of an accept of a listener whose async target was deleted (qore#8011)
-    /** As handleAcceptResult() (keep in step): the outstanding accept count is decremented, and unless the operation
-        was canceled, the accepted connection is refused (see refuseAcceptOfDeletedObject()); a method of its own, so
-        that its code is out of the path of every accept
+    /** As handleAcceptResult() (keep in step): the registration of the listener that the result is for is matched
+        under the lock first; the outstanding accept count is decremented only for the current registration, and
+        unless the operation was canceled, the accepted connection of the current registration is refused (see
+        refuseAcceptOfDeletedObject()).  The result of an operation of an earlier registration of the listener, which
+        was removed and added again under the same hash with another target (qore#8199), is not the current
+        listener's (stale): it decrements no count, does not stop the current registration's accepts, and its
+        accepted connection is closed.  A method of its own, so that its code is out of the path of every accept
 
         @param result the result of the accept operation
         @param owner the hash that the listener is registered with
+        @param registration the registration of the listener that the operation was submitted for; \c 0 for the
+        current registration
     */
-    private:internal endAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner) {
+    private:internal endAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner, int registration) {
+        bool stale = False;
         {
             AutoWriteLock al(m);
-            int cnt = accept_counts{owner} ?? 0;
-            if (cnt > 0) {
-                accept_counts{owner} = cnt - 1;
+            *hash<HttpListenerInfo> li = listeners{owner};
+            stale = registration && li && li.registration != registration;
+            if (!stale) {
+                int cnt = accept_counts{owner} ?? 0;
+                if (cnt > 0) {
+                    accept_counts{owner} = cnt - 1;
+                }
             }
         }
-        if (!result.canceled) {
-            refuseAcceptOfDeletedObject(result, owner, "async target");
+        if (result.canceled) {
+            return;
         }
+        if (stale) {
+            # the connection was accepted by an operation of an earlier registration of the listener: it is not
+            # served, and the current registration keeps accepting (see the stale branch of handleAcceptResult())
+            if (!result.ex) {
+                try {
+                    *Socket conn = result.spop.getOutput().sock;
+                    if (conn) {
+                        conn.close();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            logAcceptSafe(LoggerLevel::DEBUG, "closed a connection accepted for an earlier registration of listener "
+                "%y, whose async target was deleted", owner);
+            return;
+        }
+        refuseAcceptOfDeletedObject(result, owner, "async target");
     }
 
     #! Refuses a connection that a listener whose async target or listening socket was deleted has accepted
