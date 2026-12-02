@@ -829,6 +829,16 @@ public:
     */
     DLLLOCAL void waitForOwnerIdle(const std::string& owner);
 
+    //! Waits until no callback of an operation of the given application is queued or being processed (qore#6750)
+    /** For flushCallbacks() called by sandboxed code, which waits only for the callbacks of its own application.
+        Like waitForIdle(), it does not wait for continuePoll() calls.  Called on a worker of this dispatcher (in a
+        callback, or in a destructor that a callback runs), it returns at once, as waitForOwnerIdle() does, as the
+        worker's own callback, or that of another worker of the application that waits for it, cannot end meanwhile
+
+        @param app_id the application (see AsyncIoControllerPriv::callerAppId())
+    */
+    DLLLOCAL void waitForAppIdle(qore_program_id_t app_id);
+
     //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
     static constexpr int DEFAULT_WORKER_CAP = 512;
 
@@ -897,6 +907,8 @@ private:
     */
     std::unordered_map<std::string, int> shutting_down_owners;
     std::unordered_map<std::string, int> active_per_owner;     //!< Per-owner in-flight callback count
+    //! Per-application count of the callbacks (not continuePoll() calls) that workers process; see waitForAppIdle()
+    std::unordered_map<qore_program_id_t, int> active_per_app;
     QoreCondition owner_idle_cond;              //!< Signaled when an owner's active count reaches zero
     QoreThreadLock qore_continue_poll_lock;     //!< Serializes Qore-level continuePoll() dispatch
 
@@ -1354,8 +1366,25 @@ public:
     //! Wait for all pending onComplete/abort callbacks to be processed
     /** Call after cancelByOwner() to ensure all cancelled operation callbacks
         have been delivered before stopping thread pools that depend on them.
+
+        Sandboxed code waits only for the callbacks of the operations of its own application (qore#6750)
     */
     DLLLOCAL void flushCallbacks();
+
+    //! Open question 4: refuses flushCallbacks() and waitForProcessing() to sandboxed code if they are not scoped
+    /** Sandboxed code waits only for its own application's callbacks and submissions (the default answer); the other
+        answer refuses both calls to it with \c PERMISSION-DENIED
+
+        @return 0 if the call may proceed, -1 if an exception was raised
+    */
+    DLLLOCAL static int checkSandboxedWait(const char* api, ExceptionSink* xsink);
+
+    //! Returns true if the calling code gets only the settings of the controller, and no information about its
+    //! operations or threads (qore#6750)
+    /** Code with a restricted view of the threads of the process (qore_get_thread_visibility(): restricted code,
+        code of a tenant, library code acting for code restricted from thread information)
+    */
+    DLLLOCAL static bool callerGetsSettingsOnly();
 
     //! Wait for in-flight callbacks belonging to a specific owner to drain
     /** Narrowed-scope companion to @ref flushCallbacks() that only waits for
@@ -1398,7 +1427,9 @@ public:
     DLLLOCAL bool waitReady(int timeout_ms, ExceptionSink* xsink);
 
     //! Wait until the I/O thread has processed all currently submitted operations
-    /** @param timeout_ms timeout in ms; 0 = wait forever
+    /** Sandboxed code waits only for the submissions of its own application (qore#6750)
+
+        @param timeout_ms timeout in ms; 0 = wait forever
         @param xsink for exception handling
         @return true if all submitted operations have been processed
     */
@@ -2625,6 +2656,9 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
+        //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
+        //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
+        std::unordered_map<qore_program_id_t, int> app_submit_seq;
         std::unordered_map<std::string, int> socket_refcounts;
 
         //! Socket hashes that need re-polling
@@ -2985,6 +3019,25 @@ private:
         operation
     */
     DLLLOCAL static AioAppRestriction cancelRestriction(bool& none);
+
+    //! Records the sequence number of a submission of an application to an I/O thread; call with \c m held
+    /** For waitForProcessing() called by sandboxed code (qore#6750); the entries of the submissions that the thread has
+        processed are dropped when there are many, so that the record does not grow with the applications that come
+        and go
+    */
+    DLLLOCAL static void noteAppSubmit(IoThreadContext& t, qore_program_id_t app_id, int seq) {
+        if (t.app_submit_seq.size() >= 64) {
+            int processed = t.processed_seq.load(std::memory_order_acquire);
+            for (auto i = t.app_submit_seq.begin(); i != t.app_submit_seq.end();) {
+                if (i->second <= processed) {
+                    i = t.app_submit_seq.erase(i);
+                } else {
+                    ++i;
+                }
+            }
+        }
+        t.app_submit_seq[app_id] = seq;
+    }
 
     //! Returns the timers that the calling code may cancel by ID (qore#7010)
     DLLLOCAL static AioTimerRestriction timerCancelRestriction();

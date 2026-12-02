@@ -4686,7 +4686,8 @@ private:
 };
 
 // acquires a TID and thread entry, returns -1 if not successful
-DLLLOCAL int get_thread_entry(bool reuse_last = false);
+//! takes a TID for a new thread; \a creator is the code that starts it on its own behalf (qore#6750)
+DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator());
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();

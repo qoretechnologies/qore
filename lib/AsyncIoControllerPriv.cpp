@@ -3900,6 +3900,32 @@ void QoreCallDispatcher::waitForOwnerIdle(const std::string& owner) {
     }
 }
 
+void QoreCallDispatcher::waitForAppIdle(qore_program_id_t app_id) {
+    // a worker's own callback, or that of another worker of the application that waits for it, cannot end while the
+    // worker waits (see waitForOwnerIdle())
+    if (on_callback_worker) {
+        return;
+    }
+    AutoLocker al(m);
+    while (true) {
+        auto it = active_per_app.find(app_id);
+        bool pending = it != active_per_app.end() && it->second > 0;
+        if (!pending) {
+            for (const auto& qi : async_queue) {
+                if (qi.type != DT_CONTINUE_POLL && qi.app_pgm_id == app_id) {
+                    pending = true;
+                    break;
+                }
+            }
+        }
+        if (!pending) {
+            break;
+        }
+        // the end of each item broadcasts idle_cond
+        idleWait();
+    }
+}
+
 void QoreCallDispatcher::workerEntry(ExceptionSink* xsink, void* arg) {
     QoreCallDispatcher* self = static_cast<QoreCallDispatcher*>(arg);
     self->workerLoop(xsink);
@@ -3969,6 +3995,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             } else {
                 // the callback of this worker, which waitForIdle() called on this worker does not wait for
                 counted_callback_dispatcher = this;
+                // the callbacks of an application, which waitForAppIdle() waits for (qore#6750)
+                if (async_item.app_pgm_id && async_item.app_pgm_id != QORE_NO_PROGRAM_ID) {
+                    ++active_per_app[async_item.app_pgm_id];
+                }
             }
             // Track per-program active count for targeted flush
             if (async_item.pgm) {
@@ -4624,6 +4654,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 --active_continue_poll;
             } else {
                 counted_callback_dispatcher = nullptr;
+                if (async_item.app_pgm_id && async_item.app_pgm_id != QORE_NO_PROGRAM_ID) {
+                    auto it = active_per_app.find(async_item.app_pgm_id);
+                    if (it != active_per_app.end() && --it->second <= 0) {
+                        active_per_app.erase(it);
+                    }
+                }
             }
             if (async_item.pgm) {
                 auto it = active_per_program.find(async_item.pgm);
@@ -5169,8 +5205,29 @@ void AsyncIoControllerPriv::stopThreadPool(ExceptionSink* xsink) {
     }
 }
 
+int AsyncIoControllerPriv::checkSandboxedWait(const char* api, ExceptionSink* xsink) {
+    // Open question 4 (qore#6750): true scopes the waits of sandboxed code to its own application; false refuses them
+    constexpr bool scoped = true;
+    if (scoped || !qore_caller_is_sandboxed()) {
+        return 0;
+    }
+    xsink->raiseException("PERMISSION-DENIED", "%s cannot be called by code that is sandboxed or acts for sandboxed "
+        "code, as it waits for the work of every caller of the process-wide async I/O controller", api);
+    return -1;
+}
+
+bool AsyncIoControllerPriv::callerGetsSettingsOnly() {
+    return qore_get_thread_visibility().restricted;
+}
+
 void AsyncIoControllerPriv::flushCallbacks() {
     if (forked()) {
+        return;
+    }
+    // sandboxed code waits only for the callbacks of its own application's operations (qore#6750)
+    bool none = false;
+    AioAppRestriction restrict_app = cancelRestriction(none);
+    if (none) {
         return;
     }
     // Take a reference on the controller so the dispatcher can't be
@@ -5182,7 +5239,11 @@ void AsyncIoControllerPriv::flushCallbacks() {
         cd = call_dispatcher;
     }
     if (cd) {
-        cd->waitForIdle();
+        if (restrict_app.restricted) {
+            cd->waitForAppIdle(restrict_app.app_id);
+        } else {
+            cd->waitForIdle();
+        }
     }
     ExceptionSink xsink;
     deref(&xsink);
@@ -5853,6 +5914,10 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 // tombstone (SubmitOp accept gate).
                 ++submit_seq;
                 cmd.seq_at_push = ++target->submit_seq;
+                // for waitForProcessing() called by sandboxed code, which waits for its own submissions (qore#6750)
+                if (app_id && app_id != QORE_NO_PROGRAM_ID) {
+                    noteAppSubmit(*target, app_id, cmd.seq_at_push);
+                }
                 if (readsCommands(*target)) {
                     target->cmdq.push(std::move(cmd));
                 } else {
@@ -8308,10 +8373,18 @@ bool AsyncIoControllerPriv::waitForProcessing(int timeout_ms, ExceptionSink* xsi
             "waitForProcessing() cannot be called from the async I/O thread");
         return false;
     }
+    // sandboxed code waits only for the submissions of its own application (qore#6750); resolved before the lock, as
+    // it takes the sandbox's own locks
+    bool none = false;
+    AioAppRestriction restrict_app = cancelRestriction(none);
 
     AutoLocker al(m);
     if (!anyThreadRunning()) {
         return false;
+    }
+    if (none) {
+        // sandboxed code that runs for no known application has submitted nothing that it can wait for
+        return true;
     }
     // Snapshot per-thread submit counters under m so each target reflects all
     // submits visible at call time on its respective queue.  We then wait
@@ -8322,7 +8395,12 @@ bool AsyncIoControllerPriv::waitForProcessing(int timeout_ms, ExceptionSink* xsi
     // sibling thread's cmdq.
     std::vector<int> targets(io_threads.size());
     for (size_t i = 0; i < io_threads.size(); ++i) {
-        targets[i] = io_threads[i]->submit_seq.load(std::memory_order_acquire);
+        if (restrict_app.restricted) {
+            auto it = io_threads[i]->app_submit_seq.find(restrict_app.app_id);
+            targets[i] = it == io_threads[i]->app_submit_seq.end() ? 0 : it->second;
+        } else {
+            targets[i] = io_threads[i]->submit_seq.load(std::memory_order_acquire);
+        }
     }
     auto allDone = [&]() -> bool {
         for (size_t i = 0; i < io_threads.size(); ++i) {
@@ -11185,6 +11263,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             // of the commands pushed to it and by waitForProcessing()
             t.submit_seq.store(0, std::memory_order_relaxed);
             t.processed_seq.store(0, std::memory_order_relaxed);
+            t.app_submit_seq.clear();
             if (!anyThreadRunning()) {
                 submit_seq = 0;
             }

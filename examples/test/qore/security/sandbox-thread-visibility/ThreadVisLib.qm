@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! library code that reports on the threads of the process for its callers (qore#6750)
+module ThreadVisLib {
+    version = "1.0";
+    desc = "thread introspection on behalf of the caller, for sandbox-thread-visibility.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ThreadVisLib {
+#! the threads of the process as the caller may see them
+public list<int> sub thread_ids() {
+    return thread_list();
+}
+
+#! the number of threads of the process as the caller may see them
+public int sub thread_count() {
+    return num_threads();
+}
+
+#! the TIDs of the call stacks of the process as the caller may see them
+public list<string> sub stack_tids() {
+    return keys get_all_thread_call_stacks();
+}
+
+#! the name of a thread as the caller may see it
+public *string sub thread_name(int tid) {
+    return get_thread_name(tid);
+}
+}

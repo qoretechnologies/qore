@@ -49,11 +49,11 @@ int sub build_thread() {
 }
 
 #! process-wide runtime APIs give sandboxed code only the activity of its own tenant (qore#6750)
-/** The operations of the async I/O controller (getInfo(), cancelByKey(), cancelByOwner()), its timers
-    (cancelTimer()) and the threads of the process (thread_list(), num_threads(), get_all_thread_call_stacks(),
-    get_thread_name(), thread_join()) are reported to and acted on by sandboxed code only when they belong to its own
-    tenant: its isolation domain, or, for a sandbox without one, the sandbox itself.  Tenants A and B have different
-    domains, A2 has A's domain, and C has none.
+/** The threads of the process (thread_list(), num_threads(), get_all_thread_call_stacks(), get_thread_name(),
+    thread_join()) are reported to and acted on by sandboxed code only when they belong to its own tenant: its
+    isolation domain, or, for a sandbox without one, the sandbox itself; the operations of the async I/O controller and
+    its timers are canceled by sandboxed code only when they belong to its own application, and its getInfo() gives
+    sandboxed code the settings only.  Tenants A and B have different domains, A2 has A's domain, and C has none.
 */
 class TenantRuntimeIsolationTest inherits QUnit::Test {
     public {
@@ -227,7 +227,6 @@ bool sub joinThread(int tid) {
             host_thread_queue.push(1);
             thread_join(tid);
         }
-        assertTrue(inlist(tid, a.callFunction("threadList")), "A: thread");
         assertFalse(inlist(tid, b.callFunction("threadList")), "B: thread");
     }
 

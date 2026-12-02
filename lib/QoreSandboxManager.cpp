@@ -1486,6 +1486,12 @@ std::string qore_sandbox_tenant_id(const QoreSandboxManager* sm, const std::stri
     if (domain.empty() && build_domain) {
         domain = *build_domain;
     }
+    // code that the sandboxes of more than one tenant govern belongs to no tenant: it is given a tenant of its own that
+    // nothing else has, so that it sees nothing that is kept for a tenant (fails closed; qore#6750)
+    if (qore_isolation_domain_is_mixed(domain)) {
+        static std::atomic<uint64_t> mixed_serial{0};
+        return "x:" + std::to_string(++mixed_serial);
+    }
     if (!domain.empty()) {
         return "d:" + domain;
     }

@@ -107,6 +107,17 @@ static QoreHashNode* q_get_all_call_stacks_for_caller() {
     return rv;
 }
 
+// Open question 3 of qore#6750: what thread_join() does for a TID that the calling code may not see.  The answer
+// taken: the thread does not exist for the calling code, which gets True at once, as for a thread that has terminated
+// (get_thread_name() returns NOTHING and cancel_thread() False for it); the other answer would raise THREAD-JOIN-ERROR
+// here, which tells the caller that the TID is in use.  Returns 0 if the join returns True at once, -1 if an
+// exception was raised
+static int q_thread_join_invisible(int64 tid, ExceptionSink* xsink) {
+    static_cast<void>(tid);
+    static_cast<void>(xsink);
+    return 0;
+}
+
 // thread function for call_async
 static void call_async_thread(ExceptionSink* xsink, void* arg) {
     CallAsyncParams* params = static_cast<CallAsyncParams*>(arg);
@@ -347,9 +358,12 @@ int num = num_threads();
 
     @note a thread whose work has ended is counted until its teardown is complete, which is after any
     @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) counts only the threads that it may see (see @ref sandbox_runtime_introspection)
 */
 int num_threads() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
-    // sandboxed code counts the threads of its own tenant (qore#6750)
+    // restricted code counts the threads that it may see (qore#6750)
     return qore_get_visible_thread_count();
 }
 
@@ -393,14 +407,18 @@ assert(!thread_list().find(tid));
     @note the function can be interrupted by thread cancellation or a Program interrupt like other blocking
     operations
 
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets @ref True "True" at once for the TID of a thread that it may not see,
+    which does not exist for it (see @ref sandbox_runtime_introspection)
+
     @since %Qore 3.0
 */
 bool thread_join(int tid, *timeout limit) [dom=THREAD_CONTROL] {
-    // a thread of another tenant does not exist for sandboxed code, as for thread_list() (qore#6750)
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750)
     {
-        std::string tenant = qore_caller_tenant_id();
-        if (!tenant.empty() && !qore_thread_visible_to((int)tid, tenant)) {
-            return true;
+        QoreThreadVisibility vis = qore_get_thread_visibility();
+        if (vis.restricted && !qore_thread_visible_to((int)tid, vis)) {
+            return q_thread_join_invisible(tid, xsink) ? false : true;
         }
     }
     int64 ms = limit == 0 ? -1 : (limit < 0 ? 0 : limit);
@@ -436,6 +454,10 @@ list<int> l = thread_list();
 
     @note a thread whose work has ended stays in the list until its teardown is complete, which is after any
     @ref on_exit code has run; use @ref thread_join() to wait until a thread is gone (see the teardown order there)
+
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets only the threads that it may see: its own, those that code of its
+    tenant started, and those that run code of its %Program (see @ref sandbox_runtime_introspection)
 */
 list<int> thread_list() [flags=RET_VALUE_ONLY;dom=THREAD_INFO] {
     return get_thread_list();
@@ -791,6 +813,11 @@ foreach string tid in (cs.keyIterator()) {
     }
 }
     @endcode
+
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets only the call stacks of the threads that it may see, and the call stack
+    of a thread that it sees because it runs code of its %Program only from the outermost frame of that code inward
+    (see @ref sandbox_runtime_introspection)
 
     @since %Qore 0.8.12 as a replacement for deprecated camel-case getAllThreadCallStacks()
 */
@@ -1409,13 +1436,17 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
     @return the name of the thread, or @ref nothing if no thread with the given ID is active, if the thread has no
     name, or if the current platform does not support thread names
 
+    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
+    restricted from thread information) gets @ref nothing for a thread that it may not see (see
+    @ref sandbox_runtime_introspection)
+
     @since %Qore 3.0
 */
 *string get_thread_name(softint tid) [dom=THREAD_INFO;flags=RET_VALUE_ONLY] {
-    // a thread of another tenant does not exist for sandboxed code, as for thread_list() (qore#6750)
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750)
     {
-        std::string tenant = qore_caller_tenant_id();
-        if (!tenant.empty() && !qore_thread_visible_to((int)tid, tenant)) {
+        QoreThreadVisibility vis = qore_get_thread_visibility();
+        if (vis.restricted && !qore_thread_visible_to((int)tid, vis)) {
             return QoreValue();
         }
     }
@@ -1520,7 +1551,8 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     cancellation check point.
 
     @return @ref True if the cancellation request was delivered, @ref False if the thread
-    was not found (it has not been started, or it has already finished)
+    was not found (it has not been started, or it has already finished), or if the calling code has a restricted view
+    of the process and may not see the thread (see @ref sandbox_runtime_introspection)
 
     @throw THREAD-CANCEL-ERROR cannot cancel the current thread (use \c throw instead);
     thrown also when \a thread_id <= 0
@@ -1564,6 +1596,14 @@ bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_C
     if (thread_id <= 0) {
         return xsink->raiseException("THREAD-CANCEL-ERROR",
             "cannot cancel TID " QLLD "", (int64)thread_id), false;
+    }
+    // a thread that the calling code may not see does not exist for it, as for thread_list(): no request is delivered
+    // (qore#6750)
+    {
+        QoreThreadVisibility vis = qore_get_thread_visibility();
+        if (vis.restricted && !qore_thread_visible_to((int)thread_id, vis)) {
+            return false;
+        }
     }
     int rc = qore_cancel_thread(thread_id, reason ? reason->c_str() : nullptr);
     return rc == 0;
