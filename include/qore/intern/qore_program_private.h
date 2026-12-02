@@ -3896,8 +3896,12 @@ public:
         refused once module Programs are closed even if the thread holds a metadata entry in tidmap
         @param allow_closed_promotion if true (only for takeModuleThreadCount() promoting an already-held uncounted
         entry), bypasses the module-closed check so an in-flight foreign uncounted holder can promote its entry
+
+        Out of line, as it was before the fast entry: inlined into its callers (QoreReferenceProgramHelper), its two
+        calls kept more values live across them, which made the callers save more registers also on the path that
+        enters no Program (a reference to a lvalue of the current Program: 6 more instructions per use)
     */
-    DLLLOCAL bool enterWithoutContext(int tid, bool allow_existing_tidmap = true,
+    DLLLOCAL QORE_INTERN_NOINLINE bool enterWithoutContext(int tid, bool allow_existing_tidmap = true,
             bool allow_closed_promotion = false) {
         // allow_closed_promotion promotes an uncounted entry into a module's Program, which takes the lock
         FastEntryResult fast = FER_LOCKED;
