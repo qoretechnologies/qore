@@ -188,8 +188,16 @@ protected:
         with fork() while a thread of the parent was changing them; see forkCheckUnlocked()
     */
     std::unique_ptr<int[]> tid_list;
-    thread_use_t tmap;        // map from tids to pool index
-    free_list_t free_list;
+    //! the pool index of the connection that each thread holds, by TID; protected by the pool lock
+    /** A child process created with fork() gives up the inherited map without any operation on it; mutable, as an
+        inherited map is given up when it is first read; see QoreDbiForkContainer
+    */
+    mutable QoreDbiForkContainer<thread_use_t> tmap;
+    //! the indexes of the free connections; protected by the pool lock
+    /** A child process created with fork() gives up the inherited list without any operation on it; see
+        QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<free_list_t> free_list;
 
     unsigned min,
         max,
@@ -338,7 +346,22 @@ public:
 #endif
         QoreThreadLock::reinitAfterFork();
         wait_count = 0;
+        // a thread of the parent can have been changing them: they are given up when the pool is next used
+        tmap.markInherited();
+        free_list.markInherited();
     }
+
+#ifdef DEBUG
+    //! for tests: the pool index of the connection that each thread holds; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<thread_use_t>& dbgThreadMap() {
+        return tmap;
+    }
+
+    //! for tests: the indexes of the free connections; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<free_list_t>& dbgFreeList() {
+        return free_list;
+    }
+#endif
 
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
@@ -497,7 +520,8 @@ public:
         if (fork_generation != qore_fork_get_generation()) {
             return false;
         }
-        return tmap.find(q_gettid()) != tmap.end();
+        const thread_use_t* tm = tmap.peek();
+        return tm && tm->find(q_gettid()) != tm->end();
     }
 
     DLLLOCAL QoreHashNode* getConfigHash(ExceptionSink* xsink);

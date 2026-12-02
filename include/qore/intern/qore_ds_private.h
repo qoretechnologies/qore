@@ -623,19 +623,12 @@ struct qore_ds_private : public QoreDbiForkObject {
     typedef std::map<std::string, const TypedHashDecl*> typed_result_hashdecl_cache_t;
     //! the typed result hashdecls minted for the connection's result shapes, by shape signature; protected by m
     /** Created with the first hashdecl and destroyed when the cache is cleared (see getTypedResultHashDecl() and
-        clearTypedResultHashDeclCache()).  The map is held by pointer so that a child process created with fork() can
-        give up an inherited map without any operation on it (not even a swap, which writes to its root node): a thread
-        of the parent can have left it inconsistent or partly freed
+        clearTypedResultHashDeclCache()).  A child process created with fork() gives up the inherited map without any
+        operation on it, also for a closed datasource: a thread of the parent can have been changing it when the
+        process was copied (between the insertion of a node and the assignment of its hashdecl, or while releasing the
+        hashdecls with the connection closed already); see QoreDbiForkContainer
     */
-    std::unique_ptr<typed_result_hashdecl_cache_t> typed_result_hashdecl_cache;
-    //! true if typed_result_hashdecl_cache is the copy that a child process created with fork() inherited
-    /** Set by forkChild() in the child, before any other thread of the child runs, also for a closed datasource;
-        otherwise protected by m.  A thread of the parent can have been changing the cache when the process was copied
-        (between the insertion of a node and the assignment of its hashdecl, or while releasing the hashdecls with
-        the connection closed already), so the copy is given up without being traversed before the child reads,
-        clears or destroys the cache; see discardInheritedTypedResultHashDeclCache()
-    */
-    bool typed_result_hashdecl_cache_inherited = false;
+    QoreDbiForkContainer<typed_result_hashdecl_cache_t> typed_result_hashdecl_cache;
 
     //! returns the autocommit flag; see autocommit
     DLLLOCAL bool getAutoCommit() const {
@@ -702,9 +695,10 @@ struct qore_ds_private : public QoreDbiForkObject {
         forkUnregister();
         assert(!pending_opt_setter);
         assert(!private_data);
-        assert(stmt_set.empty());
+        // an inherited container is not read (see QoreDbiForkContainer)
+        assert(stmt_set.emptyOrInherited());
         // the driver data of destroyed statements is closed with the connection
-        assert(orphan_stmts.empty());
+        assert(orphan_stmts.emptyOrInherited());
         clearTypedResultHashDeclCache();
         ExceptionSink xsink;
         clearCheckedTargets();
@@ -721,12 +715,15 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     //! initializes the lock again in a child process created with fork(); see QoreDbiForkObject
-    /** The typed result hashdecl cache is marked as inherited without being touched; see
-        typed_result_hashdecl_cache_inherited
+    /** The containers that a thread of the parent can have been changing (the typed result hashdecl cache and the
+        statement containers) are marked as inherited without being touched, also for a closed datasource; see
+        QoreDbiForkContainer
     */
     DLLLOCAL void forkChild() noexcept override {
         m.reinitAfterFork();
-        typed_result_hashdecl_cache_inherited = true;
+        typed_result_hashdecl_cache.markInherited();
+        stmt_set.markInherited();
+        orphan_stmts.markInherited();
     }
 
     //! returns true if the connection is open and was opened by an ancestor of this process
@@ -975,16 +972,6 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL void statementExecuted(int rc);
 
     DLLLOCAL void clearTypedResultHashDeclCache();
-
-    //! gives up the typed result hashdecl cache that a child process created with fork() inherited; caller holds m
-    /** The pointer to the inherited map is kept reachable until the process ends (see qore_dbi_keep_abandoned())
-        without any operation on the map (it can have been copied in the middle of an update or of its destruction);
-        its hashdecls are not released.  The cache that the child fills afterwards is its own and is cleared normally.
-        If the pointer cannot be kept (an allocation error), nothing is changed and the cache stays marked as inherited.
-
-        @return true if an inherited cache was given up, false if the cache is the process's own
-    */
-    DLLLOCAL bool discardInheritedTypedResultHashDeclCache();
 
     DLLLOCAL const TypedHashDecl* getTypedResultHashDecl(const char* driver_name, const std::string& signature,
             const qore_dbi_typed_result_members_t& members, ExceptionSink* xsink);
@@ -1302,15 +1289,19 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     DLLLOCAL void addStatement(QoreSQLStatement* stmt) {
         QoreDsLock al(m);
-        assert(stmt_set.find(stmt) == stmt_set.end());
-        stmt_set.insert(stmt);
+        stmt_set_t& set = stmt_set.get();
+        assert(set.find(stmt) == set.end());
+        set.insert(stmt);
     }
 
     DLLLOCAL void removeStatement(QoreSQLStatement* stmt) {
         QoreDsLock al(m);
-        stmt_set_t::iterator i = stmt_set.find(stmt);
-        if (i != stmt_set.end())
-            stmt_set.erase(i);
+        if (stmt_set_t* set = stmt_set.peek()) {
+            stmt_set_t::iterator i = set->find(stmt);
+            if (i != set->end()) {
+                set->erase(i);
+            }
+        }
     }
 
     //! takes the driver data of a statement that is destroyed in a thread that does not hold this connection
@@ -1320,6 +1311,18 @@ struct qore_ds_private : public QoreDbiForkObject {
         connection is closed, so that the driver is only ever called for the connection by that thread.
     */
     DLLLOCAL void adoptStatementData(QoreSQLStatement* stmt);
+
+#ifdef DEBUG
+    //! for tests: the set of active statements; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<stmt_set_t>& dbgStatementSet() {
+        return stmt_set;
+    }
+
+    //! for tests: the placeholders of the driver data of destroyed statements; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<std::vector<SQLStatement*>>& dbgOrphanStatements() {
+        return orphan_stmts;
+    }
+#endif
 
     //! closes the driver data of destroyed statements that the connection holds; called by the thread holding it
     DLLLOCAL void closeOrphans(ExceptionSink* xsink) {
@@ -1367,12 +1370,15 @@ struct qore_ds_private : public QoreDbiForkObject {
     // @param clear if true then clears the statements' datasource ptrs and the stmt_set, if false, does not
     DLLLOCAL void transactionDone(bool clear, bool close, ExceptionSink* xsink) {
         QoreDsLock al(m);
-        for (stmt_set_t::iterator i = stmt_set.begin(), e = stmt_set.end(); i != e; ++i) {
-            //printd(5, "qore_ds_private::transactionDone() this: %p stmt: %p clear: %d close: %d\n", this, *i, clear, close);
-            (*i)->transactionDone(clear, close, xsink);
+        if (stmt_set_t* set = stmt_set.peek()) {
+            for (stmt_set_t::iterator i = set->begin(), e = set->end(); i != e; ++i) {
+                //printd(5, "qore_ds_private::transactionDone() this: %p stmt: %p clear: %d close: %d\n", this, *i, clear, close);
+                (*i)->transactionDone(clear, close, xsink);
+            }
+            if (clear) {
+                set->clear();
+            }
         }
-        if (clear)
-            stmt_set.clear();
         orphansDone(close, xsink);
     }
 
@@ -1558,11 +1564,16 @@ struct qore_ds_private : public QoreDbiForkObject {
             const qore_ds_pool_record& rec);
 
 private:
-    // set of active SQLStatements on this datasource
-    stmt_set_t stmt_set;
-    // placeholders holding the driver data of statements destroyed in another thread than the one holding this
-    // connection; protected by m, and closed by the thread holding the connection when its transaction ends
-    std::vector<SQLStatement*> orphan_stmts;
+    //! the active SQLStatements of this datasource; protected by m
+    /** A child process created with fork() gives up the inherited set without any operation on it; see
+        QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<stmt_set_t> stmt_set;
+    //! placeholders with the driver data of statements destroyed in another thread than the one holding the connection
+    /** Protected by m, and closed by the thread holding the connection when its transaction ends; a child process
+        created with fork() gives up the inherited list without any operation on it (see QoreDbiForkContainer)
+    */
+    QoreDbiForkContainer<std::vector<SQLStatement*>> orphan_stmts;
 
     //! closes the placeholders (or frees their handles if \a close is false); called with m held
     DLLLOCAL void orphansDone(bool close, ExceptionSink* xsink);
