@@ -1912,6 +1912,41 @@ extern "C" DLLEXPORT void qore_rt_dbg_synthetic_block_step(const char* file, int
     tlpd->dbgSyntheticBlockStep(dbg_block, xsink);
 }
 
+//! Stores the runtime location and the statement of a step event of native code (see qore_rt_dbg_step_event())
+static void qore_rt_dbg_store_event_location(const QoreProgramLocation* loc, const AbstractStatement* statement) {
+    if (!loc && !statement) {
+        return;
+    }
+    RuntimeLocationCache cache = get_runtime_location_cache();
+    if (loc) {
+        *cache.loc_ptr = loc;
+    }
+    if (statement) {
+        *cache.stmt_ptr = statement;
+    }
+}
+
+// The step event of a statement of native code with the stores around it, in the cold block of the step hook
+// (QoreIRToLLVM::emitDebugStepHook(), qore#8186): stores the event location and the frame's statement if given, makes
+// the event (qore_rt_dbg_step()), and returns true if an exception or a thread exit is pending afterwards, which the
+// native code branches on, as the code made the stores and the test of the sink itself before
+extern "C" DLLEXPORT bool qore_rt_dbg_step_event(const AbstractStatement* statement, void* statements_block,
+        const QoreProgramLocation* event_loc, const AbstractStatement* frame_statement, ExceptionSink* xsink) {
+    assert(xsink);
+    qore_rt_dbg_store_event_location(event_loc, frame_statement);
+    qore_rt_dbg_step(statement, statements_block, xsink);
+    return static_cast<bool>(*xsink);
+}
+
+// The synthetic block-entry event of native code with the stores around it (see qore_rt_dbg_step_event())
+extern "C" DLLEXPORT bool qore_rt_dbg_synthetic_block_step_event(const char* file, int64_t abs_line,
+        void* statements_block, const QoreProgramLocation* event_loc, ExceptionSink* xsink) {
+    assert(xsink);
+    qore_rt_dbg_store_event_location(event_loc, nullptr);
+    qore_rt_dbg_synthetic_block_step(file, abs_line, statements_block, xsink);
+    return static_cast<bool>(*xsink);
+}
+
 // --- Invoke helpers ---
 
 static uint64_t qore_rt_raise_ir_ast_fallback(uint64_t expr_bits, ExceptionSink* xsink,
