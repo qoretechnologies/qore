@@ -1773,8 +1773,9 @@ public:
 
         A connection operation that polls already when the error is recorded (as when HttpServer runs a streaming poll
         operation on a handler thread while the connection's reader operation is registered) is not woken for it: it
-        raises the error at its next pass, which the timeout that it got from here before brings at most one check
-        interval of the minimum rate later, or at the next socket event if that is sooner.
+        raises the error at its next pass, which comes at the end of the timeout that it got from here at its last pass
+        (at most one check interval of the minimum rate if a bounded body was waiting then; none if no body was bounded
+        or waiting then), at the next socket event, or at its own timeout, whichever is first.
     */
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
 
