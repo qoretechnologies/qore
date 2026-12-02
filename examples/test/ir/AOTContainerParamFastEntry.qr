@@ -72,10 +72,13 @@ int sub capture(hash<auto> h) {
     return c();
 }
 
+# the parameter is reached only through a reference to it: the callee that takes the reference reads it
+int sub read_through_reference(reference<hash<auto>> r) {
+    return r.a;
+}
+
 int sub by_reference(hash<auto> h) {
-    hash<auto> r = h;
-    on_exit { r.a = 5; }
-    return h.a;
+    return read_through_reference(\h);
 }
 
 int sub on_exit_use(hash<auto> h) {
@@ -174,7 +177,12 @@ sub run(string name, code body) {
             result = ex.err;
         }
     }
-    int before = dbg_aot_stack_bound_calls();
+    # the counter is only in debug builds of the library: a parse-time guard on the build (HAVE_LIBRARY_DEBUGGING,
+    # which does not depend on the debugging that --enable-debug turns on at run time); a release build prints 0
+    int before = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    before = dbg_aot_stack_bound_calls();
+%endif
     for (int i = 0; i < Rounds; ++i) {
         try {
             result = body();
@@ -183,7 +191,11 @@ sub run(string name, code body) {
             result = ex.err;
         }
     }
-    printf("%s=%y %d\n", name, result, dbg_aot_stack_bound_calls() - before);
+    int bound = 0;
+%ifdef HAVE_LIBRARY_DEBUGGING
+    bound = dbg_aot_stack_bound_calls() - before;
+%endif
+    printf("%s=%y %d\n", name, result, bound);
 }
 
 sub main() {
