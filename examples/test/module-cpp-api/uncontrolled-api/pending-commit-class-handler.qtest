@@ -158,17 +158,21 @@ class PendingCommitClassHandlerTest inherits QUnit::Test {
 
     nestedParseTest() {
         # a constant of the pending code is evaluated when the code is committed; it parses code into another Program
-        # of the host, which has the class handler
+        # of the host, which has the class handler; the other Program keeps the sandbox of the code that parses code
+        # into it (the constant's), so its handler refuses the class
         Program p = program();
         UncontrolledProbe::setShared(program());
         on_exit UncontrolledProbe::setShared();
+        UncontrolledProbe::SideEffect::resetHandlerSeen();
         int created = UncontrolledProbe::SideEffect::handlerCreations();
         assertNothing(tenant().callFunction("add", p, sprintf("const N = UncontrolledProbe::getShared().parse(%y, "
             "\"nested\");", code("HandledNested"))));
         *hash<ExceptionInfo> ex = commit(p);
         assertEq(created, UncontrolledProbe::SideEffect::handlerCreations(), "the class handler created the class");
-        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen() & HS_PENDING);
-        assertTrue(exists ex, "the nested parse was refused");
+        # the handler was reached (not -1) and refused the class
+        assertEq(HS_PENDING, UncontrolledProbe::SideEffect::handlerSeen());
+        assertEq("PARSE-EXCEPTION", ex.err);
+        assertRegex("HandledNested", ex.desc);
     }
 
     createdProgramTest() {

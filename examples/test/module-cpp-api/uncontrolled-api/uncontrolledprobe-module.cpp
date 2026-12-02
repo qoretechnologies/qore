@@ -30,7 +30,8 @@
       and own sandbox, the sandbox of the code that created it or added code to it
       (qore_program_get_creator_sandbox()) and the governing sandbox (qore_sandbox_allows_uncontrolled_apis());
       <tt>SideEffect::handlerCreations()</tt> returns the number of classes it created and
-      <tt>SideEffect::handlerSeen()</tt> what the last lookup saw (\c HandlerSeen; qore#8243)
+      <tt>SideEffect::handlerSeen()</tt> what the last lookup saw (\c HandlerSeen; -1 after
+      <tt>SideEffect::resetHandlerSeen()</tt> until a lookup is made; qore#8243)
     - the function <tt>judge(Program p)</tt>, which returns what a lookup of the class handler in \c p would see in the
       calling thread (\c HandlerSeen), and <tt>parseFile(Program p, string path)</tt>, which parses a file in \c p
       with QoreProgram::parseFile(); <tt>setShared(*Program p)</tt> keeps a Program (or releases it with no
@@ -218,6 +219,12 @@ QoreValue SideEffect_handlerSeen(const QoreMethod& method, const void* ptr, cons
     return handler_seen.load();
 }
 
+QoreValue SideEffect_resetHandlerSeen(const QoreMethod& method, const void* ptr, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    handler_seen = -1;
+    return QoreValue();
+}
+
 QoreValue Handled_f(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return 1;
@@ -281,7 +288,7 @@ QoreClass* probe_class_handler(QoreNamespace* ns, const char* cname) {
 QoreObject* shared_program = nullptr;
 
 QoreValue f_setShared(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
-    QoreObject* obj = args->retrieveEntry(0).get<QoreObject>();
+    QoreObject* obj = get_param_value(args, 0).get<QoreObject>();
     if (obj) {
         obj->ref();
     }
@@ -385,6 +392,8 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
         QDOM_DEFAULT, bigIntTypeInfo);
     side_effect->addStaticMethod(nullptr, "handlerSeen", SideEffect_handlerSeen, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntTypeInfo);
+    side_effect->addStaticMethod(nullptr, "resetHandlerSeen", SideEffect_resetHandlerSeen, Public, QCF_NO_FLAGS,
+        QDOM_DEFAULT, nothingTypeInfo);
     ns->addSystemClass(side_effect);
 
     QoreClass* field_probe = make_field_probe_class("FieldProbe", QDOM_UNCONTROLLED_API, uncontrolled_sfield);
