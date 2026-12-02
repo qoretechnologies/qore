@@ -193,11 +193,13 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
         if (running.getCount()) {
             throw "DEBUG-MCP-ERROR", "a program is being debugged; end it first (qore_debug_terminate)";
         }
+        # the program is created first: its script is read only if the calling code may read it (qore#8205), and
+        # nothing is changed before
+        Program pgm = dpc.createProgram(script, opts, args ?? ());
         # the output of the program is given in the reports
         if (!capturing) {
             capturing = dpc.captureOutput(False);
         }
-        Program pgm = dpc.createProgram(script, opts, args ?? ());
         program = pgm;
         # the program and thread of the new program are the current ones when it pauses at its start
         setContextValue('programId', NOTHING);

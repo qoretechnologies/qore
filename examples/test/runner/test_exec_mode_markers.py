@@ -297,6 +297,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
         #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
+        # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
+        #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
+        #   process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -308,6 +311,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-1.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-2.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
                                  "examples/test/qore/misc/alloc-failure/frame-boundary-alloc-failure.qtest",
                                  "examples/test/qore/misc/ValgrindSuppressions-1.qtest",
