@@ -1125,6 +1125,11 @@ DLLEXPORT QoreHashNode* q_get_thread_local_vars(int frame, ExceptionSink* xsink)
  */
 DLLEXPORT int q_set_thread_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink);
 
+/** @deprecated Since %Qore 3.0, use
+    @ref q_get_data(const QoreValue&,const char*&,size_t&,std::string&) "q_get_data() with caller-owned string_storage".
+    This overload shares one thread-local buffer for inline strings. Use separate storage for each result
+    whose bytes you need at the same time.
+*/
 //! returns the pointer and size for string or binary data (return 0); no change for other data (return -1)
 DLLEXPORT int q_get_data(const QoreValue& data, const char*& ptr, size_t& len);
 
