@@ -78,15 +78,24 @@ A target is a variable and a path of hash keys (strings) and list indices (integ
   uses) is found as a local variable, and is watched as the `ClosureVarValue`, of which the watch holds a reference.
   It is compared by the threads whose stack of closure variables holds it (`ThreadClosureVariableStack::hasCvv()`):
   its frame, and the closures that hold it, in any thread; the watch ends (`end_reason` `"closure"`) when only the
-  watch holds the `ClosureVarValue`.
+  watches of the variable (each holds a reference, also one that ended) and the comparison hold the
+  `ClosureVarValue`.
 - **Member of an object.**  A path through an object (a key of the path where the value is an object) is anchored at
   the innermost object of the path: the watch holds the object (with a weak reference, `tRef()`), the member name
   and the rest of the path, and compares the member's value (`qore_object_private::getMemberValueForDataWatch()`,
   under the object's read lock, with no user code).  `checkMemberForDataWatch()` refuses objects with a member write
-  gate or accessor members, deleted objects and private:internal members that are not in the object's data.  The
-  first watch of an object sets its `WG_WATCHED` bit (counted over all Programs in `dw_watched_objs`); the watch ends
+  gate or accessor members, deleted objects and private:internal members that are not in the object's data, and
+  applies the rules of the debugger's reads of members through reflection (`NormalMember::getValue()`): for code to
+  which the language's member access applies (`QoreReflectionCaller::appliesMemberAccess()`: restricted code, code
+  whose parse options restrict a functional domain), the object's Program must be readable
+  (`QoreReflectionCaller::checkProgramAccess()`), and a member that is not public must be one that the language lets
+  the code use (`checkClassElementAccess()`), of an object that the code owns (`qore_check_caller_owns_object()`);
+  other code may watch any member, as it may read any member through reflection.  So `checkDataBreakpoint()`, which
+  returns the value, reads no member that reflection refuses.  The first watch of an object sets its `WG_WATCHED` bit
+  (counted over all Programs in `dw_watched_objs`; a check, which adds no watch, does not set it); the watch ends
   (`end_reason` `"object"`) when a comparison or an event finds the object invalid (`QoreObject::isValid()`), which
-  every event of the Program checks while it has a watch of a member or a closure-bound variable (`shared_count`).
+  every event of the Program checks while it has a watch of a member or a closure-bound variable (`shared_count`),
+  enabled or not: `QoreDataWatchRegistry::active()`, the gate of the events, counts them.
 
 The path is applied to the value at each comparison.  Hashes and lists are copy-on-write values with no identity, so
 the watch follows the variable: after `h2 = h; h.a = 1`, a watch of `h.a` stops and nothing is reported for `h2`.  A
@@ -136,17 +145,30 @@ was destroyed.
   threads skip them without locking the registry, and so that a frame exit ends a disabled watch too.
 - **Members of objects.**  As global variables: a write of a member of an object with `WG_WATCHED` set notes the
   object in the same set (`qore_data_watch_note_object_write()`), before the member is written.
-- **Writers that cannot be stopped** (decision 3): a thread with no debugger event (a thread of a Program that is not
-  debugged writing an imported variable or a member of a shared object, a C++ thread, code that sets the value with
-  the API) is recorded by `dw_note()` in a process-wide lock-free ring of 64 records (`dw_foreign_ring`: anchor and
-  TID, published by its sequence number, `dw_foreign_seq`).  A write noted by the code of a debugged Program that
-  does not watch the anchor itself is moved to the ring at that Program's next event.  Each registry keeps the last
-  sequence number it processed (`foreign_seen`); an event of any debugged thread of the Program compares the watches
-  of the recorded anchors (all watches of global variables and members if more records than the ring keeps were
-  missed), and reports their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits
-  whose `foreign` is true and whose `writer_tid` is the writer's TID.  The record of a member write is published
-  before the member is written (the note runs before the lock of the object), so an event that compares at the same
-  time can miss it; the change is then reported at the next comparison of the watch.
+- **Writers that cannot be stopped** (decision 3): every write of a watched anchor is also recorded by `dw_note()`
+  in a process-wide lock-free ring of 64 records (`dw_foreign_ring`: anchor, Program and TID, published by its
+  sequence number, `dw_foreign_seq`).  A thread with no debugger event (a thread of a Program that is not debugged
+  writing an imported variable or a member of a shared object, a C++ thread, code that sets the value with the API),
+  or at the events of a Program with no watch (whose events compare nothing), records it with no Program; a thread at
+  the events of a Program with watches records it with that Program when the anchor enters its set, and records it
+  again at its next event (which compares the set), so that the other Programs also compare the value of the later
+  writes that the set did not record.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
+  any debugged thread of the Program compares the watches of the anchors recorded by other Programs' code or with no
+  Program (all watches of global variables and members if more records than the ring keeps were missed), and reports
+  their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits whose `foreign` is
+  true and whose `writer_tid` is the writer's TID.  A record of its own Program is left to the writing thread, which
+  compares it at its next event and stops; so a thread that runs the code of a Program writes as a foreign writer for
+  every other Program that watches the anchor, also one that it runs the code of next.  A slot can be taken again by
+  the writer 64 records later: the fields are stored with release ordering after the sequence number is taken, and the
+  reader loads them with acquire ordering and then the sequence number of the ring again, so a record read while it
+  was overwritten is treated as an overflow.
+- **Foreign writes of members.**  The record of a member write is made before the member is stored (the note runs
+  before the lock of the object, on the paths that check `write_gate` with no further cost), so an event that takes the
+  record and compares in between finds the old value.  The watch of a member is therefore marked
+  (`Watch::foreign_dirty`) when a record of its object is taken, and compared at every event of the Program until a
+  comparison finds a change; a foreign write of the same value leaves the watch compared at every event until the
+  value changes.  A global variable needs no mark: its note runs under the variable's lock, which `Var::eval()` waits
+  for.
 
 ## Scope of a local variable, an object and a closure-bound variable
 
@@ -195,8 +217,13 @@ the code at the event, after an exception that the event already has.
   disabled.
 - The registry's lock is made usable again in a child process created with `fork()`
   (`QoreDataWatchRegistry::fixupAfterFork()`, as the other leaf locks of the Program).
-- A thread's set of written variables is shared by the Programs: an event compares the variables that its Program
-  watches and keeps the others, which another Program watches, for that Program's events.
+- A thread's set of written variables is shared by the Programs: an event compares the variables that the thread
+  wrote at the events of its Program, and keeps those that it wrote at the events of another Program for that
+  Program's events.
+- With a watch of a member or a closure-bound variable, every event of every thread of the Program takes the
+  registry's lock and walks the watches (and, for a watch of a closure-bound variable, the thread's stack of closure
+  variables), as does every event of a Program with watches while a foreign record is pending.  This costs only with a
+  debugger and such a watch, and is a point of contention for the Program's threads.
 - A watch can be added, enabled, disabled and removed while the threads of the Program run.  Enabling a watch of a
   global variable takes the snapshot then; a watch of a local variable is enabled with no snapshot, which its thread
   takes at its next event (no other thread reads the local variables of a thread).  A write that races with an enable

@@ -56,7 +56,9 @@ module DebugProgramControl {
     \c thread/variable/get does: \c root is <tt>{"local": name}</tt> or <tt>{"global": name}</tt>, \c path a list of
     hash keys and member names (strings) and list indices (integers); the access type, \c access, can only be
     \c "write".  The \c create commands also take \c condition, an expression that must be true, evaluated with the
-    variables of the frame of the thread that changed the value, for the thread to pause; \c hitCondition, as for
+    variables of the frame of the thread that found the change (the thread that changed the value, which pauses, or,
+    for a change by a writer that cannot be paused, the thread whose debugger event found it), for the thread to pause
+    or the change to be reported; \c hitCondition, as for
     breakpoints, counting the changes with the condition true; and \c maxElements, the most elements and keys in all
     that the value can have (at most 100000, the default; see
     @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements").
@@ -2414,7 +2416,9 @@ public namespace DebugProgramControl {
             @param lv for a local variable, the local variables of its frame
             @param broadcast @ref False to keep and send nothing
             @param opts the options: \c condition, an expression that must be true for the thread to stop, evaluated
-            with the variables of the frame of the thread that changed the value; \c hitCondition, as for breakpoints
+            with the variables of the frame of the thread that found the change (the thread that changed the value, or,
+            for a change by a writer that cannot be stopped, the thread whose event found it); \c hitCondition, as for
+            breakpoints
             (see checkHitCondition()); \c maxElements, the most elements and keys in all that the value can have (see
             @ref Qore::DataBreakpointTarget::max_elements "DataBreakpointTarget::max_elements")
 

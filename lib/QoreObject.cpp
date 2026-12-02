@@ -3474,6 +3474,30 @@ int qore_object_private::checkMemberForDataWatch(const char* member, ExceptionSi
             "(a member gate or accessors), so it cannot be watched", member, theclass->getName());
         return -1;
     }
+    // the watch reads the member as the debugger's reads through reflection do (NormalMember::getValue()): for the
+    // code to which the language's member access applies, the object's Program must be readable, and a member that is
+    // not public must be one that the language lets the code use, of an object that it owns (qore#7033); other code
+    // may read any member
+    {
+        QoreReflectionCaller caller;
+        if (caller.appliesMemberAccess()) {
+            if (caller.checkProgramAccess(obj->getProgram(), "watch the members of objects of",
+                    QoreReflectionCaller::Access::Value, xsink)) {
+                return -1;
+            }
+            const QoreMemberInfo* info = cls->members.find(member);
+            if (info && info->access > Public) {
+                const qore_class_private* decl = info->getClass();
+                if (caller.checkClassElementAccess(decl ? decl->cls : theclass, info->access, "member", member,
+                        xsink)) {
+                    return -1;
+                }
+                if (qore_check_caller_owns_object(*obj, "watch a non-public member of", xsink)) {
+                    return -1;
+                }
+            }
+        }
+    }
     QoreSafeVarRWReadLocker sl(rml);
     if (status == OS_DELETED) {
         xsink->raiseException("DATA-BREAKPOINT-ERROR", "the object of class '%s' has been deleted",

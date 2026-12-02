@@ -25,9 +25,32 @@ class Holder {
     addKey(string k) {
         h{k} = 1;
     }
+
+    private {
+        int secret = 1;
+    }
+}
+
+class Inner {
+    public {
+        int y = 0;
+    }
+}
+
+class Outer {
+    public {
+        Inner inner = new Inner();
+    }
+}
+
+class Top {
+    public {
+        Outer outer = new Outer();
+    }
 }
 
 our Holder gc;
+our Top gt;
 our int gi = 0;
 our list<auto> gbig;
 our hash<auto> gsmall = {"a": 1, "b": 2, "c": 3};
@@ -37,6 +60,9 @@ class Recorder inherits DebugProgram {
     public {
         list<string> events = ();
         int main_tid = gettid();
+        int main_pid = ProgramControl::getProgram().getProgramId();
+        #! False to leave out the thread that reported a change, for a change that more than one can report first
+        bool show_thread = True;
         Mutex m();
     }
 
@@ -61,11 +87,11 @@ class Recorder inherits DebugProgram {
 
     onDataBreakpoint(ProgramControl p, int s, list<hash<DataBreakpointHit>> hits, reference rs, reference rts) {
         rs = DebugStep;
-        add("stop", hits);
+        add(p, "stop", hits);
     }
 
     onDataBreakpointForeignChange(ProgramControl p, int s, list<hash<DataBreakpointHit>> hits) {
-        add("foreign", hits);
+        add(p, "foreign", hits);
     }
 
     onDataBreakpointExpired(ProgramControl p, list<int> ids) {
@@ -77,7 +103,7 @@ class Recorder inherits DebugProgram {
         }
     }
 
-    private add(string what, list<hash<DataBreakpointHit>> hits) {
+    private add(ProgramControl p, string what, list<hash<DataBreakpointHit>> hits) {
         foreach hash<DataBreakpointHit> h in (hits) {
             string text = sprintf("%s %s %s: %y -> %y", what, h.target.var, Recorder::path(h.target.path),
                 h.old_value, h.new_value);
@@ -87,7 +113,12 @@ class Recorder inherits DebugProgram {
             if (exists h.writer_tid) {
                 text += h.writer_tid == main_tid ? " by main" : " by other";
             }
-            text += gettid() == main_tid ? " in main" : " in other";
+            if (show_thread) {
+                text += gettid() == main_tid ? " in main" : " in other";
+            }
+            if (p.getProgramId() != main_pid) {
+                text += " [other program]";
+            }
             record(text);
         }
     }
@@ -113,6 +144,27 @@ class Recorder inherits DebugProgram {
 
 Recorder dbg();
 ProgramControl pgm = ProgramControl::getProgram();
+
+#! a Program that no debugger debugs, which starts the threads of the tests: a thread ends in its code, after its last
+#! debugger event, so that the tests wait for the threads, whose events would otherwise report the changes of the
+#! next test
+Program runner(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+runner.parse("sub bg(code c, Counter n) { n.inc(); background sub () { on_exit n.dec(); c(); }(); }
+sub bg_call(Program p, string f, auto a, Counter n) {
+    n.inc();
+    background sub () { on_exit n.dec(); p.callFunction(f, a); }();
+}", "runner");
+Counter threads();
+
+#! runs the closure in a new thread, which ends in the runner Program
+sub bg(code c) {
+    runner.callFunction("bg", c, threads);
+}
+
+#! calls the function of the Program in a new thread, which ends in the runner Program
+sub bg_call(Program p, string f, auto a) {
+    runner.callFunction("bg_call", p, f, a, threads);
+}
 
 #! adds a data breakpoint of a local variable of the caller
 int sub watch_local(string var, *list<auto> path, *int max_elements) {
@@ -149,9 +201,8 @@ sub member_global() {
     c2.x = 5;
     c2.x = 5;
     # another thread
-    Queue q();
-    background sub () { c2.inc(); q.push(1); }();
-    q.get();
+    bg(sub () { c2.inc(); });
+    threads.waitForZero();
     show("member of an object");
     # the deleted object ends the data breakpoint
     delete c2;
@@ -213,12 +264,131 @@ int sub write_gi_thread(int v) { Queue q(); background sub () { gi = v; q.push(1
     n++;
     show("a thread of another program");
     # a thread of this Program that calls the other Program reports the change at its own next event
-    Queue q();
-    background sub () { p2.callFunction("write_gi", 10); int m = 1; m++; q.push(1); }();
-    q.get();
+    bg(sub () { p2.callFunction("write_gi", 10); int m = 1; m++; });
+    threads.waitForZero();
     show("a debugged thread in another program");
     dbg.removeDataBreakpoint(pgm, id1);
     dbg.removeDataBreakpoint(pgm, id2);
+}
+
+#! a path through three objects: the watch is anchored at the member of the last one
+sub objects_on_path() {
+    gt = new Top();
+    int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "gt", "path": ("outer", "inner", "y")});
+    gt.outer.inner.y = 4;
+    int n = 1;
+    n++;
+    show("path through objects");
+    hash<DataBreakpointInfo> ci = dbg.checkDataBreakpoint(pgm, <DataBreakpointTarget>{
+        "var": "gt",
+        "path": ("outer", "inner", "y"),
+    });
+    printf("check: %s %y\n", ci.kind, ci.last_value);
+    dbg.removeDataBreakpoint(pgm, id);
+}
+
+#! another Program that the debugger debugs: its writes are foreign writes for this Program, with or without data
+#! breakpoints of its own, and the writes of this Program are foreign writes for it
+sub other_debugged_program() {
+    Program p3(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+    p3.importGlobalVariable("gi");
+    p3.parse("sub write_gi(int v) { gi = v; } sub step() { int n = 1; n++; }", "debugged");
+    dbg.addProgram(p3.getProgram());
+    on_exit dbg.removeProgram(p3.getProgram());
+    int id1 = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "gi"});
+    # a thread that runs the code of the other Program, which has no data breakpoint: its events compare nothing; the
+    # change is reported by the next event of a thread of this Program: this thread, or that thread, if the debugger
+    # callbacks of its events, which are code of this Program, have events of their own (the debugger is code of the
+    # Program that it debugs), which depends on the execution mode
+    dbg.show_thread = False;
+    bg_call(p3, "write_gi", 11);
+    threads.waitForZero();
+    int n = 1;
+    n++;
+    show("a thread of a debugged program without data breakpoints");
+    dbg.show_thread = True;
+    int id2 = dbg.addDataBreakpoint(p3.getProgram(), <DataBreakpointTarget>{"var": "gi"});
+    # this Program's write stops this Program's thread, and is a foreign write for the other one
+    gi = 12;
+    n++;
+    p3.callFunction("step");
+    # the other Program's write stops the thread at the other Program's next event, and is a foreign write for this one
+    p3.callFunction("write_gi", 13);
+    n++;
+    show("data breakpoints of two programs");
+    dbg.removeDataBreakpoint(p3.getProgram(), id2);
+    dbg.removeDataBreakpoint(pgm, id1);
+}
+
+#! a disabled data breakpoint of a member ends with the object
+sub disabled_member() {
+    Holder c();
+    int id = watch_local("c", ("x",));
+    dbg.setDataBreakpointEnabled(pgm, id, False);
+    delete c;
+    int n = 1;
+    n++;
+    show("disabled data breakpoint of a deleted object");
+    dbg.removeDataBreakpoint(pgm, id);
+}
+
+#! returns a closure whose closure-bound variable has two data breakpoints
+code sub closure_two_watches() {
+    int cv2 = 0;
+    code f = sub () { cv2++; };
+    watch_local("cv2");
+    watch_local("cv2");
+    f();
+    return f;
+}
+
+sub two_closure_watches() {
+    code f = closure_two_watches();
+    show("two data breakpoints of a closure-bound variable");
+    remove f;
+    int n = 1;
+    n++;
+    show("both ended");
+    map dbg.removeDataBreakpoint(pgm, $1.id), dbg.getDataBreakpoints(pgm);
+}
+
+#! code to which the language's member access applies (here code whose parse options restrict a functional domain)
+#! watches the members that it can read through reflection: the public ones; other code watches any member
+sub restricted_debugger() {
+    Program rp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_CLASSES
+        | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+    rp.parse("class R {
+    public {
+        int pub = 1;
+    }
+    private {
+        int priv = 2;
+    }
+}
+our R ro = new R();
+string sub chk(object d, string m) {
+    try {
+        hash<DataBreakpointInfo> i = d.checkDataBreakpoint(ProgramControl::getProgram(),
+            <DataBreakpointTarget>{\"var\": \"ro\", \"path\": (m,)});
+        return sprintf(\"%s %y\", i.kind, i.last_value);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "restricted");
+    rp.run();
+    dbg.addProgram(rp.getProgram());
+    on_exit dbg.removeProgram(rp.getProgram());
+    printf("restricted, public member: %s\n", rp.callFunction("chk", dbg, "pub"));
+    printf("restricted, private member: %s\n", rp.callFunction("chk", dbg, "priv"));
+    hash<DataBreakpointInfo> i = dbg.checkDataBreakpoint(rp.getProgram(), <DataBreakpointTarget>{
+        "var": "ro",
+        "path": ("priv",),
+    });
+    printf("private member: %s %y\n", i.kind, i.last_value);
+    printf("private member of this program: %s\n", dbg.checkDataBreakpoint(pgm, <DataBreakpointTarget>{
+        "var": "gc",
+        "path": ("secret",),
+    }).kind);
 }
 
 sub limits() {
@@ -262,6 +432,11 @@ member_global();
 member_self();
 closure_outlives_frame();
 foreign_writers();
+objects_on_path();
+other_debugged_program();
+disabled_member();
+two_closure_watches();
+restricted_debugger();
 limits();
 negative();
 dbg.removeProgram(pgm);

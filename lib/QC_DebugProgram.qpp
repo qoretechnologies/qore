@@ -497,6 +497,12 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     string or an integer >= 0; a member on the path is held in external storage or is a \c private:internal member;
     \c max_elements is not from 1 to 100000; the value has more elements and keys in all than
     \c max_elements (100000 by default)
+    @throw REFLECTION-ACCESS-ERROR for calling code to which the language's member access applies with the reflection
+    module (as code whose parse options restrict a functional domain): an object on the path belongs to a program
+    whose values the code may not read, or a member on the path is not public and the language does not let the code
+    use it
+    @throw SANDBOX-OBJECT-ACCESS-ERROR for such code: a member on the path is not public, and the code does not own
+    its object
 
     @see @ref debugging_data_breakpoints
 

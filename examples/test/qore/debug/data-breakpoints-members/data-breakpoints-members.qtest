@@ -19,8 +19,11 @@
 #! the size limit of watched values, in every execution mode and in AOT-compiled code (qore#5565)
 /** DataBreakpointMembers.q debugs its own Program: it watches a member of an object through a global variable and
     through \c self, a closure-bound variable, a global variable and a member that another Program, which is not
-    debugged, writes, also in a thread of its own, and values with more elements than allowed; it prints what the
-    debugger saw, which is the output of the AST interpreter in every execution mode.
+    debugged, writes, also in a thread of its own, a member at the end of a path through three objects, a global
+    variable that another debugged Program writes, with and without data breakpoints of its own, a disabled data
+    breakpoint of a member whose object is deleted, two data breakpoints of a closure-bound variable, the members that
+    code whose parse options restrict a functional domain can watch, and values with more elements than allowed; it
+    prints what the debugger saw, which is the output of the AST interpreter in every execution mode.
 */
 class DataBreakpointMembersTest inherits QUnit::Test {
     public {
@@ -49,6 +52,28 @@ class DataBreakpointMembersTest inherits QUnit::Test {
             "  foreign gi -: 7 -> 9 foreign by other in main\n"
             "a debugged thread in another program:\n"
             "  foreign gi -: 9 -> 10 foreign by other in other\n"
+            "path through objects:\n"
+            "  stop gt \"outer\".\"inner\".\"y\": 0 -> 4 in main\n"
+            "check: member 4\n"
+            "a thread of a debugged program without data breakpoints:\n"
+            "  foreign gi -: 10 -> 11 foreign by other\n"
+            "data breakpoints of two programs:\n"
+            "  stop gi -: 11 -> 12 in main\n"
+            "  foreign gi -: 11 -> 12 foreign by main in main [other program]\n"
+            "  foreign gi -: 12 -> 13 foreign by main in main\n"
+            "  stop gi -: 12 -> 13 in main [other program]\n"
+            "disabled data breakpoint of a deleted object:\n"
+            "  ended c \"x\" (object) last 0\n"
+            "two data breakpoints of a closure-bound variable:\n"
+            "  stop cv2 -: 0 -> 1 in main\n"
+            "  stop cv2 -: 0 -> 1 in main\n"
+            "both ended:\n"
+            "  ended cv2 - (closure) last 1\n"
+            "  ended cv2 - (closure) last 1\n"
+            "restricted, public member: member 1\n"
+            "restricted, private member: REFLECTION-ACCESS-ERROR\n"
+            "private member: member 2\n"
+            "private member of this program: member\n"
             "100001 elements: DATA-BREAKPOINT-ERROR\n"
             "max_elements 0: DATA-BREAKPOINT-ERROR\n"
             "max_elements 100001: DATA-BREAKPOINT-ERROR\n"

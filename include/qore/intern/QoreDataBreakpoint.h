@@ -75,11 +75,13 @@ public:
     DLLLOCAL QoreDataWatchRegistry(const QoreDataWatchRegistry&) = delete;
     DLLLOCAL QoreDataWatchRegistry& operator=(const QoreDataWatchRegistry&) = delete;
 
-    //! returns true if the Program has a watch that is enabled and in scope; the gate of the debugger events
-    /** One relaxed load: the events of a Program with no watch pay nothing more
+    //! returns true if the Program has a watch that is enabled and in scope, or a watch of a member or a
+    //! closure-bound variable that has not ended; the gate of the debugger events
+    /** Relaxed loads only: the events of a Program with no watch pay nothing more.  A disabled watch of a member or
+        a closure-bound variable keeps the events checking whether its object was deleted or its variable released
     */
     DLLLOCAL bool active() const {
-        return count.load(std::memory_order_relaxed);
+        return count.load(std::memory_order_relaxed) || shared_count.load(std::memory_order_relaxed);
     }
 
     //! adds and enables a watch of the Program
@@ -184,6 +186,13 @@ DLLLOCAL void qore_dbg_arm_data_watch_compare_gate();
 DLLLOCAL bool qore_dbg_wait_data_watch_compare_gate(int64 timeout_ms);
 //! Debug-only: lets the comparison stopped at the gate go on, and disarms the gate
 DLLLOCAL void qore_dbg_release_data_watch_compare_gate();
+//! Debug-only: stops the next write of a member of a watched object after the write is noted and before the value is
+//! stored, until released (qore#5565, tests)
+DLLLOCAL void qore_dbg_arm_data_watch_note_gate();
+//! Debug-only: waits up to \a timeout_ms milliseconds for a write to stop at the note gate; returns true if one did
+DLLLOCAL bool qore_dbg_wait_data_watch_note_gate(int64 timeout_ms);
+//! Debug-only: lets the write stopped at the note gate go on, and disarms the gate
+DLLLOCAL void qore_dbg_release_data_watch_note_gate();
 #endif
 
 #endif

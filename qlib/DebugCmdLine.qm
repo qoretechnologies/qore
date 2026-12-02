@@ -1379,9 +1379,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                                         dcl.setDataBreakpointOption(pop path, "condition", args);
                                     },
                                 ),
-                                'desc': 'Pause only when an expression is true in the frame of the thread that changed '
-                                    'the value; without an expression, the condition is removed. Usage: watch '
-                                    'condition <number> [<expression>]',
+                                'desc': 'Pause only when an expression is true in the frame of the thread that found '
+                                    'the change (the thread that changed the value, or, for a writer that cannot be '
+                                    'paused, the thread whose event found it); without an expression, the condition '
+                                    'is removed. Usage: watch condition <number> [<expression>]',
                             ),
                             'hitcondition': (
                                 '*': (

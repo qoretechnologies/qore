@@ -127,7 +127,8 @@ public const DebugMcpFields = {
         "display_name": "Condition",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "An expression with the variables of the frame; the breakpoint pauses a thread only when it is true; "
-            "for a data breakpoint, the frame of the thread that changed the value",
+            "for a data breakpoint, the frame of the thread that found the change: the thread that changed the value, "
+            "or, for a change by a writer that cannot be paused, the thread whose debugger event found it",
         "example_value": "count > 10",
     },
     "hit_condition": {
