@@ -46,6 +46,36 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLastAttemptPollOperation.h"
 
+//! The release of a socket poll operation's claim on its socket (qore#8298)
+/** Internal: SocketPollSocketOperationBase names it as a friend, so that the public header declares no method that
+    the library keeps hidden.  The flag of the socket and the operation's ownership bit (\c set_non_block) change in
+    one transition under the socket's lock: an operation that has released its claim never clears that of a later
+    operation on the socket.
+*/
+class qore_socket_poll_claim {
+public:
+    //! releases the claim once; the caller holds the socket's lock
+    DLLLOCAL static void releaseLocked(SocketPollSocketOperationBase* b) {
+        assert(b->sock);
+        my_socket_priv* priv = my_socket_priv::getPriv(*b->sock);
+        assert(priv->m.trylock());
+        if (b->set_non_block) {
+            priv->clearNonBlock(b->non_block_direction);
+            b->set_non_block = false;
+        }
+    }
+
+    //! releaseLocked() with the socket's lock taken here; nothing for a Qore-language operation, which has no socket
+    //! of its own
+    DLLLOCAL static void release(SocketPollSocketOperationBase* b) {
+        if (!b->sock) {
+            return;
+        }
+        AutoLocker al(my_socket_priv::getPriv(*b->sock)->m);
+        releaseLocked(b);
+    }
+};
+
 class QoreEventNotifier;
 
 #include <atomic>
@@ -107,7 +137,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -143,7 +173,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -191,7 +221,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -347,7 +377,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -904,7 +934,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1001,7 +1031,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1070,7 +1100,7 @@ public:
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             endRateWaitOnRelease();
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1126,7 +1156,7 @@ public:
         ExceptionSink rst_xsink;
         sock->resetHttp2StreamAsync(stream_id, &rst_xsink);
         rst_xsink.clear();
-        releaseNonBlockClaim();
+        qore_socket_poll_claim::release(this);
         SocketPollSocketOperationBase::abort(xsink);
     }
 
@@ -1202,7 +1232,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1258,7 +1288,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -1377,7 +1407,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1471,7 +1501,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1567,7 +1597,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (output_stream && !need_reassign) {
                 output_stream->unassignThread(xsink);
@@ -1738,7 +1768,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             if (input_stream && !need_reassign) {
                 input_stream->unassignThread(xsink);
@@ -1849,7 +1879,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2014,7 +2044,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2155,7 +2185,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             // the attempts' sessions refer to the socket, which can be released below; the peers are told
             releaseAttempts();
@@ -2251,7 +2281,7 @@ public:
                 sock->priv->socket->priv->removeQuicSession(quic_session->getSessionId());
                 resetSession();
             }
-            releaseNonBlockClaimLocked();
+            qore_socket_poll_claim::releaseLocked(this);
         }
         // Close the dedicated client UDP socket to prevent fd leak.
         // Must be called outside the socket lock — closeIo() acquires it.
@@ -2557,7 +2587,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2632,7 +2662,7 @@ public:
         }
         sessions_.clear();
         cached_stream_.reset();
-        releaseNonBlockClaimLocked();
+        qore_socket_poll_claim::releaseLocked(this);
     }
 
     //! Maximum concurrent QUIC sessions per server socket.
@@ -2814,7 +2844,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
             delete this;
@@ -2834,7 +2864,7 @@ public:
         AutoLocker al(sock->priv->m);
         // Release session reference to allow cleanup if the socket is closed
         quic_session.reset();
-        releaseNonBlockClaimLocked();
+        qore_socket_poll_claim::releaseLocked(this);
     }
 
 private:
@@ -2946,7 +2976,7 @@ public:
             }
             quic_session.reset();
             // set_non_block is tested under the socket's lock (qore#8298)
-            releaseNonBlockClaim();
+            qore_socket_poll_claim::release(this);
             sock->deref(xsink);
             delete this;
         }
@@ -2988,7 +3018,7 @@ public:
         }
         {
             AutoLocker al(sock->priv->m);
-            releaseNonBlockClaimLocked();
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 
