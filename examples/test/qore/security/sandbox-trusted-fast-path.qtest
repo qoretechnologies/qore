@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in fresh child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - a process-wide flag set and read with release and acquire ordering across threads (weak memory order on arm64), threads held in a debug hook
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

@@ -8,7 +8,6 @@
 # the stream, and the reader lost the rest of the stream (qoretechnologies/qore#8179).  The HTTP/3 client poll
 # operation sends no such item today (its items carry the status and the headers), so the items are dispatched by it
 # with the debug hook dbg_http3_client_inject_bodiless_items().
-# test-platform: macos - HTTP/3 (QUIC) client streams over TLS and the response events of their sessions
 
 %modern
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
-# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the fast entries of the JIT
 # Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"

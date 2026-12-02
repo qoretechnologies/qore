@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file-system policy check of sandboxed code and the start of interpreter processes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
