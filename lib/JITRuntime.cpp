@@ -16226,6 +16226,11 @@ static bool takeExactMethodParam(const UserSignature* sig, unsigned num_params, 
 */
 static int instantiateFastCallParams(const UserSignature* sig, unsigned num_params, int nargs,
         const uint64_t* args, ExceptionSink* xsink, const QoreTypeInfo* receiver_type_info = nullptr) {
+#ifdef DEBUG
+    if (num_params) {
+        qore_aot_stack_bound_calls.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     const arg_vec_t& defaultArgList = sig->getDefaultArgList();
     for (unsigned i = 0; i < num_params; ++i) {
         if (i < (unsigned)nargs) {

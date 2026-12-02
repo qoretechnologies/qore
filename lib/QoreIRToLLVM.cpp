@@ -1128,6 +1128,30 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     return state == 2;
 }
 
+//! Returns true if a parameter of a container type takes an argument of another container type of its kind, because
+//! the callee never reaches the parameter (qore#8015)
+/** A hash, hash<auto>, list or list<auto> parameter accepts every hash or list, but the compiled body of a fast entry
+    keeps its parameters in allocas whose values the analysis takes to have the declared type, which the call-site test
+    (acceptsInputUnchecked()) guaranteed: a narrower container (hash<auto> h = {"a": 1}; g(h), of type
+    hash<string, int>) breaks that where the body reads the parameter (a copy into a hash<auto!> local was compiled
+    without the strip of the type).  A body that never reaches the parameter (QoreIRFunction::unreferenced_param_locals)
+    cannot observe the value, so the argument is passed as it is
+*/
+static bool qore_ir_fast_entry_container_param_unreached(const UserVariantBase* uvb, const LocalVar* param,
+        const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti) {
+    if (!arg_ti || !param || QORE_ENV_IS_SET("QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY")) {
+        return false;
+    }
+    qore_type_t arg_type = QoreTypeInfo::getSingleType(arg_ti);
+    if (!(((param_ti == hashTypeInfo || param_ti == autoHashTypeInfo) && arg_type == NT_HASH)
+            || ((param_ti == listTypeInfo || param_ti == autoListTypeInfo) && arg_type == NT_LIST))) {
+        return false;
+    }
+    const QoreIRFunction* callee_ir = uvb ? uvb->getCachedIR() : nullptr;
+    return callee_ir && callee_ir->unreferenced_params_computed
+        && callee_ir->unreferenced_param_locals.count(reinterpret_cast<const void*>(param));
+}
+
 //! qore_ir_fast_entry_args_need_no_binding() without clearing @a date_kind_guards when it returns false
 static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant,
@@ -1195,7 +1219,8 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
             if (!arg_ti) {
                 return false;
             }
-            if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
+            if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
+                    || qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti)) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
