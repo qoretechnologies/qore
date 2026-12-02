@@ -41221,8 +41221,8 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
-    // -3 makes an AOT PARSE_REF normalization / ParseReferenceNode allocation fail instead (qore#8291)
-    if (min_size == -3) {
+    // -5 makes an AOT context / PARSE_REF allocation fail instead (qore#8291; -3 and -4 are taken)
+    if (min_size == -5) {
         qore_dbg_fail_aot_parse_ref_alloc(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }

@@ -1610,16 +1610,19 @@ QoreAOTContext::QoreAOTContext() {
 
 QoreAOTContext::~QoreAOTContext() {
     delete concrete_hashdecl_cache.load(std::memory_order_relaxed);
-    // Deref all held expression values (we took a ref in buildAOTContext)
-    for (int i = 0; i < num_exprs; ++i) {
-        QoreValue v;
-        memcpy(&v, &exprs[i], sizeof(v));
-        v.discard(nullptr);
+    // Deref all held expression values (we took a ref in buildAOTContext);
+    // guard against null arrays in case allocate() threw partway through (qore#8291)
+    if (exprs) {
+        for (int i = 0; i < num_exprs; ++i) {
+            QoreValue v;
+            memcpy(&v, &exprs[i], sizeof(v));
+            v.discard(nullptr);
+        }
     }
     // Delete regex case objects only if we own them (created by buildContextFromSlotMap).
     // When built by buildAOTContext(), regex_cases are borrowed pointers from the IR
     // function's SwitchStatement — the SwitchStatement owns and deletes them.
-    if (owns_regex_cases) {
+    if (owns_regex_cases && regex_cases) {
         for (int i = 0; i < num_regex_cases; ++i) {
             delete regex_cases[i];
         }

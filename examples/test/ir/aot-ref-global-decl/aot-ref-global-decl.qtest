@@ -119,6 +119,12 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
             "    public sub touch(reference<auto> r) { auto x = r; }\n"
             "    public sub f_slot() { touch(\\our Foo g_slot(5)); }\n"
             "    public sub f_nested() { list<auto> l = (\\our Foo g_nested(6),); touch(l[0]); }\n"
+            "    public int sub f_with_regex() {\n"
+            "        string s = \"abc\";\n"
+            "        touch(\\our Foo g_re(5));\n"
+            "        switch (s) { case =~ /^abc/: return 1; }\n"
+            "        return 0;\n"
+            "    }\n"
             "}\n");
         f.close();
 
@@ -127,27 +133,35 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
         assertEq(0, rc, sprintf("qcc --module: %s", out));
         assertTrue(is_file(qmod), "qcc --module produced no .qmod");
 
-        foreach string fn in (("f_slot", "f_nested")) {
-            foreach int n in ((1, 2)) {
-                string child = sprintf("%s/run_%s_%d.q", tmp.path, fn, n);
+        list<hash<auto>> cases = (
+            {"fn": "f_slot", "args": ""},
+            {"fn": "f_nested", "args": ""},
+            {"fn": "f_with_regex", "args": ""},
+        );
+        foreach hash<auto> tc in (cases) {
+            # n=1: fail inside QoreAOTContext::allocate() before call_targets (and before regex_cases)
+            # n=2: fail inside qore_aot_normalize_parse_ref_lvalue() (pre-root-replacement)
+            # n=3: fail right before new ParseReferenceNode() (post-root-replacement)
+            foreach int n in ((1, 2, 3)) {
+                string child = sprintf("%s/run_%s_%d.q", tmp.path, tc.fn, n);
                 File cf();
                 cf.open2(child, O_CREAT | O_WRONLY | O_TRUNC);
                 cf.write(sprintf("%%modern\n%%no-child-restrictions\n"
                     "if (!Option::HAVE_LIBRARY_DEBUGGING) { exit(0); }\n"
                     "load_module(%y);\n"
                     "try {\n"
-                    "    call_function(\"dbg_fail_allocation\", %d, -3);\n"
-                    "    on_exit call_function(\"dbg_fail_allocation\", 0, -3);\n"
-                    "    call_function(\"AotRefAllocMod::%s\");\n"
+                    "    call_function(\"dbg_fail_allocation\", %d, -5);\n"
+                    "    on_exit call_function(\"dbg_fail_allocation\", 0, -5);\n"
+                    "    call_function(\"AotRefAllocMod::%s\"%s);\n"
                     "    printf(\"NO-ERR\\n\");\n"
                     "} catch (hash<ExceptionInfo> ex) {\n"
                     "    printf(\"%%s\\n\", ex.err);\n"
-                    "}\n", qmod, n, fn));
+                    "}\n", qmod, n, tc.fn, tc.args));
                 cf.close();
                 hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
                     sprintf("%s %s -b --enable-debug %s", env, qore_bin, child));
-                assertEq(0, r.rc, sprintf("%s n=%d: exit status (output: %y)", fn, n, r.out));
-                assertEq("MEMORY-ALLOCATION-ERROR\n", r.stdout, sprintf("%s n=%d", fn, n));
+                assertEq(0, r.rc, sprintf("%s n=%d: exit status (output: %y)", tc.fn, n, r.out));
+                assertEq("MEMORY-ALLOCATION-ERROR\n", r.stdout, sprintf("%s n=%d", tc.fn, n));
             }
         }
     }
