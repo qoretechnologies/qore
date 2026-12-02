@@ -17926,6 +17926,9 @@ void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op) {
         // the descriptor of a wrapper's wait is its inner operation's: the inner operation, which its caller can
         // still reference, has ended too (qore#8311)
         qore_socket_poll_op_end_with_error(inner);
+    } else if (SocketPollOperationBase* delegate = qore_poll_pipeline_delegate_op(op)) {
+        // likewise the caller's operation of a pipeline's delegate step
+        qore_socket_poll_op_end_with_error(delegate);
     }
 }
 

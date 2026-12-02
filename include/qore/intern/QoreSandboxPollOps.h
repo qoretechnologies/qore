@@ -72,6 +72,15 @@ public:
     DLLLOCAL explicit qore_poll_pipeline_ops(const PollPipelinePriv& r) : b(const_cast<PollPipelinePriv*>(&r)) {
     }
 
+    //! returns true if @p op is the operation of a delegate step (addDelegate()), which is the caller's (qore#8311)
+    DLLLOCAL static bool isDelegateOpImpl(const PollPipelinePriv* b, const SocketPollOperationBase* op);
+    DLLLOCAL bool isDelegateOp(const SocketPollOperationBase* op) const {
+        return isDelegateOpImpl(b, op);
+    }
+
+    //! returns the caller's operation of the delegate step that runs, or nullptr (qore#8311)
+    DLLLOCAL static SocketPollOperationBase* currentDelegateOpImpl(PollPipelinePriv* b);
+
     //! Build result hash from context
     DLLLOCAL static QoreHashNode* buildResultHashImpl(PollPipelinePriv* b, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* buildResultHash(ExceptionSink* xsink) {

@@ -92,6 +92,10 @@ DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSi
 //! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
 DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
 
+//! Returns the caller-supplied operation of the delegate step (PollPipeline::addDelegate()) that a PollPipeline runs,
+//! or nullptr
+DLLLOCAL SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op);
+
 #ifdef DEBUG
 //! the points where a test holds a step of a socket poll operation (qore#8298)
 enum class QoreDbgPollStepHoldPoint : int {

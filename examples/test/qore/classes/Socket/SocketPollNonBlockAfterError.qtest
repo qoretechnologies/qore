@@ -61,6 +61,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             \delegateAfterDescriptorEndTest());
         addTestCase("a receive whose delegate the controller ended as its descriptor was replaced",
             \delegateSubmittedDescriptorEndTest());
+        addTestCase("a receive whose pipeline delegate step the controller ended as its descriptor was replaced",
+            \pipelineDelegateDescriptorEndTest());
         addTestCase("a delegate of a lingering close submitted while another thread runs the step",
             \delegateRejectedLingeringCloseTest());
         addTestCase("a lingering close aborted while a step that passed its check runs", \abortDuringCheckedStepTest());
@@ -513,6 +515,38 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         call_function("dbg_close_socket_directly", client);
         assertTrue(exists q.get().ex, "the controller ended the delegate");
         checkNewOwner(listener, client, op, d);
+    }
+
+    #! a receive run as a delegate step of a pipeline that the controller ended for a replaced descriptor: the receive,
+    #! which its caller still references, has ended too (qore#8311)
+    pipelineDelegateDescriptorEndTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks that hold the operation on the controller and close its descriptor");
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        PollPipeline pp(client);
+        pp.addDelegate(op);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": pp,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_socket_wait_controller_op", client, 30s), "the pipeline waits on the controller");
+        call_function("dbg_close_socket_directly", client);
+        assertTrue(exists q.get(30s).ex, "the controller ended the pipeline");
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server2 = listener.accept();
+        server2.send("abcd");
+        assertEq("SOCKET-POLL-OPERATION-ENDED", continueResult(op), "the receive is not continued");
+        assertEq(NOTHING, op.getOutput(), "the ended receive read nothing of the new connection");
+        AbstractPollOperation next = client.startPollRecvString(4);
+        assertEq(NOTHING, drive(next), "a new receive completes");
+        assertEq("abcd", next.getOutput(), "the new owner gets the data");
     }
 
     #! the socket connects again and the peer sends data on the new connection: neither the ended receive nor its
