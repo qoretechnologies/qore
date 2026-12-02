@@ -3324,6 +3324,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" created with a maximum below 3 and no minimum, or a minimum
+      above 10 and no maximum, has a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one,
+      instead of opening more connections than the pool had room for and corrupting memory
+      (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
+
     - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
       @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
