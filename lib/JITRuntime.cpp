@@ -22419,6 +22419,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
         if (inst->unary_op != LVUnaryOp::Delete) {
             return true;
         }
+        // nothing is deleted after the lvalue raised an exception, such as a removal that the commit of a registered
+        // write refused when the lvalue ended (qore#7882): the value is only released, as the AST interpreter does
+        // (LValueRemoveHelper)
+        if (*xsink) {
+            value.discard(xsink);
+            value = QoreValue();
+            return false;
+        }
         if (direct_list && value.getType() == NT_LIST) {
             ListIterator li(value.get<QoreListNode>());
             while (li.next()) {

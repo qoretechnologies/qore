@@ -3714,8 +3714,18 @@ static FILE* qore_registered_mark_trace_open() {
     if (!strcmp(v, "1") || !strcmp(v, "stderr")) {
         return stderr;
     }
-    // created readable by the owner only, whatever the umask: it names the classes and members of the host
-    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
+    // created readable by the owner only, whatever the umask: it names the classes and members of the host; a
+    // symbolic link is not followed
+    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) {
+        // an existing file keeps its owner and permissions: a warning if others can read it, or another user owns it
+        struct stat st;
+        if (!fstat(fd, &st) && (st.st_uid != geteuid() || (st.st_mode & 077))) {
+            fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: warning: '%s' is owned by another user or readable by "
+                "others (mode %03o); the log names the classes and members of the host\n", v,
+                (unsigned)(st.st_mode & 0777));
+        }
+    }
     FILE* f = fd < 0 ? nullptr : fdopen(fd, "a");
     if (!f) {
         fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot open '%s' (%s): the mark trace is off\n", v,
@@ -3737,6 +3747,8 @@ static FILE* const qore_registered_mark_trace = qore_registered_mark_trace_open(
 thread_local bool qore_dbg_ignore_created_detached = false;
 //! true if the governed and checked marking walks of the thread skip bound objects as host walks do (tests, qore#7882)
 thread_local bool qore_dbg_skip_in_any_walk = false;
+//! true if the host marking walks of the thread ignore the registration test of a bound object (tests, qore#7882)
+thread_local bool qore_dbg_ignore_object_test = false;
 }
 
 void qore_dbg_set_ignore_created_detached(bool ignore) {
@@ -3745,6 +3757,10 @@ void qore_dbg_set_ignore_created_detached(bool ignore) {
 
 void qore_dbg_set_skip_in_any_walk(bool skip) {
     qore_dbg_skip_in_any_walk = skip;
+}
+
+void qore_dbg_set_ignore_object_test(bool ignore) {
+    qore_dbg_ignore_object_test = ignore;
 }
 
 namespace {
@@ -4436,6 +4452,11 @@ private:
         if (opriv->getSandboxOwner() || created_detached) {
             return false;
         }
+#ifdef DEBUG
+        if (qore_dbg_ignore_object_test) {
+            return true;
+        }
+#endif
         QoreDetachedValueCheck check(nullptr, false);
         return check.check(QoreValue(const_cast<QoreObject*>(obj)), 0);
     }
@@ -4523,8 +4544,8 @@ private:
         }
         if (bound_obj && !skipsBoundObject(v, ref, bound_obj)) {
             if (qore_registered_mark_trace) [[unlikely]] {
-                traceEdge(QoreValue(const_cast<QoreObject*>(bound_obj)), v.getInternalNode(), " -> <the object that a call reference "
-                    "is bound to>");
+                traceEdge(QoreValue(const_cast<QoreObject*>(bound_obj)), v.getInternalNode(),
+                    " -> <the object that a call reference is bound to>");
             }
             if (!markObject(bound_obj)) {
                 return -1;

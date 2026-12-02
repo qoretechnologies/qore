@@ -41377,6 +41377,13 @@ static QoreValue f_dbg_registration_skip_in_any_walk(const QoreListNode* params,
     return QoreValue();
 }
 
+//! Makes the host marking walks of the thread ignore the registration test of a bound object itself (qore#7882)
+static QoreValue f_dbg_registration_ignore_object_test(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_ignore_object_test(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
 //! Returns True if the object is registered with its contents still to be read (ShareRegisteredPending; qore#7882)
 static QoreValue f_dbg_registered_pending(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
@@ -42136,6 +42143,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "ignore");
     qns.addBuiltinVariant("dbg_registration_skip_in_any_walk", f_dbg_registration_skip_in_any_walk, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "skip");
+    qns.addBuiltinVariant("dbg_registration_ignore_object_test", f_dbg_registration_ignore_object_test, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "ignore");
     qns.addBuiltinVariant("dbg_registered_pending", f_dbg_registered_pending, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_registered_caller_decision", f_dbg_registered_caller_decision, QCF_NO_FLAGS,
