@@ -36032,6 +36032,12 @@ static QoreValue f_dbg_wait_for_cancellable_wait(const QoreListNode* params, Run
         get_param_value(params, 1).getAsBigInt());
 }
 
+//! Waits for teardown to reach the given application-thread count and finish joining external workers
+static QoreValue f_dbg_wait_for_idle_threads(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return thread_list.dbgWaitForIdleThreads(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt(), xsink);
+}
+
 //! returns the size of the innermost running IR-interpreter frame's temp cleanup vector on the current thread
 /** A break or continue that leaves a temp scope without draining it used to leave a sentinel on this vector every
     time it executed, so the vector grew without bound in a long-running loop and every later cleanup scan got
@@ -43041,6 +43047,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "reason", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_for_cancellable_wait", f_dbg_wait_for_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_for_idle_threads", f_dbg_wait_for_idle_threads, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_threads", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_get_ir_cleanup_entries", f_dbg_get_ir_cleanup_entries, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
