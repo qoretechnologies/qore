@@ -16918,6 +16918,16 @@ struct DLLLOCAL QoreFunctionReferenceCall {
     QoreNativeCallProgramPin pin;
 };
 
+#ifdef DEBUG
+//! tells a test that the code of @p uvb (its native code, IR or call-reference entry) is read now: a read before the
+//! call holds the code's Program is reported (dbg_program_entry_read_early(); qore#8241)
+static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
+    if (qore_dbg_program_code_read_hook_t hook = qore_dbg_program_code_read_hook.load()) {
+        hook(uvb->pgm);
+    }
+}
+#endif
+
 //! the admission of a call through a reference to a user function without the generic call path (qore#5578)
 /** Makes the checks of the call, which every call path that skips the generic call path of a reference to a user
     function makes (qore_rt_try_call_function_reference_t(), the call-reference entries of AOT code:
@@ -16958,9 +16968,10 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
             return Admission::Miss;
         }
     }
+    // only the identity of the target is read before the hold of its Program below (the reference holds the function
+    // and its variants): its code (the native code or IR of the variant) is read after it (qore#8241)
     const UserVariantBase* uvb = variant->getUserVariantBase();
-    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
-    if (!uvb || !uvb->pgm || (!uvb->hasCachedFunction() && !uvb->getCachedIR())) {
+    if (!uvb || !uvb->pgm) {
         return Admission::Miss;
     }
     // the thread's data is taken once for the checks that read it
@@ -16980,12 +16991,14 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     // the Program that the function runs in (see qore_rt_function_execution_program()): the reference holds the
     // function, not its Program.  Nothing that the generic call path would not do may happen before a miss, so every
     // check is made before a Program is entered (entering one runs its thread entry handlers and charges a sandbox's
-    // budgets); some checks read the variant's signature, whose types can be those of the Program's classes, which its
-    // deletion frees (qore#5822).  So the call is made only where the Program's code stays without a reference to it,
-    // as QoreSourceProgramHolder::setVariant() takes none: in the caller's Program, which the running thread holds a
-    // count of (its ID tells it from a later Program at its address), or in a module's Program, which stays while any
-    // code can run (module lifetime, known once a call from another Program has taken a reference to it); a function
-    // of another Program, which can be deleted, takes the generic call path
+    // budgets); some checks read the variant's code and signature, whose types can be those of the Program's classes,
+    // which its deletion frees (qore#5822).  So the call is made only where the Program's code stays without a
+    // reference to it, as QoreSourceProgramHolder::setVariant() takes none: in the caller's Program, which the running
+    // thread holds a count of (its ID tells it from a later Program at its address), or in a module's Program (module
+    // lifetime, known once a call from another Program has taken a reference to it), which is held for the call below
+    // before anything of its code is read, as module lifetime stays active while the module cleanup deletes the
+    // Programs of the modules (qore#8241); a function of another Program, which can be deleted, takes the generic call
+    // path
     QoreProgram* exec_pgm = uvb->pgm;
     const bool cross_pgm = exec_pgm != caller_pgm;
     if (cross_pgm ? (!allow_cross_pgm || !(uvb->pgm_module_lifetime.load(std::memory_order_acquire)
@@ -16999,6 +17012,13 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     // which the cleanup refuses once it has closed the Programs to other threads (a miss: the generic call path
     // refuses the call then) or waits for (qore#8241, as for a closure, qore#8239)
     if (cross_pgm && !call.pin.pin(exec_pgm, xsink)) {
+        return Admission::Miss;
+    }
+    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
+#ifdef DEBUG
+    qore_rt_dbg_note_code_read(uvb);
+#endif
+    if (!uvb->hasCachedFunction() && !uvb->getCachedIR()) {
         return Admission::Miss;
     }
     // a debugger attached to the callee's Program, which is allocated (the caller's, or a module's)
@@ -17465,8 +17485,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     if (!caller_pgm || exec_pgm != uvb->pgm) {
         return QoreCallRefOutcome::Miss;
     }
-    // the Program of another Program's closure must have module lifetime, so that the variant can be read before the
-    // Program is entered, without a count in it, and a miss leaves no trace
+    // the Program of another Program's closure must have module lifetime: its variant is read with the Program held
+    // (above) but before it is entered, so that a miss leaves no trace (qore#8241)
     const bool cross_pgm = exec_pgm != caller_pgm;
     if (cross_pgm ? !qore_rt_closure_program_has_module_lifetime(uvb)
             : exec_pgm->getProgramId() != uvb->pgm_id) {
@@ -17591,8 +17611,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     if (*xsink) {
         return QoreCallRefOutcome::Miss;
     }
-    // a function without an entry for the native code of its variant (no AOT code, or a body that has none) takes the
-    // generic call path at once, before the admission, which the runtime's fast call through a reference makes then
+    // a reference that is not to a single-variant user function takes the generic call path at once, before the
+    // admission; only what the reference owns is read here: the variant's code and its call-reference entry are read
+    // in the admission, after the hold of the variant's Program (a module's while the module cleanup runs, qore#8241)
     {
         QoreProgram* ref_pgm;
         const LocalFunctionCallReferenceNode* ref = qore_get_exact_function_call_reference(node, ref_pgm);
@@ -17600,15 +17621,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
             return QoreCallRefOutcome::Miss;
         }
         const QoreFunction* func = ref->LocalFunctionCallReferenceNode::getFunction();
-        if (!func->hasSingleCallVariant()) {
-            return QoreCallRefOutcome::Miss;
-        }
-        const UserVariantBase* uvb = func->first()->getUserVariantBase();
-        if (!uvb || !uvb->hasCachedAOT() || !uvb->hasCachedFunction()) {
-            return QoreCallRefOutcome::Miss;
-        }
-        const QoreAOTCallRefEntry* e = uvb->getAOTCallRefEntry();
-        if (!e || e->fn != uvb->getCachedAOTFunction() || e->ncaptures) {
+        if (!func->hasSingleCallVariant() || !func->first()->getUserVariantBase()) {
             return QoreCallRefOutcome::Miss;
         }
     }
@@ -17616,14 +17629,17 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     QoreFunctionReferenceCall admitted;
     switch (qore_rt_admit_function_reference(node, nargs, true,
             [&entry, &kinds_ok, nargs](const UserVariantBase* uvb) {
+#ifdef DEBUG
+                qore_rt_dbg_note_code_read(uvb);
+#endif
                 // the native code of an AOT image, the variant's current native code
                 if (!uvb->hasCachedAOT() || !uvb->hasCachedFunction()) {
                     return false;
                 }
+                // the entry for the native code of the variant (no AOT code, or a body that has none, is a miss), read
+                // with the variant's Program held (qore#8241); a function's entry has no captured values
                 entry = uvb->getAOTCallRefEntry();
-                // the entry, published once, is the one that the test above found without captured values
-                assert(!entry || !entry->ncaptures);
-                if (!entry || entry->fn != uvb->getCachedAOTFunction() || entry->nparams != nargs
+                if (!entry || entry->ncaptures || entry->fn != uvb->getCachedAOTFunction() || entry->nparams != nargs
                         || !kinds_ok(*entry, uvb)) {
                     return false;
                 }
