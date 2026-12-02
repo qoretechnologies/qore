@@ -399,7 +399,10 @@ if (push) {
 
         @note This must be called after the request is ready (goalReached() returns True).
         The InputStream body is read incrementally and sent as HTTP/2 DATA frames without
-        buffering the entire body in memory.
+        buffering the entire body in memory.  While the bounds of the connection are set
+        (@ref Qore::Socket::setHttp2InputStreamSendBound() "Socket::setHttp2InputStreamSendBound()"), the response is
+        bounded by the connection's minimum rate while it waits for the client, as with
+        @ref Qore::Socket::startPollSendHttp2StreamingResponse() "Socket::startPollSendHttp2StreamingResponse()".
     */
     startSendResponse(int status_code, *hash<auto> headers, InputStream body, *int chunk_size) {
         auto request = getOutput();

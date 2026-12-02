@@ -1768,6 +1768,46 @@ public:
     */
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
 
+    //! Returns true if the bounds of the connection's response bodies are set (setInputStreamSendBound())
+    /** A response that a streaming poll operation sends is bounded by the connection's minimum rate only then
+        (qore#7280)
+    */
+    DLLLOCAL bool hasInputStreamSendBound() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_bound_set;
+    }
+
+    //! Returns the connection's minimum rate in bytes per second, or 0 if it has none (qore#7280)
+    DLLLOCAL int64_t getSendMinRate() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? pump_send_rate.getMinRate() : 0;
+    }
+
+    //! Returns the interval in milliseconds at which a send that waits for the client checks the connection's minimum
+    //! rate, or -1 if the connection has no minimum rate (qore#7280)
+    DLLLOCAL int getSendRateCheckIntervalMs() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? static_cast<int>(pump_send_rate.getCheckIntervalMs()) : -1;
+    }
+
+    //! Returns the body bytes that the client has taken from the connection, which never decreases (qore#7280)
+    /** The bytes that nghttp2 has taken from the streams less those still unwritten in the send buffer
+    */
+    DLLLOCAL uint64_t getClientTakenBytes() {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        refreshClientTakenUnlocked();
+        return conn_client_taken;
+    }
+
+    //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
+    /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
+        by the next check of another wait
+    */
+    DLLLOCAL void endStreamSendRateWait(int32_t stream_id) {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        endSendRateWaitUnlocked(stream_id);
+    }
+
     //! Returns true if a pass of processStreamInputStreams() can make progress without a socket event (qore#7435)
     /** A stream whose send buffer is full waits for the peer's credit, which arrives as a frame (a read event); one
         whose InputStream is a monitored descriptor, or which has an io_uring read in flight, waits for that.  Asking

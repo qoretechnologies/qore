@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# StreamingPollSendBound.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - HTTP/2 and HTTP/3 connections and the flow control of the streamed responses of poll operations
+# A response that a streaming poll operation sends from an InputStream (Socket::startPollSendHttp2StreamingResponse(),
+# Socket::startPollQuicSendStreamingResponse(), Http3ServerPollOperation::startSendStreamingResponse()) is bounded by
+# the connection's minimum rate while the connection's bounds are set, as the bodies that the I/O thread pumps and the
+# sends of handler threads are (qoretechnologies/qore#7280): a client below the rate ends the response with
+# STREAM-SEND-TIMEOUT, and the response's progress renews the operation's timeout, so that a client at the rate
+# receives a response that takes longer than the timeout.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class StreamingPollSendBoundTest
+
+#! the minimum rate of the connections in bytes per second
+const MinRate = 65536;
+
+#! the window of the minimum rate
+const RateWindow = 1s;
+
+#! the RST_STREAM error code of a stream ended for the bounds (CANCEL)
+const H2Cancel = 8;
+
+class StreamingPollSendBoundTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StreamingPollSendBound", "1.0") {
+        addTestCase("HTTP/2: a client below the minimum rate ends the streamed response", \testH2Slow());
+        addTestCase("HTTP/2: a client at the minimum rate receives a response that takes longer than the timeout",
+            \testH2AtRate());
+        addTestCase("HTTP/2: a minimum rate of 0 disables the check", \testH2RateDisabled());
+        addTestCase("HTTP/2: without the connection's bounds, the operation's timeout is not renewed",
+            \testH2NoBounds());
+        addTestCase("HTTP/3: a client that acknowledges nothing ends the streamed response", \testH3NoProgress());
+        addTestCase("HTTP/3: a client at the rate receives the whole streamed response", \testH3Healthy());
+        set_return_value(main());
+    }
+
+    #! serves one HTTP/2 request on a connection of its own with a streamed response of @p size bytes
+    /** @param size the size of the response body
+        @param op_timeout the timeout of the response's operation
+        @param min_rate the minimum rate of the connection's bounds, or -1 to set no bounds
+
+        @return a hash with \c port and \c result, a Queue that gets the result of the response's operation: a hash
+        with \c err (if it failed) and \c ms, its duration
+    */
+    private hash<auto> startH2Server(int size, timeout op_timeout, int min_rate) {
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        Queue result();
+        background sub () {
+            try {
+                Socket s = ls.accept(30s);
+                on_exit s.close();
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(30s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+                hash<SocketPollResultInfo> r = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "read",
+                    "to": 30s,
+                });
+                if (r.ex) {
+                    throw r.ex.err, r.ex.desc;
+                }
+                if (min_rate >= 0) {
+                    s.setHttp2InputStreamSendBound(min_rate, RateWindow);
+                }
+                int start = clock_get_monotonic_us();
+                r = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": s.startPollSendHttp2StreamingResponse(read_op.getOutput().stream_id, 200, NOTHING,
+                        new BinaryInputStream(binary(strmul("x", size)))),
+                    "owner": "send",
+                    "to": op_timeout,
+                });
+                hash<auto> h;
+                h.ms = (clock_get_monotonic_us() - start) / 1000;
+                if (r.ex) {
+                    h.err = r.ex.err;
+                    h.desc = r.ex.desc;
+                }
+                result.push(h);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": "TEST-SERVER-ERROR", "desc": sprintf("%s: %s", ex.err, ex.desc)});
+            }
+        }();
+        return {"port": ls.getPort(), "result": result};
+    }
+
+    #! the client takes the response at half the minimum rate: the response ends after about the window
+    testH2Slow() {
+        hash<auto> setup = startH2Server(8 * 1024 * 1024, 20s, MinRate);
+        RawHttp2Client c(setup.port, True, 0);
+        on_exit c.close();
+        int id = c.get("/");
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), MinRate / 2, 30s);
+        hash<auto> h = setup.result.get(30s);
+        assertEq("STREAM-SEND-TIMEOUT", h.err, sprintf("the response ended for the rate: %y", h));
+        # without the bound, the response ends only with the operation's timeout (20 s)
+        assertLt(10000, h.ms, sprintf("the response ended within %d ms", h.ms));
+        assertEq(H2Cancel, r{id}.reset_code, "the stream was reset");
+        assertGt(0, r{id}.data_bytes, "the client took data before");
+    }
+
+    #! the client takes the response at 4 times the minimum rate for about 4 s, twice the operation's timeout
+    testH2AtRate() {
+        int size = 4 * MinRate * 4;
+        hash<auto> setup = startH2Server(size, 2s, MinRate);
+        RawHttp2Client c(setup.port, True, 0);
+        on_exit c.close();
+        int id = c.get("/");
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), 4 * MinRate, 30s);
+        hash<auto> h = setup.result.get(30s);
+        assertNothing(h.err, sprintf("the response was sent: %y", h));
+        assertGt(2000, h.ms, "the response took longer than the operation's timeout");
+        assertNothing(r{id}.reset_code, "the stream was not reset");
+        assertTrue(r{id}.ended, "the stream ended");
+        assertEq(size, r{id}.data_bytes, "the client received the whole body");
+    }
+
+    #! a client below any rate is not ended for one with a minimum rate of 0; it keeps the response going
+    testH2RateDisabled() {
+        hash<auto> setup = startH2Server(8 * 1024 * 1024, 30s, 0);
+        RawHttp2Client c(setup.port, True, 0);
+        int id = c.get("/");
+        # at a sixteenth of the rate for 3 s: 3 windows below it
+        hash<string, hash<RawHttp2StreamResult>> r = c.readStreamsPaced((id,), MinRate / 16, 3s);
+        assertNothing(r{id}.reset_code, "the stream was not reset");
+        assertFalse(r{id}.ended, "the response is still being sent");
+        # the client goes away: the response ends with the connection
+        c.close();
+        hash<auto> h = setup.result.get(30s);
+        assertNeq("STREAM-SEND-TIMEOUT", h.err ?? "", sprintf("the response did not end for a rate: %y", h));
+    }
+
+    #! without bounds, a response that takes longer than its operation's timeout ends with the timeout, as before
+    testH2NoBounds() {
+        hash<auto> setup = startH2Server(4 * MinRate * 4, 2s, -1);
+        RawHttp2Client c(setup.port, True, 0);
+        on_exit c.close();
+        int id = c.get("/");
+        c.readStreamsPaced((id,), 4 * MinRate, 3s);
+        hash<auto> h = setup.result.get(30s);
+        assertEq("SOCKET-TIMEOUT", h.err, sprintf("the response ended with its operation's timeout: %y", h));
+    }
+
+    #! runs @p op until its goal is reached, it fails, or @p limit passes; returns the error of the operation, if any
+    private *hash<auto> runUntilGoal(Http3ServerPollOperation op, timeout limit = 30s) {
+        int deadline = clock_get_monotonic_us() + limit * 1000;
+        while (!op.goalReached()) {
+            if (op.isClosed() || op.hasError()) {
+                return op.getError() ?? {"err": "TEST-ERROR", "desc": sprintf("the operation closed (state: %s)",
+                    op.getState())};
+            }
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", sprintf("the operation did not reach its goal (state: %s)", op.getState());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !op.goalReached()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! serves one HTTP/3 request with a streamed response of @p size bytes; returns the response's error, if any
+    /** @param size the size of the response body
+        @param hold True to hold the stream data of the request's session, as when its client acknowledges nothing
+        @param client set to the result of the client: a hash with \c status_code and \c size, or \c err
+    */
+    private *hash<auto> serveH3(int size, bool hold, reference<hash<auto>> client) {
+        Socket udp();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        int port = udp.getSocketInfo(False).port;
+        Http3ServerPollOperation op(udp, 1s);
+        on_exit op.abort();
+        op.setStreamSendBound(MinRate, RateWindow);
+
+        Queue result();
+        background sub () {
+            try {
+                HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": "h3",
+                    "accept_all_certs": True,
+                    "request_timeout": 30s,
+                    "connect_timeout": 15s,
+                    # a request whose connection the server ended is not made again on a new connection, which the
+                    # server does not accept
+                    "max_request_retries": 0,
+                });
+                on_exit delete mgr;
+                hash<auto> r = mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+                result.push({"status_code": r.status_code, "size": r.body ? r.body.size() : 0});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        *hash<auto> err = runUntilGoal(op);
+        if (err) {
+            throw "TEST-ERROR", sprintf("the request was not read: %y", err);
+        }
+        # only the test case that holds the session sets it, and it skips without a debug build of the library
+        if (hold && Option::HAVE_LIBRARY_DEBUGGING) {
+            # the client acknowledges nothing of the streams of its session, the one session of the server socket
+            call_function("dbg_quic_hold_stream_data", udp.getQuicSessionId(), -1);
+        }
+        on_exit if (hold && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_release_stream_data");
+        }
+        int start = clock_get_monotonic_us();
+        op.startSendStreamingResponse(200, NOTHING, new BinaryInputStream(binary(strmul("x", size))));
+        err = runUntilGoal(op);
+        if (err) {
+            err.ms = (clock_get_monotonic_us() - start) / 1000;
+            # the client is told when the operation ends
+            op.abort();
+        }
+        client = result.get(30s);
+        return err;
+    }
+
+    #! the client acknowledges nothing: the response ends after about the window
+    testH3NoProgress() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        hash<auto> client;
+        *hash<auto> err = serveH3(8 * 1024 * 1024, True, \client);
+        assertEq("STREAM-SEND-TIMEOUT", err.err, sprintf("the response ended for the rate: %y", err));
+        assertLt(10000, err.ms, sprintf("the response ended within %d ms", err.ms));
+        assertTrue(exists client.err, sprintf("the client did not receive the response: %y", client));
+    }
+
+    #! a healthy client receives the whole response
+    testH3Healthy() {
+        int size = 4 * 1024 * 1024;
+        hash<auto> client;
+        *hash<auto> err = serveH3(size, False, \client);
+        assertNothing(err, "the response was sent");
+        assertEq({"status_code": 200, "size": size}, client, "the client received the whole body");
+    }
+}

@@ -921,6 +921,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
+            endRateWaitOnRelease();
             if (set_non_block) {
                 sock->clearNonBlock();
             }
@@ -942,6 +943,14 @@ public:
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
+
+    //! True once after the response made progress while the connection's bounds are set: the controller's timeout
+    //! then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+    DLLLOCAL virtual bool renewsTimeout() override {
+        bool rv = timeout_renewal;
+        timeout_renewal = false;
+        return rv;
+    }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
         switch (ss_state) {
@@ -965,6 +974,7 @@ public:
             input_stream_obj = nullptr;
         }
         current_chunk = nullptr;
+        endRateWaitOnRelease();
         // Notify the peer and clean up the stream through the socket's
         // async-aware reset path.
         ExceptionSink rst_xsink;
@@ -1000,6 +1010,26 @@ private:
     bool need_reassign = true;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
+    //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
+    bool rate_waiting = false;
+    //! set when the response made progress, for renewsTimeout()
+    bool timeout_renewal = false;
+    //! the progress of the response at the last check: the body bytes that the client has taken from the connection
+    //! and the bytes read from the InputStream
+    uint64_t last_progress = 0;
+
+    //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response
+    //! for the connection's minimum rate (qore#7280)
+    DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, Http2Session& session, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
+    //! while the operation waited
+    DLLLOCAL bool endClientWait(Http2Session& session);
+    //! Resets the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate
+    DLLLOCAL void endForRate(Http2Session& session, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client without a verdict when it is aborted or released
+    DLLLOCAL void endRateWaitOnRelease();
+    //! Records the response's progress for renewsTimeout() while the connection's bounds are set
+    DLLLOCAL void checkProgress(Http2Session& session);
 
     DLLLOCAL virtual bool abortNeedsClose() const override { return true; }
 };
@@ -2788,6 +2818,7 @@ public:
                 input_stream_obj->deref(xsink);
                 input_stream_obj = nullptr;
             }
+            endRateWaitOnRelease();
             // If destroyed without abort() (e.g. owner cancellation), clean up
             // the stream and clear non-block tracking
             if (quic_session && ss_state != QCS_SS::DONE) {
@@ -2814,6 +2845,14 @@ public:
     DLLLOCAL virtual const char* getStateImpl() const override;
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
+    //! True once after the response made progress while the connection's bounds are set: the controller's timeout
+    //! then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+    DLLLOCAL virtual bool renewsTimeout() override {
+        bool rv = timeout_renewal;
+        timeout_renewal = false;
+        return rv;
+    }
+
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
         // Release InputStream thread affinity and references
         if (input_stream && !need_reassign) {
@@ -2825,6 +2864,7 @@ public:
             input_stream_obj = nullptr;
         }
         current_chunk = nullptr;
+        endRateWaitOnRelease();
         // Cancel the stream through the socket's async-aware cancellation path.
         if (quic_session) {
             ExceptionSink cancel_xsink;
@@ -2860,6 +2900,29 @@ private:
     bool need_reassign = true;
     int stream_fd = -1;
     SimpleRefHolder<BinaryNode> current_chunk;
+    //! the bytes read from the InputStream
+    uint64_t bytes_read = 0;
+    //! true while the operation is registered with the session as a send that waits for the client (qore#7280)
+    bool rate_waiting = false;
+    //! set when the response made progress, for renewsTimeout()
+    bool timeout_renewal = false;
+    //! the progress of the response at the last check: the bytes that the client has acknowledged on the connection
+    //! and the bytes read from the InputStream
+    uint64_t last_progress = 0;
+
+    //! Applies the connection's bounds to a poll for the client: returns @p rv, or nullptr after ending the response
+    //! for the connection's minimum rate (qore#7280); called with the socket's lock held, on the I/O thread
+    DLLLOCAL QoreHashNode* waitForClient(QoreHashNode* rv, ExceptionSink* xsink);
+    //! Ends the operation's wait for the client; returns true if the connection was found below its minimum rate
+    //! while the operation waited; called on the I/O thread
+    DLLLOCAL bool endClientWait();
+    //! Cancels the stream and raises STREAM-SEND-TIMEOUT for the connection's minimum rate; called with the socket's
+    //! lock held
+    DLLLOCAL void endForRate(ExceptionSink* xsink);
+    //! Ends the operation's wait for the client without a verdict when it is aborted or released
+    DLLLOCAL void endRateWaitOnRelease();
+    //! Records the response's progress for renewsTimeout() while the connection's bounds are set
+    DLLLOCAL void checkProgress();
 
     //! Stored remote peer address for sendto()
     struct sockaddr_storage peer_addr_{};

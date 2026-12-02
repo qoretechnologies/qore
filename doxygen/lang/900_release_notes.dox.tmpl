@@ -262,9 +262,6 @@
     its cached apps, or claim the modules of its apps (see @ref providerindexutil_published_index;
     <a href="https://github.com/qoretechnologies/qore/issues/7611">issue 7611</a>).
 
-    @par Streamed HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
-    A streamed HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, also
-    one that the I/O thread sends, so that a very slow client cannot hold it; see
     @par HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
     An HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, streamed or
     buffered, until the client has taken it, so that a very slow client cannot hold it; see

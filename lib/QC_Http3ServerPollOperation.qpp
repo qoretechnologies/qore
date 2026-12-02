@@ -1371,7 +1371,13 @@ nothing Http3ServerPollOperation::startSendResponse(int status_code, *hash<auto>
 }
 
 //! Starts sending a streaming HTTP/3 response
-/** @param status_code the HTTP status code
+/** While the bounds of the connection are set (see @ref setStreamSendBound()), the response is bounded by the
+    connection's minimum rate while it waits for the client, as with
+    @ref Qore::Socket::startPollQuicSendStreamingResponse() "Socket::startPollQuicSendStreamingResponse()": when the
+    connection is found below it, the stream is cancelled, and the operation records a \c STREAM-SEND-TIMEOUT error
+    (see @ref getError()).
+
+    @param status_code the HTTP status code
     @param headers response headers
     @param body InputStream providing the response body
     @param chunk_size optional chunk size for reading from the InputStream
@@ -1392,7 +1398,8 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     that acknowledges nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
     They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation has
     accepted and accepts later, until the bounds of a connection are set with
-    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".
+    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".  The minimum rate also
+    applies to the responses that @ref startSendStreamingResponse() sends while they wait for the client.
 
     @note Call it before the operation is submitted to an I/O controller, like the options of the constructor: the
     I/O thread that runs the operation does not synchronize with it
