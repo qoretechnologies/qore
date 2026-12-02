@@ -1,0 +1,356 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The fixture of ComparedMemberReads.qtest (qore#8233): the reads of members that compiled code makes only for a
+# comparison (a member of self read by a hard comparison, a member of a hashdecl in a local read without a
+# reference), the repeated reads of a member of self in one expression, and the unqualified self calls of
+# private:internal methods; each line of output is compared with the AST interpreter's
+
+%modern
+%allow-weak-references
+
+hashdecl CmTrust {
+    CmExecutor executor;
+    int epoch;
+}
+
+hashdecl CmAny {
+    auto value;
+    *CmExecutor executor;
+}
+
+class CmExecutor {
+    public {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+}
+
+class CmHandler {
+    private {
+        *CmExecutor executor;
+        float nan_value = @nan@;
+        float one = 1.0;
+        string text = "abc" + "def";
+        object weak_executor;
+        auto any_value;
+    }
+
+    private:internal {
+        *hash<CmTrust> trust;
+        list<string> calls = ();
+    }
+
+    constructor(string name) {
+        executor = new CmExecutor(name);
+        trust = <CmTrust>{"executor": executor, "epoch": SandboxManager::getRestrictionEpoch()};
+    }
+
+    #! the check of GraphQLHandler::executeSingle()
+    bool notKept() {
+        *hash<CmTrust> t = trust;
+        return !exists t || t.executor !== executor || t.epoch != SandboxManager::getRestrictionEpoch();
+    }
+
+    #! the check of GraphQLHandler::getExecutionContext()
+    bool kept() {
+        *hash<CmTrust> t = trust;
+        return exists t && t.executor === executor && t.epoch == SandboxManager::getRestrictionEpoch();
+    }
+
+    #! the check in a private:internal method, called through its fast entry
+    private:internal hash<auto> getContext(hash<auto> cx) {
+        *hash<CmTrust> t = trust;
+        if (exists t && t.executor === executor && t.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        return {"filtered": True};
+    }
+
+    hash<auto> callContext(hash<auto> cx) {
+        return getContext(cx);
+    }
+
+    #! a private:internal method that a subclass declares a method of the same name beside
+    private:internal string who() {
+        return "handler";
+    }
+
+    string callWho() {
+        return who();
+    }
+
+    setExecutor(*CmExecutor e) {
+        executor = e;
+    }
+
+    *CmExecutor getExecutor() {
+        return executor;
+    }
+
+    setTrust(*hash<CmTrust> t) {
+        trust = t;
+    }
+
+    *hash<CmTrust> getTrust() {
+        return trust;
+    }
+
+    #! a hashdecl member removed and assigned again: the hash's layout changed, the member is read by its key
+    bool reordered() {
+        *hash<CmTrust> t = trust;
+        remove t.executor;
+        t.executor = executor;
+        return t.executor === executor && t.epoch == SandboxManager::getRestrictionEpoch();
+    }
+
+    #! a member of a hashdecl that admits any value (not read without a reference) and an or-nothing class member
+    bool anyMember() {
+        hash<CmAny> h = <CmAny>{"value": executor, "executor": executor};
+        return h.value === executor && h.executor === executor;
+    }
+
+    #! a weak reference in a hashdecl member reads as its object
+    bool weakMember() {
+        hash<CmTrust> t = <CmTrust>{"executor": new CmExecutor("tmp"), "epoch": 1};
+        t.executor := executor;
+        return t.executor === executor;
+    }
+
+    #! a weak reference in a member of self reads as its object
+    bool weakSelfMember() {
+        weak_executor := executor;
+        CmExecutor e = executor;
+        return e === weak_executor;
+    }
+
+    #! NaN is not identical to itself; identical bits of other values are
+    list<bool> floats() {
+        float n = nan_value;
+        float o = one;
+        return (n === nan_value, n !== nan_value, o === one, o !== one);
+    }
+
+    #! values that are equal without being the same node
+    list<bool> strings() {
+        string s = "abcdef";
+        string other = "abcxyz";
+        return (s === text, s !== text, other === text, 1 === one);
+    }
+
+    #! a member of no type that holds various values
+    list<bool> anyValues(auto v, auto other) {
+        any_value = v;
+        return (v === any_value, other === any_value, v !== any_value, other !== any_value);
+    }
+
+    #! the same member read twice in one expression, with only comparisons between the reads
+    list<bool> twice(*CmExecutor a, *CmExecutor b) {
+        return (a === executor, b === executor, executor === a);
+    }
+
+    #! the member changed by a call between two reads in one expression: the second read sees the new value
+    list<bool> changedBetween(CmExecutor a, CmExecutor b) {
+        return (a === executor, swap(b), b === executor, a === executor);
+    }
+
+    private bool swap(CmExecutor e) {
+        executor = e;
+        return True;
+    }
+
+    #! the object deleted before the read
+    bool deletedSelf() {
+        *hash<CmTrust> t = trust;
+        delete self;
+        return t.executor === executor;
+    }
+
+    #! the object deleted before a private:internal self call
+    string deletedCall() {
+        delete self;
+        return who();
+    }
+
+    #! the member's object deleted: the member and the hashdecl hold the same deleted object
+    bool deletedMember() {
+        *hash<CmTrust> t = trust;
+        delete executor;
+        return t.executor === executor;
+    }
+
+    #! an exception between the read of the hashdecl member and the comparison
+    bool raisesBetween() {
+        *hash<CmTrust> t = trust;
+        return t.executor === raise();
+    }
+
+    private CmExecutor raise() {
+        throw "CM-ERROR", "between";
+    }
+
+    #! a loop of checks, so that the sites are read many times
+    int loop(int n) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (kept()) {
+                ++c;
+            }
+        }
+        return c;
+    }
+}
+
+#! a subclass that declares a method of the same name as a private:internal one, and a private:internal member of the
+#! same name as one of the base class
+class CmDerived inherits CmHandler {
+    private:internal {
+        *hash<CmTrust> trust;
+    }
+
+    constructor() : CmHandler("derived") {
+    }
+
+    string who() {
+        return "derived";
+    }
+
+    *hash<CmTrust> getDerivedTrust() {
+        return trust;
+    }
+}
+
+#! a subclass with more members, whose layout differs from the base class's
+class CmWide inherits CmHandler {
+    private {
+        int a = 1;
+        int b = 2;
+        *CmExecutor executor2;
+    }
+
+    constructor() : CmHandler("wide") {
+    }
+}
+
+sub show(string label, auto v) {
+    printf("%s: %y\n", label, v);
+}
+
+sub show_error(string label, code c) {
+    try {
+        show(label, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s: %s\n", label, ex.err, ex.desc);
+    }
+}
+
+CmHandler h("main");
+show("kept", h.kept());
+show("not kept", h.notKept());
+show("context", h.callContext({"a": 1}));
+show("who", h.callWho());
+show("reordered", h.reordered());
+show("any member", h.anyMember());
+show("weak member", h.weakMember());
+show("weak self member", h.weakSelfMember());
+show("floats", h.floats());
+show("strings", h.strings());
+show("any values int", h.anyValues(1, 2));
+show("any values string", h.anyValues("x" + "y", "xy"));
+show("any values nothing", h.anyValues(NOTHING, 0));
+show("any values hash", h.anyValues({"a": 1}, {"a": 1}));
+CmExecutor e = h.getExecutor();
+CmExecutor other("other");
+show("twice", h.twice(e, other));
+show("twice nothing", h.twice(NOTHING, NOTHING));
+show("changed between", h.changedBetween(e, other));
+h.setExecutor(e);
+show("loop", h.loop(100));
+# a temporary object, which only the call holds
+show("temporary kept", (new CmHandler("tmp")).kept());
+show("temporary context", (new CmHandler("tmp")).callContext({"t": 1}));
+
+# another executor: the decision is not kept
+h.setExecutor(other);
+show("other kept", h.kept());
+show("other not kept", h.notKept());
+show("other context", h.callContext({"a": 1}));
+h.setExecutor(e);
+
+# no trust
+h.setTrust();
+show("no trust kept", h.kept());
+show("no trust not kept", h.notKept());
+show("no trust context", h.callContext({"a": 1}));
+
+# another epoch
+h.setTrust(<CmTrust>{"executor": e, "epoch": SandboxManager::getRestrictionEpoch() + 1});
+show("epoch kept", h.kept());
+show("epoch not kept", h.notKept());
+h.setTrust(<CmTrust>{"executor": e, "epoch": SandboxManager::getRestrictionEpoch()});
+
+# no executor
+h.setExecutor();
+show("no executor kept", h.kept());
+show("no executor not kept", h.notKept());
+h.setExecutor(e);
+
+# subclasses
+CmDerived d();
+show("derived kept", d.kept());
+show("derived context", d.callContext({"b": 2}));
+show("derived who", d.callWho());
+show("derived own trust", d.getDerivedTrust());
+CmWide w();
+show("wide kept", w.kept());
+show("wide twice", w.twice(w.getExecutor(), NOTHING));
+
+# exceptions
+show_error("raises between", \h.raisesBetween());
+show_error("deleted member", \h.deletedMember());
+CmHandler h2("h2");
+show_error("deleted self", \h2.deletedSelf());
+CmHandler h3("h3");
+show_error("deleted call", \h3.deletedCall());
+
+# threads that read the sites of one object while another thread replaces the member
+CmHandler shared("shared");
+CmExecutor se = shared.getExecutor();
+Counter c(1);
+Counter done();
+int bad = 0;
+Mutex m();
+for (int t = 0; t < 4; ++t) {
+    done.inc();
+    background sub () {
+        on_exit done.dec();
+        c.waitForZero();
+        for (int i = 0; i < 2000; ++i) {
+            # either decision is valid while the member changes; the result is a bool and nothing crashes
+            auto r = shared.kept();
+            if (r.typeCode() != NT_BOOLEAN) {
+                m.lock();
+                ++bad;
+                m.unlock();
+            }
+        }
+    }();
+}
+done.inc();
+background sub () {
+    on_exit done.dec();
+    c.waitForZero();
+    for (int i = 0; i < 2000; ++i) {
+        shared.setExecutor(i % 2 ? se : new CmExecutor("x"));
+    }
+}();
+c.dec();
+done.waitForZero();
+shared.setExecutor(se);
+show("threads bad", bad);
+show("threads kept", shared.kept());
