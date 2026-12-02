@@ -1755,10 +1755,14 @@ protected:
         @param restricted_dom the domains that the module restricts itself, which a relief in effect from a module
         loading it does not cover for its dependencies
 
+        @param module_path the path of the AOT module's file: a dependency that the module requires by a relative path
+        is found from the module's directory, as its source finds it (qore#6874); nullptr for a statically linked
+        module, which has no file, whose dependencies are found as before
+
         If an entry of \a restrictions has QMDR_INEXACT, no dependency is relieved: \a relief_dom is ignored, and
         no relief in effect from a module loading this one applies to its dependencies (qore#6386)
     */
-    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
+    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink, const char* module_path,
             const std::vector<std::string>& dependencies, QoreProgram* path_pgm,
             const std::vector<QoreModuleDependencyRestriction>* restrictions = nullptr, int64 relief_dom = 0,
             const std::vector<std::string>* post_header_dependencies = nullptr, int64 restricted_dom = 0,

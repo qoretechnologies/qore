@@ -4259,15 +4259,24 @@ bool qore_program_private::isEffectiveTenantModulePath(const QoreProgram* pgm, c
     return false;
 }
 
+void qore_program_private::inheritModulePathLists(QoreProgram& child, const QoreProgram* parent) {
+    inheritModulePathListsIntern(child, parent, false);
+}
+
 void qore_program_private::inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only) {
+    inheritModulePathListsIntern(child, &parent, host_dirs_only);
+}
+
+void qore_program_private::inheritModulePathListsIntern(QoreProgram& child, const QoreProgram* parent,
+        bool host_dirs_only) {
     // the lists that resolve modules for the parent in this thread, so that a source module loaded as a dependency
     // of an AOT module finds its own dependencies with the AOT module's directories too
     std::vector<std::string> prepended, appended;
-    getEffectiveModulePathLists(&parent, prepended, appended);
+    getEffectiveModulePathLists(parent, prepended, appended);
     // a copy: a parse in the parent can add to it meanwhile (the lists above were copied before it: a directory is
     // marked before it is added, so every directory in them that the code added is in the copy); with the
     // directories of the scopes of AOT modules that code that is not trusted chose, which are in the lists above
-    const std::set<std::string> tenant = getEffectiveTenantModulePaths(&parent);
+    const std::set<std::string> tenant = getEffectiveTenantModulePaths(parent);
     if (host_dirs_only) {
         // library code that code that is not trusted loads never searches the directories that that code added
         // (qore#7908)
