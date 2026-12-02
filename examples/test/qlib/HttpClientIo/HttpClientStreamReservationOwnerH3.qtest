@@ -1,0 +1,195 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 connections over loopback QUIC, QUIC datagrams and the stream reservations of their requests
+# HttpClientStreamReservationOwnerH3.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+/*  The stream handle that took a stream reservation of an HTTP/3 connection releases it exactly once, after the
+    submit of its request (on success or failure) or when it abandons the request (qore#7309): a request submitted
+    with a QUIC datagram whose datagram was refused after the request was submitted released its reservation twice,
+    once in the connection's submit and once in the stream's error handling, and so released the reservation of
+    another request of the connection.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%exec-class HttpClientStreamReservationOwnerH3Test
+
+#! A logger that runs a hook once, when a message matching a pattern is logged
+/** HttpClientConnection logs "submitting request:" just before it submits a request; the hook runs in the thread
+    that logs.
+*/
+class HookLogger inherits LoggerWrapper {
+    private {
+        Mutex m();
+        *string pattern;
+        *code<nothing()> hook;
+    }
+
+    #! Arms the hook: it runs once, for the next message matching @p pattern
+    arm(string pattern, code<nothing()> hook) {
+        AutoLock al(m);
+        self.pattern = pattern;
+        self.hook = hook;
+    }
+
+    #! The streams and connections log through this method
+    log(int level, string message, ...) {
+        *code<nothing()> run;
+        {
+            AutoLock al(m);
+            if (hook && regex(message, pattern)) {
+                run = hook;
+                remove hook;
+            }
+        }
+        if (run) {
+            run();
+        }
+    }
+}
+
+#! Answers "/held" only when the test releases it, and every other request at once
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "held") {
+            release.get(60s);
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+class HttpClientStreamReservationOwnerH3Test inherits QUnit::Test {
+    private {
+        #! a datagram larger than any QUIC datagram frame: refused after its request was submitted
+        const OversizedDatagram = binary(strmul("x", 65536));
+    }
+
+    constructor() : Test("HTTP/3 HttpClientStreamHandle stream reservation ownership", "1.0", \ARGV) {
+        addTestCase("HTTP/3: a request whose datagram is refused after its submit releases its reservation once",
+            \testDatagramRefused());
+        addTestCase("HTTP/3: the reservations of submitted, failed and cancelled requests", \testCounts());
+        set_return_value(main());
+    }
+
+    #! Runs a test with an HTTP/3 server and a ready HTTP/3 connection whose stream reservations are counted
+    private run(code<nothing(HttpClientConnectionManager, string, HttpClientConnection, HookLogger)> test) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        # a request left waiting is answered when the test ends
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        int port;
+        try {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+        }
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HookLogger logger();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": 3600s,
+            "idle_timeout": 3600s,
+        });
+        on_exit mgr.closeAll();
+        # the connection logs to the logger of the manager it was created with
+        mgr.setLogger(logger);
+        # the connection is ready before the test
+        HttpClientStreamHandle first = mgr.acquireStream(url);
+        HttpClientConnection conn = first.getConnection();
+        assertEq("h3", conn.getProtocol());
+        assertEq(200, first.request("GET", "/ok").status_code);
+        assertEq(0, conn.getPendingStreamCount(), "no reservation");
+        test(mgr, url, conn, logger);
+    }
+
+    #! Acquires a stream on the connection
+    private HttpClientStreamHandle acquire(HttpClientConnectionManager mgr, string url, HttpClientConnection conn) {
+        HttpClientStreamHandle s = mgr.acquireStream(url);
+        assertTrue(s.getConnection() == conn, "the stream is on the connection");
+        return s;
+    }
+
+    testDatagramRefused() {
+        run(sub (HttpClientConnectionManager mgr, string url, HttpClientConnection conn, HookLogger logger) {
+            HttpClientStreamHandle a = acquire(mgr, url, conn);
+            HttpClientStreamHandle b = acquire(mgr, url, conn);
+            assertEq(2, conn.getPendingStreamCount(), "two reservations");
+            # the request is submitted, and its datagram is refused
+            *string err;
+            try {
+                a.submitAsyncWithDatagram("POST", "/a", {"Content-Type": "text/plain"}, "body", OversizedDatagram);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertRegex("^(QUIC-DATAGRAM-|HTTPCLIENT-STATE-ERROR)", err ?? "", "the datagram is refused");
+            assertEq(1, conn.getPendingStreamCount(), "the reservation of the other stream is kept");
+            assertEq(200, b.request("GET", "/b").status_code, "the other stream's request is answered");
+            assertEq(0, conn.getPendingStreamCount(), "no reservation is left");
+        });
+    }
+
+    testCounts() {
+        run(sub (HttpClientConnectionManager mgr, string url, HttpClientConnection conn, HookLogger logger) {
+            HttpClientStreamHandle other = acquire(mgr, url, conn);
+            assertEq(1, conn.getPendingStreamCount(), "the other stream's reservation");
+
+            code check = sub (string label, code<nothing(HttpClientStreamHandle)> test) {
+                HttpClientStreamHandle s = acquire(mgr, url, conn);
+                assertEq(2, conn.getPendingStreamCount(), label + ": two reservations");
+                test(s);
+                assertEq(1, conn.getPendingStreamCount(), label + ": only the other stream's reservation is left");
+            };
+
+            check("request()", sub (HttpClientStreamHandle s) {
+                assertEq(200, s.request("GET", "/").status_code);
+            });
+            check("submitAsync()", sub (HttpClientStreamHandle s) {
+                assertEq(200, s.submitAsync("GET", "/").future.get(60s).status_code);
+            });
+            check("submitAsyncWithNotifier()", sub (HttpClientStreamHandle s) {
+                assertEq(200, s.submitAsyncWithNotifier("GET", "/", NOTHING, NOTHING, new EventNotifier())
+                    .future.get(60s).status_code);
+            });
+            check("startStreaming()", sub (HttpClientStreamHandle s) {
+                assertGt(0, s.startStreaming("GET", "/"));
+            });
+            check("cancel() before the submission", sub (HttpClientStreamHandle s) {
+                s.cancel();
+                assertEq(1, conn.getPendingStreamCount(), "cancel() released the reservation");
+            });
+            check("cancel() during the submission", sub (HttpClientStreamHandle s) {
+                # the request is answered only at the end of the test: it ends with the cancel
+                logger.arm("submitting request:", sub () { s.cancel(); });
+                assertThrows("HTTPCLIENT-CANCELLED", \s.request(), ("POST", "/held", {"Content-Type": "text/plain"},
+                    "body"));
+            });
+            check("a failed submission, then a request on the stream", sub (HttpClientStreamHandle s) {
+                logger.arm("submitting request:", sub () { throw "TRANSIENT-ERROR", "the submit fails"; });
+                assertThrows("TRANSIENT-ERROR", \s.request(), ("GET", "/"));
+                assertEq(1, conn.getPendingStreamCount(), "the failed submit released the stream's reservation");
+                assertEq(200, s.request("GET", "/").status_code);
+            });
+
+            assertEq(200, other.request("GET", "/").status_code);
+            assertEq(0, conn.getPendingStreamCount(), "no reservation is left");
+        });
+    }
+}

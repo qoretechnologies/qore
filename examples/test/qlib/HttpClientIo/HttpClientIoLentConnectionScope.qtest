@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - pooled HTTP/1.1 and HTTP/2 client connections over TCP and TLS, closed and cancelled by other code
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern

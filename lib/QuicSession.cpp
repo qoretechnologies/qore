@@ -46,7 +46,7 @@
 #include <openssl/rand.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -302,6 +302,7 @@ SSL_CTX* qore_socket_private::getOrCreateQuicServerSslCtx(QoreSSLCertificate* ce
     assert(cert);
     assert(pk);
 
+    QoreOpenSSLErrorClearer err_clearer;
     SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create shared server SSL_CTX");
@@ -1220,7 +1221,13 @@ static const char quic_sr_hkdf_info[] = "qore QUIC stateless reset key v1";
 
     @return true if the key was derived
 */
+static int quic_rand_bytes(unsigned char* buf, int num) {
+    QoreOpenSSLErrorScope err_scope;
+    return RAND_bytes(buf, num);
+}
+
 static bool quic_derive_stateless_reset_key(EVP_PKEY* pkey, uint8_t* out, size_t outlen) {
+    QoreOpenSSLErrorScope err_scope;
     unsigned char* der = nullptr;
     int derlen = i2d_PrivateKey(pkey, &der);
     if (derlen <= 0 || !der) {
@@ -1312,7 +1319,7 @@ size_t QoreDatagramDispatcher::makeStatelessReset(const uint8_t* pkt, size_t pkt
         return 0;
     }
     uint8_t rand[StatelessResetMaxRandLen];
-    if (RAND_bytes(rand, static_cast<int>(randlen)) != 1) {
+    if (quic_rand_bytes(rand, static_cast<int>(randlen)) != 1) {
         return 0;
     }
     ngtcp2_ssize n = ngtcp2_pkt_write_stateless_reset(out, outlen, token, rand, randlen);
@@ -1325,7 +1332,7 @@ static const uint8_t* quic_retry_secret(size_t& len) {
     static std::once_flag once;
     static bool ok = false;
     std::call_once(once, [] {
-        ok = RAND_bytes(secret, sizeof(secret)) == 1;
+        ok = quic_rand_bytes(secret, sizeof(secret)) == 1;
     });
     len = sizeof(secret);
     return ok ? secret : nullptr;
@@ -1349,7 +1356,7 @@ ssize_t QuicSession::writeRetry(uint8_t* buf, size_t buflen, const ngtcp2_pkt_hd
     }
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         return -1;
     }
     uint8_t token[NGTCP2_CRYPTO_MAX_RETRY_TOKENLEN2];
@@ -1598,6 +1605,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
     }
     // the client identity is part of the session
     if (client_cert && client_cert->getData()) {
+        QoreOpenSSLErrorScope err_scope;
         unsigned char md[EVP_MAX_MD_SIZE];
         unsigned int md_len = 0;
         if (X509_digest(client_cert->getData(), EVP_sha256(), md, &md_len)) {
@@ -1614,6 +1622,7 @@ static std::string quic_ticket_cache_key(const char* host, uint16_t port, int ss
 
 int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, ExceptionSink* xsink,
                                     QoreSSLCertificate* client_cert, QoreSSLPrivateKey* client_pk) {
+    QoreOpenSSLErrorClearer err_clearer;
     ssl_ctx_ = SSL_CTX_new(TLS_client_method());
     if (!ssl_ctx_) {
         xsink->raiseException("QUIC-SSL-ERROR", "failed to create SSL_CTX");
@@ -1638,7 +1647,6 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            ERR_clear_error();
             xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
                 sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
             return -1;
@@ -1739,6 +1747,7 @@ int QuicSession::setupServerSslCtx(QoreSSLCertificate* cert, QoreSSLPrivateKey* 
                                     ExceptionSink* xsink, SSL_CTX* shared_ssl_ctx,
                                     int ssl_verify_mode,
                                     bool ssl_accept_all_certs) {
+    QoreOpenSSLErrorClearer err_clearer;
     // When mTLS is requested, we must create a per-session SSL_CTX with
     // SSL_CTX_set_verify() — the shared context cannot be used because it
     // was created without client certificate verification. This means 0-RTT
@@ -1914,12 +1923,12 @@ int QuicSession::initClient(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate random connection IDs
     ngtcp2_cid dcid, scid;
     dcid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
-    if (RAND_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
+    if (quic_rand_bytes(dcid.data, static_cast<int>(dcid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random DCID");
         return -1;
     }
     scid.datalen = QUIC_CLIENT_SCID_LEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random SCID");
         return -1;
     }
@@ -2110,7 +2119,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     // Generate server CID and store it
     ngtcp2_cid scid;
     scid.datalen = NGTCP2_MAX_CIDLEN;
-    if (RAND_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
+    if (quic_rand_bytes(scid.data, static_cast<int>(scid.datalen)) != 1) {
         xsink->raiseException("QUIC-ERROR", "failed to generate random server CID");
         return -1;
     }
@@ -2224,7 +2233,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
     if (!dispatcher_ || !dispatcher_->makeStatelessResetToken(scid.data, scid.datalen,
             params.stateless_reset_token)) {
         uint8_t secret[32];
-        if (RAND_bytes(secret, sizeof(secret)) != 1) {
+        if (quic_rand_bytes(secret, sizeof(secret)) != 1) {
             OPENSSL_cleanse(secret, sizeof(secret));
             xsink->raiseException("QUIC-ERROR", "failed to generate random secret");
             return -1;
@@ -2558,8 +2567,8 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     last_rx_ts_ = nowLocked();
     // the TLS handshake runs in ngtcp2_conn_read_pkt(): the error queue must only hold the errors it raises, so that
     // raiseReadErrorLocked() can tell why it failed (the queue is per thread, and this thread drives other
-    // connections too)
-    ERR_clear_error();
+    // connections too), and any errors left on early return or success are drained on exit
+    QoreOpenSSLErrorClearer err_clearer;
     int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
     if (rv != 0) {
         // Handle specific error codes
@@ -2703,6 +2712,9 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
             break;  // a dropped connection processes no further packets (see dropped_)
         }
         last_rx_ts_ = nowLocked();
+        // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
+        // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
+        QoreOpenSSLErrorClearer err_clearer;
         int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
                                        packets[i].data, packets[i].len, last_rx_ts_);
         if (rv != 0) {
@@ -6105,7 +6117,7 @@ ngtcp2_conn* QuicSession::getConnFromRef(ngtcp2_crypto_conn_ref* conn_ref) {
 void QuicSession::randCallback(uint8_t* dest, size_t destlen,
                                const ngtcp2_rand_ctx* /* rand_ctx */) {
     assert(destlen <= INT_MAX);
-    if (RAND_bytes(dest, static_cast<int>(destlen)) != 1) {
+    if (quic_rand_bytes(dest, static_cast<int>(destlen)) != 1) {
         // Void return — cannot propagate errors.  Falling back to zeros would
         // produce predictable CIDs and tokens, so abort to avoid silent
         // security degradation.
@@ -6118,7 +6130,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
                                             ngtcp2_cid* cid,
                                             uint8_t* token, size_t cidlen,
                                             void* user_data) {
-    if (RAND_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
+    if (quic_rand_bytes(cid->data, static_cast<int>(cidlen)) != 1) {
         return NGTCP2_ERR_CALLBACK_FAILURE;
     }
     cid->datalen = cidlen;
@@ -6132,7 +6144,7 @@ int QuicSession::getNewConnectionIdCallback(ngtcp2_conn* /* conn */,
     // (qore#6931); a client's, or one of a listener without the key, is random
     if (!session->is_server_ || !session->dispatcher_
             || !session->dispatcher_->makeStatelessResetToken(cid->data, cid->datalen, token)) {
-        if (RAND_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
+        if (quic_rand_bytes(token, NGTCP2_STATELESS_RESET_TOKENLEN) != 1) {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
     }

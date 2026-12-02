@@ -33,7 +33,9 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
+#include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
@@ -63,6 +65,7 @@
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
@@ -128,7 +131,9 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QC_HTTPClient.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QorePasswordHash.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -136,9 +141,6 @@
 
 #include <openssl/evp.h>
 #include <openssl/x509.h>
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-#include <openssl/ec.h>
-#endif
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -2861,12 +2863,12 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         "thread_counters", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper", "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
-        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "node_watches", "async_io_logger",
-        "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue", "aot_pending_constants",
+        "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "node_watches",
+        "async_io_logger", "cipher_cache", "digest_cache", "jit_cache", "jit_bg_queue", "aot_pending_constants",
         "aot_regex_cache", "llvm_target_init", "environment", "program_thread_containers", "dbg_start_hold",
         "dbg_finish_hold", "type_wait_entry", "type_epoch_holds", "type_tombstones", "generic_cache_registry",
         "type_owner_registry", "type_info_registry", "cache_stripes", "function_call_names", "ir_inline_sites",
-        "native_call_names", "class_member_add",
+        "native_call_names", "class_member_add", "fast_program_entries",
         nullptr,
     };
     for (const char** name = names; *name; ++name) {
@@ -3103,6 +3105,13 @@ static void ut_fork_aot_lazy_constant_lock(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 0, qore_aot_ut_fork_lazy_constant_lock(), "the lazy constant initialization lock in the child");
 }
 
+//! A child created with fork() while another thread holds the lock of the debug table of the sites of smart locks
+//! gets the lock free and the table empty (qore#8166): the lock is not acquired before fork(), as it is taken with a
+//! smart lock's own lock held
+static void ut_fork_smart_lock_sites(UnitTestCounters& c) {
+    UT_ASSERT_EQ(c, 0, qore_dbg_ut_fork_smart_lock_sites(), "the smart lock site table in the child");
+}
+
 //! A value that another thread was computing for the first time when the process was forked is computed in the child
 /** A function-local static is initialized under a guard of the C++ runtime: a child process created with fork()
     while another thread was initializing it waited for the guard forever.  The settings read from the environment
@@ -3154,6 +3163,87 @@ static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
         UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "the child computes the value itself");
     }
     UT_ASSERT_EQ(c, 1, value.get(), "the parent keeps the value of the first computation");
+}
+
+//! A child process created with fork() gives up the typed DBI result cache that it inherited without traversing it
+/** Another thread of the parent holds the datasource's lock in the middle of an insertion into the cache (the node
+    is inserted, its hashdecl is not assigned yet) when the process is forked.  The child handler initializes the lock
+    again, so the child can read the copy: before the cache was given up in the child, closing the inherited
+    connection and destroying a closed datasource released the null hashdecl (SIGSEGV), and a lookup of the same
+    shape returned it.  No driver is called: an open inherited connection is given up without the driver, and the
+    cache needs no connection.
+*/
+static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
+    enum class CacheUse { Close, Lookup, Destroy };
+    static const char* signature = "interrupted-insertion";
+    for (CacheUse use : {CacheUse::Close, CacheUse::Lookup, CacheUse::Destroy}) {
+        bool open = use == CacheUse::Close;
+        std::unique_ptr<Datasource> ds(new Datasource(nullptr, nullptr));
+        qore_ds_private* priv = qore_ds_private::get(*ds);
+        priv->isopen = open;
+        priv->open_generation = qore_fork_get_generation();
+        std::mutex m;
+        std::condition_variable cv;
+        bool ready = false;
+        bool release = false;
+        std::thread writer([&]() {
+            AutoLocker al(priv->m);
+            // the state of the insertion in getTypedResultHashDecl() between operator[] and the assignment
+            priv->typed_result_hashdecl_cache.reset(new qore_ds_private::typed_result_hashdecl_cache_t);
+            (*priv->typed_result_hashdecl_cache)[signature];
+            std::unique_lock<std::mutex> ul(m);
+            ready = true;
+            cv.notify_all();
+            cv.wait(ul, [&]() { return release; });
+            // the parent's insertion does not complete with a hashdecl here: the entry is removed
+            priv->typed_result_hashdecl_cache->clear();
+        });
+        {
+            std::unique_lock<std::mutex> ul(m);
+            cv.wait(ul, [&]() { return ready; });
+        }
+        pid_t pid = fork();
+        if (!pid) {
+            // a guard only: a child that waits forever is killed
+            alarm(10);
+            if (use == CacheUse::Destroy) {
+                // the datasource is closed; its destruction must not release the inherited cache
+                ds.reset();
+                _exit(0);
+            }
+            ExceptionSink xsink;
+            if (open && (ds->close(&xsink) || xsink)) {
+                _exit(1);
+            }
+            // the same shape: the child mints a hashdecl of its own instead of reading the inherited entry
+            const TypedHashDecl* hd = priv->getTypedResultHashDecl("test", signature, {}, &xsink);
+            bool ok = hd && !xsink && priv->typed_result_hashdecl_cache
+                && priv->typed_result_hashdecl_cache->size() == 1 && !priv->typed_result_hashdecl_cache_inherited;
+            xsink.clear();
+            // the child's own cache is released normally
+            ds.reset();
+            _exit(ok ? 0 : 2);
+        }
+        {
+            std::lock_guard<std::mutex> lg(m);
+            release = true;
+            cv.notify_all();
+        }
+        writer.join();
+        priv->isopen = false;
+        UT_ASSERT(c, pid > 0, "fork() succeeds during a typed DBI result cache insertion");
+        if (pid > 0) {
+            const char* what = use == CacheUse::Close
+                ? "the child closes the inherited connection without releasing the inherited typed result cache"
+                : (use == CacheUse::Lookup
+                    ? "the child mints its own typed result hashdecl instead of reading the inherited cache"
+                    : "the child destroys a closed datasource without releasing the inherited typed result cache");
+            UT_ASSERT_EQ(c, 0, ut_wait_child(pid), what);
+        }
+        UT_ASSERT(c, !priv->typed_result_hashdecl_cache_inherited, "the parent's cache is its own");
+        UT_ASSERT(c, priv->typed_result_hashdecl_cache && priv->typed_result_hashdecl_cache->empty(),
+            "the parent completes its own cache update");
+    }
 }
 
 namespace {
@@ -5449,6 +5539,51 @@ static void ut_program_system_option_changes(UnitTestCounters& c) {
     host->deref(&xsink);
     UT_ASSERT(c, !xsink, "system options: the host Program's teardown raises no exception");
     xsink.clear();
+}
+
+// the trust that the domains declared by a library module give the Program that it is applied to never lifts a
+// restriction locked in that Program for restricted code (its creator's restrictions, or those of code parsed in it
+// for restricted callers): the code of the restricted code would run with it (qore#7916)
+static void ut_module_trust_keeps_locked_restrictions(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const int64 locked_dom = QDOM_FILESYSTEM | QDOM_NETWORK;
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    QoreProgram* locked = nullptr;
+    QoreProgram* unlocked = nullptr;
+    {
+        ProgramThreadCountContextHelper tch(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "module trust: the host Program is entered");
+        xsink.clear();
+
+        // a container that keeps the restrictions of the code that it was created for, locked as for a creator
+        locked = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | locked_dom));
+        qore_program_private_base::lockCreatorRestrictions(*locked, QoreParseOptions(locked_dom));
+        // a library module that declares the locked domains and one that is not restricted
+        int64 removed = qore_program_private::setModuleOwnDomains(*locked, locked_dom | QDOM_EXTERNAL_PROCESS, true);
+        UT_ASSERT_EQ(c, (int64)0, removed, "module trust: no locked restriction is removed");
+        QoreParseOptions po = qore_program_private::readParseOptions(*locked);
+        UT_ASSERT(c, po.hasAll(QoreParseOptions(locked_dom)), "module trust: the Program keeps the locked restrictions");
+        int64 trusted = qore_program_private::getModuleTrustedDomains(*locked);
+        UT_ASSERT_EQ(c, (int64)0, trusted & locked_dom, "module trust: the trust excludes the locked domains");
+        UT_ASSERT_EQ(c, (int64)QDOM_EXTERNAL_PROCESS, trusted & QDOM_EXTERNAL_PROCESS,
+            "module trust: the trust keeps a declared domain that is not locked");
+
+        // the control: the same restrictions, not locked, are lifted by the module's trust
+        unlocked = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | locked_dom));
+        removed = qore_program_private::setModuleOwnDomains(*unlocked, locked_dom, true);
+        UT_ASSERT_EQ(c, locked_dom, removed, "module trust: unlocked restrictions of the declared domains are removed");
+        po = qore_program_private::readParseOptions(*unlocked);
+        UT_ASSERT(c, !po.hasAny(QoreParseOptions(locked_dom)), "module trust: the unlocked Program loses them");
+        UT_ASSERT_EQ(c, locked_dom, qore_program_private::getModuleTrustedDomains(*unlocked) & locked_dom,
+            "module trust: the unlocked Program trusts the declared domains");
+    }
+    for (QoreProgram* p : {locked, unlocked, host}) {
+        if (p) {
+            p->deref(&xsink);
+            UT_ASSERT(c, !xsink, "module trust: a Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
 }
 
 static void ut_tld_save_existing_key(UnitTestCounters& c) {
@@ -21920,8 +22055,30 @@ public:
         onClosedHook();
     }
 
+    DLLLOCAL void markReady() {
+        onConnectionReady();
+    }
+
+    //! Sets the error that the connection reports, as a connection that closed with an error does
+    DLLLOCAL void setErrorInfo(const char* new_err, const char* new_desc) {
+        err = new_err;
+        desc = new_desc;
+    }
+
+    DLLLOCAL QoreHashNode* getReferencedErrorInfo() override {
+        if (err.empty()) {
+            return nullptr;
+        }
+        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        h->setKeyValue("err", new QoreStringNode(err), nullptr);
+        h->setKeyValue("desc", new QoreStringNode(desc), nullptr);
+        return h;
+    }
+
 private:
     std::atomic<int>* destroyed;
+    std::string err;
+    std::string desc;
 };
 
 //! A manager whose new connections have sent their close notification before they are pooled, as a connection
@@ -21947,8 +22104,8 @@ public:
     }
 
     DLLLOCAL HttpClientConnectionBase* swap(HttpClientConnectionBase* neg, HttpClientConnectionBase* concrete,
-            ExceptionSink* xsink) {
-        return qore_http_manager_ops(this).swapNegotiatedConnection(neg, concrete, false, xsink);
+            ExceptionSink* xsink, bool reserve_stream = false) {
+        return qore_http_manager_ops(this).swapNegotiatedConnection(neg, concrete, reserve_stream, xsink);
     }
 
     DLLLOCAL void addPooled(HttpClientConnectionBase* conn, const std::string& key) {
@@ -22012,6 +22169,9 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
     concrete->setManager(*mgr);
     concrete->fireCloseHook();
+    // the swap hands over the stream reservation that the caller's acquire took on the transitional connection
+    // (qore#7309)
+    UT_ASSERT(c, neg->tryReserveStream(), "the caller's stream of the transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv(mgr->swap(*neg, concrete, &xsink), &xsink);
     UT_ASSERT(c, !xsink, "the swap raises nothing");
     UT_ASSERT(c, *rv == concrete, "the caller gets the concrete connection");
@@ -22029,6 +22189,7 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     mgr->addPooled(*neg2, "unit-test.invalid:80");
     UtNotifiedConnection* concrete2 = new UtNotifiedConnection();
     concrete2->setManager(*mgr);
+    UT_ASSERT(c, neg2->tryReserveStream(), "the caller's stream of the second transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv2(mgr->swap(*neg2, concrete2, &xsink), &xsink);
     UT_ASSERT(c, *rv2 == concrete2, "the caller gets the pooled concrete connection");
     UT_ASSERT_EQ(c, 2, rv2->reference_count(), "the pool and the caller hold the concrete connection");
@@ -22041,6 +22202,78 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     mgr->closeAll(&xsink);
     UT_ASSERT(c, !xsink, "the manager closes the pooled connection");
     xsink.clear();
+}
+
+// The swap of an ALPN negotiation that reserves the caller's stream of the concrete connection fails if the
+// concrete connection accepts no request, closed (its close notification has run) or draining (GOAWAY right after
+// SETTINGS): the caller keeps its reservation of the transitional connection, which it releases as for any failed
+// hand-over, and gets no connection that it would treat as reserved (qore#7309: the swap ignored the refusal, and
+// the caller released a reservation that was never taken)
+static void ut_manager_swap_reservation_refused(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    ReferenceHolder<UtNotifiedBeforePoolManager> mgr(new UtNotifiedBeforePoolManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink && mgr, "the manager constructs");
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    // 0: draining, 1: closed, 2: closed with an error, which the caller gets (as a request on it would have)
+    for (int closed = 0; closed < 3; ++closed) {
+        std::string l(closed == 2 ? "a concrete connection closed with an error"
+            : (closed ? "a closed concrete connection" : "a draining concrete connection"));
+        std::atomic<int> concrete_destroyed{0};
+        ReferenceHolder<UtNotifiedConnection> neg(new UtNotifiedConnection(), &xsink);
+        mgr->addPooled(*neg, "unit-test.invalid:80");
+        UT_ASSERT(c, neg->tryReserveStream(), (l + ": the caller's stream of the transitional connection is reserved")
+            .c_str());
+        UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
+        concrete->setManager(*mgr);
+        if (closed == 2) {
+            // the connection's close notification has run, as for one that closed with a TLS error after the
+            // negotiation: the transitional entry is evicted, and the concrete connection is not pooled
+            concrete->setErrorInfo("UT-PEER-RESET", "the peer reset the connection");
+            concrete->setClosed();
+            concrete->fireCloseHook();
+        } else if (closed) {
+            concrete->setClosed();
+        } else {
+            // pooled in the transitional connection's place, but it accepts no request
+            concrete->markReady();
+            concrete->setDraining();
+        }
+        ReferenceHolder<HttpClientConnectionBase> rv(mgr->swap(*neg, concrete, &xsink, true), &xsink);
+        UT_ASSERT(c, !rv, (l + ": the hand-over fails").c_str());
+        UT_ASSERT(c, xsink.isException(), (l + ": the caller gets an error").c_str());
+        if (xsink.isException()) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            const char* expected = closed == 2 ? "UT-PEER-RESET" : "HTTPCLIENT-STATE-ERROR";
+            UT_ASSERT(c, !strcmp(err->c_str(), expected),
+                (l + ": the error: expected " + expected + ", got " + err->c_str()).c_str());
+            if (closed == 2) {
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(desc->c_str(), "the peer reset the connection"),
+                    (l + ": the description is the connection's: " + desc->c_str()).c_str());
+            }
+        }
+        xsink.clear();
+        if (rv) {
+            UT_ASSERT_EQ(c, 0, rv->getPendingStreamCount(), (l + ": the concrete connection has no reservation")
+                .c_str());
+            rv = nullptr;
+        }
+        UT_ASSERT_EQ(c, 1, neg->getPendingStreamCount(),
+            (l + ": the caller keeps its reservation of the transitional connection").c_str());
+        // the caller releases its reservation, as for a failed hand-over
+        if (neg->getPendingStreamCount()) {
+            neg->releaseStreamReservation();
+        }
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        UT_ASSERT_EQ(c, 0, mgr->getPoolSize(), (l + ": no connection is left in the pool").c_str());
+        UT_ASSERT_EQ(c, 1, concrete_destroyed.load(), (l + ": the concrete connection is released").c_str());
+    }
 }
 
 // A connection that is still connecting when its creator pools it can fail on the I/O thread meanwhile: its close
@@ -22919,6 +23152,104 @@ static void ut_manager_streaming_abandon_releases_connection(UnitTestCounters& c
         server.thr.join();
     }
     UT_ASSERT(c, closed_by_client.load(), "the server sees the client close the connection");
+}
+
+//! An HTTP/1.1 connection that the manager may reserve two streams of
+/** The second stream models a request that reserved a stream of a multiplexed connection concurrently and has not
+    submitted it yet; the requests of the tests are submitted on the real HTTP/1.1 connection, one at a time.
+*/
+class DLLLOCAL UtTwoStreamH1Connection : public Http1ClientConnection {
+public:
+    DLLLOCAL UtTwoStreamH1Connection(int port, ExceptionSink* xsink, HttpClientConnectionManagerBase* mgr)
+        : Http1ClientConnection("127.0.0.1", port, false, xsink, mgr) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return 2;
+    }
+};
+
+// The code that takes a stream reservation releases it once, after the submit (qore#7309): requestStreaming()
+// released the reservation of its request twice, as the connection's submit released it too, and so released the
+// reservation of another request of the connection, whose stream could then be reserved by a third request.
+// request() released it once, in the submit; both must leave the reservation of the other request.
+static void ut_manager_request_keeps_concurrent_reservation(UnitTestCounters& c) {
+    for (int streaming = 0; streaming < 2; ++streaming) {
+        std::string l(streaming ? "requestStreaming()" : "request()");
+        ExceptionSink xsink;
+        UtCountingH1Server server;
+        if (server.start() != 0) {
+            UT_ASSERT(c, false, "test server bind/listen failed");
+            return;
+        }
+        server.serveOneResponse();
+
+        HttpClientConnectionManagerBase::Options opts;
+        opts.connect_timeout_ms = 5000;
+        opts.request_timeout_ms = 5000;
+        ReferenceHolder<UtCloseQueueManager> mgr(new UtCloseQueueManager(opts, &xsink), &xsink);
+        ReferenceHolder<UtTwoStreamH1Connection> conn(new UtTwoStreamH1Connection(server.port, &xsink, *mgr),
+            &xsink);
+        UT_ASSERT(c, !xsink, (l + ": the fixtures construct").c_str());
+        if (xsink || !mgr || !conn) {
+            xsink.clear();
+            if (conn) {
+                conn->setManager(nullptr);
+            }
+            server.wakeUnused();
+            return;
+        }
+        bool ready = conn->waitForReadyOrError(5000, &xsink);
+        UT_ASSERT(c, ready && !xsink, (l + ": the connection is ready").c_str());
+        if (!ready || xsink) {
+            xsink.clear();
+            conn->setManager(nullptr);
+            conn->closeConnection(&xsink);
+            xsink.clear();
+            server.wakeUnused();
+            return;
+        }
+        mgr->addPooledForOrigin(*conn, "127.0.0.1", server.port, false);
+
+        // the reservation of another request of the connection, which it has not submitted yet
+        UT_ASSERT(c, conn->tryReserveStream(), (l + ": the other request reserves a stream").c_str());
+        UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), (l + ": one reservation").c_str());
+
+        if (streaming) {
+            QoreChannel* channel_raw = nullptr;
+            int64_t stream_id = mgr->requestStreaming("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, channel_raw, &xsink);
+            ReferenceHolder<QoreChannel> channel(channel_raw, &xsink);
+            UT_ASSERT(c, !xsink && stream_id >= 0 && channel_raw, (l + ": the request is submitted").c_str());
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+            if (channel_raw) {
+                UT_ASSERT_EQ(c, (int64)200, ut_read_streaming_status(channel_raw, &xsink),
+                    (l + ": the request is answered").c_str());
+                channel_raw->close();
+            }
+        } else {
+            ReferenceHolder<QoreHashNode> resp(mgr->request("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, 5000, &xsink, nullptr), &xsink);
+            UT_ASSERT(c, !xsink && resp, (l + ": the request is answered").c_str());
+            if (resp) {
+                UT_ASSERT_EQ(c, (int64)200, resp->getKeyValue("status_code").getAsBigInt(),
+                    (l + ": the response status").c_str());
+            }
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+        }
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, server.accepted.load(), (l + ": the request was served on the pooled connection").c_str());
+
+        // the other request gives up its reservation
+        conn->releaseStreamReservation();
+        UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), (l + ": no reservation is left").c_str());
+        server.wakeUnused();
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        conn->setManager(nullptr);
+    }
 }
 
 // the calls of the hook of ut_manager_new_connection_closed_before_reservation()
@@ -23929,18 +24260,7 @@ static void ut_connect_loopback_and_close(int port);
 
 //! Returns a new P-256 key, or nullptr
 static EVP_PKEY* ut_tls_make_key() {
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
     return EVP_EC_gen("P-256");
-#else
-    EVP_PKEY_CTX* pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
-    EVP_PKEY* key = nullptr;
-    if (pctx && EVP_PKEY_keygen_init(pctx) > 0
-            && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx, NID_X9_62_prime256v1) > 0) {
-        EVP_PKEY_keygen(pctx, &key);
-    }
-    EVP_PKEY_CTX_free(pctx);
-    return key;
-#endif
 }
 
 //! Returns a new self-signed certificate for the key, or nullptr
@@ -24013,9 +24333,7 @@ struct UtTlsPeer {
         if (!ok) {
             return -1;
         }
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
         SSL_CTX_set_num_tickets(ctx, 0);
-#endif
         if (max_version) {
             SSL_CTX_set_max_proto_version(ctx, max_version);
         }
@@ -24093,7 +24411,7 @@ struct UtTlsPeer {
     }
 };
 
-#if defined(DEBUG) && OPENSSL_VERSION_NUMBER >= 0x10101000L
+#ifdef DEBUG
 //! Controls only the transport BIO of a private loopback connection. All SSL operations are real.
 class DLLLOCAL TlsDuplexPollTest {
     struct Gate {
@@ -26331,6 +26649,56 @@ static QoreValue f_dbg_close_socket_directly(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
+//! Debug-only: arms the step hold of a socket poll operation at a point (qore#8298)
+/** The next step of the operation that reaches the point waits there until dbg_poll_step_release() releases it: at 0,
+    a step that qore_socket_poll_op_continue() has admitted, before it calls the operation; at 1, the step of the
+    asynchronous I/O controller, after it returned or was refused; at 2, an admitted step that has passed the check
+    of its terminal state, before it calls the operation; at 3, a step that has ended, before it makes the abort that
+    waited for it (qore#8311)
+*/
+static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    int64 point = get_param_value(params, 1).getAsBigInt();
+    if (point < 0 || point > 3) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    // a native poll operation of any class (also a DelegatingPollOperation; qore#8311)
+    ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink)), xsink);
+    if (!op) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "the object is not a socket poll operation");
+        }
+        return QoreValue();
+    }
+    // the pointer only identifies the operation: the test keeps the object while the hold is armed
+    qore_dbg_poll_step_arm(static_cast<int>(point), *op);
+    return QoreValue();
+}
+
+//! Debug-only: waits until a step is held at the point; returns false if none is held within the timeout
+static QoreValue f_dbg_poll_step_wait_held(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    if (point < 0 || point > 3) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    return qore_dbg_poll_step_wait_held(static_cast<int>(point),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()));
+}
+
+//! Debug-only: releases the step held at the point, and disarms it
+static QoreValue f_dbg_poll_step_release(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    if (point < 0 || point > 3) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
+        return QoreValue();
+    }
+    qore_dbg_poll_step_release(static_cast<int>(point));
+    return QoreValue();
+}
+
 //! Fails one generation-wake allocation on the given socket and returns its current number of subscribed wakes.
 static QoreValue f_dbg_socket_generation_wake(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
@@ -26884,6 +27252,32 @@ static QoreValue f_dbg_socket_stream_records(const QoreListNode* params, Runtime
     return qore_socket_object_private(sock).dbgGetStreamRecordCounts(get_param_value(params, 1).getAsBigInt(), xsink);
 }
 
+namespace {
+//! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
+std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
+}
+
+bool qore_dbg_h2_take_rst_submit_failure() {
+    int64_t n = dbg_h2_rst_submit_failures.load(std::memory_order_acquire);
+    while (n > 0) {
+        if (dbg_h2_rst_submit_failures.compare_exchange_weak(n, n - 1, std::memory_order_acq_rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! makes the next RST_STREAM submissions of ended HTTP/2 response bodies fail, as when nghttp2 is out of memory
+/** For the end of a body that a bound ended (Http2Session::endBoundBody(), qore#7280).  DEBUG builds only.
+
+    @param count the number of submissions that fail; zero or less ends the simulation
+*/
+static QoreValue f_dbg_h2_fail_rst_submits(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t count = get_param_value(params, 0).getAsBigInt();
+    dbg_h2_rst_submit_failures.store(count > 0 ? count : 0, std::memory_order_release);
+    return QoreValue();
+}
+
 //! holds or releases the writes of the HTTP/2 session of a socket, as when its client stops reading (qore#7653)
 /** The session's output stays in its send buffer, so that tests can keep the end of a response there.  DEBUG builds
     only.
@@ -27183,6 +27577,62 @@ static QoreValue f_dbg_http2_client_streaming_batch(const QoreListNode* params, 
 static QoreValue f_dbg_http2_client_wait_streaming_delivered(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return QoreHttpClientDrainDebug::get().waitStreamingDelivered(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Debug-only: the variant of dbg_partial_args() with one parameter: returns "one" (qore#7990)
+static QoreValue f_dbg_partial_args_one(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode("one");
+}
+
+//! Debug-only: the variant of dbg_partial_args() with two parameters and QCF_NO_PARTIAL_ARGS: returns "two" (qore#7990)
+/** As a method of another language mapped by a module: its second parameter accepts no value (a null), so without the
+    flag a call with one argument matches it and wins over the variant with one parameter
+*/
+static QoreValue f_dbg_partial_args_two(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode("two");
+}
+
+//! the number of arguments with a value (the argument list of a builtin variant has an entry for each of its
+//! parameters)
+static int64 dbg_count_args_with_value(const QoreListNode* params) {
+    int64 rv = 0;
+    for (size_t i = 0, e = params ? params->size() : 0; i < e; ++i) {
+        if (!params->retrieveEntry(i).isNothing()) {
+            ++rv;
+        }
+    }
+    return rv;
+}
+
+//! Debug-only: dbg_partial_args_only(): one variant with two parameters without defaults and QCF_NO_PARTIAL_ARGS;
+//! returns the number of arguments with a value (qore#7990)
+static QoreValue f_dbg_partial_args_only(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(params);
+}
+
+//! the class ID of DbgPartialArgs, set when the class is made
+static qore_classid_t dbg_partial_args_class_id = 0;
+
+//! the private data of a DbgPartialArgs object, which its builtin normal method needs
+class DbgPartialArgsPriv : public AbstractPrivateData {
+};
+
+//! Debug-only: DbgPartialArgs::constructor(*int a, *int b) with QCF_NO_PARTIAL_ARGS (qore#7990)
+static void f_dbg_partial_args_class_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    self->setPrivate(dbg_partial_args_class_id, new DbgPartialArgsPriv);
+}
+
+//! Debug-only: DbgPartialArgs::dbg_partial_args_m(*int a, *int b) with QCF_NO_PARTIAL_ARGS: the number of arguments with a value
+static QoreValue f_dbg_partial_args_class_m(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(args);
+}
+
+//! Debug-only: static DbgPartialArgs::dbg_partial_args_sm(*int a, *int b) with QCF_NO_PARTIAL_ARGS: the number of arguments with a
+//! value
+static QoreValue f_dbg_partial_args_class_sm(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(args);
 }
 
 //! Debug-only: holds the completed responses of HTTP/2 and HTTP/3 clients from now on (True), or not (False)
@@ -28223,6 +28673,17 @@ static QoreValue f_dbg_h2_server_fail_drain_read(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Debug-only: makes password hash algorithms unavailable, as with an OpenSSL configuration without their KDFs
+/** Takes a list of PasswordHashAlgorithm values; an empty list (or NOTHING) makes all available again.  Tests use it
+    for the PASSWORD-HASH-UNAVAILABLE paths and get_password_hash_algorithms() (issue #2259); a test must reset it
+    (also when it fails).
+ */
+static QoreValue f_dbg_password_hash_set_unavailable(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_password_hash_set_unavailable(get_param_value(params, 0).get<const QoreListNode>(), xsink);
+    return QoreValue();
+}
+
 //! Debug-only: waits until the read pass whose drain read dbg_h2_server_fail_drain_read() failed has ended
 /** Returns what the pass did with the poll info of its step: \c "released", \c "returned" or \c "leaked"; NOTHING
     if the wait timed out (issue #7846)
@@ -28291,6 +28752,28 @@ static QoreValue f_dbg_async_io_pause_after_delivery(const QoreListNode* params,
         ExceptionSink* xsink) {
     return AsyncIoControllerPriv::dbgPauseAfterDelivery(AsyncIoControllerPriv::DBG_PAUSE_DELIVERY,
         get_param_value(params, 0).getAsBool());
+}
+
+//! Debug-only: returns the timing that the async I/O controller recorded for the operation with an owner (qore#7694)
+/** Returns a hash with the members \c armed_deadline_us (the deadline that the controller armed for the operation's
+    timeout, 0 if none) and \c enqueued_us (the time at which it pushed the operation's completion to its result
+    Queue, 0 if it has not), both on the monotonic clock of clock_get_monotonic_us() in microseconds, or @ref nothing
+    if the controller has no timing for the owner (the timing of the last 4096 owners that armed a deadline is kept; an
+    owner that more than one operation was submitted with holds the timing of the last).  A waiter that returns long
+    after its operation's timeout compares its own return time with the two to tell a completion that the controller
+    enqueued late from a waiter that was resumed late.
+ */
+static QoreValue f_dbg_get_async_io_completion_timing(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper owner(get_hard_value_param(params, 0));
+    int64 armed = 0, enqueued = 0;
+    if (!AsyncIoControllerPriv::dbgGetCompletionTiming(owner->c_str(), armed, enqueued)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("armed_deadline_us", armed, xsink);
+    rv->setKeyValue("enqueued_us", enqueued, xsink);
+    return rv.release();
 }
 
 //! Debug-only: makes the next callback worker that sends the result of a continuePoll() step of an async I/O
@@ -28371,6 +28854,97 @@ static QoreValue f_dbg_sandbox_drop_policy(const QoreListNode* params, RuntimeCo
     const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
     QoreSandboxDbgDropPolicyHelper drop;
     return call->invoke(nullptr, xsink);
+}
+
+//! Makes the creation of the manager that denies every policy access fail in this thread while it is in scope
+//! (qore#8286)
+class DbgSandboxDenyAllFailHelper {
+public:
+    DLLLOCAL DbgSandboxDenyAllFailHelper() : old(qore_sandbox_dbg_set_deny_all_fails(true)) {
+    }
+
+    DLLLOCAL ~DbgSandboxDenyAllFailHelper() {
+        qore_sandbox_dbg_set_deny_all_fails(old);
+    }
+
+    DbgSandboxDenyAllFailHelper(const DbgSandboxDenyAllFailHelper&) = delete;
+    DbgSandboxDenyAllFailHelper& operator=(const DbgSandboxDenyAllFailHelper&) = delete;
+
+private:
+    bool old;
+};
+
+//! Describes the manager that denies every policy access and the gate of sandboxed code (qore#8286)
+/** Returns a hash with \c deny_all (the manager exists) and \c gate_open (code in the process is sandboxed:
+    qore_sandbox_owner_rules_active()); the manager exists whenever the gate is open
+*/
+static QoreValue f_dbg_sandbox_deny_all_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+    rv->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+    return rv.release();
+}
+
+//! Calls \a call while the creation of the manager that denies every policy access fails in this thread (qore#8286)
+/** A std::bad_alloc that leaves the call is raised as a \c DEBUG-ALLOCATION-FAILURE exception
+*/
+static QoreValue f_dbg_sandbox_deny_all_fail(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    try {
+        DbgSandboxDenyAllFailHelper fail;
+        return call->invoke(nullptr, xsink);
+    } catch (const std::bad_alloc&) {
+        return xsink->raiseException("DEBUG-ALLOCATION-FAILURE", "the manager that denies every policy access could "
+            "not be created");
+    }
+}
+
+//! Gives a new Program a sandbox manager with the C++ API while the creation of the manager that denies every policy
+//! access fails, then again without the failure (qore#8286)
+/** Returns a hash with the state before (\c before: \c deny_all, \c gate_open), after the failed attempt (\c failed:
+    \c threw, \c deny_all, \c gate_open, \c sandboxed, \c policy) and after the second attempt (\c retried: the
+    same keys); \c sandboxed is qore_program_is_sandboxed() and \c policy qore_program_has_policy_sandbox() of the
+    Program.  The failure is only seen in a process in which no code was sandboxed before.
+*/
+static QoreValue f_dbg_sandbox_deny_all_fail_set_manager(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+        h->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+        rv->setKeyValue("before", h.release(), xsink);
+    }
+    // the Program is released however the function ends
+    auto pgm_deleter = [xsink](QoreProgram* p) {
+        p->waitForTerminationAndDeref(xsink);
+    };
+    std::unique_ptr<QoreProgram, decltype(pgm_deleter)> pgm(
+        new QoreProgram(QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)), pgm_deleter);
+    ReferenceHolder<QoreSandboxManager> sm(new QoreSandboxManager, xsink);
+    auto attempt = [&](bool fail, const char* key) {
+        bool threw = false;
+        try {
+            if (fail) {
+                DbgSandboxDenyAllFailHelper fh;
+                pgm->setSandboxManager(*sm);
+            } else {
+                pgm->setSandboxManager(*sm);
+            }
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("threw", threw, xsink);
+        h->setKeyValue("deny_all", qore_sandbox_deny_all_exists(), xsink);
+        h->setKeyValue("gate_open", qore_sandbox_owner_rules_active(), xsink);
+        h->setKeyValue("sandboxed", qore_program_is_sandboxed(pgm.get()), xsink);
+        h->setKeyValue("policy", qore_program_has_policy_sandbox(pgm.get()), xsink);
+        rv->setKeyValue(key, h.release(), xsink);
+    };
+    attempt(true, "failed");
+    attempt(false, "retried");
+    return rv.release();
 }
 
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
@@ -30153,6 +30727,38 @@ static QoreValue f_dbg_get_program_thread_data_state(const QoreListNode* params,
     return -1;
 }
 
+static QoreValue f_dbg_get_program_entry_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAMCONTROL,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    qore_program_private* pp = qore_program_private::get(**pgm);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("entries", pp->dbgGetEntryCount(), xsink);
+    h->setKeyValue("exits", pp->dbgGetExitCount(), xsink);
+    h->setKeyValue("context_switches", pp->dbgGetContextSwitchCount(), xsink);
+    return h.release();
+}
+
+//! Debug-only: returns true if the current thread has a pending Program entry of a dynamic method lookup that the
+//! following call can adopt (qore#8207); a lookup that is refused or fails leaves none (qore#8174)
+static QoreValue f_dbg_has_pending_program_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_has_pending_program_entry();
+}
+
+extern std::atomic<bool> qore_dbg_keep_pending_entry;
+
+//! Debug-only: forces the next getMethodForEval() to keep its lookup Program entry as pending even when the
+//! method's Program context differs, so tests can exercise the unadopted pending entry release path (qore#8207)
+static QoreValue f_dbg_force_keep_next_pending_program_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_keep_pending_entry.store(get_param_value(params, 0).getAsBool(), std::memory_order_release);
+    return QoreValue();
+}
+
 //! Debug-only: creates a child process with fork() that runs the code given and exits with the value it returns
 /** As dbg_fork_child(), but the child exits with 98 at once if one of the stripe locks of the records of Programs is
     not free, and it is ended by SIGALRM if it does not exit within 120 seconds, so that a child that would wait
@@ -30772,6 +31378,15 @@ static QoreValue f_dbg_get_static_method_runtime_call_count(const QoreListNode* 
     return qore_rt_dbg_static_method_runtime_call_count();
 }
 
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_entry_count();
+
+//! Debug-only: returns the number of calls that the runtime dispatched to the native entry of a method's body in the
+//! current thread (#5578 step 5a-4), for the tests that check that the native entries ran
+static QoreValue f_dbg_get_aot_native_method_entry_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_aot_native_method_entry_count();
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
@@ -30926,6 +31541,749 @@ static void ut_parse_find_variant_no_args_type_param_inst(UnitTestCounters& c) {
     xsink.handleExceptions();
     xsink.clear();
     pgm->waitForTerminationAndDeref(&xsink);
+}
+
+// --- qore#8278: a synchronous pool hit waits for a connection that is still connecting ---
+
+//! A pooled connection with no I/O that is connecting until a test makes it ready or closes it; it has room for
+//! several requests, as an HTTP/2 connection has before its peer's settings arrive (qore#8278)
+class UtPoolHitConnection : public UtNotifiedConnection {
+public:
+    DLLLOCAL UtPoolHitConnection() : UtNotifiedConnection(nullptr) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return 4;
+    }
+
+    //! Closes the connection as one whose connect failed with the given error
+    DLLLOCAL void failConnect(const char* err, const char* desc) {
+        setErrorInfo(err, desc);
+        setClosed();
+    }
+
+    //! Returns true if a streaming-send reservation can be taken, releasing it again: false while one is held
+    DLLLOCAL bool streamingSendSlotFree() {
+        if (!tryReserveStream(true)) {
+            return false;
+        }
+        releaseStreamReservation(true);
+        return true;
+    }
+};
+
+//! A manager that pools connections that a test made and tells whether the creation of a key is taken
+class UtPoolHitManager : public UtCloseQueueManager {
+public:
+    DLLLOCAL UtPoolHitManager(const Options& opts, ExceptionSink* xsink) : UtCloseQueueManager(opts, xsink) {
+    }
+
+    DLLLOCAL bool isCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        return !creating_.empty();
+    }
+
+    //! Takes the creation of the unit-test origin's key, as a thread that creates its connection does (qore#8307)
+    DLLLOCAL void beginCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        creating_.insert(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+    }
+
+    //! Ends the creation of the unit-test origin's key and wakes its waiters, as its creator does (qore#8307)
+    DLLLOCAL void endCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        creating_.erase(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        create_cond_.notify_all();
+    }
+};
+
+//! What the pool-hit hooks saw, and the connection that the pool-miss hook pools (qore#8278)
+struct UtPoolHitState {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the number of acquisitions that were about to wait for a pooled connection
+    int waits = 0;
+    //! true if the last of them took the connection in the recheck of the pool
+    bool recheck = false;
+    //! true if the creation of a key was taken while an acquisition was about to wait (read in the hook)
+    bool creating_in_wait = false;
+    //! the manager whose pool the pool-miss hook adds @ref add_on_miss to, and whose creation state is read
+    UtPoolHitManager* mgr = nullptr;
+    //! a connection that the pool-miss hook pools once
+    HttpClientConnectionBase* add_on_miss = nullptr;
+    //! the number of pool misses
+    int misses = 0;
+    //! the number of acquisitions that were about to wait for another thread's creation of their key (qore#8307)
+    int create_waits = 0;
+};
+
+static std::atomic<UtPoolHitState*> ut_pool_hit_state{nullptr};
+
+//! called with the manager's create_lock_ held: takes only the state's lock
+static void ut_create_wait_hook(HttpClientConnectionManagerBase* mgr) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st || st->mgr != mgr) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(st->m);
+    ++st->create_waits;
+    st->cond.notify_all();
+}
+
+static void ut_pool_hit_wait_hook(HttpClientConnectionBase* conn, bool recheck) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st) {
+        return;
+    }
+    bool creating = st->mgr && st->mgr->isCreating();
+    std::lock_guard<std::mutex> l(st->m);
+    ++st->waits;
+    st->recheck = recheck;
+    st->creating_in_wait = creating;
+    st->cond.notify_all();
+}
+
+static void ut_pool_miss_hook(HttpClientConnectionManagerBase* mgr) {
+    UtPoolHitState* st = ut_pool_hit_state.load();
+    if (!st) {
+        return;
+    }
+    HttpClientConnectionBase* conn;
+    {
+        std::lock_guard<std::mutex> l(st->m);
+        ++st->misses;
+        conn = st->add_on_miss;
+        st->add_on_miss = nullptr;
+    }
+    if (conn && st->mgr == mgr) {
+        st->mgr->addPooledForOrigin(conn, "unit-test.invalid", 80, false);
+    }
+}
+
+//! Installs the pool-hit hooks with a state for a test, and removes them on every exit
+class UtPoolHitHooks {
+public:
+    DLLLOCAL UtPoolHitHooks(UtPoolHitState& st) {
+        ut_pool_hit_state = &st;
+        qore_http_manager_pool_hit_wait_hook = ut_pool_hit_wait_hook;
+        qore_http_manager_pool_miss_hook = ut_pool_miss_hook;
+        qore_http_manager_create_wait_hook = ut_create_wait_hook;
+    }
+
+    DLLLOCAL ~UtPoolHitHooks() {
+        qore_http_manager_create_wait_hook = nullptr;
+        qore_http_manager_pool_hit_wait_hook = nullptr;
+        qore_http_manager_pool_miss_hook = nullptr;
+        ut_pool_hit_state = nullptr;
+    }
+};
+
+//! The hang guard of the pool-hit tests: never a timing assertion
+constexpr int UT_POOL_HIT_HANG_GUARD_MS = 30000;
+
+//! A synchronous (or asynchronous) acquisition run on a Qore thread of its own
+struct UtPoolHitAcquire {
+    HttpClientConnectionManagerBase* mgr = nullptr;
+    bool streaming_send = false;
+    //! true for an asynchronous acquisition (acquireConnectionAsyncRef())
+    bool async_acquire = false;
+    UtPoolHitState* st = nullptr;
+    //! the Qore thread ID of the acquisition's thread
+    int tid = -1;
+    //! set when the acquisition has returned, under the state's lock
+    bool done = false;
+    HttpClientConnectionBase* conn = nullptr;
+    std::string err;
+    std::string desc;
+};
+
+static void ut_pool_hit_acquire_thread(ExceptionSink* /* xsink */, void* arg) {
+    UtPoolHitAcquire* a = static_cast<UtPoolHitAcquire*>(arg);
+    ExceptionSink xs;
+    HttpClientConnectionBase* conn = a->async_acquire
+        ? a->mgr->acquireConnectionAsyncRef("http", "unit-test.invalid", 80, &xs)
+        : (a->streaming_send
+            ? a->mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xs)
+            : a->mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xs));
+    std::string err;
+    std::string desc;
+    if (xs) {
+        QoreStringValueHelper e(xs.getExceptionErr());
+        err = e->c_str();
+        QoreStringValueHelper d(xs.getExceptionDesc());
+        desc = d->c_str();
+    }
+    xs.clear();
+    std::lock_guard<std::mutex> l(a->st->m);
+    a->conn = conn;
+    a->err = err;
+    a->desc = desc;
+    a->done = true;
+    a->st->cond.notify_all();
+}
+
+//! Starts the acquisition and waits until it is about to wait for the pooled connection or has returned
+/** @return true if the acquisition is about to wait for the connection (it has not returned)
+*/
+static bool ut_pool_hit_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a, const std::string& when) {
+    a.st = &st;
+    ExceptionSink xsink;
+    a.tid = q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a);
+    if (a.tid < 0) {
+        xsink.clear();
+        UT_ASSERT(c, false, ("the acquisition's thread starts" + when).c_str());
+        // nothing waits for the acquisition: it is marked as done
+        a.done = true;
+        return false;
+    }
+    std::unique_lock<std::mutex> l(st.m);
+    st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+        [&st, &a]() { return st.waits > 0 || a.done; });
+    bool waiting = st.waits > 0 && !a.done;
+    UT_ASSERT(c, waiting, ("the acquisition waits for the pooled connection that is still connecting" + when).c_str());
+    return waiting;
+}
+
+//! Waits until the acquisition has returned (a hang guard only)
+static void ut_pool_hit_join(UtPoolHitState& st, UtPoolHitAcquire& a) {
+    std::unique_lock<std::mutex> l(st.m);
+    // the thread must have ended its use of the state before the test's frame is left, so this wait has no limit
+    // once the test has released what the acquisition waits for
+    st.cond.wait(l, [&a]() { return a.done; });
+}
+
+//! Releases the reservation and reference of a connection that an acquisition returned
+static void ut_pool_hit_release(HttpClientConnectionBase* conn, bool streaming_send) {
+    if (conn) {
+        conn->releaseStreamReservation(streaming_send);
+        ExceptionSink xs;
+        conn->deref(&xs);
+        xs.clear();
+    }
+}
+
+//! Makes a manager for the pool-hit tests
+static UtPoolHitManager* ut_pool_hit_manager(UnitTestCounters& c, int connect_timeout_ms, const std::string& when) {
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    opts.connect_timeout_ms = connect_timeout_ms;
+    UtPoolHitManager* mgr = new UtPoolHitManager(opts, &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    xsink.clear();
+    return mgr;
+}
+
+// A synchronous acquisition that takes a connection that is still connecting from its pool waits for it, in the first
+// scan of the pool and in the recheck after a miss, and gets it when it is ready; the creation of the key is not held
+// by the wait, and the reservation of another caller of the connection is kept
+static void ut_manager_pool_hit_waits_for_ready(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (recheck" : " (first scan") + (streaming_send ? ", streaming send)"
+        : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    // the reservation of the asynchronous acquisition that made the connection
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT(c, st.recheck == recheck, ("the connection was taken in the expected scan" + when).c_str());
+            UT_ASSERT(c, !st.creating_in_wait, ("the wait does not hold the creation of the key" + when).c_str());
+            if (recheck) {
+                UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+            }
+        }
+        UT_ASSERT_EQ(c, 2, conn->getPendingStreamCount(), ("the waiting acquisition holds a reservation" + when)
+            .c_str());
+        if (streaming_send) {
+            UT_ASSERT(c, !conn->streamingSendSlotFree(),
+                ("the waiting acquisition holds the streaming-send slot" + when).c_str());
+        }
+        {
+            // the acquisition cannot return before the connection is ready, which it is not yet
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT(c, !a.done, ("the acquisition has not returned before the connection is ready" + when).c_str());
+        }
+        UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+            ("the connection is still connecting while the acquisition waits" + when).c_str());
+        conn->markReady();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, a.conn == *conn, ("the acquisition gets the pooled connection" + when).c_str());
+    UT_ASSERT(c, a.err.empty(), ("the acquisition raises no error: " + a.err + when).c_str());
+    UT_ASSERT(c, conn->isReady(), ("the connection is ready when it is returned" + when).c_str());
+    UT_ASSERT_EQ(c, 2, conn->getPendingStreamCount(), ("the caller holds its reservation" + when).c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the other reservation is kept" + when).c_str());
+    if (streaming_send) {
+        UT_ASSERT(c, conn->streamingSendSlotFree(), ("the streaming-send slot is released" + when).c_str());
+    }
+    conn->releaseStreamReservation();
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition waiting for a pooled connection whose connect fails gets the connection's error; its
+// reservation (with the streaming-send slot) and its reference are released once, and the reservation of another
+// caller of the connection is kept
+static void ut_manager_pool_hit_connect_error(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (connect error, recheck" : " (connect error, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    int refs_before = 0;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        // the test's, the pool's and the waiting caller's
+        refs_before = conn->reference_count();
+        UT_ASSERT_EQ(c, 3, refs_before, ("the waiting caller holds a reference" + when).c_str());
+        conn->failConnect("UT-CONNECT-ERROR", "the connect failed");
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "UT-CONNECT-ERROR", ("the acquisition gets the connection's error: " + a.err + when)
+        .c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    // a connection returned by mistake is released, so that the checks below see only the other reservation
+    ut_pool_hit_release(a.conn, streaming_send);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->drainClosed(&xsink);
+    UT_ASSERT_EQ(c, 0, mgr->getPoolSize(), ("the failed connection leaves the pool" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition whose wait for a pooled connection times out gets the timeout error; its reservation
+// (with the streaming-send slot) and its reference are released once, and the connection, which other callers share,
+// is not closed (a connect timeout of 0 is an immediate timeout: see HttpClientConnectionManagerBase::Options)
+static void ut_manager_pool_hit_timeout(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (timeout, recheck" : " (timeout, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 0, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    HttpClientConnectionBase* got = streaming_send
+        ? mgr->acquireConnectionForStreamingSendRef("http", "unit-test.invalid", 80, &xsink)
+        : mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, !got, ("the acquisition gets no connection" + when).c_str());
+    std::string err;
+    std::string desc;
+    if (xsink) {
+        QoreStringValueHelper e(xsink.getExceptionErr());
+        err = e->c_str();
+        QoreStringValueHelper d(xsink.getExceptionDesc());
+        desc = d->c_str();
+    }
+    xsink.clear();
+    // a connection returned by mistake is released, so that the checks below see only the other reservation
+    ut_pool_hit_release(got, streaming_send);
+    UT_ASSERT(c, err == "HTTPCLIENT-CONNECT-ERROR" && desc.find("timed out") != std::string::npos,
+        ("the acquisition gets the timeout error: " + err + ": " + desc + when).c_str());
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.waits, ("the acquisition waited for the connection" + when).c_str());
+        UT_ASSERT(c, st.recheck == recheck, ("the connection was taken in the expected scan" + when).c_str());
+    }
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's and the pool's
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the shared connection is not closed" + when).c_str());
+    UT_ASSERT_EQ(c, 1, mgr->getPoolSize(), ("the shared connection stays in the pool" + when).c_str());
+    UT_ASSERT(c, conn->streamingSendSlotFree(), ("no streaming-send slot is left" + when).c_str());
+    // the connection is still usable for its other callers
+    conn->markReady();
+    got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the connection is used when it is ready" + when).c_str());
+    xsink.clear();
+    ut_pool_hit_release(got, false);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A synchronous acquisition waiting for a pooled connection when its manager shuts down gets the error of the closed
+// connection; its reservation (with the streaming-send slot) and its reference are released once
+static void ut_manager_pool_hit_shutdown(UnitTestCounters& c, bool streaming_send) {
+    std::string when = streaming_send ? " (shutdown, streaming send)" : " (shutdown)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    if (ut_pool_hit_start(c, st, a, when)) {
+        mgr->closeAll(&xsink);
+        xsink.clear();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "HTTPCLIENT-CONNECT-ERROR",
+        ("the acquisition gets the error of the closed connection: " + a.err + when).c_str());
+    UT_ASSERT(c, conn->isClosed(), ("the shutdown closed the connection" + when).c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's only: the pool's was released by the shutdown, the caller's by the acquisition
+    UT_ASSERT_EQ(c, 1, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    // a later acquisition is refused
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, !got && xsink.isException(), ("the manager refuses acquisitions after its shutdown" + when).c_str());
+    ut_pool_hit_release(got, false);
+    xsink.clear();
+}
+
+// A synchronous acquisition waiting for a pooled connection ends with THREAD-CANCELLED when its thread is cancelled:
+// the wait is a cancellation point that the cancellation wakes; its reservation (with the streaming-send slot) and
+// its reference are released once, and the shared connection is not closed (qore#8301)
+static void ut_manager_pool_hit_cancelled(UnitTestCounters& c, bool recheck, bool streaming_send) {
+    std::string when = std::string(recheck ? " (cancelled, recheck" : " (cancelled, first scan")
+        + (streaming_send ? ", streaming send)" : ")");
+    ExceptionSink xsink;
+    // no connect timeout: only the cancellation can end the wait for a connection that is never made ready
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, -1, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UT_ASSERT(c, conn->tryReserveStream(), ("the other reservation is taken" + when).c_str());
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.streaming_send = streaming_send;
+    bool waiting = ut_pool_hit_start(c, st, a, when);
+    if (waiting) {
+        UT_ASSERT_EQ(c, 0, qore_cancel_thread(a.tid), ("the waiting thread is cancelled" + when).c_str());
+        // the cancellation ends the wait; the limit is a hang guard only
+        bool done;
+        {
+            std::unique_lock<std::mutex> l(st.m);
+            done = st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                [&a]() { return a.done; });
+        }
+        UT_ASSERT(c, done, ("the cancellation ends the wait for the pooled connection" + when).c_str());
+        if (!done) {
+            // the connection is made ready, so that the thread ends
+            conn->markReady();
+        }
+    } else if (!a.done) {
+        // the acquisition is not waiting: the connection is made ready, so that the thread ends
+        conn->markReady();
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the cancelled acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "THREAD-CANCELLED", ("the cancelled acquisition gets THREAD-CANCELLED: " + a.err + when)
+        .c_str());
+    ut_pool_hit_release(a.conn, streaming_send);
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller's reservation is released once" + when).c_str());
+    // the test's and the pool's
+    UT_ASSERT_EQ(c, 2, conn->reference_count(), ("the caller's reference is released once" + when).c_str());
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the shared connection is not closed" + when).c_str());
+    UT_ASSERT_EQ(c, 1, mgr->getPoolSize(), ("the shared connection stays in the pool" + when).c_str());
+    UT_ASSERT(c, conn->streamingSendSlotFree(), ("no streaming-send slot is left" + when).c_str());
+    conn->releaseStreamReservation();
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// An asynchronous acquisition takes a pooled connection that is still connecting without waiting for it, in both
+// scans; a synchronous one takes a ready pooled connection without waiting
+static void ut_manager_pool_hit_async_does_not_wait(UnitTestCounters& c, bool recheck) {
+    std::string when = recheck ? " (asynchronous, recheck)" : " (asynchronous, first scan)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, 30000, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    if (recheck) {
+        st.add_on_miss = *conn;
+    } else {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    }
+    UtPoolHitHooks hooks(st);
+
+    // the connection never becomes ready while the acquisition runs: a wait would last the whole hang guard of the
+    // manager's connect timeout, and would be reported by the hook
+    HttpClientConnectionBase* got = mgr->acquireConnectionAsyncRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the asynchronous acquisition gets the pooled connection" + when).c_str());
+    xsink.clear();
+    UT_ASSERT_EQ(c, AbstractHttpPollConnectionPriv::CONNECTING, conn->getState(),
+        ("the connection is returned while it is still connecting" + when).c_str());
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 0, st.waits, ("the asynchronous acquisition does not wait" + when).c_str());
+        if (recheck) {
+            UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+        }
+    }
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the caller holds its reservation" + when).c_str());
+    ut_pool_hit_release(got, false);
+
+    // a ready connection is not waited for
+    conn->markReady();
+    got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the synchronous acquisition gets the ready connection" + when).c_str());
+    xsink.clear();
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 0, st.waits, ("a ready connection is not waited for" + when).c_str());
+    }
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// --- qore#8307: the wait for another thread's creation of the connection to an origin is a cancellation point ---
+
+//! Starts an acquisition that finds the creation of its key taken, and waits until it is about to wait for the
+//! creation to end or has returned
+/** @return true if the acquisition is about to wait (it has not returned)
+*/
+static bool ut_create_wait_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a,
+        const std::string& when) {
+    a.st = &st;
+    ExceptionSink xsink;
+    a.tid = q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a);
+    if (a.tid < 0) {
+        xsink.clear();
+        UT_ASSERT(c, false, ("the acquisition's thread starts" + when).c_str());
+        // nothing waits for the acquisition: it is marked as done
+        a.done = true;
+        return false;
+    }
+    std::unique_lock<std::mutex> l(st.m);
+    st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+        [&st, &a]() { return st.create_waits > 0 || a.done; });
+    bool waiting = st.create_waits > 0 && !a.done;
+    UT_ASSERT(c, waiting, ("the acquisition waits for the creation of its key" + when).c_str());
+    return waiting;
+}
+
+//! Returns true if the acquisition has returned
+static bool ut_create_wait_done(UtPoolHitState& st, UtPoolHitAcquire& a) {
+    std::lock_guard<std::mutex> l(st.m);
+    return a.done;
+}
+
+// An acquisition waiting for another thread's creation of the connection to its origin ends with THREAD-CANCELLED
+// when its thread is cancelled, with a connect timeout and without one (a wait without a limit), synchronous and
+// asynchronous: the wait is registered for the cancellation wakeup, which ends it at once; the acquisition reserves
+// and creates nothing, and the creation of the key stays with its creator (qore#8307)
+static void ut_manager_create_wait_cancelled(UnitTestCounters& c, int connect_timeout_ms, bool async_acquire) {
+    std::string when = " (create wait cancelled, connect timeout " + std::to_string(connect_timeout_ms)
+        + (async_acquire ? " ms, asynchronous)" : " ms)");
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    // a ready connection that ends the acquisition if the cancellation does not: it is pooled before the creation of
+    // the key ends
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    a.async_acquire = async_acquire;
+    if (ut_create_wait_start(c, st, a, when)) {
+        // the request is made once the acquisition's wait is registered for the cancellation wakeup, so that it is
+        // the wait that the request ends
+        UT_ASSERT(c, q_cancel_in_cancellable_wait(a.tid, "create wait test", UT_POOL_HIT_HANG_GUARD_MS),
+            ("the wait for the creation of the key is a registered cancellable wait" + when).c_str());
+        // the cancellation ends the wait; the limit is a hang guard only
+        bool done;
+        {
+            std::unique_lock<std::mutex> l(st.m);
+            done = st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                [&a]() { return a.done; });
+        }
+        UT_ASSERT(c, done, ("the cancellation ends the wait for the creation of the key" + when).c_str());
+        UT_ASSERT(c, mgr->isCreating(), ("the creation of the key stays with its creator" + when).c_str());
+    }
+    // true once the creation of the key has ended with the connection in the pool
+    bool pooled = false;
+    if (!ut_create_wait_done(st, a)) {
+        // the creation ends with a ready connection in the pool, so that the thread ends
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+        mgr->endCreating();
+        pooled = true;
+    }
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, !a.conn, ("the cancelled acquisition gets no connection" + when).c_str());
+    UT_ASSERT(c, a.err == "THREAD-CANCELLED", ("the cancelled acquisition gets THREAD-CANCELLED: " + a.err + when)
+        .c_str());
+    ut_pool_hit_release(a.conn, false);
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.create_waits, ("the acquisition waited once" + when).c_str());
+    }
+    if (!pooled) {
+        UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("the cancelled acquisition created no connection"
+            + when).c_str());
+    }
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is taken" + when).c_str());
+
+    // the creation of the key is not held by the cancelled wait: another acquisition gets the connection that the
+    // creator pools when it ends the creation
+    if (!pooled) {
+        mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+        mgr->endCreating();
+    }
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("a later acquisition gets the pooled connection" + when).c_str());
+    xsink.clear();
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// An acquisition waiting for another thread's creation of the connection to its origin is woken when the creation
+// ends, and gets the connection that the creator pooled, with a connect timeout and without one
+static void ut_manager_create_wait_woken(UnitTestCounters& c, int connect_timeout_ms) {
+    std::string when = " (create wait woken, connect timeout " + std::to_string(connect_timeout_ms) + " ms)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    if (ut_create_wait_start(c, st, a, when)) {
+        UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
+            ("the acquisition blocks in its wait for the creation of the key" + when).c_str());
+        UT_ASSERT(c, !ut_create_wait_done(st, a), ("the acquisition has not returned while the creation runs" + when)
+            .c_str());
+    }
+    // the creator pools its connection and ends the creation of the key
+    mgr->addPooledForOrigin(*conn, "unit-test.invalid", 80, false);
+    mgr->endCreating();
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, a.conn == *conn, ("the woken acquisition gets the pooled connection" + when).c_str());
+    UT_ASSERT(c, a.err.empty(), ("the woken acquisition raises no error: " + a.err + when).c_str());
+    UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the woken acquisition holds its reservation" + when).c_str());
+    ut_pool_hit_release(a.conn, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    UT_ASSERT(c, !mgr->isCreating(), ("no creation of a key is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// An acquisition that finds the creation of its key taken takes it over when its connect timeout has passed (at once
+// with a timeout of 0), and then finds the connection pooled in the meantime in its recheck of the pool
+static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_timeout_ms) {
+    std::string when = " (create wait timeout, connect timeout " + std::to_string(connect_timeout_ms) + " ms)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    // the creation of the key is never ended: only the timeout ends the wait
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    // pooled after the first scan of the pool, so that only the recheck after the takeover finds it
+    st.add_on_miss = *conn;
+    UtPoolHitHooks hooks(st);
+
+    HttpClientConnectionBase* got = mgr->acquireConnectionRef("http", "unit-test.invalid", 80, &xsink);
+    UT_ASSERT(c, got == *conn && !xsink, ("the acquisition takes over the creation and finds the pooled connection"
+        + when).c_str());
+    xsink.clear();
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
+        UT_ASSERT_EQ(c, 1, st.create_waits, ("the acquisition found the creation of its key taken" + when).c_str());
+    }
+    ut_pool_hit_release(got, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+//! Debug-only: runs the unit tests of the readiness of the connections that a connection manager takes from its pool
+//! (qore#8278)
+static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    UnitTestCounters c;
+    for (bool recheck : {false, true}) {
+        for (bool streaming_send : {false, true}) {
+            ut_manager_pool_hit_waits_for_ready(c, recheck, streaming_send);
+            ut_manager_pool_hit_connect_error(c, recheck, streaming_send);
+            ut_manager_pool_hit_timeout(c, recheck, streaming_send);
+            ut_manager_pool_hit_cancelled(c, recheck, streaming_send);
+        }
+        ut_manager_pool_hit_async_does_not_wait(c, recheck);
+    }
+    ut_manager_pool_hit_shutdown(c, false);
+    ut_manager_pool_hit_shutdown(c, true);
+    // the wait for another thread's creation of the connection to the origin (qore#8307)
+    for (int connect_timeout_ms : {-1, 600000}) {
+        ut_manager_create_wait_cancelled(c, connect_timeout_ms, false);
+        ut_manager_create_wait_cancelled(c, connect_timeout_ms, true);
+        ut_manager_create_wait_woken(c, connect_timeout_ms);
+    }
+    ut_manager_create_wait_timeout(c, 0);
+    ut_manager_create_wait_timeout(c, 1);
+    return make_unit_test_result(c, xsink);
 }
 
 //! Debug-only: runs the unit tests of the parse-time variant search
@@ -31612,13 +32970,11 @@ static QoreValue f_dbg_run_http1_duplex_tests(const QoreListNode* params, Runtim
     return make_unit_test_result(c, xsink);
 }
 
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
 static QoreValue f_dbg_run_tls_duplex_tests(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
     UnitTestCounters c;
     TlsDuplexPollTest::run(c);
     return make_unit_test_result(c, xsink);
 }
-#endif
 #endif
 
 #ifdef DEBUG
@@ -33764,6 +35120,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_external_delete_during_deletion(c);
     ut_tld_save_existing_key(c);
     ut_program_system_option_changes(c);
+    ut_module_trust_keeps_locked_restrictions(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
     ut_qorefile_timed_read_contract(c);
@@ -33921,7 +35278,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_jit_sync_compile_waiter(c);
     ut_fork_aot_module_state(c);
     ut_fork_aot_lazy_constant_lock(c);
+    ut_fork_smart_lock_sites(c);
     ut_fork_lazy_value_in_first_use(c);
+    ut_fork_dbi_typed_result_cache(c);
     ut_once_init_concurrent(c);
     ut_llvm_target_init_once(c);
     Http3ClientResponseRegistrationTest::run(c);
@@ -33962,6 +35321,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_streaming_repeats_on_closed_reused_connection(c);
     ut_manager_streaming_repeat_limits(c);
     ut_manager_streaming_abandon_releases_connection(c);
+    ut_manager_request_keeps_concurrent_reservation(c);
     ut_manager_new_connection_closed_before_reservation(c);
     ut_manager_closed_new_connection_detached(c);
     ut_manager_evicted_closed_connection_detached(c);
@@ -33972,6 +35332,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_pool_key_refused_after_close_notification(c);
     ut_manager_new_connection_notified_after_reservation(c);
     ut_manager_swap_concrete_notified(c);
+    ut_manager_swap_reservation_refused(c);
     ut_manager_abandon_multiplexed_keeps_connection(c);
     ut_manager_abandon_completed_request_is_a_no_op(c);
     ut_manager_abandon_runs_while_cancelled(c);
@@ -33983,7 +35344,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_pool_sandbox(c);
     ut_tls_close_sends_close_notify(c);
     ut_tls_close_full_send_buffer(c);
-#if defined(DEBUG) && OPENSSL_VERSION_NUMBER >= 0x10101000L
+#ifdef DEBUG
     TlsDuplexPollTest::run(c);
 #endif
     ut_socket_object_accept_returns_valid_socket(c);
@@ -34331,11 +35692,18 @@ struct ProgramTeardownHold {
     bool released = false;
     //! the thread has marked the Program and waits for the threads in it to leave
     bool final_wait = false;
+    //! the thread has waited for threads in the Program to leave it (before or after the hold)
+    bool thread_wait = false;
     //! a thread waits in the hook and has not woken yet; a new hold is not armed then, as arming it resets "released"
     bool waiting = false;
     //! the thread was released without being woken (a negative timeout of dbg_continue_program_teardown()); it
     //! continues at the next call of that function, not at a spurious wakeup
     bool no_wake = false;
+    //! the Program whose teardown has marked it after the hold, which dbg_continue_program_teardown() disarms; only
+    //! compared, never dereferenced
+    QoreProgram* final_pgm = nullptr;
+    //! the teardown of final_pgm has waited for threads in the Program after it marked it (qore#5702)
+    bool final_thread_wait = false;
 };
 
 ProgramTeardownHold& program_teardown_hold() {
@@ -34347,6 +35715,11 @@ ProgramTeardownHold& program_teardown_hold() {
 void dbg_hold_program_teardown(QoreProgram* pgm, qore_program_private::DbgTeardownPoint point) {
     ProgramTeardownHold& h = program_teardown_hold();
     std::unique_lock<std::mutex> l(h.m);
+    // the wait after the mark is reported also once dbg_continue_program_teardown() has disarmed the hold
+    if (point == qore_program_private::DbgTeardownPoint::WaitForThreads && h.final_pgm && pgm == h.final_pgm) {
+        h.final_thread_wait = true;
+        h.cond.notify_all();
+    }
     if (!h.pgm || pgm != h.pgm) {
         return;
     }
@@ -34361,9 +35734,15 @@ void dbg_hold_program_teardown(QoreProgram* pgm, qore_program_private::DbgTeardo
         h.waiting = false;
         return;
     }
-    // the Program's lock is held: this point only reports that it was reached
+    // the Program's lock is held: these points only report that they were reached
+    if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
+        h.thread_wait = true;
+        h.cond.notify_all();
+        return;
+    }
     if (h.released) {
         h.final_wait = true;
+        h.final_pgm = pgm;
         h.cond.notify_all();
     }
 }
@@ -34395,9 +35774,32 @@ static QoreValue f_dbg_hold_program_teardown(const QoreListNode* params, Runtime
     h.held = false;
     h.released = false;
     h.final_wait = false;
+    h.thread_wait = false;
+    h.final_pgm = nullptr;
+    h.final_thread_wait = false;
     h.no_wake = false;
     qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
     return QoreValue();
+}
+
+//! waits for the teardown of the armed Program to wait for the threads in it to leave it; returns False if it did not
+//! within the timeout
+static QoreValue f_dbg_wait_program_teardown_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramTeardownHold& h = program_teardown_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.pgm && h.thread_wait; });
+}
+
+//! waits for the teardown of the Program of the last hold to wait for the threads in it after it marked it; returns
+//! False if it did not within the timeout (qore#5702)
+static QoreValue f_dbg_wait_program_teardown_final_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramTeardownHold& h = program_teardown_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.final_thread_wait; });
 }
 
 //! waits for the teardown of the armed Program to reach the hold; returns False if it did not within the timeout
@@ -34449,6 +35851,444 @@ static QoreValue f_dbg_continue_program_teardown(const QoreListNode* params, Run
     // "released" stays set, so that a held thread that has not woken yet continues
     h.pgm = nullptr;
     return rv;
+}
+
+namespace {
+//! holds the first thread that holds the armed Program for a call of its code from another Program
+/** see qore_dbg_program_entry_hook: the thread is held once the Program is held for the call (it is counted in the
+    Program), before any of the code runs; the Program can be deleted while the thread is held
+*/
+struct ProgramEntryHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the Program to hold the entry into; null if not armed; only compared, never dereferenced
+    QoreProgram* pgm = nullptr;
+    //! a thread is waiting in the hook
+    bool held = false;
+    //! the thread may continue
+    bool released = false;
+    //! the signature of code of the armed Program was read by a fast path of native code before a thread was held
+    //! (see qore_dbg_program_code_read_hook)
+    bool read_early = false;
+};
+
+ProgramEntryHold& program_entry_hold() {
+    // not destroyed, as Programs can be entered while static objects are destroyed
+    static ProgramEntryHold* h = new ProgramEntryHold;
+    return *h;
+}
+
+void dbg_hold_program_entry_hook(QoreProgram* pgm) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    if (!h.pgm || pgm != h.pgm || h.held) {
+        return;
+    }
+    // disarmed: the hold applies to one entry
+    h.pgm = nullptr;
+    h.held = true;
+    h.cond.notify_all();
+    h.cond.wait(l, [&h]() { return h.released; });
+    h.held = false;
+    h.cond.notify_all();
+}
+
+void dbg_program_code_read_hook(const QoreProgram* pgm) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm && pgm == h.pgm && !h.held) {
+        h.read_early = true;
+    }
+}
+
+//! arms the hold of the entry into the given Program; see f_dbg_hold_program_entry()
+void dbg_arm_program_entry_hold(QoreProgram* pgm, ExceptionSink* xsink) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+        return;
+    }
+    h.pgm = pgm;
+    h.released = false;
+    h.read_early = false;
+    qore_dbg_program_entry_before_count_hook.store(nullptr);
+    qore_dbg_fast_entry_publish_hook.store(nullptr);
+    qore_dbg_program_entry_hook.store(dbg_hold_program_entry_hook);
+    qore_dbg_program_code_read_hook.store(dbg_program_code_read_hook);
+}
+}
+
+//! arms a hold of the next thread that holds the given Program for a call of its code from another Program; see
+//! ProgramEntryHold
+/** @throw DBG-ARGUMENT-ERROR a hold is already armed or holds a thread
+*/
+static QoreValue f_dbg_hold_program_entry(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    dbg_arm_program_entry_hold(*pgm, xsink);
+    return QoreValue();
+}
+
+//! arms a hold of the next thread that holds the Program of the given closure for a call of its code from another
+//! Program (the closure of a module, whose Program has no Program object); see ProgramEntryHold
+/** @throw DBG-ARGUMENT-ERROR the value is not a closure, or a hold is already armed or holds a thread
+*/
+static QoreValue f_dbg_hold_program_entry_closure(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    QoreProgram* pgm = nullptr;
+    if (n && n->getType() == NT_RUNTIME_CLOSURE) {
+        pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    } else if (n && n->getType() == NT_FUNCREF) {
+        // a reference to a user function: the Program of the function's code (a module's, which has no Program
+        // object; qore#8241)
+        QoreProgram* ref_pgm;
+        if (const LocalFunctionCallReferenceNode* ref = qore_get_exact_function_call_reference(n, ref_pgm)) {
+            const QoreFunction* func = ref->getFunction();
+            const UserVariantBase* uvb = func && func->first() ? func->first()->getUserVariantBase() : nullptr;
+            pgm = uvb ? uvb->pgm : nullptr;
+        }
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure or a reference to a function");
+        return QoreValue();
+    }
+    if (!pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure or the function of the reference has no Program");
+        return QoreValue();
+    }
+    dbg_arm_program_entry_hold(pgm, xsink);
+    return QoreValue();
+}
+
+//! arms a hold of the next thread right before it takes a counted entry into the Program of the given closure
+//! (qore#8252); uses the same ProgramEntryHold wait/continue helpers as dbg_hold_program_entry()
+static QoreValue f_dbg_hold_program_entry_before_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (!n || n->getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure");
+        return QoreValue();
+    }
+    QoreProgram* pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    if (!pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
+        return QoreValue();
+    }
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+        return QoreValue();
+    }
+    h.pgm = pgm;
+    h.released = false;
+    h.read_early = false;
+    qore_dbg_program_entry_hook.store(nullptr);
+    qore_dbg_fast_entry_publish_hook.store(nullptr);
+    qore_dbg_program_entry_before_count_hook.store(dbg_hold_program_entry_hook);
+    return QoreValue();
+}
+
+//! returns the Program of a Program object or of a closure for the fast entry hold; raises DBG-ARGUMENT-ERROR
+static QoreProgram* dbg_get_hold_program(QoreValue v, ReferenceHolder<QoreProgram>& holder, ExceptionSink* xsink) {
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (n && n->getType() == NT_OBJECT) {
+        holder = static_cast<QoreProgram*>(v.get<const QoreObject>()->getReferencedPrivateData(CID_PROGRAM, xsink));
+        return *holder;
+    }
+    if (!n || n->getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is neither a Program object nor a closure");
+        return nullptr;
+    }
+    QoreProgram* pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    if (!pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
+    }
+    return pgm;
+}
+
+//! arms a hold of the next thread that publishes the record of a fast entry into the given Program, before it checks
+//! whether new fast entries are closed (see qore_program_private::fastEnter()); uses the wait and continue functions
+//! of dbg_hold_program_entry()
+/** @throw DBG-ARGUMENT-ERROR a hold is already armed or holds a thread, or the value is neither a Program object nor
+    a closure
+*/
+static QoreValue f_dbg_hold_fast_program_entry(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> holder(xsink);
+    QoreProgram* pgm = dbg_get_hold_program(get_param_value(params, 0), holder, xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+        return QoreValue();
+    }
+    h.pgm = pgm;
+    h.released = false;
+    h.read_early = false;
+    qore_dbg_program_entry_hook.store(nullptr);
+    qore_dbg_program_entry_before_count_hook.store(nullptr);
+    qore_dbg_fast_entry_publish_hook.store(dbg_hold_program_entry_hook);
+    return QoreValue();
+}
+
+//! returns the value of the Program's fast_closed that the last Program::cancelThreads() found right after it adopted
+//! the fast entries into the Program, before it published the cancellation; -1 if it was not called
+static QoreValue f_dbg_last_cancel_fast_closed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(qore_program_private::dbg_cancel_fast_closed.load());
+}
+
+//! makes the current thread take the fast entry into Programs (True, the default) or the locked entry (False)
+static QoreValue f_dbg_fast_program_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_set_fast_program_entries_disabled(!get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! returns the number of entries of the current thread into Programs that took the locked path
+static QoreValue f_dbg_program_locked_entries(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_program_locked_entries();
+}
+
+//! closes module Programs and runs waitForTermination() on the closure's Program, mirroring ModuleManager::delUser()
+//! right before clearNamespaceData() (qore#8252); for a child process that ends afterwards
+static QoreValue f_dbg_close_module_programs_and_wait(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (!n || n->getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure");
+        return QoreValue();
+    }
+    QoreProgram* pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    if (!pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
+        return QoreValue();
+    }
+    bool wait = params && params->size() > 1 && !get_param_value(params, 1).isNothing()
+        ? get_param_value(params, 1).getAsBool() : true;
+    qore_close_module_programs();
+    if (wait) {
+        pgm->waitForTermination();
+    }
+    return true;
+}
+
+//! returns True if the signature of code of the Program of the last hold was read by a fast path of native code
+//! before a thread was held (see qore_dbg_program_code_read_hook)
+static QoreValue f_dbg_program_entry_read_early(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    return h.read_early;
+}
+
+namespace {
+//! runs qore_stop_module_uncounted_entries() in a thread of its own, as the module cleanup at the end of the process
+//! runs it while other threads can still run Qore code
+struct ModuleUncountedStop {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the thread running the stop
+    std::thread thr;
+    //! the stop waits for a thread's entries
+    bool waiting = false;
+    //! the stop has returned
+    bool stopped = false;
+};
+
+ModuleUncountedStop& module_uncounted_stop() {
+    // not destroyed: the stop's thread is joined by dbg_wait_module_uncounted_stopped()
+    static ModuleUncountedStop* s = new ModuleUncountedStop;
+    return *s;
+}
+
+void dbg_module_uncounted_stop_wait_hook() {
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::lock_guard<std::mutex> l(s.m);
+    s.waiting = true;
+    s.cond.notify_all();
+}
+}
+
+//! starts qore_stop_module_uncounted_entries() in a thread of its own; for a child process that ends afterwards
+/** @throw DBG-ARGUMENT-ERROR a stop was started already
+*/
+static QoreValue f_dbg_stop_module_uncounted_entries_async(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::lock_guard<std::mutex> l(s.m);
+    if (s.thr.joinable() || s.stopped) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the entries without the thread count were stopped already");
+        return QoreValue();
+    }
+    qore_dbg_module_uncounted_stop_wait_hook.store(dbg_module_uncounted_stop_wait_hook);
+    try {
+        s.thr = std::thread([&s]() {
+            qore_stop_module_uncounted_entries();
+            std::lock_guard<std::mutex> tl(s.m);
+            s.stopped = true;
+            s.cond.notify_all();
+        });
+    } catch (std::exception& e) {
+        xsink->raiseException("DBG-ERROR", "cannot start the thread: %s", e.what());
+    }
+    return QoreValue();
+}
+
+//! waits for the stop to wait for a thread's entries; returns False if it did not within the timeout
+static QoreValue f_dbg_wait_module_uncounted_stop_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::unique_lock<std::mutex> l(s.m);
+    return s.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&s]() { return s.waiting; });
+}
+
+//! waits for the stop to return and joins its thread; returns False if it did not return within the timeout
+static QoreValue f_dbg_wait_module_uncounted_stopped(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::thread t;
+    {
+        std::unique_lock<std::mutex> l(s.m);
+        if (!s.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&s]() { return s.stopped; })) {
+            return false;
+        }
+        t = std::move(s.thr);
+    }
+    if (t.joinable()) {
+        t.join();
+    }
+    return true;
+}
+
+//! waits for a thread to be held; returns False if none was within the timeout
+static QoreValue f_dbg_wait_program_entry_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.held; });
+}
+
+//! disarms the hold, lets a held thread continue and waits until it has left the hook; returns False on timeout
+/** Returns True at once if no thread was held (an armed hold that no thread reached is disarmed)
+*/
+static QoreValue f_dbg_continue_program_entry(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    h.pgm = nullptr;
+    h.released = true;
+    qore_dbg_program_entry_hook.store(nullptr);
+    qore_dbg_program_entry_before_count_hook.store(nullptr);
+    qore_dbg_fast_entry_publish_hook.store(nullptr);
+    h.cond.notify_all();
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
+}
+
+namespace {
+//! the Program object to delete when a dynamic method lookup enters its Program; see qore_dbg_lookup_entry_hook
+struct LookupEntryDelete {
+    std::mutex m;
+    //! the ID of the Program to delete at the entry; 0 if not armed (an ID is never reused, unlike an address)
+    qore_program_id_t pgm_id = 0;
+    //! the referenced Program object to delete; null if not armed
+    QoreObject* obj = nullptr;
+    //! the Program object was deleted at a lookup entry, and the deletion has returned
+    bool deleted = false;
+    //! the exceptions of the deletion, which dbg_take_lookup_entry_delete() raises
+    ExceptionSink xsink;
+};
+
+LookupEntryDelete& lookup_entry_delete() {
+    // not destroyed, as Programs can be entered while static objects are destroyed
+    static LookupEntryDelete* d = new LookupEntryDelete;
+    return *d;
+}
+
+void dbg_lookup_entry_delete_hook(QoreProgram* pgm) {
+    LookupEntryDelete& d = lookup_entry_delete();
+    QoreObject* obj;
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        if (!d.obj || pgm->getProgramId() != d.pgm_id) {
+            return;
+        }
+        // disarmed: the deletion applies to one entry
+        obj = d.obj;
+        d.obj = nullptr;
+        d.pgm_id = 0;
+    }
+    // as "delete" does: the thread is in the Program, so its dereference is deferred until the thread leaves it (see
+    // QoreProgram::waitForTerminationAndDeref()); the lookup gets no exception: they are raised by the take
+    ExceptionSink xsink;
+    obj->doDelete(&xsink);
+    obj->deref(&xsink);
+    std::lock_guard<std::mutex> l(d.m);
+    d.deleted = true;
+    d.xsink.assimilate(xsink);
+}
+}
+
+//! arms the deletion of the given Program object when the next dynamic method lookup enters its Program from another
+//! Program (qore#8207); see qore_dbg_lookup_entry_hook
+/** @throw DBG-ARGUMENT-ERROR a deletion is already armed
+*/
+static QoreValue f_dbg_delete_program_at_lookup_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = HARD_QORE_VALUE_OBJECT(params, 0);
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    LookupEntryDelete& d = lookup_entry_delete();
+    std::lock_guard<std::mutex> l(d.m);
+    if (d.obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program deletion at a lookup entry is already armed");
+        return QoreValue();
+    }
+    obj->ref();
+    d.obj = obj;
+    d.pgm_id = pgm->getProgramId();
+    d.deleted = false;
+    qore_dbg_lookup_entry_hook.store(dbg_lookup_entry_delete_hook);
+    return QoreValue();
+}
+
+//! disarms the deletion armed by dbg_delete_program_at_lookup_entry(); returns True if a lookup entry deleted the
+//! Program object
+/** Raises the exceptions of the deletion, if any
+*/
+static QoreValue f_dbg_take_lookup_entry_delete(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    LookupEntryDelete& d = lookup_entry_delete();
+    QoreObject* obj;
+    bool deleted;
+    {
+        std::lock_guard<std::mutex> l(d.m);
+        obj = d.obj;
+        d.obj = nullptr;
+        d.pgm_id = 0;
+        deleted = d.deleted;
+        d.deleted = false;
+        xsink->assimilate(d.xsink);
+        // a hook that runs now finds nothing armed; the function stays valid
+        qore_dbg_lookup_entry_hook.store(nullptr);
+    }
+    if (obj) {
+        obj->deref(xsink);
+    }
+    return deleted;
 }
 
 namespace {
@@ -34733,6 +36573,26 @@ static QoreValue f_dbg_closure_call_cache_program_misses(const QoreListNode* par
     return qore_dbg_closure_call_cache_program_misses.load(std::memory_order_relaxed);
 }
 
+//! returns the number of evaluations of the generic arithmetic and bitwise opcodes (AddAny, SubAny, MulAny, AndAny,
+//! OrAny, XorAny) by the IR interpreter that computed the result without an AST operator node (qore#8275)
+static QoreValue f_dbg_ir_generic_arith_fast_evals(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_ir_generic_arith_fast_evals.load(std::memory_order_relaxed);
+}
+
+//! returns the number of evaluations of the generic arithmetic and bitwise opcodes by the IR interpreter through an
+//! AST operator node (qore#8275)
+static QoreValue f_dbg_ir_generic_arith_node_evals(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_ir_generic_arith_node_evals.load(std::memory_order_relaxed);
+}
+
+//! returns the number of calls whose arguments the IR interpreter bound to the parameter slots of the callee (direct
+//! parameters, qore#8300; see qore_ir_direct_params_accept_args_inline())
+static QoreValue f_dbg_ir_direct_param_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_ir_direct_param_calls.load(std::memory_order_relaxed);
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
@@ -34760,6 +36620,43 @@ static QoreValue f_dbg_static_method_reference_fast_calls(const QoreListNode* pa
 static QoreValue f_dbg_method_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_method_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+//! decides the JIT's compile cost budget for functions of the given sizes (qore#8296; qore_jit_budget_check_sizes())
+/** Returns a hash: \c admitted (whether they may be compiled natively), \c effective (their effective size, or
+    \c NOTHING if no budget admits them)
+*/
+static QoreValue f_dbg_jit_budget_check(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreListNode* l = get_param_value(params, 0).get<const QoreListNode>();
+    std::vector<uint64_t> sizes;
+    ConstListIterator i(l);
+    while (i.next()) {
+        QoreValue sv = i.getValue();
+        if (sv.getType() != NT_INT) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is not an integer");
+            return QoreValue();
+        }
+        int64 v = sv.getAsBigInt();
+        if (v < 0) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "a function size is negative");
+            return QoreValue();
+        }
+        sizes.push_back(static_cast<uint64_t>(v));
+    }
+    int64 level = get_param_value(params, 1).getAsBigInt();
+    int64 budget = get_param_value(params, 2).getAsBigInt();
+    if (level < 0 || level > 3 || budget < 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid optimization level or budget");
+        return QoreValue();
+    }
+    uint64_t effective = 0;
+    bool in_range = false;
+    bool admitted = qore_jit_budget_check_sizes(sizes, static_cast<int>(level), static_cast<uint64_t>(budget),
+        effective, in_range);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("admitted", admitted, xsink);
+    h->setKeyValue("effective", in_range ? QoreValue(static_cast<int64>(effective)) : QoreValue(), xsink);
+    return h.release();
 }
 
 //! returns the number of calls through references to AOT functions that AOT code made through the functions'
@@ -34824,6 +36721,56 @@ static QoreValue f_dbg_ir_returns_pass_through_without_thread_data(const QoreLis
         return QoreValue();
     }
     return rv;
+}
+
+//! returns the locals of the body of a function as its compiled code classifies them (qore#8129)
+/** The compiled modes keep a local in the storage of the function (IR-only) unless code reaches it through the
+    runtime local stack; when every local of the body is IR-only, a call of the function instantiates none of them on
+    that stack.  A test reads this to check that the locals of code that never runs, such as the branch of an if
+    statement that a boolean constant condition does not take, are not locals of the function.
+
+    @param code a call reference to a user function, method or closure with one variant, which is lowered to IR if it
+    has not been
+
+    @return a hash with keys \c locals (the sorted names of the locals of the function's body), \c runtime_stack
+    (the sorted names of those that its compiled code keeps on the runtime local stack) and \c all_ir_only (True if
+    every local of the body is IR-only)
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR
+*/
+static QoreValue f_dbg_ir_body_locals(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const QoreIRFunction* ir = uvb ? uvb->getCachedIR() : nullptr;
+    if (!ir && uvb) {
+        uvb->forceIRLowering(qf->getName(), false, false);
+        ir = uvb->getCachedIR();
+    }
+    if (!ir) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_body_locals() requires a call reference to a user "
+            "function, method or closure with one variant that can be lowered to IR");
+        return QoreValue();
+    }
+    auto names = [xsink](const std::vector<LocalVar*>& locals) {
+        std::vector<std::string> v;
+        for (const LocalVar* lv : locals) {
+            v.push_back(lv->getName());
+        }
+        std::sort(v.begin(), v.end());
+        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        for (const std::string& name : v) {
+            l->push(new QoreStringNode(name), xsink);
+        }
+        return l;
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("locals", names(ir->all_body_locals), xsink);
+    rv->setKeyValue("runtime_stack", names(ir->ast_visible_body_locals), xsink);
+    rv->setKeyValue("all_ir_only", ir->areAllBodyLocalsIROnly(), xsink);
+    return rv.release();
 }
 
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
@@ -35253,6 +37200,14 @@ static QoreValue f_dbg_generic_parent_check_steps(const QoreListNode* params, Ru
 static QoreValue f_dbg_class_hierarchy_walk_steps(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_class_hierarchy_walk_steps.load(std::memory_order_relaxed);
+}
+
+//! returns the number of calls of the fast call paths that bound parameters on the thread's local variable stack
+/** In all threads, since the library was loaded (debug builds count; others return 0): a test takes the difference over
+    its calls to show whether a call of compiled code took the fast entry, which binds none (qore#8015)
+*/
+static QoreValue f_dbg_aot_stack_bound_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_aot_stack_bound_calls.load(std::memory_order_relaxed);
 }
 
 //! returns the number of live sets of private:internal owners of inherited methods
@@ -36010,6 +37965,12 @@ static QoreValue f_dbg_wait_for_cancellable_wait(const QoreListNode* params, Run
         get_param_value(params, 1).getAsBigInt());
 }
 
+//! Waits for teardown to reach the given application-thread count and finish joining external workers
+static QoreValue f_dbg_wait_for_idle_threads(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return thread_list.dbgWaitForIdleThreads(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt(), xsink);
+}
+
 //! returns the size of the innermost running IR-interpreter frame's temp cleanup vector on the current thread
 /** A break or continue that leaves a temp scope without draining it used to leave a sentinel on this vector every
     time it executed, so the vector grew without bound in a long-running loop and every later cleanup scan got
@@ -36368,6 +38329,28 @@ static QoreValue f_dbg_scan_wait_notify(const QoreListNode* params, RuntimeConfi
     }
     q_set_scan_wait_notify(*c);
     return QoreValue();
+}
+
+//! waits until threads wait on the scan completion wait for the scan of a thread
+/** A thread is counted once it waits on the condition, so a child created with fork() after this returns inherits it
+    as a waiter of the condition; tests use this to make that deterministic.
+
+    @param tid the thread whose scan is waited for
+    @param n the number of threads to wait for
+    @param timeout_ms the time limit
+
+    @return True if the threads wait, False if the time limit expired first or the thread ID has no scan slot
+*/
+static QoreValue f_dbg_wait_scan_done_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 tid = get_param_value(params, 0).getAsBigInt();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+    if (tid < 0 || tid > INT_MAX || n < 0 || n > UINT_MAX || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_wait_scan_done_waiters(): invalid thread, count or timeout");
+        return QoreValue();
+    }
+    return q_dbg_wait_scan_done_waiters(static_cast<int>(tid), static_cast<unsigned>(n),
+        static_cast<int>(timeout_ms));
 }
 
 //! Tests the weak-source fast path with or without a reader already holding the member lock (#7301).
@@ -38859,6 +40842,43 @@ static QoreValue f_dbg_quic_wait_dropped_client_datagrams(const QoreListNode* pa
     }, static_cast<int>(timeout_ms));
 }
 
+//! the readers of StreamPipe input streams that wait for data (qore_dbg_stream_pipe_reader_waits(), qore#8159)
+static std::mutex dbg_pipe_readers_m;
+static std::condition_variable dbg_pipe_readers_cv;
+static int64_t dbg_pipe_readers_waiting = 0;
+
+void qore_dbg_stream_pipe_reader_waits(bool start) {
+    std::lock_guard<std::mutex> lk(dbg_pipe_readers_m);
+    if (start) {
+        ++dbg_pipe_readers_waiting;
+    } else {
+        --dbg_pipe_readers_waiting;
+    }
+    dbg_pipe_readers_cv.notify_all();
+}
+
+//! Debug-only: waits until at least the given number of readers of StreamPipe input streams wait for data (qore#8159)
+/** A reader is counted with the pipe's mutex held, right before its wait releases the mutex: a writer of the pipe that
+    this function released takes the mutex once the reader waits, so its write wakes a reader that waits already
+
+    @param count the number of readers
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if they wait, False if the wait timed out
+*/
+static QoreValue f_dbg_stream_pipe_wait_readers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t count = get_param_value(params, 0).getAsBigInt();
+    int64_t timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_stream_pipe_wait_readers(): invalid timeout %lld",
+            (long long)timeout_ms);
+        return QoreValue();
+    }
+    std::unique_lock<std::mutex> lk(dbg_pipe_readers_m);
+    return dbg_pipe_readers_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+        [count] { return dbg_pipe_readers_waiting >= count; });
+}
+
 std::atomic<bool> qore_dbg_h2_fail_next_submit{false};
 
 //! the link that dbg_fs_swap_on_open() replaces, and its new target; protected by dbg_fs_swap_lock
@@ -38931,6 +40951,17 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
 static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_dbg_h2_fail_next_submit.store(true, std::memory_order_release);
     return QoreValue();
+}
+
+// defined in Http2Session.cpp
+DLLLOCAL QoreListNode* qore_dbg_http2_session_states();
+
+//! Debug-only: returns a description of every live HTTP/2 session of the process and of each of its streams
+/** One string for each session (client and server), with a line for each stream (see Http2Session::describeState());
+    a test prints it when an HTTP/2 request fails, so that the state of the server's stream is known (qore#7826)
+*/
+static QoreValue f_dbg_http2_session_states(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http2_session_states();
 }
 
 //! the bytes that bounded CONNECT stream Queues have no room for, and the most since dbg_quic_connect_queue_watch()
@@ -39249,6 +41280,16 @@ bool qore_dbg_h3_client_error_hidden() {
 }
 
 namespace {
+//! set by dbg_http3_client_inject_bodiless_items()
+std::atomic<bool> dbg_h3_client_bodiless_items{false};
+}
+
+bool qore_dbg_h3_client_take_bodiless_items() {
+    return dbg_h3_client_bodiless_items.load(std::memory_order_acquire)
+        && dbg_h3_client_bodiless_items.exchange(false, std::memory_order_acq_rel);
+}
+
+namespace {
 //! the calls of Socket::isHttp2() off the I/O thread that queried the TLS state with a poll operation (qore#7223)
 std::atomic<int64_t> dbg_is_http2_polls{0};
 }
@@ -39280,6 +41321,22 @@ static QoreValue f_dbg_is_http2_poll_count(const QoreListNode* params, RuntimeCo
 */
 static QoreValue f_dbg_http3_client_hide_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return dbg_h3_client_error_hidden.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes an HTTP/3 client poll operation dispatch two items without data before the next body data of a streamed
+//! response (one-shot)
+/** For a test of how the reader of a stream handles an item of the stream that carries no data, status or end of the
+    stream (qore#8179): the first item has an empty \c body, the second none; both have \c end_stream set to
+    \c False.  The next HTTP/3 client poll operation that dispatches body data that does not end a streamed response
+    dispatches the two items first.
+
+    @param on True to arm it, False to disarm it
+
+    @return the previous setting
+*/
+static QoreValue f_dbg_http3_client_inject_bodiless_items(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_h3_client_bodiless_items.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
 //! returns True if dbg_http3_client_hide_error() hides the errors of the HTTP/3 client poll operations
@@ -39653,12 +41710,21 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
-    from its client's connection manager, before the manager's state is checked (qore#7741)
+    from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
+    HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
+    to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
+    took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
+    release Counter of 0, it only reports it; qore#8278); \c "connect-wait": a synchronous acquisition of a connection
+    manager created a connection that is not ready yet and is about to wait for it, with no lock held (with a release
+    Counter of 0, it only reports it; qore#8301); \c "create-wait": an acquisition of a connection manager found that
+    another thread is creating the connection for its origin and is about to wait for it, with the manager's lock of
+    the creations held (to be armed only with a release Counter of 0, so that it only reports it; qore#8307)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched" and \c "continue-poll" points (the object is compared, not referenced)
+    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points (the object is compared, not
+    referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -39707,6 +41773,14 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::SendDrainWait);
     } else if (!strcmp(name->c_str(), "acquire-start")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AcquireStart);
+    } else if (!strcmp(name->c_str(), "stream-end-close")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamEndClose);
+    } else if (!strcmp(name->c_str(), "pool-hit-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PoolHitWait);
+    } else if (!strcmp(name->c_str(), "connect-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnectWait);
+    } else if (!strcmp(name->c_str(), "create-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::CreateWait);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -39717,6 +41791,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
     if (*xsink) {
+        return QoreValue();
+    }
+    // a thread at this point holds the manager's lock of the creations, so it must never be held there
+    if (point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait) && release->getCount()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
+            "Counter must be 0", name->c_str());
         return QoreValue();
     }
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
@@ -39883,6 +41963,43 @@ static QoreValue f_dbg_poll_op_release_last_off_thread(const QoreListNode* param
     rv->setKeyValue("controller_before", before, xsink);
     rv->setKeyValue("controller_after", after, xsink);
     return rv.release();
+}
+
+//! reserves, reads or releases a stream of a connection of an HTTPClient's connection manager (qore#7309)
+/** @param hc the HTTPClient
+    @param action 1: reserves a stream of a connection to the client's target, as another request of its connection
+    manager does (a pooled connection, or a new one that is not ready yet), and holds it; 0: reads the reservations
+    of the held connection; -1: releases the held reservation
+
+    @return the reservations of the held connection after the action, or -1 if none is held
+
+    @throw DBG-ARGUMENT-ERROR a stream is held already
+*/
+static QoreValue f_dbg_http_client_stream_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<QoreHttpClientObject> hc(get_param_value(params, 0).get<const QoreObject>(), CID_HTTPCLIENT,
+        xsink);
+    if (!hc) {
+        return QoreValue();
+    }
+    return qore_http_client_object_ops(*hc).dbgStreamHold(get_param_value(params, 1).getAsBigInt(), xsink);
+}
+
+//! reads (0) or releases (-1) the stream held by dbg_http_client_stream_hold(), also after its client was deleted
+/** @param action 0: reads the reservations of the held connection; -1: releases the held reservation
+
+    @return the reservations of the held connection after the action, or -1 if none is held
+
+    @throw DBG-ARGUMENT-ERROR a stream is reserved only with a client
+*/
+static QoreValue f_dbg_http_client_stream_hold_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 action = get_param_value(params, 0).getAsBigInt();
+    if (action > 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stream_hold(): a stream is reserved only with "
+            "the HTTPClient argument");
+        return QoreValue();
+    }
+    return qore_http_client_object_ops::dbgStreamHoldImpl(nullptr, action, xsink);
 }
 
 //! disarms the points armed by dbg_http_hold_at() that were not reached
@@ -41362,9 +43479,19 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // -4 makes an allocation of the setup of a call fail instead (qore#8071)
+    if (min_size == -4) {
+        qore_dbg_fail_call_setup(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -3 makes the allocation of a block of the thread's local or closure variable stack fail instead (qore#8106)
     if (min_size == -3) {
         qore_dbg_fail_stack_block(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
+    // -5 makes an AOT context / PARSE_REF allocation fail instead (qore#8291; -3 and -4 are taken)
+    if (min_size == -5) {
+        qore_dbg_fail_aot_parse_ref_alloc(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
@@ -41394,6 +43521,13 @@ static QoreValue f_dbg_note_aot_code_without_debugging(const QoreListNode* param
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
+}
+
+//! Makes the given application of a call context that follows in the current thread fail with std::bad_alloc before
+//! it checks anything; 0 disarms it (qore#8158)
+static QoreValue f_dbg_fail_call_context_apply(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_fail_call_context_apply(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
 }
 
 //! Returns the number of lists that exist in the process (qore#7466), without the empty lists that threads keep for
@@ -41580,6 +43714,67 @@ static QoreValue f_dbg_restriction_change_resume(const QoreListNode* params, Run
 //! Returns the number of checks made by the checks that give a restriction epoch (qore#7303)
 static QoreValue f_dbg_restriction_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_restriction_check_count();
+}
+
+//! Returns True once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+static QoreValue f_dbg_sandbox_seen(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_sandbox_seen();
+}
+//! Makes every classification of the calling code run in full (True), or lets the trusted-only fast path answer
+//! again (False); returns the old setting (qore#7374)
+static QoreValue f_dbg_sandbox_force_full_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_sandbox_force_full_checks(get_param_value(params, 0).getAsBool());
+}
+//! Returns the number of answers of the trusted-only fast path (\c fast) and of the classifications of the calling
+//! code that ran in full (\c full) (qore#7374)
+static QoreValue f_dbg_sandbox_check_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 fast, full;
+    qore_dbg_sandbox_check_counts(fast, full);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("fast", fast, xsink);
+    h->setKeyValue("full", full, xsink);
+    return h.release();
+}
+//! Makes the next answer of the trusted-only fast path in the given Qore thread pause (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_fast_path_arm(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Waits until an answer of the fast path is paused; returns False if the timeout in milliseconds passed first
+//! (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_wait_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_sandbox_fast_path_wait_paused(get_param_value(params, 0).getAsBigInt());
+}
+//! Clears the flag that tells that a sandbox was seen, so that a test can check that a way of sandboxing a Program
+//! sets it again (qore#7374; tests only); the checks then run in full (fails closed)
+static QoreValue f_dbg_sandbox_seen_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_seen_clear();
+    return QoreValue();
+}
+//! Clears the flag as dbg_sandbox_seen_clear(); with \c exempt False, the process is not made exempt from the debug
+//! assertions of the flag's invariant, so that a test can check that they catch the broken invariant (qore#7374;
+//! tests only)
+static QoreValue f_dbg_sandbox_seen_clear_bool(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_seen_clear(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+//! Returns the number of sandbox managers created (\c managers) and of Programs marked sandboxed (\c marks, the
+//! calls of qore_program_private::setSandboxedFlag()) (qore#7374)
+static QoreValue f_dbg_sandbox_setter_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 managers, marks;
+    qore_dbg_sandbox_setter_counts(managers, marks);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("managers", managers, xsink);
+    h->setKeyValue("marks", marks, xsink);
+    return h.release();
+}
+//! Lets a paused answer of the fast path go on (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_resume(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_sandbox_fast_path_resume();
+    return QoreValue();
 }
 #endif
 
@@ -42123,7 +44318,44 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
         ? std::numeric_limits<int64>::max() : size);
 }
 
+//! Debug-only: reads every thread's call stack while another thread is parked in a frame that it has just published
+/** The first other thread that then publishes a call stack location with one of the given call names (and, if
+    \a callers is not empty, called by a frame with one of those call names) waits right after publishing it until the
+    stacks have been read, so that a test can observe a frame that is far too short for a concurrent reader to see
+    (a walk of the stack of a thread that keeps calling observes that thread after its next pop; see
+    QoreThreadList::walkCallStack()).  Only one thread can wait in this function at a time.  DEBUG builds only.
+
+    The timeout covers the wait for a thread to park, not the read of the stacks, which takes the locks of the thread
+    list and of each thread's Program: a name of a call made while the thread holds one of them (a call made by a parse
+    commit of its Program, for example) would block the reader, and the parked thread with it, for ever.
+
+    @param names the call names of the location (as in CallStackInfo::function)
+    @param callers the call names of the caller's frame, or an empty list for any caller
+    @param timeout_ms the maximum time to wait for a thread to publish a matching location
+
+    @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" (a native call that published its
+    frame without a runtime helper) or \c "ordinary", the kind of call that published the location, \c stacks:
+    every thread's call stack (as returned by get_all_thread_call_stacks()) read while the thread was parked
+
+    @throw DBG-STACK-PARK-TIMEOUT no other thread published a matching location within the timeout
+    @throw DBG-STACK-PARK-ERROR another thread is already waiting in this function, or invalid arguments
+*/
+static QoreValue f_dbg_read_stacks_at_frame(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreListNode* names = get_param_value(params, 0).get<const QoreListNode>();
+    const QoreListNode* callers = get_param_value(params, 1).get<const QoreListNode>();
+    int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
+    return qore_dbg_read_stacks_at_frame(names, callers, timeout_ms, xsink);
+}
+
+//! Debug-only: peeks at the head of the current thread's OpenSSL error queue (0 if empty; qore#8271)
+static QoreValue f_dbg_ssl_peek_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(ERR_peek_error());
+}
+
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -42285,10 +44517,10 @@ void init_debug_functions(QoreNamespace& qns) {
 #endif
     qns.addBuiltinVariant("dbg_run_variant_search_tests", f_dbg_run_variant_search_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+    qns.addBuiltinVariant("dbg_run_http_pool_hit_readiness_tests", f_dbg_run_http_pool_hit_readiness_tests,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_run_tls_duplex_tests", f_dbg_run_tls_duplex_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
-#endif
     qns.addBuiltinVariant("dbg_http1_transport_backlink", f_dbg_http1_transport_backlink, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 3, QC_HTTP1CONNECTION->getTypeInfo(), QORE_PARAM_NO_ARG, "connection",
         boolTypeInfo, QORE_PARAM_NO_ARG, "through_socket", objectTypeInfo, QORE_PARAM_NO_ARG, "backlink");
@@ -42313,6 +44545,8 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_cleanup_run_frame_count", f_dbg_get_cleanup_run_frame_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_aot_native_method_entry_count", f_dbg_get_aot_native_method_entry_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
@@ -42369,6 +44603,9 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_call_context_apply", f_dbg_fail_call_context_apply,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_stack_block_failures", f_dbg_stack_block_failures, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -42409,6 +44646,23 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen", f_dbg_sandbox_seen, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen_clear", f_dbg_sandbox_seen_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen_clear", f_dbg_sandbox_seen_clear_bool, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "exempt");
+    qns.addBuiltinVariant("dbg_sandbox_setter_counts", f_dbg_sandbox_setter_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_force_full_checks", f_dbg_sandbox_force_full_checks, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "force");
+    qns.addBuiltinVariant("dbg_sandbox_check_counts", f_dbg_sandbox_check_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_arm", f_dbg_sandbox_fast_path_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_wait_paused", f_dbg_sandbox_fast_path_wait_paused, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_resume", f_dbg_sandbox_fast_path_resume, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_program_creation_restrictions",
         f_dbg_fail_next_program_creation_restrictions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -42468,6 +44722,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_server_fail_drain_read", f_dbg_h2_server_fail_drain_read,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_password_hash_set_unavailable", f_dbg_password_hash_set_unavailable,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "algorithms");
     qns.addBuiltinVariant("dbg_h2_server_wait_drain_read_pass", f_dbg_h2_server_wait_drain_read_pass,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
@@ -42558,6 +44815,28 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http2_client_wait_streaming_delivered", f_dbg_http2_client_wait_streaming_delivered,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    // the variants of a call that gives some of the parameters of a variant with QCF_NO_PARTIAL_ARGS (qore#7990)
+    qns.addBuiltinVariant("dbg_partial_args", f_dbg_partial_args_one, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
+        autoTypeInfo, QORE_PARAM_NO_ARG, "a");
+    qns.addBuiltinVariant("dbg_partial_args", f_dbg_partial_args_two, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK,
+        stringTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "i", autoTypeInfo, QORE_PARAM_NO_ARG, "a");
+    qns.addBuiltinVariant("dbg_partial_args_only", f_dbg_partial_args_only, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "i", bigIntOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "j");
+    {
+        // a class whose constructor, method and static method take all their parameters or none (qore#7990)
+        QoreClass* qc = new QoreClass("DbgPartialArgs", "::Qore::DbgPartialArgs");
+        dbg_partial_args_class_id = qc->getID();
+        qc->addConstructor(f_dbg_partial_args_class_constructor, Public, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK, 2,
+            bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "b");
+        qc->addMethod("dbg_partial_args_m", f_dbg_partial_args_class_m, Public, QCF_NO_PARTIAL_ARGS,
+            QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo,
+            QORE_PARAM_NO_ARG, "b");
+        qc->addStaticMethod("dbg_partial_args_sm", f_dbg_partial_args_class_sm, Public, QCF_NO_PARTIAL_ARGS,
+            QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo,
+            QORE_PARAM_NO_ARG, "b");
+        qns.addSystemClass(qc);
+    }
     qns.addBuiltinVariant("dbg_http_client_hold_outputs", f_dbg_http_client_hold_outputs,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
@@ -42707,6 +44986,13 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QoreValue(0), "stage");
     qns.addBuiltinVariant("dbg_close_socket_directly", f_dbg_close_socket_directly, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_poll_step_hold", f_dbg_poll_step_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, QC_ABSTRACTPOLLOPERATION->getTypeInfo(), QORE_PARAM_NO_ARG, "op",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_poll_step_wait_held", f_dbg_poll_step_wait_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_poll_step_release", f_dbg_poll_step_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
     qns.addBuiltinVariant("dbg_close_socket_at_next_ssl_io", f_dbg_close_socket_at_next_ssl_io,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
@@ -42801,6 +45087,43 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_program_teardown", f_dbg_continue_program_teardown, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_program_teardown_waiting", f_dbg_wait_program_teardown_waiting, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_program_teardown_final_waiting", f_dbg_wait_program_teardown_final_waiting,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_hold_program_entry", f_dbg_hold_program_entry, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_hold_program_entry", f_dbg_hold_program_entry_closure, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
+    qns.addBuiltinVariant("dbg_hold_program_entry_before_count", f_dbg_hold_program_entry_before_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
+    qns.addBuiltinVariant("dbg_hold_fast_program_entry", f_dbg_hold_fast_program_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_last_cancel_fast_closed", f_dbg_last_cancel_fast_closed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fast_program_entries", f_dbg_fast_program_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
+    qns.addBuiltinVariant("dbg_program_locked_entries", f_dbg_program_locked_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_close_module_programs_and_wait", f_dbg_close_module_programs_and_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "closure",
+        boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "wait");
+    qns.addBuiltinVariant("dbg_program_entry_read_early", f_dbg_program_entry_read_early, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_stop_module_uncounted_entries_async", f_dbg_stop_module_uncounted_entries_async,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_module_uncounted_stop_waiting", f_dbg_wait_module_uncounted_stop_waiting,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_module_uncounted_stopped", f_dbg_wait_module_uncounted_stopped, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_program_entry_held", f_dbg_wait_program_entry_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_delete_program_at_lookup_entry", f_dbg_delete_program_at_lookup_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_take_lookup_entry_delete", f_dbg_take_lookup_entry_delete, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_continue_program_entry", f_dbg_continue_program_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_signal_handler_set", f_dbg_signal_handler_set, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "sig");
     qns.addBuiltinVariant("dbg_signal_hold_after_callback", f_dbg_signal_hold_after_callback, QCF_NO_FLAGS,
@@ -42865,12 +45188,20 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_ir_returns_pass_through_without_thread_data",
         f_dbg_ir_returns_pass_through_without_thread_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_ir_body_locals", f_dbg_ir_body_locals, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_closure_call_cache_program_misses", f_dbg_closure_call_cache_program_misses,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_generic_arith_fast_evals", f_dbg_ir_generic_arith_fast_evals, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_generic_arith_node_evals", f_dbg_ir_generic_arith_node_evals, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ir_direct_param_calls", f_dbg_ir_direct_param_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
@@ -42879,6 +45210,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_method_reference_fast_calls", f_dbg_method_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_jit_budget_check", f_dbg_jit_budget_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
+        3, listTypeInfo, QORE_PARAM_NO_ARG, "sizes", bigIntTypeInfo, QORE_PARAM_NO_ARG, "level", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "budget");
     qns.addBuiltinVariant("dbg_program_registered_with_id", f_dbg_program_registered_with_id, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "id_offset");
@@ -42898,6 +45232,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_lvalue_scan_count", f_dbg_get_lvalue_scan_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_generic_parent_check_steps", f_dbg_generic_parent_check_steps, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_async_io_completion_timing", f_dbg_get_async_io_completion_timing, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "owner");
+    qns.addBuiltinVariant("dbg_aot_stack_bound_calls", f_dbg_aot_stack_bound_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_live_internal_owner_sets", f_dbg_live_internal_owner_sets, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -43018,6 +45356,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_wait_for_cancellable_wait", f_dbg_wait_for_cancellable_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_for_idle_threads", f_dbg_wait_for_idle_threads, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_threads", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_get_ir_cleanup_entries", f_dbg_get_ir_cleanup_entries, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_ir_instantiated_local_entries", f_dbg_get_ir_instantiated_local_entries,
@@ -43034,6 +45375,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_scan_wait_notify", f_dbg_scan_wait_notify, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "c");
+    qns.addBuiltinVariant("dbg_wait_scan_done_waiters", f_dbg_wait_scan_done_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 3, softBigIntTypeInfo, QORE_PARAM_NO_ARG, "tid", softBigIntTypeInfo, QORE_PARAM_NO_ARG, "n",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_try_unique_weak_member", f_dbg_try_unique_weak_member, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "member",
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold_read_lock");
@@ -43175,6 +45519,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http2_session_states", f_dbg_http2_session_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     qns.addBuiltinVariant("dbg_quic_connect_queue_watch", f_dbg_quic_connect_queue_watch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threshold", QC_QUEUE->getOrNothingTypeInfo(),
         QORE_PARAM_NO_ARG, "queue");
@@ -43209,6 +45555,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_dropped_client_datagrams", f_dbg_quic_dropped_client_datagrams, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_stream_pipe_wait_readers", f_dbg_stream_pipe_wait_readers, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", timeoutTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_dropped_client_datagrams", f_dbg_quic_wait_dropped_client_datagrams,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", timeoutTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
@@ -43216,12 +45565,16 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_error_hidden", f_dbg_http3_client_error_hidden, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_http3_client_inject_bodiless_items", f_dbg_http3_client_inject_bodiless_items,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_is_http2_poll_count", f_dbg_is_http2_poll_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_async_io_registered_qore_ops", f_dbg_async_io_registered_qore_ops, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_io_uring_defer_completions", f_dbg_io_uring_defer_completions, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_h2_fail_rst_submits", f_dbg_h2_fail_rst_submits, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_socket_hold_h2_writes", f_dbg_socket_hold_h2_writes, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", boolTypeInfo,
         QORE_PARAM_NO_ARG, "hold");
@@ -43250,6 +45603,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http_hold_clear", f_dbg_http_hold_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_HTTPCLIENT->getTypeInfo(), QORE_PARAM_NO_ARG, "hc", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "action");
+    qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "action");
     qns.addBuiltinVariant("dbg_async_action_locks_held", f_dbg_async_action_locks_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_poll_op_release_program", f_dbg_poll_op_release_program, QCF_NO_FLAGS,
@@ -43365,6 +45723,12 @@ void init_debug_functions(QoreNamespace& qns) {
         "name");
     qns.addBuiltinVariant("dbg_sandbox_drop_policy", f_dbg_sandbox_drop_policy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_state", f_dbg_sandbox_deny_all_state, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_fail", f_dbg_sandbox_deny_all_fail, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_deny_all_fail_set_manager", f_dbg_sandbox_deny_all_fail_set_manager,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
@@ -43445,6 +45809,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_get_program_thread_data_state", f_dbg_get_program_thread_data_state, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_PROGRAMCONTROL->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_get_program_entry_stats", f_dbg_get_program_entry_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 1, QC_PROGRAMCONTROL->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_has_pending_program_entry", f_dbg_has_pending_program_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_force_keep_next_pending_program_entry", f_dbg_force_keep_next_pending_program_entry,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
     qns.addBuiltinVariant("dbg_fork_child_bounded", f_dbg_fork_child_bounded, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_ref_set_unique_remove_key", f_dbg_ref_set_unique_remove_key, QCF_NO_FLAGS,
@@ -43497,6 +45867,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_add_runtime_static_var_class", f_dbg_add_runtime_static_var_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "value");
+    qns.addBuiltinVariant("dbg_ssl_peek_error", f_dbg_ssl_peek_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
 }
 
 #undef QDOM_DEBUG_HOOK

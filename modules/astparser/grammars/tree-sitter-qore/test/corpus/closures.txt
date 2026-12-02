@@ -1,0 +1,226 @@
+==================
+Each method modifier on an anonymous subroutine
+==================
+
+public sub () {};
+private sub () {};
+private:hierarchy sub () {};
+private:internal sub () {};
+abstract sub () {};
+final sub () {};
+static sub () {};
+synchronized sub () {};
+deprecated sub () {};
+
+---
+
+(source_file
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier
+            (access_modifier)))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier
+            (access_modifier)))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier
+            (access_modifier)))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier
+            (access_modifier)))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier))
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (modifiers
+          (modifier))
+        (parameter_list)
+        (block)))))
+
+==================
+Combined modifiers and a prefix return type
+==================
+
+cb = synchronized deprecated hash<auto> sub (int arg) {};
+
+---
+
+(source_file
+  (expression_statement
+    (assignment_expression
+      left: (primary_expression
+        (identifier))
+      right: (primary_expression
+        (closure_expression
+          (modifiers
+            (modifier)
+            (modifier))
+          return_type: (type
+            (complex_type
+              (type
+                (simple_type))))
+          (parameter_list
+            (parameter
+              type: (type
+                (simple_type))
+              name: (identifier)))
+          (block))))))
+
+==================
+A legacy return type with and without modifiers
+==================
+
+cb = deprecated sub () returns int {};
+cb = sub () returns string {};
+
+---
+
+(source_file
+  (expression_statement
+    (assignment_expression
+      left: (primary_expression
+        (identifier))
+      right: (primary_expression
+        (closure_expression
+          (modifiers
+            (modifier))
+          (parameter_list)
+          returns: (type
+            (simple_type))
+          (block)))))
+  (expression_statement
+    (assignment_expression
+      left: (primary_expression
+        (identifier))
+      right: (primary_expression
+        (closure_expression
+          (parameter_list)
+          returns: (type
+            (simple_type))
+          (block))))))
+
+==================
+Plain and typed closures beside a modified named function
+==================
+
+sub () {};
+int sub () {};
+deprecated sub named() returns int {}
+
+---
+
+(source_file
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        (parameter_list)
+        (block))))
+  (expression_statement
+    (primary_expression
+      (closure_expression
+        return_type: (type
+          (simple_type))
+        (parameter_list)
+        (block))))
+  (function_declaration
+    (modifiers
+      (modifier))
+    name: (identifier)
+    (parameter_list)
+    returns: (type
+      (simple_type))
+    (block)))
+
+==================
+A type named transient under the no-transient option
+==================
+
+%no-transient
+cb = synchronized transient sub () {};
+
+---
+
+(source_file
+  (parse_directive
+    (newline))
+  (expression_statement
+    (assignment_expression
+      left: (primary_expression
+        (identifier))
+      right: (primary_expression
+        (closure_expression
+          (modifiers
+            (modifier))
+          return_type: (type
+            (simple_type
+              (identifier)))
+          (parameter_list)
+          (block))))))
+
+==================
+A closure cannot declare its return type twice
+:error
+==================
+
+cb = synchronized int sub () returns string {};
+
+---
+
+(source_file)
+
+==================
+A member modifier cannot qualify a typed closure
+:error
+==================
+
+cb = transient int sub () {};
+
+---
+
+(source_file)

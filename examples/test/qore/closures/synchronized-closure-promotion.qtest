@@ -1,0 +1,419 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SynchronizedClosurePromotionTest
+
+class SyncClosureHost {
+    public {
+        int calls = 0;
+    }
+
+    code makeSyncClosure(Gate probe_gate, Counter t1_inside) {
+        return synchronized int sub (int mode) {
+            ++self.calls;
+            if (mode == 1) {
+                t1_inside.dec();
+                probe_gate.enter();
+                on_exit probe_gate.exit();
+            }
+            return self.calls;
+        };
+    }
+}
+
+#! Tests that synchronized closures retain their per-closure VRMutex lock after IR/JIT promotion (qore#8235)
+public class SynchronizedClosurePromotionTest inherits QUnit::Test {
+    private {
+        # Exceeds both QORE_IR_THRESHOLD and QORE_JIT_THRESHOLD even when overridden in the environment
+        int warmup_calls;
+    }
+
+    constructor() : QUnit::Test("SynchronizedClosurePromotionTest", "1.0", \ARGV) {
+        int jit_thresh = int(ENV.QORE_JIT_THRESHOLD ?? 1000);
+        int ir_thresh = int(ENV.QORE_IR_THRESHOLD ?? 100);
+        warmup_calls = max(1200, (jit_thresh > 0 ? jit_thresh : 1000) + 200, (ir_thresh > 0 ? ir_thresh : 100) + 200);
+
+        addTestCase("0-arg synchronized closure after promotion", \testZeroArg());
+        addTestCase("1-arg synchronized closure after promotion", \testOneArg());
+        addTestCase("2-arg synchronized closure after promotion", \testTwoArg());
+        addTestCase("given temporary-arg synchronized closure after promotion", \testConsumeArgs());
+        addTestCase("object synchronized closure after promotion", \testObjectClosure());
+        addTestCase("recursive re-entry of promoted synchronized closure", \testRecursiveReentry());
+        addTestCase("non-synchronized closure negative control after promotion", \testNonSynchronizedControl());
+        addTestCase("explicit IR and JIT tier synchronized closure enforcement", \testExplicitTiers());
+        set_return_value(main());
+    }
+
+    # Each invoke* helper is warmed up alongside its target closure so that in tiered mode BOTH the caller
+    # (emitting CallClosureDirect -> qore_rt_call_closure_*) and the callee closure promote past IR and JIT thresholds.
+    private int invokeZero(code c) {
+        return c();
+    }
+
+    private int invokeOne(code c, int mode) {
+        return c(mode);
+    }
+
+    private int invokeTwo(code c, Gate g, Counter inside) {
+        return c(g, inside);
+    }
+
+    private int invokeConsume(code c, Gate g, Counter inside, int n) {
+        return c(g, inside, sprintf("t%d", n));
+    }
+
+    #! Deterministically verifies that calling t1_call() and t2_call() concurrently triggers THREAD-DEADLOCK via VLock
+    #! (zero sleeps, zero polling, zero wall-clock timeouts).
+    private bool probeSynchronized(Gate probe_gate, Counter t1_inside, code t1_call, code t2_call) {
+        Counter t2_locked(1);
+        Counter done(1);
+        bool deadlocked = False;
+
+        background sub () {
+            on_exit done.dec();
+            probe_gate.enter();
+            on_exit probe_gate.exit();
+            t2_locked.dec();
+            t1_inside.waitForZero();
+            try {
+                t2_call();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-DEADLOCK") {
+                    deadlocked = True;
+                } else {
+                    rethrow;
+                }
+            }
+        }();
+
+        t2_locked.waitForZero();
+        try {
+            t1_call();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-DEADLOCK") {
+                deadlocked = True;
+            } else {
+                rethrow;
+            }
+        }
+        done.waitForZero();
+        return deadlocked;
+    }
+
+    testZeroArg() {
+        Gate probe_gate();
+        Counter t1_inside(1);
+        bool probing = False;
+        int t1_tid = gettid();
+        int count = 0;
+
+        code c = synchronized int sub () {
+            ++count;
+            if (probing && gettid() == t1_tid) {
+                t1_inside.dec();
+                probe_gate.enter();
+                on_exit probe_gate.exit();
+            }
+            return count;
+        };
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeZero(c);
+        }
+        assertEq(warmup_calls, count);
+
+        probing = True;
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeZero(c); },
+            sub () { invokeZero(c); }),
+            "0-arg synchronized closure stays synchronized after promotion");
+    }
+
+    testOneArg() {
+        Gate probe_gate();
+        Counter t1_inside(1);
+        int count = 0;
+
+        code c = synchronized int sub (int mode) {
+            ++count;
+            if (mode == 1) {
+                t1_inside.dec();
+                probe_gate.enter();
+                on_exit probe_gate.exit();
+            }
+            return count;
+        };
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeOne(c, 0);
+        }
+        assertEq(warmup_calls, count);
+
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeOne(c, 1); },
+            sub () { invokeOne(c, 2); }),
+            "1-arg synchronized closure stays synchronized after promotion");
+    }
+
+    testTwoArg() {
+        Gate probe_gate();
+        Gate noop_gate();
+        Counter t1_inside(1);
+        Counter noop_inside(1);
+        int count = 0;
+
+        code c = synchronized int sub (Gate g, Counter inside) {
+            ++count;
+            if (count > warmup_calls) {
+                inside.dec();
+                g.enter();
+                on_exit g.exit();
+            }
+            return count;
+        };
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeTwo(c, noop_gate, noop_inside);
+        }
+        assertEq(warmup_calls, count);
+
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeTwo(c, probe_gate, t1_inside); },
+            sub () { invokeTwo(c, noop_gate, noop_inside); }),
+            "2-arg synchronized closure stays synchronized after promotion");
+    }
+
+    testConsumeArgs() {
+        Gate probe_gate();
+        Gate noop_gate();
+        Counter t1_inside(1);
+        Counter noop_inside(1);
+        int count = 0;
+
+        code c = synchronized int sub (Gate g, Counter inside, string tag) {
+            ++count;
+            if (tag == "t1") {
+                inside.dec();
+                g.enter();
+                on_exit g.exit();
+            }
+            return count + tag.size();
+        };
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeConsume(c, noop_gate, noop_inside, 0);
+        }
+        assertEq(warmup_calls, count);
+
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeConsume(c, probe_gate, t1_inside, 1); },
+            sub () { invokeConsume(c, noop_gate, noop_inside, 2); }),
+            "consume-args synchronized closure stays synchronized after promotion");
+    }
+
+    testObjectClosure() {
+        Gate probe_gate();
+        Counter t1_inside(1);
+        SyncClosureHost host();
+        code c = host.makeSyncClosure(probe_gate, t1_inside);
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeOne(c, 0);
+        }
+        assertEq(warmup_calls, host.calls);
+
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeOne(c, 1); },
+            sub () { invokeOne(c, 2); }),
+            "object synchronized closure stays synchronized after promotion");
+    }
+
+    testRecursiveReentry() {
+        Gate probe_gate();
+        Counter t1_inside(1);
+        int count = 0;
+        *code self_ref;
+
+        code c = synchronized int sub (int depth) {
+            ++count;
+            if (depth > 0) {
+                return self_ref(depth - 1) + 1;
+            }
+            if (depth == -1) {
+                t1_inside.dec();
+                probe_gate.enter();
+                on_exit probe_gate.exit();
+            }
+            return 0;
+        };
+        self_ref = c;
+
+        for (int i = 0; i < warmup_calls; ++i) {
+            invokeOne(c, 0);
+        }
+        assertEq(warmup_calls, count);
+        assertEq(3, invokeOne(c, 3), "recursive re-entry of promoted synchronized closure succeeds on same thread");
+
+        assertTrue(probeSynchronized(probe_gate, t1_inside,
+            sub () { invokeOne(c, -1); },
+            sub () { invokeOne(c, 0); }),
+            "recursive synchronized closure still deadlocks cross-thread after promotion");
+    }
+
+    #! Negative control: non-synchronized closures under the exact same probe must NOT serialize/deadlock,
+    #! proving the probe cannot false-pass and the fast-call path remains unblocked for plain closures.
+    testNonSynchronizedControl() {
+        # 0-arg plain closure
+        {
+            Gate probe_gate();
+            Counter t1_inside(1);
+            bool probing = False;
+            int t1_tid = gettid();
+            int count = 0;
+
+            code c = int sub () {
+                ++count;
+                if (probing && gettid() == t1_tid) {
+                    t1_inside.dec();
+                    probe_gate.enter();
+                    on_exit probe_gate.exit();
+                }
+                return count;
+            };
+
+            for (int i = 0; i < warmup_calls; ++i) {
+                invokeZero(c);
+            }
+            assertEq(warmup_calls, count);
+
+            probing = True;
+            assertFalse(probeSynchronized(probe_gate, t1_inside,
+                sub () { invokeZero(c); },
+                sub () { invokeZero(c); }),
+                "0-arg non-synchronized closure does NOT serialize after promotion");
+        }
+
+        # 1-arg plain closure
+        {
+            Gate probe_gate();
+            Counter t1_inside(1);
+            int count = 0;
+
+            code c = int sub (int mode) {
+                ++count;
+                if (mode == 1) {
+                    t1_inside.dec();
+                    probe_gate.enter();
+                    on_exit probe_gate.exit();
+                }
+                return count;
+            };
+
+            for (int i = 0; i < warmup_calls; ++i) {
+                invokeOne(c, 0);
+            }
+            assertEq(warmup_calls, count);
+
+            assertFalse(probeSynchronized(probe_gate, t1_inside,
+                sub () { invokeOne(c, 1); },
+                sub () { invokeOne(c, 2); }),
+                "1-arg non-synchronized closure does NOT serialize after promotion");
+        }
+
+        # 2-arg plain closure
+        {
+            Gate probe_gate();
+            Gate noop_gate();
+            Counter t1_inside(1);
+            Counter noop_inside(1);
+            int count = 0;
+
+            code c = int sub (Gate g, Counter inside) {
+                ++count;
+                if (count > warmup_calls) {
+                    inside.dec();
+                    g.enter();
+                    on_exit g.exit();
+                }
+                return count;
+            };
+
+            for (int i = 0; i < warmup_calls; ++i) {
+                invokeTwo(c, noop_gate, noop_inside);
+            }
+            assertEq(warmup_calls, count);
+
+            assertFalse(probeSynchronized(probe_gate, t1_inside,
+                sub () { invokeTwo(c, probe_gate, t1_inside); },
+                sub () { invokeTwo(c, noop_gate, noop_inside); }),
+                "2-arg non-synchronized closure does NOT serialize after promotion");
+        }
+    }
+
+    #! Explicitly selects EM_IR and EM_JIT in child Programs so tier coverage does not depend on QORE_JIT_THRESHOLD.
+    testExplicitTiers() {
+        foreach enum<ExecMode> mode in (EM_IR, EM_JIT) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setExecMode(mode);
+            p.parse("
+                public int sub invoke1(code c, int m) {
+                    return c(m);
+                }
+                public hash<string, code> sub makeClosures(Gate g, Counter inside) {
+                    int n = 0;
+                    return {
+                        'sync': synchronized int sub (int m) {
+                            ++n;
+                            if (m == 1) {
+                                inside.dec();
+                                g.enter();
+                                on_exit g.exit();
+                            }
+                            return n;
+                        },
+                        'plain': int sub (int m) {
+                            ++n;
+                            if (m == 1) {
+                                inside.dec();
+                                g.enter();
+                                on_exit g.exit();
+                            }
+                            return n;
+                        },
+                    };
+                }
+            ", sprintf("tier-%d", mode));
+
+            Gate g1();
+            Counter c1(1);
+            hash<string, code> cl = p.callFunction("makeClosures", g1, c1);
+            # Warm up enough to trigger immediate JIT/IR compilation in EM_JIT / EM_IR
+            for (int i = 0; i < 10; ++i) {
+                p.callFunction("invoke1", cl.sync, 0);
+                p.callFunction("invoke1", cl.plain, 0);
+            }
+            assertTrue(probeSynchronized(g1, c1,
+                sub () { p.callFunction("invoke1", cl.sync, 1); },
+                sub () { p.callFunction("invoke1", cl.sync, 2); }),
+                sprintf("explicit tier %d: synchronized closure serializes", mode));
+
+            Gate g2();
+            Counter c2(1);
+            hash<string, code> cl2 = p.callFunction("makeClosures", g2, c2);
+            for (int i = 0; i < 10; ++i) {
+                p.callFunction("invoke1", cl2.plain, 0);
+            }
+            assertFalse(probeSynchronized(g2, c2,
+                sub () { p.callFunction("invoke1", cl2.plain, 1); },
+                sub () { p.callFunction("invoke1", cl2.plain, 2); }),
+                sprintf("explicit tier %d: non-synchronized closure does NOT serialize", mode));
+        }
+    }
+}

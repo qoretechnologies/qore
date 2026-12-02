@@ -33,6 +33,8 @@
 
 #define _QORE_REFERENCENODE_H
 
+class qore_class_private;
+
 #include <qore/AbstractQoreNode.h>
 
 class RuntimeConfig;

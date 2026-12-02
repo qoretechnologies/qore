@@ -6,7 +6,6 @@
 # and the stream stays open, with HTTP/2 and HTTP/3: a server that answers an interactive stream with its status and
 # then waits for the client must not leave the client waiting for the status; the body data that follows is
 # delivered as data only, with no second header event (qoretechnologies/qore#7285)
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) client streams over TLS and the response events of their sessions
 
 %modern
 

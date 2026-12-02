@@ -448,8 +448,10 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
 
     // Create the SSL upgrade operation — ref the socket for it
     client_sock->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(client_sock, xsink);
     SocketUpgradeServerSslPollOperation* ssl_op =
         new SocketUpgradeServerSslPollOperation(xsink, client_sock);
+    sock_ref.release();
     if (*xsink) {
         ssl_op->deref(xsink);
         accept_state = AcceptState::COMPLETE;

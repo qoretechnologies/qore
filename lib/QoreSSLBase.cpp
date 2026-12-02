@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreSSLBase.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <memory>
 
@@ -47,13 +48,8 @@ QoreHashNode* QoreSSLBase::X509_NAME_to_hash(X509_NAME* n) {
 
         OBJ_obj2txt(key, OBJ_BUF_LEN, ko, 0);
         auto* val = X509_NAME_ENTRY_get_data(e);
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
         //printd(5, "do_X509_name() %s=%s\n", key, ASN1_STRING_get0_data(val));
         h->setKeyValue(key, new QoreStringNode((const char *)ASN1_STRING_get0_data(val)), 0);
-#else
-        //printd(5, "do_X509_name() %s=%s\n", key, ASN1_STRING_data(val));
-        h->setKeyValue(key, new QoreStringNode((const char *)ASN1_STRING_data(val)), 0);
-#endif
     }
     return h;
 }
@@ -63,8 +59,8 @@ DateTimeNode* QoreSSLBase::ASN1_TIME_to_DateTime(ASN1_STRING* t) {
     if (!t || !ASN1_TIME_check(t)) {
         return nullptr;
     }
-    // Let OpenSSL expand the UTCTime century (1950-2049). This API also supports
-    // the older OpenSSL versions supported by Qore, unlike ASN1_TIME_to_tm().
+    QoreOpenSSLErrorScope err_scope;
+    // Let OpenSSL expand the UTCTime century (1950-2049).
     std::unique_ptr<ASN1_GENERALIZEDTIME, decltype(&ASN1_GENERALIZEDTIME_free)> time(
         nullptr, ASN1_GENERALIZEDTIME_free);
     if (ASN1_STRING_type(t) == V_ASN1_UTCTIME) {
@@ -75,11 +71,7 @@ DateTimeNode* QoreSSLBase::ASN1_TIME_to_DateTime(ASN1_STRING* t) {
         t = time.get();
     }
     // Do not convert GeneralizedTime again: OpenSSL can discard fractional seconds.
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
     const unsigned char* data = ASN1_STRING_get0_data(t);
-#else
-    const unsigned char* data = ASN1_STRING_data(t);
-#endif
     // a GeneralizedTime without seconds ("YYYYMMDDHHMMZ") is read as Qore's date parser reads a basic ISO 8601 time of
     // hours and minutes with a zone designator
     QoreString str(reinterpret_cast<const char*>(data), ASN1_STRING_length(t));
@@ -95,6 +87,7 @@ DateTimeNode* QoreSSLBase::ASN1_TIME_to_DateTime(ASN1_STRING* t) {
 
 // static method
 QoreStringNode* QoreSSLBase::ASN1_OBJECT_to_QoreStringNode(ASN1_OBJECT* o) {
+    QoreOpenSSLErrorScope err_scope;
     BIO* bp = BIO_new(BIO_s_mem());
     i2a_ASN1_OBJECT(bp, o);
     char* buf;

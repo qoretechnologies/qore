@@ -52,6 +52,10 @@ class LocalVar;
 // forward declarations
 struct QoreParseContext;
 class RuntimeConfig;
+class QoreString;
+class QoreProgram;
+class ExceptionSink;
+class QoreTypeInfo;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define QORE_NODE_ALLOC_NOINLINE __attribute__((noinline))

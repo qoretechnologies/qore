@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 connections whose socket is deleted while the async I/O controller dispatches them
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

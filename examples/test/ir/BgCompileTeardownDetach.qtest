@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT background compile thread, LLJIT module removal, and process exit with a compile left running
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

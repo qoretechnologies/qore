@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose Programs set their own execution modes, as a module that a Program has loaded is not loaded again for the next one
+# test-platform: macos - module loading and AOT module images of library modules loaded by restricted Programs
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class ModuleOwnOptionsTest
+
+#! A library module is parsed with its own options, whatever Program loads it first (qore#6874)
+/** A library module (one in a directory of the process-wide module path) is parsed and initialized with its own parse
+    options, not with the restrictions of the Program that loads it first, so a Program restricted from a functional
+    domain gets the same module whether it loads it first or after an unrestricted Program: the module's own code,
+    also the code that runs when it is loaded and the code of the modules that it requires or re-exports, uses the
+    domain for its own work.  The restricted Program's own calls of a member that declares the domain are refused in
+    either order, when they are parsed and when they are resolved at run time, and a call reference that it gives a
+    library module is called with the module's own options, in either order.  A module loaded by its path is not
+    library code and keeps the restrictions of the Program that loads it.  Each case runs in a child process of its
+    own, in the AST, IR, JIT and tiered execution modes, from source and from AOT images.
+*/
+class ModuleOwnOptionsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture_dir;
+        string lib_dir;
+        string child;
+        #! the AOT images of the test modules
+        string aot_dir;
+
+        TmpDir tmp("qore-module-own-options-");
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Orders = ("restricted-first", "unrestricted-first");
+
+        #! what the module's code returns for every caller: its code has its own options
+        const Waited = "waited own";
+        #! the restricted Program's own calls of the member declaring PROCESS_CONTROL are refused
+        const Refused = "direct=parse:PARSE-EXCEPTION dynamic=run:INVALID-FUNCTION-ACCESS";
+        #! the unrestricted Program's calls of the member succeed
+        const Handed = "direct=handed dynamic=handed";
+    }
+
+    constructor() : QUnit::Test("ModuleOwnOptionsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture_dir = normalize_dir(get_script_dir()) + "/module-own-options";
+        lib_dir = fixture_dir + "/lib";
+        child = fixture_dir + "/module-own-options-child.q";
+        aot_dir = tmp.path + "/aot";
+        mkdir(aot_dir);
+
+        addTestCase("a library module using a restricted domain", \testLibrary());
+        addTestCase("a library module requiring one using a restricted domain", \testDependency());
+        addTestCase("a library module re-exporting one using a restricted domain", \testReexport());
+        addTestCase("a library module requiring a module by its path", \testDependencyByPath());
+        addTestCase("the AOT images of library modules", \testAot());
+        addTestCase("a module loaded by its path keeps the restrictions of its loader", \testByPath());
+        addTestCase("a library module in a restricted Program container", \testContainer());
+        addTestCase("QUnit's injected test refuses code restricted from the file system", \testQUnitInjected());
+        addTestCase("a library module calls the call references of its callers with its own options", \testDispatch());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! runs the child and returns its standard output; its standard error is returned in \a err
+    private string run(string mode, string order, string mod, string wait_ns, string hand_ns, string mod_dir,
+            *reference<string> err) {
+        string err_path = sprintf("%s/%s-%s-%s.err", tmp.path, wait_ns, mode, order);
+        string cmd = sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %s %s %s %s 2>%s",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_dir),
+            shellQuote(qore_bin), shellQuote(child), mode, order, shellQuote(mod), wait_ns, hand_ns,
+            shellQuote(err_path));
+        string out = backquote(cmd);
+        err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        return out;
+    }
+
+    #! returns the expected output of the child, which is the same in either order
+    private static string expected(string wait, *string hand) {
+        string restricted = "wait=" + wait;
+        string unrestricted = restricted;
+        if (hand) {
+            restricted += " loaded=1 " + Refused;
+            unrestricted += " loaded=1 " + Handed;
+        }
+        return sprintf("restricted: %s\nunrestricted: %s\nrestricted-after: %s\n", restricted, unrestricted,
+            restricted);
+    }
+
+    #! checks the output of the child in every execution mode and in both orders
+    private check(string mod, string wait_ns, string hand_ns, string mod_dir, string exp, string label,
+            list<string> orders = Orders) {
+        foreach string mode in (Modes) {
+            foreach string order in (orders) {
+                string err;
+                string out = run(mode, order, mod, wait_ns, hand_ns, mod_dir, \err);
+                string l = sprintf("%s: %s, %s", label, mode, order);
+                if (out != exp) {
+                    l += "; stderr: " + err.substr(0, 4000);
+                }
+                assertEq(exp, out, l);
+            }
+        }
+    }
+
+    testLibrary() {
+        check("Q6874Sleep", "Q6874Sleep", "Q6874Sleep", lib_dir, expected(Waited, "Q6874Sleep"), "source");
+    }
+
+    testDependency() {
+        check("Q6874Dep", "Q6874Dep", "-", lib_dir, expected("dep " + Waited), "source dependency");
+    }
+
+    testReexport() {
+        check("Q6874Reexport", "Q6874Sleep", "Q6874Sleep", lib_dir, expected(Waited, "Q6874Sleep"),
+            "source reexport");
+    }
+
+    testDependencyByPath() {
+        # the module that a library module requires by its path inherits the library module's options, not those of
+        # the Program loading the library module
+        check("Q6874DepByPath", "Q6874DepByPath", "-", lib_dir, expected("dep " + Waited), "source by-path dependency");
+    }
+
+    #! compiles \a mod from the fixture directory into the AOT directory
+    private compile(string qcc_bin, string mod) {
+        int rc;
+        string output = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(aot_dir), shellQuote(qcc_bin), shellQuote(aot_dir + "/" + mod + ".qmod"),
+            shellQuote(lib_dir + "/" + mod + ".qm")), \rc);
+        assertEq(0, rc, "qcc " + mod + ": " + output.substr(-2000));
+    }
+
+    testAot() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        # a module's dependencies are compiled first; only the AOT images are in the module path
+        map compile(qcc_bin, $1), ("Q6874Sleep", "Q6874Dep", "Q6874Reexport");
+        check("Q6874Sleep", "Q6874Sleep", "Q6874Sleep", aot_dir, expected(Waited, "Q6874Sleep"), "qmod");
+        # the dependency is loaded before the initialization of the module requiring it, with the Program loading
+        # that module
+        check("Q6874Dep", "Q6874Dep", "-", aot_dir, expected("dep " + Waited), "qmod dependency");
+        check("Q6874Reexport", "Q6874Sleep", "Q6874Sleep", aot_dir, expected(Waited, "Q6874Sleep"), "qmod reexport");
+
+        # a library AOT module that requires an AOT module that is not library code (found in a directory that the
+        # library module prepends to its module path), which requires a module by its path in turn: the dependencies
+        # of the dependency are required by code that inherits nothing from the Program loading the library module
+        string lib_dir2 = tmp.path + "/nl-lib";
+        string outside = tmp.path + "/nl-outside";
+        mkdir(lib_dir2);
+        mkdir(outside);
+        writeModule(outside + "/Q6874NlMid.qm", "Q6874NlMid", "%requires " + fixture_dir + "/Q6874ByPath.qm\n",
+            "\"mid \" + Q6874ByPath::wait()");
+        writeModule(lib_dir2 + "/Q6874NlTop.qm", "Q6874NlTop", "%prepend-module-path " + outside
+            + "\n%requires Q6874NlMid\n", "\"top \" + Q6874NlMid::wait()");
+        compileIn(qcc_bin, outside, outside, "Q6874NlMid");
+        compileIn(qcc_bin, lib_dir2, outside, "Q6874NlTop");
+        # only the AOT images of the two modules are left; the module required by its path stays a source module
+        unlink(outside + "/Q6874NlMid.qm");
+        unlink(lib_dir2 + "/Q6874NlTop.qm");
+        check("Q6874NlTop", "Q6874NlTop", "-", lib_dir2, expected("top mid " + Waited), "qmod nested dependency");
+    }
+
+    #! writes a test module \a name to \a path with the given directives and the expression that its wait() returns
+    private static writeModule(string path, string name, string directives, string wait_expr) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\n%smodule %s { version = \"1.0\"; desc = \"test module\"; "
+            "author = \"Qore Technologies, s.r.o.\"; license = \"MIT\"; }\n"
+            "public namespace %s { public string sub wait() { return %s; } }\n", directives, name, name, wait_expr));
+        f.close();
+    }
+
+    #! compiles module \a mod in \a dir with \a mod_dir as the module path
+    private compileIn(string qcc_bin, string dir, string mod_dir, string mod) {
+        int rc;
+        string output = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(mod_dir), shellQuote(qcc_bin), shellQuote(dir + "/" + mod + ".qmod"),
+            shellQuote(dir + "/" + mod + ".qm")), \rc);
+        assertEq(0, rc, "qcc " + mod + ": " + output.substr(-2000));
+    }
+
+    testDispatch() {
+        # a library module that calls a call reference that its caller created to a builtin that only a Program allowed
+        # to use the debugger may use: the module's own code makes the call, with the module's own options, whichever
+        # Program loaded the module first (it never has the explicitly-allowed options of the Program loading it)
+        string exp_plain = "plain: called\n";
+        string exp_debugger = "debugger: INVALID-FUNCTION-ACCESS\n";
+        check("Q6874Dispatch", "Q6874Dispatch", "-", lib_dir, exp_plain + exp_debugger, "dispatch",
+            ("dispatch-plain-first",));
+        check("Q6874Dispatch", "Q6874Dispatch", "-", lib_dir, exp_debugger + exp_plain, "dispatch",
+            ("dispatch-debugger-first",));
+        # a module that allows the debugger itself (as QUnit does) makes the call in either order
+        exp_debugger = "debugger: resolved\n";
+        check("Q6874DispatchDbg", "Q6874DispatchDbg", "-", lib_dir, exp_plain + exp_debugger, "dispatch with debugger",
+            ("dispatch-plain-first",));
+        check("Q6874DispatchDbg", "Q6874DispatchDbg", "-", lib_dir, exp_debugger + exp_plain, "dispatch with debugger",
+            ("dispatch-debugger-first",));
+    }
+
+    testQUnitInjected() {
+        # QUnit's DependencyInjectedTest reads and parses a file that its subclass names: code restricted from the file
+        # system cannot create it, although QUnit loads in such a Program (qore#6874)
+        string qlib = normalize_dir(get_script_dir() + "/../../../../../qlib");
+        check("QUnit", "-", "-", lib_dir + ":" + qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : ""),
+            "qunit-injected: PARSE-EXCEPTION FILESYSTEM\n", "QUnit DependencyInjectedTest", ("qunit-injected",));
+    }
+
+    testContainer() {
+        # a library module loaded into a Program container that the host provides keeps the previous rule: with
+        # Program::loadApplyToUserModule() it has the options of the container, which the host restricted
+        check("Q6874Sleep", "Q6874Sleep", "-", lib_dir, "container: load: PARSE-EXCEPTION\n", "container",
+            ("container",));
+        # a container given with the Program importing the module: the module has the options of that Program
+        check("Q6874Sleep", "Q6874Sleep", "-", lib_dir, "container-importer: load: PARSE-EXCEPTION\n",
+            "container with importer", ("container-importer",));
+    }
+
+    testByPath() {
+        # the code of a module that the restricted Program chose by its path is refused to it; an unrestricted
+        # Program then loads it with its own options
+        string exp = "restricted: load: PARSE-EXCEPTION\n"
+            "unrestricted: wait=waited own loaded=1 " + Handed + "\n"
+            "restricted-after: wait=waited own loaded=1 " + Refused + "\n";
+        check(fixture_dir + "/Q6874ByPath.qm", "Q6874ByPath", "Q6874ByPath", lib_dir, exp, "by path",
+            ("restricted-first",));
+        # a file in a directory of the module path that the restricted Program's own code names by its path: the
+        # module search did not find it, so it is not parsed with its own options for that code, which could
+        # otherwise name any file beneath such a directory; named by its name, the module search finds it there and it
+        # has its own options
+        check(lib_dir + "/Q6874Sleep.qm", "Q6874Sleep", "-", lib_dir, "code-load: PARSE-EXCEPTION\n",
+            "by path in the module path by restricted code", ("code-load",));
+        check("Q6874Sleep", "Q6874Sleep", "-", lib_dir, "code-load: waited own\n", "by name by restricted code",
+            ("code-load",));
+    }
+}

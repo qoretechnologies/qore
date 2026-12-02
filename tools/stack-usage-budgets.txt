@@ -89,6 +89,12 @@
 # a method call evaluated as an expression (IR and AST)
 96 AbstractQoreNode::eval
 192 AbstractMethodCallNode::exec
+# the dynamic dispatch of a call with pre-evaluated arguments whose lookup may hand a Program entry over to the call
+# (qore#8207), out of line so that its QoreMethodDispatchEntry does not enlarge exec() (288 B on batch CQ, 176 B with
+# it out of line); its budget is the measured frame of its Lexical instance (224 B; the other one is 208 B), without a
+# margin: a same-Program call costs exec()'s 176 B per level, a cross-Program call with pre-evaluated arguments (a rare
+# path) about 400 B (exec() and this frame)
+224 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
 832 NormalMethodFunction::evalMethodTmpArgs
 832 StaticMethodFunction::evalMethodTmpArgs
 880 qore_method_private::evalNormalVariant

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - qcc module compilation and loading of build constants with program restrictions
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # The library's installation and build information, the module paths in module descriptions, the module context path

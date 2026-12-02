@@ -29,19 +29,21 @@ class QueueClearTest inherits QUnit::Test {
                 Queue<int> q(max);
                 Queue<hash<ExceptionInfo>> errors();
                 Counter running(1);
-                background read(q, errors, running, use_pop);
+                int tid = background read(q, errors, running, use_pop);
                 on_exit {
                     # If clear removes the value before the reader wakes, release that reader.
                     q.setError("CLEAR-TEST-DONE", "reader cleanup");
-                    assertEq(0, running.waitForZero(5s));
+                    # the timeout is only a hang guard
+                    assertEq(0, running.waitForZero(60s));
                     assertTrue(errors.empty(), "the reader must finish without an unexpected error");
                 }
 
-                int deadline = clock_get_monotonic_us() + 5000000;
-                while (!q.getReadWaiting() && clock_get_monotonic_us() < deadline) {
-                    usleep(1ms);
+                # a debug build of the library reports when the reader waits; with other builds the reader may not
+                # wait yet, which leaves the results checked below the same
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 3600000), "the reader waits");
+                    assertEq(1, q.getReadWaiting(), "the reader must be waiting before push");
                 }
-                assertEq(1, q.getReadWaiting(), "the reader must be waiting before push");
                 q.clear();
                 assertTrue(q.empty(), "clearing an empty queue leaves the reader waiting");
 

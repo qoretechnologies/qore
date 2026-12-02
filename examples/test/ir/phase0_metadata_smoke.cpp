@@ -106,7 +106,7 @@ static bool checkTypeProfileClassPayload() {
         ValueHolder obj_holder(QoreValue(new QoreObject(obj_class, *pgm_helper)), &xsink);
         if (xsink) {
             std::cerr << "Failed to create object for TypeProfile class checks\n";
-            qore_class_private::get(*obj_class)->deref(true, true);
+            qore_class_private::get(*obj_class)->deref(true, true, true);
             return false;
         }
         TypeProfile class_profile;
@@ -117,11 +117,11 @@ static bool checkTypeProfileClassPayload() {
         if (class_key.kind != QoreIRTypeProfileKind::QoreClass || class_key.type_info != obj_type
                 || class_profile.dominantType() != NT_ALL || class_profile.getTypeInfoCount(obj_type) != 64) {
             std::cerr << "Class TypeProfile smoke checks failed\n";
-            qore_class_private::get(*obj_class)->deref(true, true);
+            qore_class_private::get(*obj_class)->deref(true, true, true);
             return false;
         }
     }
-    qore_class_private::get(*obj_class)->deref(true, true);
+    qore_class_private::get(*obj_class)->deref(true, true, true);
     return true;
 }
 

@@ -52,10 +52,7 @@ class PollAcceptBugTest inherits QUnit::Test {
                 client.setNoDelay(True);
                 client.connectINET(info.address, info.port, 10s, info.family);
 
-                # Small delay to ensure connection is queued
-                usleep(1000);
-
-                # Poll all listeners
+                # Poll all listeners; a connection that is not queued yet is detected when it arrives
                 list<hash<SocketPollInfo>> poll_list = ();
                 foreach Socket l in (listeners) {
                     push poll_list, cast<hash<SocketPollInfo>>({"events": SOCK_POLLIN, "socket": l});
@@ -116,8 +113,9 @@ class PollAcceptBugTest inherits QUnit::Test {
             client.setNoDelay(True);
             client.connectINET(info.address, info.port, 10s, info.family);
 
-            # Longer delay to ensure connection is fully queued
-            usleep(10000);  # 10ms
+            # waits until the listener has queued the connection, which connect() can return before; the result is
+            # not checked: a poll that misses the pending connection is the bug detected below
+            listeners[target_idx].isDataAvailable(PollTimeout);
 
             # Now poll
             list<hash<SocketPollInfo>> poll_list = ();
@@ -191,9 +189,7 @@ class PollAcceptBugTest inherits QUnit::Test {
             client.setNoDelay(True);
             client.connectINET(info.address, info.port, 10s, info.family);
 
-            usleep(5000);  # 5ms
-
-            # Poll all listeners with longer timeout
+            # Poll all listeners with longer timeout; a connection that is not queued yet is detected when it arrives
             list<hash<SocketPollInfo>> poll_list = ();
             foreach Socket l in (listeners) {
                 push poll_list, cast<hash<SocketPollInfo>>({"events": SOCK_POLLIN, "socket": l});

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - generic reference checks run in children with explicit modes and qcc
-# test-platform: macos - JIT/AOT generic reference binding, thread handoff and Program teardown
 
 %modern
 %no-child-restrictions

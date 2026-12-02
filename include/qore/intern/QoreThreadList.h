@@ -102,6 +102,10 @@ struct QoreScopedCancelRequest {
 
 //! the pending scoped cancellation requests of a thread, one per requesting Program, oldest first
 typedef std::vector<QoreScopedCancelRequest> scoped_cancel_requests_t;
+
+//! wakes every waiter of a condition registered for a cancellable wait (see ThreadEntry::waiting_on)
+typedef void (*QoreCondBroadcastFn)(void* cond);
+
 class QoreSandboxBudgetStack;
 class QoreCondition;
 
@@ -190,18 +194,22 @@ public:
     scoped_cancel_requests_t cancel_scoped;
 
     //! the condition the thread is blocked on in a cancellable wait, or nullptr; guarded by the wait registry lock
-    /** Registered by qore_cond_wait_cancellable() (QoreCondition::waitWithInterrupt()) before the thread checks
-        for a cancellation request and blocks; cleared after it wakes.  See "Condition waits" in
-        design/cooperative-cancellation.md.
+    /** Registered by qore_cond_wait_cancellable() (QoreCondition::waitWithInterrupt(), or a wait on a
+        std::condition_variable) before the thread checks for a cancellation request and blocks; cleared after it
+        wakes.  The condition is woken with waiting_broadcast, so that a wait on any kind of condition variable whose
+        mutex is a pthread mutex can be registered.  See "Condition waits" in design/cooperative-cancellation.md.
     */
-    QoreCondition* waiting_on = nullptr;
+    void* waiting_on = nullptr;
+    //! wakes every waiter of waiting_on; guarded by the wait registry lock
+    QoreCondBroadcastFn waiting_broadcast = nullptr;
     //! the mutex the thread waits with on waiting_on; guarded by the wait registry lock
     pthread_mutex_t* waiting_mutex = nullptr;
     //! the condition and mutex of a wakeup handed to the condition waker thread; guarded by the wait registry lock
     /** Set while wake_queued or wake_busy is set; the waiter cannot return from its wait (and so the condition and
         mutex stay alive) until both are clear.
     */
-    QoreCondition* wake_cond = nullptr;
+    void* wake_cond = nullptr;
+    QoreCondBroadcastFn wake_broadcast = nullptr;
     pthread_mutex_t* wake_mutex = nullptr;
     //! the next entry in the condition waker's queue, or -1; guarded by the wait registry lock
     int wake_next = -1;
@@ -644,7 +652,11 @@ public:
     */
     /** @param limits_only true if only a sandbox limit is to wake the wait (see ThreadEntry::waiting_limits_only)
     */
-    DLLLOCAL int registerCondWait(int tid, QoreCondition* cond, pthread_mutex_t* m, bool limits_only = false);
+    /** @param cond the condition, woken with \a broadcast
+        @param broadcast wakes every waiter of \a cond; called with no lock held, after \a m has been held
+    */
+    DLLLOCAL int registerCondWait(int tid, void* cond, QoreCondBroadcastFn broadcast, pthread_mutex_t* m,
+            bool limits_only = false);
 
     //! Clears the current thread's registration after its wait has ended; the caller holds \a m
     /** If a wakeup for the thread is still with the condition waker thread, \a m is released while it completes and
@@ -719,6 +731,10 @@ public:
         assert(tid >= 0 && tid < MAX_QORE_THREADS);
         return entry[tid].dbg_cancel_wakes.load();
     }
+
+    //! Waits for the application thread count and native thread joins in debug teardown tests
+    DLLLOCAL bool dbgWaitForIdleThreads(int64 max_threads, int64 timeout_ms, ExceptionSink* xsink);
+
 #endif
 
     //! Clears the current thread's registered wakeup descriptor under lck

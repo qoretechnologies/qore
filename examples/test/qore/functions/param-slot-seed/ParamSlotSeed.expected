@@ -1,0 +1,23 @@
+read_twice: 304 g: 4
+untyped: 7 -> 9 x: 9
+untyped string: "a" -> "b" s: "b"
+plain: 32 x: 24
+hash_param: {a: 1, added: 2} h: {a: 1} hc: 3
+list_param: 3 l: [1, 2] lc: 3
+capture: 17 cv: 5
+fact: 720 calls: 6
+dflt: 7 3
+loop: 25 lv: 11
+handler: 5 hv: 23
+delete_param: 4 dp: 4 log: ["D4 destroyed", "after delete"]
+reassign_param: 8 rp: 9 log: ["D8 destroyed", "after reassign", "D9 destroyed"]
+throws: 3
+throws: ERR: b: 6 r: 6 tv: 6
+outer: 4077 ov: 7
+method: 13 16 mv: 6
+static: 15 sv: 12
+call reference: 506 g: 6
+call reference plain: 16 pv: 12
+call reference dflt: 7
+repeat: 149075
+threads: 35600

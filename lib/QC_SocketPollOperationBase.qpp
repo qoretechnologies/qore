@@ -111,5 +111,6 @@ T SocketPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
 /**
 */
 SocketPollOperationBase::abort() {
-    poll->abort(xsink);
+    // the shared abort entry: an abort and a step of the operation never overlap (qore#8311)
+    qore_socket_poll_op_abort(poll, xsink);
 }

@@ -15,12 +15,13 @@
 
 %exec-class AOTModuleInheritedRestrictionsTest
 
-#! An AOT module inherits the restrictions of the Program loading it, as a source module does
-/** A source module is parsed with the restrictions of the Program that loads it: a Program that may not use thread
-    classes cannot load a module whose code constructs an \c RWLock, and module code that resolves a builtin when it
-    runs, such as through \c call_function(), is refused what the loading Program's restrictions forbid.  An AOT
-    module's Program used only the parse options it was compiled with, so a restricted Program could load and use
-    such a module.
+#! An AOT module has the restrictions that its Program is given when it is loaded, as a source module does
+/** A source module is parsed with the restrictions that its Program is given when it is loaded: with
+    \c PO_NO_THREAD_CLASSES a module whose code constructs an \c RWLock cannot be loaded, and module code that
+    resolves a builtin when it runs, such as through \c call_function(), is refused what the restrictions forbid.  An
+    AOT module's Program used only the parse options it was compiled with, so such a module could be loaded and used.
+    The module is library code, which does not inherit the restrictions of the Program loading it (qore#6874), so the
+    restrictions are given to it by the module parse option mask.
 
     Each case loads the module in a fresh process with the source module and with the module AOT-compiled with
     <tt>--compile-module</tt>, in every execution mode, and expects the output of the source module with the AST
@@ -64,7 +65,7 @@ host: \"host\"
 
         addTestCase("PO_NO_THREAD_CLASSES refuses the AOT module as it refuses the source module",
             \testThreadClasses());
-        addTestCase("AOT module code runs with the restrictions inherited from the loading Program",
+        addTestCase("AOT module code runs with the restrictions given to its Program",
             \testExternalInfo());
         addTestCase("an unrestricted Program loads the AOT module", \testUnrestricted());
 
@@ -108,6 +109,9 @@ public class Probe {
     private string loaderScript(string restrictions) {
         return sprintf("%%modern
 
+# the module is library code, which does not inherit the restrictions of the Program loading it (qore#6874): the
+# module parse option mask gives them to it
+set_module_parse_option_mask(0, 0%s);
 Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS%s);
 p.parse(\"
 string sub load() { load_module('InheritedRestrictionsMod'); return 'loaded'; }
@@ -136,7 +140,7 @@ string sub try_call(Program p, string f) {
         return ex.err;
     }
 }
-", restrictions);
+", restrictions, restrictions);
     }
 
     #! a Program that may not use external information loads the module and calls code that resolves a builtin
@@ -145,6 +149,9 @@ string sub try_call(Program p, string f) {
     private string externalInfoScript() {
         return "%modern
 
+# the module is library code, which does not inherit the restrictions of the Program loading it (qore#6874): the
+# module parse option mask gives them to it
+set_module_parse_option_mask(0, PO_NO_EXTERNAL_INFO);
 Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_EXTERNAL_INFO);
 p.loadModule(\"InheritedRestrictionsMod\");
 p.parse(\"

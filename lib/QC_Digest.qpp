@@ -38,7 +38,9 @@ class QoreDigest : public AbstractPrivateData {
 public:
     // Starts a digest calculation; raises an exception if it cannot be started
     DLLLOCAL QoreDigest(const EVP_MD* md, const char* name, ExceptionSink* xsink)
-            : md(md), name(name), ctx(EVP_MD_CTX_create()) {
+            : md(md), name(name), ctx(nullptr) {
+        QoreOpenSSLErrorScope err_scope;
+        ctx = EVP_MD_CTX_create();
         if (!ctx) {
             xsink->outOfMemory();
             return;
@@ -50,7 +52,9 @@ public:
 
     // Copies a digest calculation in progress; raises an exception if it cannot be copied
     DLLLOCAL QoreDigest(const QoreDigest& old, ExceptionSink* xsink)
-            : md(old.md), name(old.name), ctx(EVP_MD_CTX_create()) {
+            : md(old.md), name(old.name), ctx(nullptr) {
+        QoreOpenSSLErrorScope err_scope;
+        ctx = EVP_MD_CTX_create();
         if (!ctx) {
             xsink->outOfMemory();
             return;
@@ -69,6 +73,7 @@ public:
 
     // Adds data to the calculation
     DLLLOCAL int update(const void* data, size_t len, ExceptionSink* xsink) {
+        QoreOpenSSLErrorScope err_scope;
         AutoLocker al(m);
         if (len && !EVP_DigestUpdate(ctx, data, len)) {
             xsink->raiseException("DIGEST-CALCULATION-ERROR", "error calculating digest '%s'", name.c_str());
@@ -79,6 +84,7 @@ public:
 
     // Returns the digest of the data added so far; the calculation can be continued afterwards
     DLLLOCAL BinaryNode* getDigest(ExceptionSink* xsink) const {
+        QoreOpenSSLErrorScope err_scope;
         // the digest is finalized on a copy of the state
         EVP_MD_CTX* tmp = EVP_MD_CTX_create();
         if (!tmp) {
@@ -104,6 +110,7 @@ public:
 
     // Discards the data added so far
     DLLLOCAL int reset(ExceptionSink* xsink) {
+        QoreOpenSSLErrorScope err_scope;
         AutoLocker al(m);
         if (!EVP_DigestInit_ex(ctx, md, nullptr)) {
             xsink->raiseException("DIGEST-CALCULATION-ERROR", "error initializing digest '%s'", name.c_str());

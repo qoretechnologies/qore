@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - wakeups of threads waiting on a condition variable for the r-section of an object's lock
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

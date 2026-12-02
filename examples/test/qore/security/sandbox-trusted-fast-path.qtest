@@ -1,0 +1,404 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in fresh child processes that set their own execution modes and in programs compiled with qcc
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class SandboxTrustedFastPathTest
+
+#! Verifies the trusted-only fast path of the checks that classify the calling code (qore#7374)
+/** While no sandbox manager has been created and no Program has been marked sandboxed in the process, the checks
+    (SandboxManager::isProcessWideRegistrationAllowed(), createsSharedObjects(), the changes of data provider types
+    and the other classifications of the calling code) answer at once, as the full checks answer for code that no
+    sandbox governs.  The flag is process-wide and never cleared, so each case runs in a fresh child process, in every
+    execution mode and as programs compiled with qcc:
+    - equivalence.q: in a process that never creates a sandbox, the answers of the fast path are those of the full
+      checks (forced with a debug hook) in every context of the process, and the fast path makes no full check
+    - transition.q: the first sandbox of the process is created while trusted code in another thread is held in an
+      answer of the fast path; the sandboxed code's checks and changes are refused and attributed as in a process
+      without the fast path (the control run), and the held trusted code gets the answer for trusted code
+    - governed.q: the thread that is held in an answer of the fast path runs the code of a Program that the main
+      thread then sandboxes with the first manager of the process: the held answer is the one for trusted code (it
+      was made before), the thread's next checks find its code sandboxed and restricted, and an answer that it kept
+      with the restriction epoch before the hold can no longer be kept
+    - failclosed.q: the invariant of the flag (it is set while a sandbox manager exists), on which the fast path and
+      the fail-closed policy lookups (issue #6942) rest: while it holds, the answers of the fast path about the
+      uncontrolled APIs and the file system are those of the full checks; with sandboxes, a sandbox that refuses
+      uncontrolled APIs refuses them, and a policy that cannot be resolved (dbg_sandbox_drop_policy()) refuses them and
+      denies the file system; with the invariant broken on purpose (the flag cleared while the sandboxes exist), the
+      policy lookups of the governed code fail closed, as the fast path reports that it found no manager
+    - assertfires.q: the debug assertions of the invariant catch it when it is broken on purpose without the exemption
+      from them: the flag cleared while a sandbox exists, then the uncontrolled-API walk and the lookup of the
+      governing manager each find the manager, the classification of the calling code finds a sandboxed Program with
+      no manager of its own, and the fail-closed rule finds a governed Program; each check aborts its child process
+      with the assertion that names it, and with the exemption (the control) the same code returns
+    - paths.q: every way of creating a sandbox manager, and every way of sandboxing a Program, sets the flag, and a
+      way of sandboxing a Program does so itself (qore_program_private::setSandboxedFlag(), counted), without a new
+      manager
+
+    The fast path and its hooks exist in every build; the hooks that the cases need exist in a debug build of the
+    library only, so the cases are skipped with a release build, and each worker exits at once without them.
+*/
+class SandboxTrustedFastPathTest inherits QUnit::Test {
+    public {
+        #! the user module that a sandboxed Program loads by path (paths.q)
+        const UserModule = "%modern
+module FastPathUserMod {
+    version = \"1.0\";
+    desc = \"fast path test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace FastPathUserMod {
+public int sub get() {
+    return 1;
+}
+}
+";
+
+        #! the output of equivalence.q
+        const EquivalenceOutput = "seen at start: False
+full checks at start: 0
+fast path answers: some
+full checks with the fast path: 0
+fast path answers when forced off: 0
+full checks when forced: some
+contexts: 9 checks: 38
+main: @MAIN@
+seen at end: False
+";
+
+        #! the answers of the checks for trusted code in equivalence.q, as the full checks give them
+        const TrustedAnswers = {
+            "isProcessWideRegistrationAllowed": True,
+            "isProcessWideRegistrationAllowedFor()": True,
+            "isProcessWideRegistrationAllowedFor(obj)": True,
+            "isProcessWideRegistrationAllowedFor(code)": True,
+            "isProcessWideRegistrationAllowedFor(list)": True,
+            "createsSharedObjects": True,
+            "canShareObjects": True,
+            "isSandboxed": False,
+            "isRestricted": False,
+            "isGoverned": False,
+            "isTenantIsolated": False,
+            "isUncontrolledApiAllowed": True,
+            "isTerminalIoAllowed": True,
+            "getCallerIsolationDomain": NOTHING,
+            "isObjectOwnedByCaller(obj)": True,
+            "isObjectOwnedByCaller(own)": True,
+            "isFromSandboxedProgram(obj)": False,
+            "isFromSandboxedProgram(own)": False,
+            "isFromRestrictedProgram(own)": False,
+            "getSandboxedProgramId(own)": NOTHING,
+            "isCodeFromRestrictedProgram(code)": False,
+            "isSharedObject(obj)": False,
+            "callerMayReadExternalInfo": True,
+            "callerMayReceiveHostSecrets": True,
+            "getGoverningPolicies": 0,
+            "checkProcessWideRegistration": "OK",
+            "checkProcessWideRegistrationOf": "OK",
+            "checkObjectOwnedByCaller": "OK",
+            "checkSharedObjectChange": "OK",
+            "callDetached": "OK",
+            "type: addField": "OK",
+            "type: setOption": "OK",
+            "copy: addField": "OK",
+            "frozen: isSharedObject": True,
+            "frozen: addField": "OK",
+            "type: fields": ("a", "c"),
+            "copy: fields": ("a", "b"),
+            "copy: isSharedObject": False,
+        };
+
+        #! the output of transition.q that is the same with and without the held trusted check
+        const SandboxedOutput = "seen with a manager: True
+sandboxed: isProcessWideRegistrationAllowed: False
+sandboxed: isProcessWideRegistrationAllowedFor(): False
+sandboxed: createsSharedObjects: False
+sandboxed: isSandboxed: True
+sandboxed: isRestricted: True
+sandboxed: isObjectOwnedByCaller(shared): False
+sandboxed: isFromSandboxedProgram(mine): True
+sandboxed: getSandboxedProgramId(mine) is the Program's: True
+sandboxed: checkProcessWideRegistration: \"SANDBOX-REGISTRATION-ERROR\"
+sandboxed: shared type: addField: \"SANDBOX-REGISTRATION-ERROR\"
+sandboxed: shared type: setOptions: \"SANDBOX-REGISTRATION-ERROR\"
+sandboxed: own type: addField: \"OK\"
+sandboxed: own copy: addField: \"OK\"
+sandboxed: trusted check called by sandboxed code: False
+sandboxed code: fast path answers: 0
+sandboxed code: full checks: some
+";
+
+        #! the output of transition.q after the sandboxed code ran: trusted code after the transition
+        const TrustedAfterOutput = "trusted: isProcessWideRegistrationAllowed: True
+trusted: createsSharedObjects: True
+trusted: shared type: addField: \"OK\"
+trusted after: fast path answers: 0
+trusted after: full checks: some
+shared type fields: [\"a\", \"c\"]
+";
+
+        #! the ways that create the first sandbox manager of a process, each in a process of its own (paths.q)
+        const FreshWays = ("constructor", "createLockdown", "createWebSafe", "filesystem confinement");
+
+        #! the ways checked in one process after the flag is cleared (paths.q): way -> True if it creates a manager,
+        #! False if it marks a Program sandboxed itself
+        const ClearedWays = {
+            "copy (a new manager)": True,
+            "setSandboxManager": False,
+            "Program created by sandboxed code": False,
+            "parse by sandboxed code": False,
+            "user module loaded by a sandboxed Program": False,
+        };
+
+        #! the output of governed.q
+        const GovernedOutput = "seen at start: False
+trusted check held: True
+seen while held: False
+seen with P sandboxed: True
+before: isFromRestrictedProgram: False
+before: epoch kept: True
+before: isProcessWideRegistrationAllowed: True
+held: isProcessWideRegistrationAllowed: True
+after: isProcessWideRegistrationAllowed: False
+after: createsSharedObjects: False
+after: isSandboxed: True
+after: isRestricted: True
+after: checkProcessWideRegistration: \"SANDBOX-REGISTRATION-ERROR\"
+after: kept epoch still current: False
+after: isFromRestrictedProgram: True
+after: answer kept: False
+";
+    }
+
+    public {
+        #! the answers of trusted code in failclosed.q, with the fast path and with the full checks
+        const FailClosedTrusted = (
+            "trusted: call: ok",
+            "trusted: allowed: ok",
+            "trusted: read: ok",
+        );
+
+        #! the answers of governed code in failclosed.q with the flag set
+        const FailClosedAnswers = (
+            "allowing: call: ok",
+            "allowing: allowed: ok",
+            "allowing: read: ok",
+            "refusing: call: INVALID-FUNCTION-ACCESS",
+            "refusing: allowed: denied",
+            "allowing, policy dropped: call: INVALID-FUNCTION-ACCESS",
+            "allowing, policy dropped: allowed: denied",
+            "allowing, policy dropped: read: FILESYSTEM-ACCESS-DENIED",
+        );
+
+        #! the checks of assertfires.q: check -> the name of the check in the message of its assertion, and the result
+        #! of the code with the exemption (the control)
+        const AssertChecks = {
+            "uncontrolled API lookup": ("uncontrolled API lookup found a manager", "\"ok\""),
+            "manager lookup": ("manager lookup found a manager", "\"ok\""),
+            "sandboxed Program": ("caller classification found a sandboxed Program", "False"),
+            "governed Program": ("governed Program", "\"denied\""),
+        };
+
+        #! the answers of governed code in failclosed.q with the invariant broken: every check fails closed
+        const FailClosedBroken = (
+            "allowing: call: INVALID-FUNCTION-ACCESS",
+            "allowing: allowed: denied",
+            "allowing: read: FILESYSTEM-ACCESS-DENIED",
+            "refusing: call: INVALID-FUNCTION-ACCESS",
+            "refusing: allowed: denied",
+            "allowing, policy dropped: call: INVALID-FUNCTION-ACCESS",
+            "allowing, policy dropped: allowed: denied",
+            "allowing, policy dropped: read: FILESYSTEM-ACCESS-DENIED",
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + "sandbox-trusted-fast-path";
+        TmpDir tmp("qore-sandbox-fast-path-");
+        #! the directory of the user module
+        string mod_dir;
+    }
+
+    constructor() : QUnit::Test("sandbox trusted-only fast path", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string m = mode;
+            addTestCase("equivalence " + m, sub () { equivalenceTest(sprintf("--exec-mode=%s", m)); });
+            addTestCase("transition " + m, sub () { transitionTest(sprintf("--exec-mode=%s", m)); });
+            addTestCase("governed held thread " + m, sub () { governedTest(sprintf("--exec-mode=%s", m)); });
+            addTestCase("sandboxing paths " + m, sub () { pathsTest(m); });
+            addTestCase("seen-flag invariant " + m, sub () { failClosedTest(m); });
+            addTestCase("seen-flag assertions " + m, sub () { assertFiresTest(m); });
+        }
+        addTestCase("equivalence qcc -O0", sub () { qccTest("equivalence", 0); });
+        addTestCase("equivalence qcc -O3", sub () { qccTest("equivalence", 3); });
+        addTestCase("transition qcc -O0", sub () { qccTest("transition", 0); });
+        addTestCase("transition qcc -O3", sub () { qccTest("transition", 3); });
+        addTestCase("governed held thread qcc -O0", sub () { qccTest("governed", 0); });
+        addTestCase("governed held thread qcc -O3", sub () { qccTest("governed", 3); });
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        mod_dir = tmp.path + DirSep + "mods";
+        mkdir(mod_dir);
+        string src = mod_dir + DirSep + "FastPathUserMod.qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(UserModule);
+    }
+
+    #! in a process that never creates a sandbox, the fast path answers as the full checks do
+    equivalenceTest(string opt) {
+        checkDebug();
+        string out = ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug %s %s", libEnv(),
+            shellQuote(qore_bin), opt, shellQuote(dir + "/equivalence.q")));
+        checkEquivalence(out);
+    }
+
+    #! the first sandbox created while trusted code is held in the fast path; the control run holds no code
+    transitionTest(string opt) {
+        checkDebug();
+        string cmd = sprintf("%s %s -b --enable-debug %s %s", libEnv(), shellQuote(qore_bin), opt,
+            shellQuote(dir + "/transition.q"));
+        checkTransition(ExecModeHarness::run_stdout(cmd + " transition"), True);
+        checkTransition(ExecModeHarness::run_stdout(cmd + " control"), False);
+    }
+
+    #! the thread held in the fast path runs the code of a Program that is sandboxed meanwhile
+    governedTest(string opt) {
+        checkDebug();
+        assertEq(GovernedOutput, ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug %s %s", libEnv(),
+            shellQuote(qore_bin), opt, shellQuote(dir + "/governed.q"))));
+    }
+
+    #! while the invariant of the flag holds, the fast path answers as the full checks; when it is broken on purpose,
+    #! the policy lookups fail closed
+    failClosedTest(string mode) {
+        checkDebug();
+        string expected = "seen without sandboxes: False\n";
+        map expected += "fast path: " + $1 + "\n", FailClosedTrusted;
+        map expected += "full checks: " + $1 + "\n", FailClosedTrusted;
+        expected += "seen after the trusted checks: False\n";
+        expected += "seen with sandboxes: True\n";
+        map expected += "flag set: " + $1 + "\n", FailClosedAnswers;
+        expected += "seen when broken: False\n";
+        map expected += "broken: " + $1 + "\n", FailClosedBroken;
+        assertEq(expected, ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
+            libEnv(), shellQuote(qore_bin), mode, shellQuote(dir + "/failclosed.q"), mode)));
+    }
+
+    #! with the invariant broken without the exemption, each debug assertion of it aborts the process where the
+    #! invariant is relied on; with the exemption, the same code returns
+    assertFiresTest(string mode) {
+        checkDebug();
+        # no core file for the expected abort
+        string cmd = sprintf("ulimit -c 0; %s %s -b --enable-debug --exec-mode=%s %s %s", libEnv(),
+            shellQuote(qore_bin), mode, shellQuote(dir + "/assertfires.q"), mode);
+        foreach hash<auto> i in (AssertChecks.pairIterator()) {
+            string check = shellQuote(i.key);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", cmd, check));
+            assertEq("armed\n", r.stdout, i.key + ": the code ran to the check and not past it");
+            assertNeq(0, r.rc, i.key + ": the process aborted");
+            assertRegex("Assertion.*&& \"" + i.value[0] + "\"", r.stderr, i.key + ": the assertion of the check");
+            assertEq("armed\nnot caught: " + i.value[1] + "\n", ExecModeHarness::run_stdout(sprintf("%s %s exempt",
+                cmd, check)), i.key + ": with the exemption");
+        }
+    }
+
+    #! every way of creating a sandbox manager or sandboxing a Program sets the flag
+    pathsTest(string mode) {
+        checkDebug();
+        string cmd = sprintf("%s %s -b --enable-debug --exec-mode=%s %s", libEnv(), shellQuote(qore_bin), mode,
+            shellQuote(dir + "/paths.q"));
+        string expected;
+        string actual;
+        foreach string way in (FreshWays) {
+            expected += sprintf("%s: False -> True (manager created: yes, Program marked: no)\n", way);
+            actual += ExecModeHarness::run_stdout(sprintf("%s %s", cmd, shellQuote(way)),
+                ExecModeHarness::NativeCheck::None);
+        }
+        foreach hash<auto> i in (ClearedWays.pairIterator()) {
+            expected += sprintf("%s: False -> True (manager created: %s, Program marked: %s)\n", i.key,
+                i.value ? "yes" : "no", i.value ? "no" : "yes");
+        }
+        actual += ExecModeHarness::run_stdout(sprintf("%s cleared %s", cmd, shellQuote(mod_dir)),
+            ExecModeHarness::NativeCheck::None);
+        assertEq(expected, actual);
+    }
+
+    #! the equivalence and transition workers compiled with qcc
+    qccTest(string worker, int opt) {
+        checkDebug();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = sprintf("%s/%s-O%d", tmp.path, worker, opt);
+        string out = backquote(sprintf("cd %s && %s %s -O%d -o %s %s.q 2>&1", shellQuote(dir), libEnv(),
+            shellQuote(qcc_bin), opt, shellQuote(bin), worker));
+        assertTrue(is_file(bin), "the program compiled: " + out);
+        # the module path of the test's environment (that of run_tests.sh), as for the workers that qore runs
+        string env = sprintf("%s FP_CHECKS=%s", libEnv(), shellQuote(dir + "/checks.ql"));
+        if (worker == "equivalence") {
+            checkEquivalence(runCompiled(sprintf("%s %s", env, shellQuote(bin))));
+        } else if (worker == "governed") {
+            assertEq(GovernedOutput, runCompiled(sprintf("%s %s", env, shellQuote(bin))));
+        } else {
+            checkTransition(runCompiled(sprintf("%s %s transition", env, shellQuote(bin))), True);
+            checkTransition(runCompiled(sprintf("%s %s control", env, shellQuote(bin))), False);
+        }
+    }
+
+    private string runCompiled(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertEq(0, r.rc, "the program ran: " + r.out);
+        return r.stdout;
+    }
+
+    private checkEquivalence(string out) {
+        assertEq(replace(EquivalenceOutput, "@MAIN@", sprintf("%y", TrustedAnswers)), out);
+    }
+
+    private checkTransition(string out, bool held) {
+        string expected = "seen at start: False\n";
+        if (held) {
+            expected += "trusted check held: True\nseen while held: False\n";
+        }
+        expected += SandboxedOutput;
+        if (held) {
+            expected += "held trusted check: True\n";
+        }
+        expected += TrustedAfterOutput;
+        assertEq(expected, out);
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks of the fast path exist in a debug build of the library only");
+        }
+    }
+
+    #! the library path of the build under test
+    private string libEnv() {
+        string libqore_dir = dirname(qore_bin);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", shellQuote(libqore_dir), shellQuote(libqore_dir));
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

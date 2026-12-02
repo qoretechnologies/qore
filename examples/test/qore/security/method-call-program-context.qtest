@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT module dylibs compiled with qcc, call stack frames of native code, child qore processes
 # test-exec-mode: children - every check runs in child processes that set their own --exec-mode
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.

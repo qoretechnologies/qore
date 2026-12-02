@@ -1,18 +1,21 @@
 #!/usr/bin/env qore
 # a Program that may not use uncontrolled APIs (PO_NO_UNCONTROLLED_APIS) loads the HttpServerUtil module first, from
-# its source, so that the module's Program has its options; the module must parse all the same; the dispatch
-# capability of the HTTP server that the initialization of the HttpServer module then claims cannot be checked with the
-# system policy, so it fails closed: the server's stream requests are refused while its other requests are served, and
-# the server logs it once; with "trusted" as the argument the first loader is not restricted, and the capability works
-# (qore#6843); run by ../HttpServerDispatchCapability.qtest with "restricted" or "trusted" as its argument, with a
-# module path whose first directory has the source modules only
+# its source; found in the module path, the module is library code with its own options (qore#6874), and the
+# dispatch capability of the HTTP server works, as it does with "trusted" as the first argument, where the first loader
+# is not restricted (qore#6843); with a directory as the second argument, the loader's Program prepends it to its
+# module path, and the module is found there: a restricted loader is refused, as the copy would replace the module of
+# that name in the module path for every later user (qore#7908), and a trusted one loads it; run by
+# ../HttpServerDispatchCapability.qtest
+# with "restricted" or "trusted" as its first argument, with a module path whose first directory has the source
+# modules only
 
 %modern
 %no-child-restrictions
 
 Program loader(PO_NEW_STYLE | (ARGV[0] == "restricted" ? PO_NO_UNCONTROLLED_APIS : 0));
 try {
-    loader.parse("%modern\n%requires HttpServerUtil\n", "loader");
+    loader.parse("%modern\n" + (ARGV[1] ? "%prepend-module-path " + ARGV[1] + "\n" : "")
+        + "%requires HttpServerUtil\n", "loader");
     printf("loaded: %y\n", get_module_hash().HttpServerUtil.filename =~ /\.qm$/);
 } catch (hash<ExceptionInfo> ex) {
     printf("loaded: %s: %s\n", ex.err, ex.desc);

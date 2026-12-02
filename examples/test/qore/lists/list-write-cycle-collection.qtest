@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - a background call transfers object arguments to another thread
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

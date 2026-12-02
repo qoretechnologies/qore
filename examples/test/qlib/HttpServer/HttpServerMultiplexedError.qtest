@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over TLS and HTTP/3 over QUIC on shared connections
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Logger
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ../../TestCertificates.qm
+%exec-class HttpServerMultiplexedErrorTest
+
+class ErrorHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue sent();
+        Counter release(1);
+    }
+    private {
+        HttpServer server;
+    }
+
+    constructor(HttpServer server) {
+        self.server = server;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (cx.raw_path == "/ok") {
+            return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": {"Content-Type": "text/plain"}};
+        }
+        *InputStream stream;
+        if (cx.raw_path == "/stream") {
+            stream = new BinaryInputStream(binary("unavailable"));
+            stream.unassignThread();
+        } else if (cx.raw_path == "/callback") {
+            int tid = gettid();
+            *string part = "unavailable";
+            stream = new CallbackInputStream(*string sub () {
+                if (gettid() != tid) {
+                    throw "TEST-ERROR", "the callback must be read on its handler thread";
+                }
+                return remove part;
+            });
+        }
+        server.sendHttpError(listener, cx, s, 503, stream ? NOTHING : "café", stream,
+            {"Content-Type": "text/plain"}, stream ? NOTHING : "ISO-8859-1", False);
+        if (cx.raw_path == "/throw") {
+            throw "TEST-HANDLER-ERROR", "the error response was already sent";
+        }
+        if (cx.raw_path == "/stream") {
+            # The client completes another stream before allowing this handler to return.
+            release.waitForZero(30s);
+        }
+        hash<HttpResponseInfo> later = makeResponse(200, "later");
+        later.after_send = sub (hash<auto> cx, bool success) { sent.push(success); };
+        return later;
+    }
+}
+
+class HttpServerMultiplexedErrorTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerMultiplexedError", "1.0", \ARGV) {
+        addTestCase("sendHttpError on HTTP/2", \testProtocol(), "h2");
+        addTestCase("sendHttpError on HTTP/3", \testProtocol(), "h3");
+        set_return_value(main());
+    }
+
+    testProtocol(string protocol) {
+        Logger logger("server", LoggerLevel::getLevelInfo());
+        if (m_options.verbose) {
+            logger.addAppender(new StdoutAppender());
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        ErrorHandler handler(server);
+        server.setDefaultHandler("error", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        };
+        int port = protocol == "h3" ? server.addQuicListener(opts).port : server.addListener(opts).port;
+        server.waitForAsyncIo();
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+        on_exit if (handler.release.getCount()) {
+            handler.release.dec();
+        }
+        *int connection;
+        foreach string path in (("/plain", "/throw", "/callback", "/stream", "/ok")) {
+            HttpClientStreamHandle sh = mgr.acquireStream(url);
+            hash<auto> response = sh.request("GET", path);
+            int id = sh.getConnection().getConnectionId();
+            assertEq(protocol, sh.getConnection().getProtocol());
+            assertEq(connection ?? id, id, "the requests use the same connection");
+            connection = id;
+            assertEq(path == "/ok" ? 200 : 503, response.status_code, sprintf("%s: %y", path, response.body));
+            if (path == "/plain" || path == "/throw") {
+                if (protocol == "h2") {
+                    assertEq("4", response.headers."content-length");
+                }
+                assertEq(binary(convert_encoding("café", "ISO-8859-1")), binary(response.body), path);
+            } else {
+                assertEq(path == "/ok" ? "ok" : "unavailable", response.body, path);
+            }
+            if (path == "/ok") {
+                handler.release.dec();
+            }
+            if (path != "/stream" && path != "/throw") {
+                assertEq(False, handler.sent.get(10s), "the handler's later response was discarded");
+            }
+        }
+    }
+}

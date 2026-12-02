@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the character properties of encodings created on the fly from the platform's iconv
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+#! The characters of a multi-byte encoding are known also with an iconv that can decode it but not encode it
+/** Qore learns the character properties of an encoding that it has no built-in support for by converting sample
+    text to it; musl's iconv can decode EUC-KR, GBK, GB2312, GB18030 and Big5 but not encode them, and their text was
+    handled as single-byte text (qore#6812): the family of such an encoding is taken from its name and confirmed by
+    decoding.  The same checks hold where iconv can encode them (glibc, macOS), where the family is probed by
+    encoding.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires ../../EncodingCapability.qm
+
+%exec-class DecodeOnlyEncodingsTest
+
+class DecodeOnlyEncodingsTest inherits QUnit::Test {
+    public {
+        #! encodings, text with a multi-byte character between ASCII characters, its bytes, and its length in
+        #! characters
+        const Cases = (
+            ("EUC-KR", "a가b", <61b0a162>),
+            ("GBK", "a丂b", <61814062>),
+            ("Big5//TRANSLIT", "a功b", <61a55c62>),
+            ("GBK//IGNORE", "a丂b", <61814062>),
+            ("GB2312", "a中b", <61d6d062>),
+            ("Big5", "a功b", <61a55c62>),
+            ("BIG5-HKSCS", "a一b", <61a44062>),
+            ("CP950", "a一b", <61a44062>),
+            ("GB18030", "a😀b", <619439fc3662>),
+            ("CP949", "a갂b", <61814162>),
+            # musl's other names of its EUC-KR and Big5 decoders
+            ("KSC5601", "a가b", <61b0a162>),
+            ("BIGFIVE", "a一b", <61a44062>),
+        );
+    }
+
+    constructor() : QUnit::Test("decode-only encodings", "1.0", \ARGV) {
+        foreach list<auto> c in (Cases) {
+            addTestCase(sprintf("%s characters", c[0]), \characters(), c);
+            addTestCase(sprintf("%s invalid text", c[0]), \invalidText(), c);
+        }
+        addTestCase("parse_json() of Big5 and GBK", \parseJson());
+        addTestCase("the characters of the definitions", \definitions());
+        set_return_value(main());
+    }
+
+    #! skips the test if iconv cannot decode the encoding on this platform (it can on glibc, musl and macOS)
+    private checkDecoder(string enc, string text, binary bytes) {
+        try {
+            string u = convert_encoding(binary_to_string(bytes, enc), "UTF-8");
+            if (u != text) {
+                testSkip(sprintf("the iconv library of the platform decodes %s as %y, not %y", enc, u, text));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+            testSkip(sprintf("the iconv library of the platform cannot decode %s: %s", enc, ex.desc));
+        }
+    }
+
+    #! the characters of the text are found in the encoding
+    characters(string enc, string text, binary bytes) {
+        checkDecoder(enc, text, bytes);
+        string s = binary_to_string(bytes, enc);
+        assertEq(3, s.length(), "length");
+        assertEq(bytes.size(), s.size(), "size");
+        # the multi-byte character is one character: it is not cut
+        assertEq(text.substr(1, 1), convert_encoding(s.substr(1, 1), "UTF-8"), "substr()");
+        assertEq(bytes.substr(1, bytes.size() - 2), binary(s.substr(1, 1)), "substr() bytes");
+        assertEq("b", convert_encoding(s.substr(2), "UTF-8"), "the character after it");
+        assertEq(("a", text.substr(1, 1), "b"), (map convert_encoding($1, "UTF-8"), iterate s), "iteration");
+        assertTrue(s.isEncodingValid(), "valid");
+        # a search does not find the ASCII value of a trail byte inside the character
+        int trail = bytes[bytes.size() - 2];
+        if (trail < 0x80) {
+            assertEq(-1, s.find(chr(trail, enc)), sprintf("the trail byte %02x is no character", trail));
+        }
+    }
+
+    #! a lead byte cut off by the end of the text is not valid
+    invalidText(string enc, string text, binary bytes) {
+        checkDecoder(enc, text, bytes);
+        string s = binary_to_string(bytes.substr(0, 2), enc);
+        assertFalse(s.isEncodingValid(), "a lead byte at the end");
+        assertThrows("INVALID-ENCODING", \length(), (s,));
+    }
+
+    #! such an encoding gets the characters of its definition, as where iconv can encode it (the definitions of
+    #! qore#6796), on every platform: each case gives text in the encoding, its bytes, and byte sequences between
+    #! "a" and "b" with the length of the text in characters, or 0 for invalid text; the generic families that probing
+    #! finds differ from the definitions for them (ex: the generic double-byte family takes any byte from 81 as a lead
+    #! byte, and the generic EUC family refuses the C1 bytes and the single shifts of EUC-JP)
+    definitions() {
+        # the encodings that the iconv library of the platform cannot decode (KSC5601 with glibc)
+        list<string> skipped;
+        list<auto> cases = (
+            # the C1 control character 80
+            ("EUC-KR", "a가b", <61b0a162>, ((<80>, 3),)),
+            ("KSC5601", "a가b", <61b0a162>, ((<80>, 3),)),
+            # a kana character of JIS X 0201 after the single shift 8e
+            ("EUC-JP", "a日b", <61c6fc62>, ((<8ea1>, 3),)),
+            # the euro sign 80
+            ("GBK", "a丂b", <61814062>, ((<80>, 3),)),
+            # the lead bytes of UHC start at 81, its trail bytes at 41; 80 is neither
+            ("CP949", "a갂b", <61814162>, ((<80>, 0), (<8180>, 0))),
+            # the lead bytes of Big5 start at a1
+            ("Big5", "a功b", <61a55c62>, ((<80>, 0), (<8140>, 0), (<8740>, 0))),
+            ("BIGFIVE", "a一b", <61a44062>, ((<8140>, 0),)),
+            # the lead bytes of CP950 start at 81, those of Big5-HKSCS at 87
+            ("CP950", "a一b", <61a44062>, ((<8140>, 3),)),
+            ("BIG5-HKSCS", "a一b", <61a44062>, ((<8740>, 3),)),
+            # EUC-CN has code set 1 only, and no C1 characters
+            ("GB2312", "a中b", <61d6d062>, ((<80>, 0), (<8ea1>, 0))),
+            ("GB18030", "a😀b", <619439fc3662>, ((<80>, 0),)),
+        );
+        foreach list<auto> c in (cases) {
+            *string reason = encoding_cannot_decode(c[0], c[2], c[1]);
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            foreach list<auto> seq in (c[3]) {
+                string s = binary_to_string(<61> + seq[0] + <62>, c[0]);
+                string label = sprintf("%s %s", c[0], seq[0].toHex());
+                if (seq[1]) {
+                    assertEq(seq[1], s.length(), label);
+                } else {
+                    assertThrows("INVALID-ENCODING", \length(), (s,), label);
+                }
+            }
+        }
+        if (skipped.size() == cases.size()) {
+            testSkip(skipped.join("; "));
+        }
+    }
+
+    #! parse_json() reads the text in its encoding: a trail byte that is "\\" (Big5 "功" a5 5c) or "@" (GBK "丂"
+    #! 81 40) is part of its character
+    parseJson() {
+        foreach list<auto> c in ((("Big5", "功", <7b22a55c223a205b22a55c222c20315d7d>),
+                ("GBK", "丂", <7b228140223a205b228140222c20315d7d>))) {
+            string doc = "{\"" + c[1] + "\": [\"" + c[1] + "\", 1]}";
+            checkDecoder(c[0], doc, c[2]);
+            hash<auto> h = parse_json(binary_to_string(c[2], c[0]));
+            assertEq({c[1]: (c[1], 1)}, h, c[0]);
+        }
+    }
+}

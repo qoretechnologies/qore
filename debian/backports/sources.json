@@ -307,12 +307,14 @@
         },
         "nats.c": {
           "upstream_version": "3.13.0",
-          "revision": "2~qore2",
-          "orig_url": "https://deb.debian.org/debian/pool/main/n/nats.c/nats.c_3.13.0.orig.tar.gz",
+          "revision": "2~qore3",
+          "date": "Tue, 01 Dec 2026 12:00:00 +0000",
+          "orig_url": "https://snapshot.debian.org/archive/debian/20260914T142711Z/pool/main/n/nats.c/nats.c_3.13.0.orig.tar.gz",
           "orig_sha256": "9a116a4aa0986f2f50890dd65eff061cabbcaf948dc7c47ee134d81dbf3cb8f3",
-          "packaging_url": "https://deb.debian.org/debian/pool/main/n/nats.c/nats.c_3.13.0-2.debian.tar.xz",
+          "packaging_url": "https://snapshot.debian.org/archive/debian/20260914T142711Z/pool/main/n/nats.c/nats.c_3.13.0-2.debian.tar.xz",
           "packaging_sha256": "ce99345b551716f6d1f03326ba7e8da7015873239bdfedc894c5f3acd481e102",
-          "changes": ["Backport the NATS C client to {distribution_name} for Qore's NATS module.", "Retain Debian's shared library and development package layout.", "Test pub/sub, request/reply and JetStream key/value history against a local broker during builds and installed-package tests."]
+          "changes": ["Backport the NATS C client to {distribution_name} for Qore's NATS module.", "Retain Debian's shared library and development package layout.", "Test pub/sub, request/reply and JetStream key/value history against a local broker during builds and installed-package tests.", "Carry Qore's nats.c fixes for microservice endpoint completion after a close (nats-io/nats.c#1061) and upstream's fix for objects freed after the garbage collector thread ended (nats-io/nats.c#1060, #1063)."],
+          "extra_patches": ["nats.c/qore-nats-module-fixes.patch"]
         },
         "c-ares": {
           "extra_patches": ["c-ares/timeout-test-offline.patch"],

@@ -18,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <thread>
+#include <vector>
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -145,13 +146,22 @@ static void checkConcurrentCreation() {
 
 static void checkFailedCreation() {
     ExceptionSink xsink;
-    // An invalid stack must neither run the callback nor strand a counter entry.
-    assert(q_start_thread(&xsink, NativeCleanup::worker, nullptr, size_t(1), QTF_EXTERNAL_LIFECYCLE) == -1);
+    // Reserve the remaining Qore thread IDs without starting any OS threads.
+    std::vector<int> reserved;
+    for (int tid; (tid = q_reserve_foreign_thread_id()) != -1;) {
+        reserved.push_back(tid);
+    }
+    assert(!reserved.empty());
+    auto unexpected_worker = [](ExceptionSink*, void*) { std::abort(); };
+    assert(q_start_thread(&xsink, unexpected_worker, nullptr, QTF_EXTERNAL_LIFECYCLE) == -1);
     assert(xsink);
     QoreStringValueHelper error(xsink.getExceptionErr());
     assert(!strcmp(error->c_str(), "THREAD-CREATION-FAILURE"));
     xsink.clear();
     assert(tp_thread_counter.getCount() == 0);
+    for (int tid : reserved) {
+        assert(q_release_reserved_foreign_thread_id(tid) == 0);
+    }
     checkNativeCleanup(false);
 }
 
@@ -269,7 +279,7 @@ static void checkExplicitExit(const char* mode) {
     QoreProgramHelper pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES, xsink);
     const char* source = signal
         ? "set_signal_handler(SIGUSR1, sub(int sig) { if (gettid() != 0) { abort(); } exit(17); });"
-          "kill(getpid(), SIGUSR1); while (True) { usleep(1000); }"
+          "kill(getpid(), SIGUSR1); Counter never(1); never.waitForZero();"
         : active ? "if (num_threads() != 2) { abort(); } exit(17);"
         : "if (num_threads() != 1) { abort(); } exit(17);";
     pgm->parse(source, "explicit-exit", &xsink);
