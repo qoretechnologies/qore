@@ -19432,11 +19432,10 @@ void SocketDataAvailablePollOperation::deref(ExceptionSink* xsink) {
 }
 
 void SocketDataAvailablePollOperation::clearNonBlock() {
-    if (set_non_block) {
-        my_socket_priv* priv = my_socket_priv::getPriv(*sock);
-        AutoLocker al(priv->m);
-        releaseNonBlockClaimLocked();
-    }
+    // set_non_block is tested under the socket's lock, in releaseNonBlockClaimLocked() (qore#8298)
+    my_socket_priv* priv = my_socket_priv::getPriv(*sock);
+    AutoLocker al(priv->m);
+    releaseNonBlockClaimLocked();
 }
 
 bool SocketDataAvailablePollOperation::complete(bool value) {

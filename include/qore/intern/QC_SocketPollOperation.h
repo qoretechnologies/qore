@@ -2820,10 +2820,9 @@ public:
                 qore_socket_object_private(sock).cancelQuicStreamAsync(session_id, stream_id, &cancel_xsink);
                 cancel_xsink.clear();
             }
-            if (quic_session || set_non_block) {
-                quic_session.reset();
-                releaseNonBlockClaim();
-            }
+            quic_session.reset();
+            // set_non_block is tested under the socket's lock (qore#8298)
+            releaseNonBlockClaim();
             sock->deref(xsink);
             delete this;
         }
