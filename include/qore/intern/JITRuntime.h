@@ -2636,6 +2636,14 @@ const void* qore_rt_get_object_status_view_v1(uint64_t value);
 */
 void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx, int64_t (*entry)(int64_t, QoreAOTContext*, ExceptionSink*));
 
+//! Publishes the native entry of a method of one float parameter returning float in the context of its normal body
+/** As qore_rt_bind_method_int_unary_v1() (#5578 step 5a-4).
+
+    @param ctx the context of the method's normal body
+    @param entry the native entry of the same body: (float argument, context, exception sink) -> float
+*/
+void qore_rt_bind_method_float_unary_v1(QoreAOTContext* ctx, double (*entry)(double, QoreAOTContext*, ExceptionSink*));
+
 //! AOT fast direct call with consumed caller temp cleanup slots.
 uint64_t qore_rt_call_direct_aot_consume_args(QoreAOTContext* ctx, int32_t slot,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);

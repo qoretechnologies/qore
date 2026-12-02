@@ -39,26 +39,39 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             "OiD:8:8:8:4.0:21\nloop:30:100\nrebind:45\ndelete-in-loop:2:OBJECT-ALREADY-DELETED\n"
             "deleted:OBJECT-ALREADY-DELETED\noverload:7\nother:27,28,29,30,31\n"
             "wide:108/109/107,109/110/108,110/111/109,111/112/110,100/50/DIVISION-BY-ZERO:OiD::wide\n"
+            "fwide:3.0/5.0/7.0,4.5/7.5/10.5,6.0/10.0/14.0,7.5/12.5/17.5,1.0/2.0/3.0\n"
             "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
             "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
             "override-inlining: ok\n";
 
-        #! a script whose method with 4 overrides the runtime dispatches, which prints the sum of the results and the
-        #! number of calls that took the native entries of the overrides' bodies (debug builds)
+        #! a script whose int and float methods with 4 overrides the runtime dispatches, which prints for each the sum of
+        #! the results and the number of calls that took the native entries of the overrides' bodies (debug builds)
         const CountScript = "%modern
 class CB { int m(int v) { return v + 1; } }
 class C1 inherits CB { int m(int v) { return v + 2; } }
 class C2 inherits CB { int m(int v) { return v + 3; } }
 class C3 inherits CB { int m(int v) { return v + 4; } }
 class C4 inherits CB { int m(int v) { return v + 5; } }
+class FB { float m(float v) { return v * 2.0; } }
+class F1 inherits FB { float m(float v) { return v * 3.0; } }
+class F2 inherits FB { float m(float v) { return v * 4.0; } }
+class F3 inherits FB { float m(float v) { return v * 5.0; } }
+class F4 inherits FB { float m(float v) { return v * 6.0; } }
 int sub call(CB o, int v) { return o.m(v); }
+float sub fcall(FB o, float v) { return o.m(v); }
 list<CB> objs = (new C1(), new C2(), new C3(), new C4());
+list<FB> fobjs = (new F1(), new F2(), new F3(), new F4());
 int b = call_function(\"dbg_get_aot_native_method_entry_count\");
 int t = 0;
 for (int i = 0; i < 40; ++i) {
     t += call(objs[i % 4], i);
 }
-printf(\"%d %d\\n\", t, call_function(\"dbg_get_aot_native_method_entry_count\") - b);
+int fb = call_function(\"dbg_get_aot_native_method_entry_count\");
+float ft = 0.0;
+for (int i = 0; i < 40; ++i) {
+    ft += fcall(fobjs[i % 4], float(i));
+}
+printf(\"%d %d %d %d\\n\", t, fb - b, ft, call_function(\"dbg_get_aot_native_method_entry_count\") - fb);
 ";
 
         #! the functions whose calls have the guard of the overrides
@@ -73,7 +86,7 @@ printf(\"%d %d\\n\", t, call_function(\"dbg_get_aot_native_method_entry_count\")
 
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
-        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal", "oiWide", "oiOther");
+        const Unguarded = ("oiMany", "oiOverload", "oiFinalParam", "oiFinalLocal", "oiWide", "oiFWide", "oiOther");
     }
 
     constructor() : QUnit::Test("AOT override inlining", "1.0", \ARGV) {
@@ -195,9 +208,13 @@ printf(\"%d %d\\n\", t, call_function(\"dbg_get_aot_native_method_entry_count\")
             foreach string cls in (("OiBase", "OiA", "OiB", "OiC", "OiD")) {
                 assertEq(!prefix, regex(body(ir, cls + "__wide"), "call void @qore_rt_bind_method_int_unary_v1"),
                     cls + "::wide(): native entry publication: " + prefix);
+                assertEq(!prefix, regex(body(ir, cls + "__fwide"), "call void @qore_rt_bind_method_float_unary_v1"),
+                    cls + "::fwide(): native entry publication: " + prefix);
             }
             if (!prefix) {
                 assertRegex("extern_weak[^\n]*@qore_rt_bind_method_int_unary_v1", ir, "the publication is weak");
+                assertRegex("extern_weak[^\n]*@qore_rt_bind_method_float_unary_v1", ir,
+                    "the float publication is weak");
             }
             # the native entries are taken unless disabled when the code runs too
             foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
@@ -217,14 +234,17 @@ printf(\"%d %d\\n\", t, call_function(\"dbg_get_aot_native_method_entry_count\")
         foreach string runtime in (("", "QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY=1 ")) {
             hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s", runtime, env(), quote(exe)),
                 NOTHING, "QORE_JIT_TIMING=1");
-            *list<*string> m = (r.stdout =~ x/^(\d+) (\d+)$/m);
-            assertEq(2, m ? m.size() : 0, "the count script's output: " + r.out);
+            *list<*string> m = (r.stdout =~ x/^(\d+) (\d+) (\d+) (\d+)$/m);
+            assertEq(4, m ? m.size() : 0, "the count script's output: " + r.out);
             # the 40 calls of 4 receivers: the first call of each runs its normal body, which publishes the entry
-            assertEq("920", m[0], "the results: " + runtime);
+            assertEq("920", m[0], "the int results: " + runtime);
+            assertEq("3560", m[2], "the float results: " + runtime);
             if (runtime) {
-                assertEq("0", m[1], "no native entry when disabled");
+                assertEq("0", m[1], "no native int entry when disabled");
+                assertEq("0", m[3], "no native float entry when disabled");
             } else {
-                assertTrue(m[1].toInt() >= 36, "the native entries ran: " + m[1]);
+                assertTrue(m[1].toInt() >= 36, "the native int entries ran: " + m[1]);
+                assertTrue(m[3].toInt() >= 36, "the native float entries ran: " + m[3]);
             }
         }
     }

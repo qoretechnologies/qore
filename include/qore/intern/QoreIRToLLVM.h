@@ -2212,9 +2212,10 @@ private:
         llvm::FunctionCallee receiver_helper, llvm::Module& module, llvm::Function* llvm_func);
 
     //! Emits the publication of the native entry of the method whose normal body is being lowered (#5578 step 5a-4)
-    /** For a method of one int parameter returning int with a context-independent fast entry in this module (its body
-        uses neither self nor argv): the body's first call passes the entry to qore_rt_bind_method_int_unary_v1()
-        (weak), which publishes it in the body's context for the calls of the method that the runtime makes; a flag of
+    /** For a method of one int parameter returning int (or of one float parameter returning float) with a
+        context-independent fast entry in this module (its body uses neither self nor argv): the body's first call
+        passes the entry to qore_rt_bind_method_int_unary_v1() (qore_rt_bind_method_float_unary_v1()) (weak), which
+        publishes it in the body's context for the calls of the method that the runtime makes; a flag of
         the image, set after the first call, keeps the later calls from calling the helper again (an image loaded into
         a second Program publishes the entry in the first Program's context only: the second keeps the normal body)
     */

@@ -469,6 +469,10 @@ struct QoreAOTContext {
     //! (qore_rt_bind_method_int_unary_v1()), in memory only (no AOT format change)
     using NativeIntUnaryMethodEntry = int64_t (*)(int64_t, QoreAOTContext*, ExceptionSink*);
     std::atomic<NativeIntUnaryMethodEntry> native_int_unary_method_entry{nullptr};
+    //! the native entry of a method of one float parameter returning float, as native_int_unary_method_entry
+    //! (qore_rt_bind_method_float_unary_v1())
+    using NativeFloatUnaryMethodEntry = double (*)(double, QoreAOTContext*, ExceptionSink*);
+    std::atomic<NativeFloatUnaryMethodEntry> native_float_unary_method_entry{nullptr};
 
     //! True if this context owns the regex_cases (created by buildContextFromSlotMap).
     //! False when regex_cases are borrowed pointers from the IR function (buildAOTContext).

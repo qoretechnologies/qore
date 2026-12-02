@@ -809,6 +809,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_get_object_status_view_v1) },
     { "qore_rt_bind_method_int_unary_v1",
         reinterpret_cast<void*>(&qore_rt_bind_method_int_unary_v1) },
+    { "qore_rt_bind_method_float_unary_v1",
+        reinterpret_cast<void*>(&qore_rt_bind_method_float_unary_v1) },
     { "qore_rt_load_object_getter_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
@@ -24650,6 +24652,18 @@ extern "C" DLLEXPORT void qore_rt_bind_method_int_unary_v1(QoreAOTContext* ctx,
 }
 
 // documented in JITRuntime.h
+extern "C" DLLEXPORT void qore_rt_bind_method_float_unary_v1(QoreAOTContext* ctx,
+        double (*entry)(double, QoreAOTContext*, ExceptionSink*)) {
+    if (!ctx || !entry) {
+        return;
+    }
+    // concurrent first calls publish the same entry: a published entry is never replaced
+    QoreAOTContext::NativeFloatUnaryMethodEntry expected = nullptr;
+    ctx->native_float_unary_method_entry.compare_exchange_strong(expected, entry, std::memory_order_release,
+        std::memory_order_relaxed);
+}
+
+// documented in JITRuntime.h
 extern "C" DLLEXPORT const void* qore_rt_get_object_status_view_v1(uint64_t value) {
     QoreValue receiver = fromBits(value);
     if (receiver.getType() != NT_OBJECT) {
@@ -26180,36 +26194,57 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_fast_method_call_denie
         method->getName(), xsink);
 }
 
-//! calls a method of one int parameter returning int through the native entry that its normal body published (#5578
-//! step 5a-4), with the int argument: no parameter is bound, as its body uses neither self nor argv; the call keeps
-//! the frame and the return check of the normal body's call
-/** @return false if the call does not take the entry (no entry published, or an argument that is not an int), true
-    if it was made (the result or the exception is in \a result and \a xsink)
+//! calls a method of one int parameter returning int (or of one float parameter returning float) through the native
+//! entry that its normal body published (#5578 step 5a-4), with the int (float) argument: no parameter is bound, as its
+//! body uses neither self nor argv; the call keeps the frame and the return check of the normal body's call
+/** @return false if the call does not take the entry (no entry published, or an argument of another type), true if
+    it was made (the result or the exception is in \a result and \a xsink)
 
     It is out of line, so that its code does not grow the dispatch of every other method call.
 */
 template <bool CONSUME>
-static QORE_INTERN_NOINLINE bool try_call_native_int_unary_method_entry(const UserVariantBase* uvb,
+static QORE_INTERN_NOINLINE bool try_call_native_unary_method_entry(const UserVariantBase* uvb,
         const UserSignature* sig, uint64_t* args, uint64_t** arg_cleanups, QoreProgram* exec_pgm,
         QoreProgram* caller_pgm, const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink, uint64_t& result) {
     QoreAOTContext* aot_ctx = uvb->getCachedAOTContext();
-    if (!aot_ctx) {
+    if (!aot_ctx || aot_ctx->uses_self || aot_ctx->uses_argv) {
         return false;
     }
-    QoreAOTContext::NativeIntUnaryMethodEntry entry
-        = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
     QoreValue arg = fromBits(args[0]);
-    if (!entry || aot_ctx->uses_self || aot_ctx->uses_argv || arg.getType() != NT_INT
-            || sig->getParamTypeInfo(0) != bigIntTypeInfo || sig->getReturnTypeInfo() != bigIntTypeInfo
+    QoreAOTContext::NativeIntUnaryMethodEntry int_entry = nullptr;
+    QoreAOTContext::NativeFloatUnaryMethodEntry float_entry = nullptr;
+    int64 int_arg = 0;
+    double float_arg = 0.0;
+    const QoreTypeInfo* type;
+    switch (arg.getType()) {
+        case NT_INT:
+            int_entry = aot_ctx->native_int_unary_method_entry.load(std::memory_order_acquire);
+            if (!int_entry) {
+                return false;
+            }
+            int_arg = arg.getAsBigInt();
+            type = bigIntTypeInfo;
+            break;
+        case NT_FLOAT:
+            float_entry = aot_ctx->native_float_unary_method_entry.load(std::memory_order_acquire);
+            if (!float_entry) {
+                return false;
+            }
+            float_arg = arg.getAsFloat();
+            type = floatTypeInfo;
+            break;
+        default:
+            return false;
+    }
+    if (sig->getParamTypeInfo(0) != type || sig->getReturnTypeInfo() != type
             || QORE_ENV_IS_SET("QORE_DISABLE_AOT_NATIVE_METHOD_ENTRY")) {
         return false;
     }
-    int64 value = arg.getAsBigInt();
 #ifdef DEBUG
     qore_rt_dbg_count_aot_native_method_entry();
 #endif
     if constexpr (CONSUME) {
-        // the argument is an int: its slot holds no reference, but it is cleared as the call consumes it
+        // the argument is an int or a float: its slot holds no reference, but it is cleared as the call consumes it
         if (clearConsumedArgCleanups(arg_cleanups, 1, xsink) < 0) {
             result = toBits(QoreValue());
             return true;
@@ -26224,7 +26259,9 @@ static QORE_INTERN_NOINLINE bool try_call_native_int_unary_method_entry(const Us
         execJITWithDeopt<false, QoreRtReturnCheck::Method>(frame, uvb, call_name,
                 [&](ExceptionSink* xs, bool& invalidated) -> uint64_t {
             invalidated = false;
-            return toBits(QoreValue(entry(value, aot_ctx, xs)));
+            return int_entry
+                ? toBits(QoreValue(int_entry(int_arg, aot_ctx, xs)))
+                : toBits(QoreValue(float_entry(float_arg, aot_ctx, xs)));
         }, val, xsink, caller_pgm, receiver_type_info, exec_pgm);
     }
     result = toBits(qore_release_value_with_exception(val, xsink));
@@ -26328,11 +26365,11 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
     ObjectSubstitutionHelper osh(o, METHV_const(variant)->getClassPriv(), QoreSetCallProgramContext(), xsink);
 
-    // a method of one int parameter returning int whose normal body published its native entry (#5578 step 5a-4) is
-    // called through that entry; the AOT test comes first, as it fails for every call of a method that is not AOT
+    // a method of one int parameter returning int (or float returning float) whose normal body published its native
+    // entry (#5578 step 5a-4) is called through that entry; the AOT test comes first, as it fails for every call of a method that is not AOT
     // code (an AOT body never takes a specialized IR)
     if (uvb->hasCachedAOT() && nargs == 1 && num_params == 1 && uvb->hasCachedFunction()
-            && try_call_native_int_unary_method_entry<CONSUME>(uvb, sig, args, arg_cleanups, exec_pgm, caller_pgm,
+            && try_call_native_unary_method_entry<CONSUME>(uvb, sig, args, arg_cleanups, exec_pgm, caller_pgm,
                 receiver_type_info, xsink, result)) {
         return true;
     }
