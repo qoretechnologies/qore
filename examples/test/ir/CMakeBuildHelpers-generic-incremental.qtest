@@ -61,7 +61,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
             object_mtimes{object_path} = mtime(object_path);
         }
         run(sprintf("cmake -E touch %s", provider));
-        string timestamp_only = run(buildCommand(build_dir));
+        string timestamp_only = runBuild(project.root, buildCommand(build_dir));
         assertTrue(timestamp_only.find("qcc -c:") == -1
                 && timestamp_only.find("qcc: scanning") == -1,
             "timestamp-only source change stops after content validation: "
@@ -79,7 +79,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
             provider_object + ".aggregate-contract.stamp");
         date script_aggregate_mtime = mtime(build_dir + "/script-aggregate.qo");
         write(provider, read(provider) + "# compile-contract no-op\n");
-        string batch_to_single = run(buildCommand(build_dir));
+        string batch_to_single = runBuild(project.root, buildCommand(build_dir));
         assertEq(batch_provider_contract,
             read(provider_object + ".compile-contract.stamp"),
             "batch and single compilation publish the same provider contract: "
@@ -100,7 +100,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
             child_object + ".aggregate-contract.stamp");
         date child_script_aggregate_mtime = mtime(build_dir + "/script-aggregate.qo");
         write(child, read(child) + "# inherited-class aggregate no-op\n");
-        string child_batch_to_single = run(buildCommand(build_dir));
+        string child_batch_to_single = runBuild(project.root, buildCommand(build_dir));
         assertEq(batch_child_aggregate_contract,
             read(child_object + ".aggregate-contract.stamp"),
             "batch and single compilation publish the same inherited-class "
@@ -122,7 +122,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
         # protocol used to leave -- neither is an obstacle, and neither carries any
         # ownership for a later builder to interpret.
         write(provider_lock, "");
-        string semantic_no_op = run(buildCommand(build_dir));
+        string semantic_no_op = runBuild(project.root, buildCommand(build_dir));
         assertEq(consumer_mtime, mtime(consumer_object),
             "steady-state comment-only provider edit preserves the consumer object: "
                 + semantic_no_op);
@@ -133,7 +133,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
             "the lock file survives the build it serialised: an fcntl lock belongs "
             "to the open file description rather than to the path, so unlinking it "
             "would let the next waiter lock a new inode and run alongside a holder");
-        string validated_no_op = run(buildCommand(build_dir));
+        string validated_no_op = runBuild(project.root, buildCommand(build_dir));
         assertTrue(validated_no_op.find("qcc -c:") == -1,
             "provider validation converges without repeated qcc recipes: "
                 + validated_no_op);

@@ -1081,6 +1081,16 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
 
 // --- PollInfo implementation ---
 
+bool AsyncIoControllerPriv::PollInfo::hasDataReadyStreams() {
+    if (data_ready_streams < 0) {
+        assert(spop_obj);
+        // with no class context, as the worker calls it
+        data_ready_streams = qore_class_private::runtimeHasCallableMethod(*spop_obj->getClass(),
+            "getAndClearDataReadyStreams") ? 1 : 0;
+    }
+    return data_ready_streams;
+}
+
 void AsyncIoControllerPriv::PollInfo::cleanup(ExceptionSink* xsink) {
 #ifdef DEBUG
     dbg_note_socket_controller_op(sock, dbg_counted, -1);
@@ -1816,6 +1826,71 @@ void AsyncIoControllerPriv::dbgWaitAfterDelivery(DbgPausePoint point) {
     }
 }
 
+// the timing of the completions of the operations, by owner, for dbg_get_async_io_completion_timing() (qore#7694): the
+// armed deadline of an operation's timeout and the time of the push of its completion; the table keeps the last
+// 4096 owners that armed a deadline
+namespace {
+struct AsyncIoDebugCompletionTimings {
+    struct Entry {
+        int64 armed_deadline_us = 0;
+        int64 enqueued_us = 0;
+    };
+
+    static constexpr size_t MaxEntries = 4096;
+
+    QoreThreadLock lock;
+    std::unordered_map<std::string, Entry> entries;
+    //! the owners in the order in which they were first recorded, to drop the oldest
+    std::deque<std::string> order;
+
+    static AsyncIoDebugCompletionTimings& get() {
+        static AsyncIoDebugCompletionTimings* timings = new AsyncIoDebugCompletionTimings;
+        return *timings;
+    }
+};
+}
+
+void AsyncIoControllerPriv::dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it == t.entries.end()) {
+        if (t.order.size() >= AsyncIoDebugCompletionTimings::MaxEntries) {
+            t.entries.erase(t.order.front());
+            t.order.pop_front();
+        }
+        t.order.push_back(owner);
+        it = t.entries.emplace(owner, AsyncIoDebugCompletionTimings::Entry()).first;
+    }
+    // a new operation of the same owner replaces the timing of the earlier one
+    it->second.armed_deadline_us = deadline_us;
+    it->second.enqueued_us = 0;
+}
+
+void AsyncIoControllerPriv::dbgNoteCompletionEnqueued(const std::string& owner) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    // taken before the lock, so that the time is not the time that the lock was held up
+    int64 now_us = q_get_monotonic_us();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it != t.entries.end() && !it->second.enqueued_us) {
+        it->second.enqueued_us = now_us;
+    }
+}
+
+bool AsyncIoControllerPriv::dbgGetCompletionTiming(const std::string& owner, int64& armed_deadline_us,
+        int64& enqueued_us) {
+    AsyncIoDebugCompletionTimings& t = AsyncIoDebugCompletionTimings::get();
+    AutoLocker al(t.lock);
+    auto it = t.entries.find(owner);
+    if (it == t.entries.end()) {
+        return false;
+    }
+    armed_deadline_us = it->second.armed_deadline_us;
+    enqueued_us = it->second.enqueued_us;
+    return true;
+}
+
 // the pauses of the cancellation of a Program's operations requested by the dbg_async_io_pause_cancel_point() test
 // hook; see dbgPauseCancelPoint()
 namespace {
@@ -1891,6 +1966,105 @@ void AsyncIoControllerPriv::dbgNoteCancelPoint(int point) {
         state.requested.store(false, std::memory_order_relaxed);
         state.taken = true;
         state.cond.broadcast();
+    }
+}
+
+// the pause before the registration of an operation's wait requested by the dbg_async_io_pause_wait_registration()
+// test hook; see dbgPauseWaitRegistration() (qore#8092)
+namespace {
+struct AsyncIoDebugWaitRegistrationPause {
+    //! True while a pause is requested and not taken yet; checked without the lock first
+    std::atomic<bool> requested{false};
+    QoreThreadLock lock;
+    QoreCondition cond;
+    //! The part of the key of the operation whose registration pauses
+    std::string key_part;
+    //! The I/O thread that took the pause
+    int thread_idx = -1;
+    //! True from the time a thread takes the pause until it is ended
+    bool paused = false;
+    //! True if a thread took the pause since it was requested
+    bool taken = false;
+    //! True once a close of a socket waits for an I/O thread while the pause is taken
+    bool close_waits = false;
+
+    //! Returns the state, which is never destroyed (see AsyncIoDebugHeldReleases::get())
+    static AsyncIoDebugWaitRegistrationPause& get() {
+        static AsyncIoDebugWaitRegistrationPause* state = new AsyncIoDebugWaitRegistrationPause;
+        return *state;
+    }
+};
+}
+
+bool AsyncIoControllerPriv::dbgPauseWaitRegistration(const char* key_part) {
+    AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
+    AutoLocker al(state.lock);
+    bool rv = state.taken;
+    state.taken = false;
+    state.paused = false;
+    state.close_waits = false;
+    state.thread_idx = -1;
+    state.key_part = key_part ? key_part : "";
+    state.requested.store(key_part != nullptr, std::memory_order_release);
+    state.cond.broadcast();
+    return rv;
+}
+
+bool AsyncIoControllerPriv::dbgWaitWaitRegistrationPaused(int timeout_ms) {
+    AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
+    // on the monotonic clock (see dbgWaitHeldTimerCallbacks())
+    int64_t deadline = get_epoch_us() / 1000 + timeout_ms;
+    AutoLocker al(state.lock);
+    while (!state.taken) {
+        int64_t remaining = deadline - get_epoch_us() / 1000;
+        if (remaining <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>(remaining));
+    }
+    return true;
+}
+
+bool AsyncIoControllerPriv::dbgWaitWaitRegistrationCloseWaits(int timeout_ms) {
+    AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
+    // on the monotonic clock (see dbgWaitHeldTimerCallbacks())
+    int64_t deadline = get_epoch_us() / 1000 + timeout_ms;
+    AutoLocker al(state.lock);
+    while (!state.close_waits) {
+        int64_t remaining = deadline - get_epoch_us() / 1000;
+        if (remaining <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>(remaining));
+    }
+    return true;
+}
+
+void AsyncIoControllerPriv::dbgNoteCloseWaitsForIoThread(int thread_idx) {
+    AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
+    AutoLocker al(state.lock);
+    if (state.paused && state.thread_idx == thread_idx) {
+        state.close_waits = true;
+        state.cond.broadcast();
+    }
+}
+
+void AsyncIoControllerPriv::dbgTakeWaitRegistrationPause(const std::string& key, int thread_idx) {
+    AsyncIoDebugWaitRegistrationPause& state = AsyncIoDebugWaitRegistrationPause::get();
+    if (!state.requested.load(std::memory_order_acquire)) {
+        return;
+    }
+    AutoLocker al(state.lock);
+    if (!state.requested.load(std::memory_order_relaxed) || key.find(state.key_part) == std::string::npos) {
+        return;
+    }
+    state.requested.store(false, std::memory_order_relaxed);
+    state.paused = true;
+    state.taken = true;
+    state.thread_idx = thread_idx;
+    state.cond.broadcast();
+    while (state.paused) {
+        state.cond.wait(state.lock);
     }
 }
 
@@ -2060,6 +2234,16 @@ void AsyncIoControllerPriv::snapshotSocketWaitGeneration(PollInfo& pinfo, QoreHa
     }
 }
 
+//! Returns true if an object that provides no pollable private data is gone, rather than not pollable
+/** The private data of a builtin class is freed by the class's destructor, which runs after the object is marked as
+    being deleted: an object that is current (isCurrent() is false for a deleted object and for one whose destructor
+    is running, qore#8116) and is no Socket (whose socket an abrupt drop can tear down while the object lives) never
+    had pollable private data, and is not pollable
+*/
+static bool is_pollable_object_gone(const QoreObject* obj) {
+    return !obj->isCurrent() || obj->validInstanceOf(CID_SOCKET);
+}
+
 // Builds the terminal SOCKET-CLOSED exception hash delivered when the socket object backing a registered
 // operation has been deleted (or, in a DEBUG build, simulated deleted by the test hook); the operation then ends
 // through the normal completion-and-eviction path.  See design/async-io-deleted-socket.md.
@@ -2109,6 +2293,20 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
             // a deleted object, or a live Socket-class object whose socket private data is gone: terminal
             pinfo.socket_wait_generation_valid = false;
             return makeSocketObjectDeletedException(xsink);
+        }
+        // a pollable object that is not a Socket (an EventNotifier, a File) whose destructor is running, and whose
+        // builtin class has freed its private data, is gone as a deleted object is, and no event comes for it
+        // (qore#8116); isCurrent() is true for a live object, so a healthy operation makes no lookup for this
+        if (!obj->isCurrent()) {
+            AbstractPrivateData* pd = obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE);
+            if (!pd) {
+                pinfo.socket_wait_generation_valid = false;
+                return makeSocketObjectDeletedException(xsink);
+            }
+            pd->deref(&local_xsink);
+            if (local_xsink) {
+                local_xsink.clear();
+            }
         }
         // not a Socket (e.g. an EventNotifier pollable): nothing to check here
         return nullptr;
@@ -2647,7 +2845,8 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
 
 void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
-        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, bool read_state, qore_program_id_t app_pgm_id) {
+        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, bool read_state, qore_program_id_t app_pgm_id,
+        bool data_ready_streams) {
     AsyncWorkItem item{spop_obj, nullptr, nullptr, nullptr, DT_CONTINUE_POLL, controller, key};
     item.app_pgm_id = app_pgm_id;
     item.op_id = op_id;
@@ -2655,6 +2854,7 @@ void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
     item.owner = owner;
     item.sandbox_ctx = std::move(sandbox_ctx);
     item.read_state = read_state;
+    item.data_ready_streams = data_ready_streams;
     enqueue(std::move(item));
 }
 
@@ -4299,10 +4499,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             completed = true;
                         }
 
-                        // Dispatch stream-data-ready notifications for Http2/Http3 Qore poll ops.
-                        // Called here (on the worker) instead of the I/O thread so the I/O thread
-                        // is never blocked by Qore method invocations.
-                        if (!completed && !ex_hash) {
+                        // Dispatch stream-data-ready notifications for the operations that have a
+                        // getAndClearDataReadyStreams() method (Http3ServerPollOperation and the Qore classes that
+                        // implement it).  Called here (on the worker) instead of the I/O thread so the I/O thread
+                        // is never blocked by Qore method invocations; not called for an operation without the
+                        // method, for which it would raise a missing-method exception on every step (qore#8132)
+                        if (async_item.data_ready_streams && !completed && !ex_hash) {
                             ExceptionSink stream_xsink;
                             ValueHolder streams_val(async_item.spop_obj->evalMethod(
                                 "getAndClearDataReadyStreams", nullptr, &stream_xsink), &stream_xsink);
@@ -4336,7 +4538,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                                     }
                                 }
                             }
-                            // Method may not exist — that's fine, not all Qore poll ops have it
+#ifdef DEBUG
+                            if (stream_xsink) {
+                                qore_dbg_data_ready_streams_dropped.fetch_add(1, std::memory_order_relaxed);
+                            }
+#endif
+                            // an exception raised by the method is not the step's
                             stream_xsink.clear();
                         }
 
@@ -6373,6 +6580,11 @@ bool AsyncIoControllerPriv::cancelAndCloseOnThread(AbstractPollableIoObjectBase*
     }
 
     target->notifier->notify();
+#ifdef DEBUG
+    // a test that paused the I/O thread before the registration of an operation's wait learns that the close waits
+    // for it (qore#8092)
+    dbgNoteCloseWaitsForIoThread(thread_idx);
+#endif
 
     {
         AutoLocker al(m);
@@ -9381,6 +9593,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 // Initialize timeout and push to heap
                 if (pinfo.timeout_date_us == 0 && pinfo.timeout_us >= 0) {
                     pinfo.timeout_date_us = qore_io_timeout_date_us(now_us, pinfo.timeout_us);
+#ifdef DEBUG
+                    dbgNoteArmedDeadline(pinfo.owner, pinfo.timeout_date_us);
+#endif
                     armTimeoutHeap(t, pinfo);
                 }
                 try_queue(pinfo, false);
@@ -9760,7 +9975,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     op.spop_obj->ref();
                     call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                         op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
-                        node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id);
+                        node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
+                        node->second.hasDataReadyStreams());
                     continue;  // do NOT add to poll_results
                 }
 
@@ -9893,8 +10109,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 // and no synchronous I/O on the I/O thread.  Dispatching to a
                 // worker satisfies all three constraints regardless of whether
                 // the Qore program is trusted or sandboxed.
-                // getAndClearDataReadyStreams() is called by the worker after
-                // continuePoll() (see DT_CONTINUE_POLL handler) and dispatched
+                // getAndClearDataReadyStreams(), if the operation has it, is called by the
+                // worker after continuePoll() (see DT_CONTINUE_POLL handler) and dispatched
                 // via enqueueStreamDataDispatch() without returning to the I/O thread.
                 ensureCallDispatcher();
                 {
@@ -9911,7 +10127,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 op.spop_obj->ref();
                 call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                     op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
-                    node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id);
+                    node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
+                    node->second.hasDataReadyStreams());
                 continue;  // do NOT add to poll_results
             }
 
@@ -10147,9 +10364,17 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
                         std::string sock_hash;
                         if (needs_full_update) {
+#ifdef DEBUG
+                            // a test can delete the object waited for here (qore#8092)
+                            dbgTakeWaitRegistrationPause(key, t.thread_idx);
+#endif
                             QoreObject* poll_sock = getSocketFromPollInfo(result.new_poll_info,
                                 sock_hash, events, xsink);
-                            if (!*xsink && poll_sock) {
+                            if (!*xsink && poll_sock && sock_hash.empty()) {
+                                // the object was deleted after the step: the operation runs again, and is ended for
+                                // it (see makeSocketWaitGenerationException()), as no event comes for it (qore#8092)
+                                t.new_entry_ids.push_back(result.op_id);
+                            } else if (!*xsink && poll_sock) {
                                 pinfo.cached_sock_hash = sock_hash;
                                 pinfo.cached_events = events;
                                 pinfo.cached_sock_obj = poll_sock;
@@ -10169,10 +10394,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #if defined(__linux__) && defined(HAVE_IO_URING)
                                 if (t.loop->getIoUring()) {
                                     ExceptionSink uring_xsink;
+                                    // looked up without raising: the object can be a pollable that is not a Socket
+                                    // (an EventNotifier, a File), or deleted meanwhile (qore#8116)
                                     QoreSocketObject* so =
                                         static_cast<QoreSocketObject*>(
-                                            poll_sock->getReferencedPrivateData(
-                                                CID_SOCKET, &uring_xsink));
+                                            poll_sock->getReferencedPrivateDataIfExists(CID_SOCKET));
                                     if (so) {
                                         Http2SessionPtr h2s =
                                             so->priv->socket->priv->h2_session;
@@ -12202,65 +12428,6 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             pinfo.cleanup(xsink);
                             t.removeUnregisteredOp(cmd.continue_poll_op_id);
                         } else {
-                            // Still pending — target socket-backed Qore ops for
-                            // immediate re-poll only when there is work that the
-                            // OS readiness API may not deliver: application-level
-                            // data buffered in SSL/HTTP/2 layers (not the kernel
-                            // buffer).
-                            //
-                            // The event loop's level-triggered readiness (epoll and
-                            // kqueue) reports a writable descriptor whenever it is
-                            // waited for, also a socket whose non-blocking connect
-                            // completed, so a wait for writability sleeps on the fd
-                            // like a read wait: re-polling it at once steps the op
-                            // continuously while its peer does not read (qore#7707,
-                            // qore#7721).
-                            //
-                            // Plain read waits, including EventNotifier waits, must
-                            // sleep on the fd. Re-queuing them here turns an event
-                            // wait into a busy loop that can starve the operation
-                            // expected to make progress.
-                            if (cmd.continue_poll_result) {
-                                std::string sh;
-                                int ev = 0;
-                                ExceptionSink sh_xsink;
-                                QoreObject* poll_sock = getSocketFromPollInfo(cmd.continue_poll_result,
-                                    sh, ev, &sh_xsink);
-                                bool event_notifier = false;
-                                bool has_pending_data = false;
-                                if (poll_sock) {
-                                    ExceptionSink en_xsink;
-                                    AbstractPrivateData* en =
-                                        poll_sock->getReferencedPrivateData(CID_EVENTNOTIFIER, &en_xsink);
-                                    if (en) {
-                                        event_notifier = true;
-                                        en->deref(&en_xsink);
-                                    }
-                                    if (en_xsink) {
-                                        en_xsink.clear();
-                                    }
-
-                                    ExceptionSink pd_xsink;
-                                    AbstractPollableIoObjectBase* ps =
-                                        static_cast<AbstractPollableIoObjectBase*>(
-                                            poll_sock->getReferencedPrivateData(
-                                                CID_ABSTRACTPOLLABLEIOOBJECTBASE, &pd_xsink));
-                                    if (ps) {
-                                        has_pending_data = ps->hasPendingData();
-                                        ps->deref(&pd_xsink);
-                                    }
-                                    if (pd_xsink) {
-                                        pd_xsink.clear();
-                                    }
-                                }
-                                if (!event_notifier && !sh.empty() && has_pending_data) {
-                                    t.wake_socket_hashes.insert(sh);
-                                }
-                                if (sh_xsink) {
-                                    sh_xsink.clear();
-                                }
-                            }
-
                             releaseOpPollInfo(pinfo, xsink);
                             pinfo.poll_info = cmd.continue_poll_result;
 
@@ -12272,9 +12439,41 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             } else {
                                 std::string sock_hash;
                                 int events = 0;
+                                // taken with the lookup of the object that registers the wait, which does not raise
+                                // for a pollable object, deleted or not: a lookup of its own would cost one for every
+                                // step, and a probe for a class that the object does not have would raise and drop an
+                                // exception for every step (qore#8116)
+                                bool has_pending_data = false;
+#ifdef DEBUG
+                                // a test can delete the object waited for here (qore#8092)
+                                dbgTakeWaitRegistrationPause(it->first, t.thread_idx);
+#endif
                                 QoreObject* poll_sock = getSocketFromPollInfo(
-                                    cmd.continue_poll_result, sock_hash, events, xsink);
-                                if (!*xsink && poll_sock) {
+                                    cmd.continue_poll_result, sock_hash, events, xsink, &has_pending_data);
+                                if (!*xsink && poll_sock && sock_hash.empty()) {
+                                    // the object was deleted after the step: the operation runs again, and is ended
+                                    // for it (see makeSocketWaitGenerationException()), as no event comes for it
+                                    // (qore#8092)
+                                    t.new_entry_ids.push_back(pinfo.op_id);
+                                } else if (!*xsink && poll_sock) {
+                                    // Still pending: the operation is polled again at once only when there is work
+                                    // that the OS readiness API may not deliver: application-level data buffered in
+                                    // SSL/HTTP/2 layers (not the kernel buffer).
+                                    //
+                                    // The event loop's level-triggered readiness (epoll and kqueue) reports a
+                                    // writable descriptor whenever it is waited for, also a socket whose non-blocking
+                                    // connect completed, so a wait for writability sleeps on the fd like a read wait:
+                                    // re-polling it at once steps the op continuously while its peer does not read
+                                    // (qore#7707, qore#7721).
+                                    //
+                                    // Plain read waits, including EventNotifier waits, must sleep on the fd:
+                                    // re-queuing them here turns an event wait into a busy loop that can starve the
+                                    // operation expected to make progress.  An EventNotifier never has pending data
+                                    // (QoreEventNotifier, internal to the library, does not override
+                                    // AbstractPollableIoObjectBase::hasPendingData()), so its wait sleeps on its fd.
+                                    if (has_pending_data) {
+                                        t.wake_socket_hashes.insert(sock_hash);
+                                    }
                                     bool force_fd_reregister = hasSocketWaitGenerationChanged(pinfo,
                                         cmd.continue_poll_result);
                                     if (pinfo.spop_base) {
@@ -13331,7 +13530,9 @@ AsyncIoControllerPriv::WaitRegistration AsyncIoControllerPriv::updateEventLoopRe
     AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
         socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
     if (!s) {
-        // a deleted object; its operations are ended for it (see makeSocketWaitGenerationException())
+        // an object deleted after its lookup above: no event comes for it, as its descriptor was not registered, and
+        // its operations run again, and are ended for it (see makeSocketWaitGenerationException(), qore#8092)
+        t.wake_socket_hashes.insert(sock_hash);
         return WaitRegistration::Registered;
     }
     int fd = s->getPollableDescriptor();
@@ -13419,8 +13620,10 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
         // a different host during multi-step poll operations like OAuth2 token refresh)
         bool fd_changed = false;
         int union_events = computeEventUnion(t, sock_hash);
+        // looked up without raising: another thread can delete the object after the caller's lookup; its operations
+        // are then woken (see updateEventLoopRegistration() and applyEventUnion(), qore#8092)
         AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
-            socket->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
+            socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
         if (s) {
             // a registered descriptor is held open (see addSocketFd()), so its registration is changed on the
             // object's own descriptor, even if another thread closes the object meanwhile
@@ -13495,8 +13698,9 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
                 if (fd_it != t.registered_fds.end()) {
                     releaseFdIfOwner(t, fd_it->second, prev_sock_hash, xsink);
                 } else {
+                    // a deleted object has no descriptor to release (qore#8092)
                     AbstractPollableIoObjectBase* ps = static_cast<AbstractPollableIoObjectBase*>(
-                        prev_sock->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
+                        prev_sock->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
                     if (ps) {
                         int pfd = ps->getPollableDescriptor();
                         if (pfd >= 0) {
@@ -13529,8 +13733,10 @@ void AsyncIoControllerPriv::updateEventLoopRegistrationIntern(IoThreadContext& t
     if (rit == t.socket_refcounts.end() || rit->second == 0) {
         // First registration
         int union_events = computeEventUnion(t, sock_hash);
+        // looked up without raising: another thread can delete the object after the caller's lookup; its operations
+        // are then woken (see updateEventLoopRegistration(), qore#8092)
         AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
-            socket->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
+            socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
         if (s) {
             int fd = s->getPollableDescriptor();
             ASYNC_IO_TRACE("updateEventLoop NEW op=%llu sock='%s' fd=%d events=%d\n",
@@ -13648,16 +13854,19 @@ void AsyncIoControllerPriv::applyEventUnion(IoThreadContext& t, QoreObject* sock
                 eraseRegisteredFd(t, sock_hash);
             }
         } else {
-            // the private data of an object whose descriptor is registered is looked up without raising an exception
-            // if the object has been deleted
-            AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(fd_it != t.registered_fds.end()
-                ? socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)
-                : socket->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
-            if (!s && fd_it != t.registered_fds.end()) {
-                // the object has been deleted: its descriptor can be closed meanwhile, and its number can belong to
-                // another connection, so the registration is left as it is; it is removed when the object's last
-                // operation is unregistered
-                return;
+            // the private data is looked up without raising an exception if the object has been deleted
+            AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
+                socket->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
+            if (!s) {
+                if (fd_it != t.registered_fds.end()) {
+                    // the object has been deleted: its descriptor can be closed meanwhile, and its number can belong
+                    // to another connection, so the registration is left as it is; it is removed when the object's
+                    // last operation is unregistered
+                    return;
+                }
+                // the object was deleted before its descriptor was registered: no event comes for it, and its
+                // operations run again, and are ended for it (see makeSocketWaitGenerationException(), qore#8092)
+                t.wake_socket_hashes.insert(sock_hash);
             }
             if (s) {
                 // a registered descriptor is held open (see addSocketFd()), so it is the object's own descriptor
@@ -14372,7 +14581,7 @@ int AsyncIoControllerPriv::checkPollInfoServerSockets(const QoreHashNode* poll_i
 }
 
 QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info,
-        std::string& sock_hash, int& events, ExceptionSink* xsink) {
+        std::string& sock_hash, int& events, ExceptionSink* xsink, bool* has_pending_data) {
     if (!poll_info) {
         return nullptr;
     }
@@ -14386,11 +14595,26 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
     v = poll_info->getKeyValue("events");
     events = (int)v.getAsBigInt();
 
+    // another thread can delete the object after the step that returned it and before its wait is registered here:
+    // that is no error of this thread, whose exception would be left pending; the object is then gone without
+    // raising, and the caller re-polls the operation, which is ended for it, as one whose object was deleted while it
+    // waited (qore#8092)
     AbstractPollableIoObjectBase* s = static_cast<AbstractPollableIoObjectBase*>(
-        obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
+        obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
     if (s) {
         sock_hash = getSocketHash(s);
+        if (has_pending_data) {
+            *has_pending_data = s->hasPendingData();
+        }
         s->deref(xsink);
+    } else if (!is_pollable_object_gone(obj)) {
+        // a live object that is not pollable: the operation's error, which is raised
+        s = static_cast<AbstractPollableIoObjectBase*>(
+            obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
+        if (s) {
+            sock_hash = getSocketHash(s);
+            s->deref(xsink);
+        }
     }
 
     return obj;
@@ -14534,6 +14758,8 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
 #ifdef DEBUG
         // taken before the push, so that the thread that receives the result sees that it was taken
         const bool dbg_pause = dbgTakeDeliveryPause(DBG_PAUSE_DELIVERY);
+        // the time of the push, for dbg_get_async_io_completion_timing() (qore#7694)
+        dbgNoteCompletionEnqueued(owner);
 #endif
         // pushed with the Queue's object, as Queue::push() does: the collector then sees the references the result
         // holds (to the operation, for one), so a result left in a Queue that the operation references is collected

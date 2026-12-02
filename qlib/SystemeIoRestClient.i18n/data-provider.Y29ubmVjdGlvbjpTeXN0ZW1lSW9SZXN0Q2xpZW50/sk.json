@@ -24,7 +24,7 @@
           "message": "API kľúč Systeme.io používaný na overenie prostredníctvom hlavičky `X-API-Key`.\n\n**Ako získať svoj API kľúč:**\n1. Prihláste sa do svojho účtu Systeme.io\n2. Prejdite na **Nastavenia profilu**\n3. Prejdite do sekcie **Verejné API kľúče**\n4. Kliknite na **Vytvoriť** pre vygenerovanie nového kľúča\n5. Okamžite skopírujte kľúč (nemôže byť neskôr získaný)\n\n**Dôležité:** API kľúče sú viditeľné iba pri vytváraní. Ak stratíte kľúč, musíte ho odstrániť a vytvoriť nový."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

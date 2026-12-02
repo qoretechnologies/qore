@@ -16,7 +16,7 @@
           "message": "Adres URL schematu AsyncAPI lub ścieżka do pliku używana do walidacji odebranych danych zdarzenia SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Schemat AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nazwa kanału AsyncAPI do użycia, gdy skonfigurowana jest opcja `asyncapi`"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Kanał AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Treść żądania do wysłania wraz z żądaniem połączenia SSE; ważna tylko dla metod innych niż GET. Treść jest ponownie wysyłana przy każdym ponownym nawiązaniu połączenia"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Treść żądania"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Ustawia opcję serializacji danych"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializacja danych"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Zażądaj od serwera ponownego wysyłania zdarzeń począwszy od tego identyfikatora. Zostanie on wysłany w nagłówku `Last-Event-ID` w żądaniu połączenia do serwera SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "Ostatnie ID zdarzenia"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "Metoda HTTP do użycia dla żądania połączenia SSE; domyślnie: GET. Użyj POST dla interfejsów API wymagających treści żądania (np. interfejsy API strumieniowania OpenAI, Anthropic)"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metoda HTTP"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Dowolny token do użycia w początkowym żądaniu HTTP w celu uwierzytelnienia się na serwerze"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token autoryzacji"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Typ `token` do użycia dla nagłówka `Authorization`; ignorowane, jeśli nie ustawiono opcji `token`"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ tokena autoryzacji"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Wersja protokołu ServerSentEvent do użycia w kliencie"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "ServerSentEvent Version",
+          "source": "ServerSentEvent version",
           "message": "Wersja ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

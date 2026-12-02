@@ -1,0 +1,95 @@
+/** @page qpp_reference qpp native binding reference
+
+    The <tt>qpp</tt> preprocessor exposes C++ implementations as %Qore functions, constants, classes and typed hashes.
+    Authors edit a <tt>.qpp</tt> file. The build compiles the generated C++ wrappers and provides the generated
+    declarations to the API documentation tools.
+
+    @section qpp_function_group Functions and constants
+
+    Put free functions and constants in a Doxygen group. Inside the group, a <tt>namespace</tt> declaration records the
+    %Qore namespace for stubs and metadata. Pass the matching namespace to the generated function initializer. Start each exported declaration with a <tt>//!</tt> documentation line. Add a following Doxygen
+    block to document parameters, return values and exceptions. Declarations with code flags or domains need
+    the block so qpp can append those properties to their documentation.
+
+    @verbinclude example.qpp
+
+    The declaration is the signature seen by %Qore callers. Its body is C++ and uses the arguments converted by
+    the wrapper. With <tt>NAMED_ARGS</tt>, a caller can write <tt>Example::is_zero(value: 0)</tt>. A group can also contain
+    a documented constant such as <tt>const BufferSize = 4096;</tt>. See <tt>modules/astparser/src/ql_ast.qpp</tt>
+    for namespaced constant groups.
+
+    @section qpp_types Types, classes and methods
+
+    Use %Qore types in signatures, including <tt>*string</tt> for a string that can also be <tt>nothing</tt>,
+    <tt>list&lt;string&gt;</tt> and <tt>hash&lt;StatInfo&gt;</tt>. A <tt>hashdecl</tt> declares a named typed
+    hash. Give each field a documented %Qore type and name, followed by a semicolon. For example,
+    <tt>lib/ql_file.qpp</tt> declares <tt>hashdecl StatInfo</tt> and returns it from <tt>hstat()</tt>.
+
+    A <tt>qclass</tt> declaration introduces a builtin %Qore class. Define its methods by qualifying their name with
+    that class. Here is the class declaration from <tt>lib/QC_Mutex.qpp</tt>:
+
+    @code{.cpp}
+    qclass Mutex [dom=THREAD_CLASS; arg=SmartMutex* m; ns=Qore::Thread; vparent=AbstractSmartLock];
+    @endcode
+
+    - <tt>ns</tt> selects the public %Qore namespace. <tt>vparent</tt> names a builtin virtual base class.
+    - <tt>arg</tt> declares the private C++ data pointer available by that name in instance methods. The
+      <tt>Mutex::constructor()</tt> body attaches private data to <tt>self</tt>. Its destructor releases that data.
+      Follow the ownership conventions in @ref class_implementation.
+    - Class properties include <tt>public_members</tt>, <tt>private_members</tt>, <tt>internal_members</tt>, and
+      <tt>flags=final</tt>. See <tt>modules/astparser/src/QC_AstParser.qpp</tt> for a final module class.
+    - Method signatures support access modifiers, <tt>static</tt>, overloads and default arguments. Object parameters
+      can identify their C++ private data type, as in <tt>Socket[QoreSocketObject] socket</tt>. Check the generated
+      wrapper for the precise C++ representation and ownership of an argument.
+
+    @section qpp_properties Code flags and functional domains
+
+    Separate bracketed properties with semicolons and values within a list with commas. For example,
+    <tt>lib/ql_file.qpp</tt> declares <tt>is_file(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM]</tt>.
+
+    - <tt>dom</tt> declares the functional domains required by the operation. Spell the domain as <tt>FILESYSTEM</tt>,
+      <tt>NETWORK</tt> or <tt>PROCESS</tt> in the declaration. The generated C++ uses the corresponding <tt>QDOM_*</tt> value.
+      Apply the domain to the class or individual operation that requires it.
+    - <tt>flags</tt> accepts Qore code flag names without the <tt>QCF_</tt> prefix. For example, <tt>NAMED_ARGS</tt> exposes
+      parameter names to callers, and <tt>DEPRECATED</tt> marks a deprecated binding. The compiler uses optimization flags
+      such as <tt>PURE</tt> and <tt>TOTAL</tt> when compiling callers. See the language reference for their contracts.
+    - A function or method marked <tt>doconly</tt> contributes documentation without generating a callable wrapper.
+
+    Ordinary C++ helpers and includes can live alongside the bindings. Keep feature-dependent C++ inside the
+    implementation body when the %Qore signature is available on all builds. Report runtime exceptions through
+    <tt>xsink</tt> and return a value appropriate to the wrapper, as in @ref function_return_value.
+
+    @section qpp_directives Initialization and symbolic defaults
+
+    Use <tt>//! &#64;qppval: key=expression</tt> to map a Qore default-value name to its C++ expression during
+    wrapper generation. A key has one definition. For example, <tt>lib/ql_crypto.qpp</tt> maps
+    <tt>Qore::DefaultIV</tt> to <tt>DefaultIV->refSelf()</tt>. A line of the form
+    <tt>//! &#64;qppinit: statement</tt> contributes C++ code to a generated initialization routine. These
+    directives are separate from the documentation of the following declaration.
+
+    @section qpp_generation Generating and building the outputs
+
+    With a single <tt>example.qpp</tt> input and no output switches, qpp writes <tt>example.cpp</tt> and
+    <tt>example.dox.h</tt> alongside the input. From a directory containing <tt>example.qpp</tt>, generate the wrappers and inspect the public declarations with:
+
+    @code{.sh}
+    qpp -o example.cpp -d example.dox.h -m example.meta.json -s example.stub.qc example.qpp
+    @endcode
+
+    - <tt>-o</tt> names the C++ output and <tt>-d</tt> names the Doxygen declarations. By default qpp writes
+      <tt>example.cpp</tt> and <tt>example.dox.h</tt> beside the input.
+    - <tt>-m</tt> writes JSON API metadata. <tt>--api-metadata</tt> writes the metadata used for the builtin API
+      identity, omitting documentation and source path information. <tt>-s</tt> writes a %Qore compile-time stub.
+    - <tt>-j</tt> selects a Java documentation output directory. <tt>-u</tt> selects a QUnit output file.
+    - <tt>-D name</tt> defines a preprocessor name for qpp. <tt>--file-prefix-map=OLD=NEW</tt> rewrites
+      emitted source paths. <tt>-t file</tt> processes Qore-format documentation tables and <tt>-T</tt> makes table
+      issues errors. Run <tt>qpp --help</tt> for the full option syntax.
+    - The <tt>//! @@qppval: name=expression</tt> directive maps a named value to a C++ expression during
+      generation. <tt>//! @@qppinit: code</tt> adds C++ to generated constant initialization.
+      See <tt>lib/ql_crypto.qpp</tt> for examples.
+
+    In a CMake module, <tt>qore_wrap_qpp_value(cpp_sources example.qpp)</tt> adds a generation rule and appends
+    the generated C++ to <tt>cpp_sources</tt>. Its <tt>DOXLIST</tt>, <tt>METALIST</tt>, <tt>STUBLIST</tt> and <tt>APILIST</tt> arguments name
+    additional output lists. Compile the generated C++ into the module and call its generated initialization
+    functions from module initialization to register the bindings. See @ref qore_cmake and @ref qore_modules.
+*/

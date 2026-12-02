@@ -508,10 +508,13 @@ unsigned QorePosixTzRule::getYearTransitions(int year, YearTransition (&trans)[2
     return 0;
 }
 
-int QorePosixTzRule::getUTCOffset(int64 epoch_offset, bool& is_dst, const char*& zone_name, uint64_t* since)
-        const {
+int QorePosixTzRule::getUTCOffset(int64 epoch_offset, bool& is_dst, const char*& zone_name, uint64_t* since,
+        QoreUTCOffsetSpan* span) const {
     bool dst = false;
     uint64_t since_transition = UINT64_MAX;
+    // the time to the nearest transition examined that is after the time, if any
+    uint64_t until_transition = UINT64_MAX;
+    bool next_found = false;
     if (has_dst) {
         // the Gregorian calendar repeats every 400 years, so the rule gives the same result for the equivalent time
         // from 1970 to 2370, for which no calculation can overflow
@@ -541,6 +544,12 @@ int QorePosixTzRule::getUTCOffset(int64 epoch_offset, bool& is_dst, const char*&
                         dst = trans[i - 1].dst;
                         since_transition = static_cast<uint64_t>(t - trans[i - 1].time);
                         found = true;
+                    } else {
+                        uint64_t until = static_cast<uint64_t>(trans[i - 1].time - t);
+                        if (until < until_transition) {
+                            until_transition = until;
+                        }
+                        next_found = true;
                     }
                 }
             }
@@ -549,6 +558,13 @@ int QorePosixTzRule::getUTCOffset(int64 epoch_offset, bool& is_dst, const char*&
     }
     if (since) {
         *since = since_transition;
+    }
+    if (span) {
+        // a year with daylight saving time all year has no transition, but the years around it can have: not known
+        span->since = (since_transition == UINT64_MAX && has_dst) ? 0 : since_transition;
+        // the transitions after the time that were examined include the next one, as those of the next year are
+        // examined first; if none was, it is not known
+        span->until = has_dst ? (next_found ? until_transition : 0) : UINT64_MAX;
     }
     is_dst = dst;
     zone_name = dst ? dst_name.c_str() : std_name.c_str();
@@ -978,32 +994,49 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::processFile(const char* fn, boo
 }
 #endif
 
-int QoreZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*& zone_name) const {
+int QoreZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*& zone_name,
+        QoreUTCOffsetSpan* span) const {
     assert(!tti.empty());
     const QoreTransitionInfo* type;
     if (QoreDSTTransitions.empty()) {
         // RFC 9636 section 3.2: without transitions, local time is given by the footer TZ string if present and
         // nonempty, otherwise by time type 0
         if (footer) {
-            return footer->getUTCOffset(epoch_offset, is_dst, zone_name);
+            return footer->getUTCOffset(epoch_offset, is_dst, zone_name, nullptr, span);
         }
         type = &tti[0];
+        if (span) {
+            span->since = UINT64_MAX;
+            span->until = UINT64_MAX;
+        }
     } else if (epoch_offset < QoreDSTTransitions.front().time) {
         // local time before the first transition is given by time type 0
         type = &tti[0];
+        if (span) {
+            span->since = UINT64_MAX;
+            span->until = static_cast<uint64_t>(QoreDSTTransitions.front().time) - static_cast<uint64_t>(epoch_offset);
+        }
     } else if (footer && epoch_offset >= QoreDSTTransitions.back().time) {
         // local time on or after the last transition is given by the footer TZ string if present and nonempty
         uint64_t since;
-        int offset = footer->getUTCOffset(epoch_offset, is_dst, zone_name, &since);
+        int offset = footer->getUTCOffset(epoch_offset, is_dst, zone_name, &since, span);
         // the TZ string must be consistent with the last transition (RFC 9636 section 3.3); if it is not, the type of
         // the last transition applies up to the first transition of the rule after it, as in the reference
         // implementation
         uint64_t since_last = static_cast<uint64_t>(epoch_offset)
             - static_cast<uint64_t>(QoreDSTTransitions.back().time);
         if (since == UINT64_MAX || since < since_last) {
+            // the UTC offset can have changed at the last transition
+            if (span && span->since > since_last) {
+                span->since = since_last;
+            }
             return offset;
         }
         type = QoreDSTTransitions.back().trans;
+        if (span) {
+            span->since = since_last;
+            span->until = 0;
+        }
     } else {
         // the type of a transition applies from its time up to, but not including, the next transition time; after
         // the last transition of a file without a footer TZ string, local time is unspecified, and the type of the
@@ -1014,6 +1047,12 @@ int QoreZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*
             });
         assert(i != QoreDSTTransitions.begin());
         type = (i - 1)->trans;
+        if (span) {
+            span->since = static_cast<uint64_t>(epoch_offset) - static_cast<uint64_t>((i - 1)->time);
+            span->until = i == QoreDSTTransitions.end()
+                ? UINT64_MAX
+                : static_cast<uint64_t>(i->time) - static_cast<uint64_t>(epoch_offset);
+        }
     }
     assert(type);
     is_dst = type->isdst;
@@ -2007,7 +2046,13 @@ QoreWindowsZoneInfo::QoreWindowsZoneInfo(const char* n_name, ExceptionSink* xsin
     //printd(5, "QoreWindowsZoneInfo::QoreWindowsZoneInfo(%s) utcoff: %d has_dst: %d dst_off: %d\n", n_name, utcoff, has_dst, dst_off);
 }
 
-int QoreWindowsZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*& zone_name) const {
+int QoreWindowsZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*& zone_name,
+        QoreUTCOffsetSpan* span) const {
+    if (span) {
+        // the transitions are not given: not known with daylight saving time
+        span->since = has_dst ? 0 : UINT64_MAX;
+        span->until = span->since;
+    }
     if (has_dst) {
         int64 dst, std;
         qore_simple_tm tm;
@@ -2795,8 +2840,10 @@ QoreAliasZoneInfo::QoreAliasZoneInfo(const std::string& n_name, const AbstractQo
     has_dst = AbstractQoreZoneInfo::hasDST(target);
 }
 
-int QoreAliasZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const {
-    return AbstractQoreZoneInfo::getUTCOffset(target, epoch_offset, is_dst, zone_name);
+int QoreAliasZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+        QoreUTCOffsetSpan* span) const {
+    assert(target);
+    return target->getUTCOffset(epoch_offset, is_dst, zone_name, span);
 }
 
 //! the governing restrictions of the code that loads a zone, resolved before the lock is taken

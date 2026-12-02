@@ -52,7 +52,7 @@
           "message": "Establece la opción de serialización de datos"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serialización de datos"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "¿Generar eventos para las pulsaciones WebSocket?"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.display_name": {
-          "source": "Raise Ping Events?",
+          "source": "Raise ping events?",
           "message": "¿Generar eventos de pulsación?"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Cualquier token que usar en la solicitud HTTP inicial para autenticarse con el servidor"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token de autorización"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.short_desc": {
@@ -100,7 +100,7 @@
           "message": "El tipo de `token` que se utilizará para el encabezado `Authorization`; se ignora si no se ha configurado la opción `token`"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Tipo de token de autorización"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -120,7 +120,7 @@
           "message": "La versión del protocolo WebSocket que utilizará el cliente"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.display_name": {
-          "source": "WebSocket Version",
+          "source": "WebSocket version",
           "message": "Versión WebSocket"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.short_desc": {

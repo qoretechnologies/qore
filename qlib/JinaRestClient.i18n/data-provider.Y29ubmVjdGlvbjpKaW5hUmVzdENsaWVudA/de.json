@@ -20,7 +20,7 @@
           "message": "Die zu verwendende API-Version."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API-Version"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Der Jina AI API-Schlüssel für die Bearer-Authentifizierung. Holen Sie sich einen Schlüssel im [Jina AI-Dashboard](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Das Jina AI-Embedding-Modell, das von Embedding-Clients verwendet wird, wenn diese Verbindung für Embeddings ausgewählt ist; wird als Parameter `model` an den `/embeddings`-Endpunkt gesendet.\n\nBeispielwerte: `jina-embeddings-v3` (mehrsprachig, auf Aufgaben ausgerichtet; Standard), `jina-embeddings-v2-base-en` (englischspezifisch v2), `jina-embeddings-v2-base-code` (code-spezialisiert)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Embedding-Modell"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Das Jina AI-Reranking-Modell, das von Reranking-Clients verwendet wird, wenn diese Verbindung für Reranking ausgewählt ist; wird als Parameter `model` an den `/rerank`-Endpunkt gesendet.\n\nReranking-Modelle bilden eine separate Familie von Embedding-Modellen und sind nicht austauschbar.\n\nBeispielwerte: `jina-reranker-v2-base-multilingual` (mehrsprachig, Cross-Encoder; Standard), `jina-colbert-v2` (späte Interaktion, mehrere Vektoren)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Reranking-Modell"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

@@ -16,8 +16,8 @@
           "message": "A connection to an IMAP4rev1 server for reading and managing email.\n\nIMAP keeps messages on the server, so mail can be searched, retrieved, flagged, and moved without downloading and deleting it. This is the standard way to integrate with email providers that do not publish their own API"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
-          "message": "Auth Mechanism"
+          "source": "Auth mechanism",
+          "message": "Auth mechanism"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
           "source": "Forces a specific SASL authentication mechanism",
@@ -60,8 +60,8 @@
           "message": "OAuth2 bearer-token authentication with SASL `OAUTHBEARER` ([RFC 7628](https://datatracker.ietf.org/doc/html/rfc7628)); requires the `token` option"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
-          "message": "Connect Timeout"
+          "source": "Connect timeout",
+          "message": "Connect timeout"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
           "source": "The connect timeout in milliseconds",
@@ -72,8 +72,8 @@
           "message": "The connect timeout in milliseconds"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
-          "message": "I/O Timeout"
+          "source": "I/O timeout",
+          "message": "I/O timeout"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
           "source": "The I/O timeout in milliseconds",
@@ -84,8 +84,8 @@
           "message": "The I/O timeout in milliseconds"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
-          "message": "Maximum Response Size"
+          "source": "Maximum response size",
+          "message": "Maximum response size"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
           "source": "The maximum accepted size of a single IMAP response in bytes",
@@ -120,8 +120,8 @@
           "message": "Issue the `STARTTLS` command after connecting with insecure connections; ignored when the `imaps` scheme is used, since that connection is already secure"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
-          "message": "Authorization Token"
+          "source": "Authorization token",
+          "message": "Authorization token"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
           "source": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",

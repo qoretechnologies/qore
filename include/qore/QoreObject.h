@@ -699,6 +699,8 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
     */
     DLLEXPORT QoreValue evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
             const QoreListNode* args, ExceptionSink* xsink);
@@ -708,6 +710,8 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
 
         @since %Qore 0.9
     */
@@ -737,6 +741,8 @@ public:
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
 
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
+
         @since %Qore 0.9
     */
     DLLEXPORT static QoreValue evalStaticMethodVariant(const QoreMethod& method,
@@ -747,6 +753,8 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
 
         @since %Qore 0.9
     */

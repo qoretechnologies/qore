@@ -471,6 +471,9 @@ public:
         AsyncIoSandboxContext release_ctx;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
+        //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
+        //! (see PollInfo::hasDataReadyStreams())
+        bool data_ready_streams = false;
         //! For DT_CONTINUE_POLL: the ID of the operation in the I/O thread's cache; see OpCache
         uint64_t op_id = 0;
         //! For DT_ABORT: the task in native_task delivers the result after abort() (see
@@ -563,11 +566,15 @@ public:
         @param owner optional owner identifier for per-owner flush tracking
         @param read_state if true, the worker reads the operation's state with getState() after continuePoll() and
         sends it back with the result, for the operation's state events
+        @param app_pgm_id the application that the operation is for
+        @param data_ready_streams if true, the worker calls getAndClearDataReadyStreams() after a step that leaves the
+        operation pending and dispatches onStreamData() for the streams that it returns (see
+        AsyncIoControllerPriv::PollInfo::hasDataReadyStreams())
     */
     DLLLOCAL void dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
-        bool read_state = false, qore_program_id_t app_pgm_id = 0);
+        bool read_state = false, qore_program_id_t app_pgm_id = 0, bool data_ready_streams = false);
 
     //! Dispatch onStreamData(stream_key) asynchronously (fire-and-forget)
     /** Called by the I/O thread after stream data arrives.
@@ -1987,6 +1994,9 @@ private:
             items, so that the operations that never push items (most of them) do not pay for the lookup.
         */
         int8_t poll_complete = -1;
+        //! Whether the class of the operation has a getAndClearDataReadyStreams() method that a callback worker can
+        //! call: -1 = not looked up yet, 0 = no, 1 = yes; see hasDataReadyStreams()
+        int8_t data_ready_streams = -1;
         //! True once a terminal completion (goal/timeout/cancel/error) has been
         //! committed for delivery to \c queue / onComplete.  Enforces the
         //! deliver-exactly-once invariant: every PollInfo that owns a result
@@ -2072,6 +2082,17 @@ private:
 
         //! Clean up all references
         DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+        //! Returns true if the class of the operation has a getAndClearDataReadyStreams() method that the callback
+        //! worker that runs the operation's steps can call (qore#8132)
+        /** The worker calls the method after each step that leaves the operation pending, and dispatches
+            onStreamData() for each stream key that it returns (Http3ServerPollOperation and the Qore classes that
+            implement the method).  The method is looked up as a caller outside the class hierarchy finds it (a
+            public method; see qore_class_private::runtimeHasCallableMethod()), by the I/O thread, once per
+            operation, the first time a step of the operation is dispatched to a worker, so that a step of an
+            operation without the method does not raise and drop a missing-method exception.
+        */
+        DLLLOCAL bool hasDataReadyStreams();
     };
 
     //! Shared completion state for cross-thread async I/O commands.
@@ -3189,6 +3210,32 @@ public:
     //! Debug-only: waits until the pause taken by dbgTakeDeliveryPause() is ended
     DLLLOCAL static void dbgWaitAfterDelivery(DbgPausePoint point);
 
+    //! Debug-only: records the deadline that the controller armed for the timeout of the operation with the owner
+    //! @p owner (a monotonic-clock time in microseconds; see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us);
+
+    //! Debug-only: records that the controller is pushing the completion of the operation with the owner @p owner to
+    //! its result Queue now (see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteCompletionEnqueued(const std::string& owner);
+
+    //! Debug-only: returns the timing that the controller recorded for the operation with the owner @p owner, if it
+    //! has recorded any (qore#7694)
+    /** The armed deadline of the operation's timeout and the time at which its completion was pushed to its result
+        Queue, on the monotonic clock of the controller (the one of clock_get_monotonic_us()), in microseconds.  A
+        waiter that returns long after the operation's timeout can compare its own return time with the two to tell
+        a completion that the controller enqueued late from a waiter that was resumed late.  The controller keeps the
+        timing of the last 4096 operations that armed a deadline; owners that are used by more than one operation hold
+        the timing of the last.
+
+        @param owner the owner that the operation was submitted with
+        @param armed_deadline_us set to the armed deadline of the operation's timeout, 0 if none was armed
+        @param enqueued_us set to the time of the push of the completion, 0 if it has not been pushed
+
+        @return true if the controller has timing for the owner
+    */
+    DLLLOCAL static bool dbgGetCompletionTiming(const std::string& owner, int64& armed_deadline_us,
+        int64& enqueued_us);
+
     //! Debug-only: the points of the cancellation of a Program's operations at which a test can pause (qore#6703)
     enum DbgCancelPausePoint : int {
         //! a callback worker that has taken a step of an operation (continuePoll()) waits before it enters the
@@ -3236,6 +3283,34 @@ public:
 
     //! Debug-only: records that a requested point was reached, without pausing; for a thread that holds a lock
     DLLLOCAL static void dbgNoteCancelPoint(int point);
+
+    //! Debug-only: makes the next I/O thread that registers the wait of an operation whose key contains
+    //! @p key_part, after a step of the operation asked to wait again, pause before it looks up the object waited for
+    //! (qore#8092)
+    /** Called by the dbg_async_io_pause_wait_registration() test hook, so that a test can delete the object between
+        the step and the registration of its wait; with @p key_part = nullptr, the pause is ended (or cancelled if not
+        taken yet)
+
+        @return with @p key_part = nullptr: true if a thread took the pause since it was requested; false otherwise
+    */
+    DLLLOCAL static bool dbgPauseWaitRegistration(const char* key_part);
+
+    //! Debug-only: waits until a thread has taken the pause requested by dbgPauseWaitRegistration(); returns false if
+    //! none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationPaused(int timeout_ms);
+
+    //! Debug-only: pauses the calling I/O thread if a pause was requested by dbgPauseWaitRegistration() for an
+    //! operation whose key contains its key part, until the pause is ended
+    DLLLOCAL static void dbgTakeWaitRegistrationPause(const std::string& key, int thread_idx);
+
+    //! Debug-only: waits until a close of a socket waits for the I/O thread that took the pause requested by
+    //! dbgPauseWaitRegistration() (the close of a socket that is deleted, whose private data is gone then); returns
+    //! false if none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationCloseWaits(int timeout_ms);
+
+    //! Debug-only: records that a close of a socket waits for the given I/O thread (see
+    //! dbgWaitWaitRegistrationCloseWaits())
+    DLLLOCAL static void dbgNoteCloseWaitsForIoThread(int thread_idx);
 
     //! Debug-only: sets the idle period before an I/O thread stops, in microseconds; negative for the default
     DLLLOCAL static void dbgSetAutostopGrace(int64 us);
@@ -3903,8 +3978,16 @@ private:
     }
 
     //! Get socket and poll info from a SocketPollInfo hash
+    /** @return the object waited for, if any; \a sock_hash is left empty with no exception if the object was deleted,
+        is being deleted (its destructor runs, and its builtin class has freed its private data, qore#8116) or is a
+        Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
+        makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
+
+        @param has_pending_data if not nullptr, set to AbstractPollableIoObjectBase::hasPendingData() of the object if
+        \a sock_hash is set, otherwise left unchanged; taken with the same lookup (qore#8116)
+    */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
-        int& events, ExceptionSink* xsink);
+        int& events, ExceptionSink* xsink, bool* has_pending_data = nullptr);
 
     //! Refuses the connection socket of a server in the poll info that an operation's step returned (qore#7338)
     /** Called on the worker that ran the step, with the submitter's sandbox context applied: the socket and the

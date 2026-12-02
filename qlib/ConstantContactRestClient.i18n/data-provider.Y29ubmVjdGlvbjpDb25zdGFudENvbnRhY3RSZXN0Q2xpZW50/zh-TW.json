@@ -16,7 +16,7 @@
           "message": "用於 Bearer 權杖驗證的 Constant Contact API 金鑰或存取權杖，可取代 OAuth2"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key / Access Token",
+          "source": "API key / access token",
           "message": "API 金鑰 / 存取權杖"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

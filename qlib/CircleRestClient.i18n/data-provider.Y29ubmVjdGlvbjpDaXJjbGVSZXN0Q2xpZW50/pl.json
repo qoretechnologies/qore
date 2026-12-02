@@ -24,7 +24,7 @@
           "message": "Token API Circle używany do uwierzytelniania typu Bearer.\n\n**Aby uzyskać token API:**\n1. Zaloguj się do swojej społeczności Circle jako administrator\n2. Kliknij na swoją społeczność w lewym górnym rogu\n3. Wybierz opcję **Developer** > **Tokens**\n4. Kliknij **Create Token** i wybierz **Admin V2**\n\n**Uwaga:** Dostęp do API wymaga planu Business lub wyższego.\n\nLimit szybkości: 2 000 żądań co 5 minut na IP"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -15,7 +15,7 @@
 
 %exec-class UnionComparisonsPart3
 
-#! runs part 3 of 4 of the cases of UnionComparisonsBase: the or-nothing cases in every execution mode
+#! runs part 3 of 6 of the cases of UnionComparisonsBase: the or-nothing cases in the AST, IR and JIT modes
 class UnionComparisonsPart3 inherits UnionComparisonsBase {
     constructor() : UnionComparisonsBase("UnionComparisonsPart3", 3) {
     }

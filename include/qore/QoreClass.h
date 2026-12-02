@@ -751,6 +751,13 @@ public:
     //! sets the final flag of the class
     DLLEXPORT void setFinal();
 
+    //! sets the deprecated flag of the class
+    /** A reference to a deprecated class in parsed code raises a \c deprecated parse warning
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setDeprecated();
+
     //! returns true if the member is private
     /**
         @param str the member name to check
@@ -822,7 +829,8 @@ public:
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed.
 
-        @param mv the constructor variant to use; must belong to a constructor method of the current class
+        @param mv the constructor variant to use; must belong to a constructor method of the current class; if nullptr,
+        the call selects the variant for the arguments, as execConstructor() does
         @param args the arguments for the method
         @param xsink Qore-language exception information is added here
 
@@ -927,6 +935,11 @@ public:
     /** @since %Qore 0.9
     */
     DLLEXPORT bool isFinal() const;
+
+    //! returns true if the class is deprecated
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool isDeprecated() const;
 
     //! returns true if the class has been injected as a dependency injection
     /** @since %Qore 0.9

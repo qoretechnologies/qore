@@ -48,7 +48,11 @@ public:
 
 protected:
     //! Sets the layout; called with the lock held, once the layout was marked (qore#7882)
-    DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout);
+    /** @param new_llp the private data of a pattern layout, taken if the layout is set
+        @param displaced set to the layout that the member held, which the caller releases after the lock (qore#7950)
+    */
+    DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
+            ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced);
 
     //! Adds the layout; called with the lock held (qore#7848)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const override {

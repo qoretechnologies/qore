@@ -73,21 +73,21 @@ class CMakeGenericGenerationTest inherits CMakeBuildHelpersTestBase::GenericQccO
         string link_stamp_before = read(build_dir + "/linked.qo.content.stamp");
         string generation_before = generation_text;
         run(sprintf("cmake -E touch %s", provider));
-        string generation_no_op = run(buildCommand(build_dir));
+        string generation_no_op = runBuild(project.root, buildCommand(build_dir));
         assertEq(generation_before, read(generation_map),
             "a timestamp-only source change publishes the same generations: "
                 + generation_no_op);
         assertEq(link_stamp_before, read(build_dir + "/linked.qo.content.stamp"),
             "an unchanged generation does not relink: " + generation_no_op);
         write(provider, read(provider) + "# generation map change\n");
-        string generation_change = run(buildCommand(build_dir));
+        string generation_change = runBuild(project.root, buildCommand(build_dir));
         assertNeq(generation_before, read(generation_map),
             "a source change publishes a new generation: " + generation_change);
 
         string link_content_stamp = read(build_dir + "/linked.qo.content.stamp");
         string provider_body = read(provider);
         write(provider, provider_body);
-        string same_content = run(buildCommand(build_dir));
+        string same_content = runBuild(project.root, buildCommand(build_dir));
         assertEq(link_content_stamp, read(build_dir + "/linked.qo.content.stamp"),
             "same-content source mtime rebuild does not relink aggregate: " + same_content);
     }

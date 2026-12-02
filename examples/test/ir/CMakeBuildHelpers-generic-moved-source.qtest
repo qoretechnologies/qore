@@ -63,7 +63,7 @@ class CMakeGenericMovedSourceTest inherits CMakeBuildHelpersTestBase::GenericQcc
         # is rebuilt exactly once.
         requireQccTestHooks();
         # qcc's input validation hook moves the provider exactly between its parse and its publication
-        string contract_change = run(sprintf(
+        string contract_change = runBuild(project.root, sprintf(
             "QORE_QCC_TEST_INPUT_VALIDATION_MARKER=%s "
             "QORE_QCC_TEST_INPUT_VALIDATION_SOURCE=%s "
             "QORE_QCC_TEST_INPUT_VALIDATION_COMMAND=%s "
@@ -108,7 +108,7 @@ class CMakeGenericMovedSourceTest inherits CMakeBuildHelpersTestBase::GenericQcc
         write(aba_provider_copy, aba_provider);
         write(aba_transient_copy, aba_transient_provider);
         # A -> B right after qcc's input snapshot, B -> A at its input validation, each by qcc's own test hook
-        string aba_change = run(sprintf(
+        string aba_change = runBuild(project.root, sprintf(
             "QORE_QCC_TEST_AFTER_INPUT_SNAPSHOT_MARKER=%s "
             "QORE_QCC_TEST_AFTER_INPUT_SNAPSHOT_SOURCE=%s "
             "QORE_QCC_TEST_AFTER_INPUT_SNAPSHOT_COMMAND=%s "

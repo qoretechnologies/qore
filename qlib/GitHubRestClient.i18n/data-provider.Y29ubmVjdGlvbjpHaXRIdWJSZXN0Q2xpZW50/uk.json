@@ -20,7 +20,7 @@
           "message": "особистий токен GitHub, що надсилається як носій токена.\n\n**Щоб отримати:** **Налаштування > Розробницькі налаштування > Особисті токени**. Тонкий токен має обмежений доступ до вибраних репозиторіїв і дозволів і є вужчим вибором; класичний токен використовує обмеження, такі як `repo`.\n\nЗалиште це порожнім, щоб використовувати потік OAuth2."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Токен доступу"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

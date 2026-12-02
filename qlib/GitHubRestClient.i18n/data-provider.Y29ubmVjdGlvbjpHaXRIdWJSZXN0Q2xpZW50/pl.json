@@ -20,7 +20,7 @@
           "message": "Token dostępu osobistego do GitHub, wysyłany jako token nośnikowy.\n\n**Aby go uzyskać:** **Ustawienia > Ustawienia deweloperskie > Tokeny dostępu osobistego**. Token szczegółowy jest ograniczony do wybranych repozytoriów i uprawnień i jest węższym wyborem; klasyczny token używa zakresów takich jak `repo`.\n\nZostaw to puste, aby użyć przepływu OAuth2."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Token dostępu"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

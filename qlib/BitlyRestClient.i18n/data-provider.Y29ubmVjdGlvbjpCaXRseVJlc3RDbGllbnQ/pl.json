@@ -16,7 +16,7 @@
           "message": "Token dostępu do interfejsu API Bitly używany do uwierzytelniania typu Bearer.\n\n**Aby uzyskać token dostępu:**\n1. Zaloguj się na swoje konto Bitly\n2. Przejdź do **Ustawienia** > **Ustawienia dewelopera** > **API**\n3. Wygeneruj nowy token dostępu\n\nLimit szybkości: 5 połączeń równoległych, limity godzinne i miesięczne zależą od planu"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Token dostępu do interfejsu API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

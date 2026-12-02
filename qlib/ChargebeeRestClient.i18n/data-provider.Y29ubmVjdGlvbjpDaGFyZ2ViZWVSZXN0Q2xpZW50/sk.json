@@ -24,7 +24,7 @@
           "message": "Kľúč API Chargebee používaný ako používateľské meno pri HTTP Basic Auth.\n\n**Ako získať kľúč API:**\n1. Prihláste sa do svojej stránky Chargebee\n2. Choďte na Nastavenia > Konfigurácia Chargebee > Kľúče API (pod API a Webhooks)\n3. Skopírujte existujúci kľúč API alebo vytvorte nový\n\n**Poznámka:** Používajte kľúče testovacej stránky pre vývoj a kľúče živej stránky pre produkčné prostredie."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Názov vášho Chargebee miesta. Toto je poddoména vašej adresy Chargebee.\n\nNapríklad, ak je vaša adresa Chargebee https://acme-test.chargebee.com, názov miesta je 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Názov miesta"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

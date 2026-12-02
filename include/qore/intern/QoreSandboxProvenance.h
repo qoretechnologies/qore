@@ -416,6 +416,9 @@ DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCa
 //! sandboxes of its creator, so that it records no provenance (qore#7882): a walk of the host follows the object that
 //! it is bound to (see QoreRegisteredGraphMarker::skipsBoundObject())
 DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref);
+//! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
+//! qore_get_call_reference_provenance() would return them; takes no reference
+DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

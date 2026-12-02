@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires Util
 %requires QUnit
+%requires FsUtil
 
 %exec-class DirTest
 
@@ -17,6 +18,9 @@ class DirTest inherits QUnit::Test {
         addTestCase("Dir typed listing", \typedListingTest());
         addTestCase("issue3192 test", \issue3192Test());
         addTestCase("DirStatInfo inherits StatInfo", \dirStatInfoTest());
+        addTestCase("Dir error paths", \errorPathTest());
+        addTestCase("Dir listing cancelled partway", \cancelledListingTest());
+        addTestCase("Dir listing regex error partway", \regexMatchErrorTest());
         set_return_value(main());
     }
 
@@ -250,5 +254,122 @@ class DirTest inherits QUnit::Test {
         assertEq("hash<DirStatInfo>", entry.fullType());
         assertEq(Type::Date, entry.mtime.type());
         assertTrue(exists entry.size);
+    }
+
+    #! the listing and status methods raise their exceptions with no result (qore#3037)
+    errorPathTest() {
+        string missing = tmp_location() + DirSep + "qoretest-missing-" + get_random_string();
+        Dir d();
+        assertEq(False, d.chdir(missing));
+
+        assertThrows("DIR-READ-FAILURE", sub () { d.list(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listNames(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listInfo(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listFiles(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listFileInfo(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listDirs(); });
+        assertThrows("DIR-READ-FAILURE", sub () { d.listDirInfo(); });
+        assertThrows("DIR-STAT-FAILURE", sub () { d.stat(); });
+        assertThrows("DIR-HSTAT-FAILURE", sub () { d.hstat(); });
+%ifdef HAVE_STATVFS
+        assertThrows("DIR-STATVFS-FAILURE", sub () { d.statvfs(); });
+%endif
+
+        # an invalid regular expression is raised before the directory is read
+        Dir cwd();
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { cwd.list("("); });
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { cwd.listFiles("(", 0, True); });
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { cwd.listDirInfo("(", 0); });
+    }
+
+    #! a listing that is cancelled after entries were added to it raises the cancellation with no result (qore#3037)
+    cancelledListingTest() {
+%ifdef Windows
+        testSkip("skipping because the test is being run on Windows");
+%endif
+        # removed with everything in it when the test case ends
+        TmpDir tmp("qore-dir-test-");
+        string tmpdirPath = tmp.path;
+        Dir d();
+        assertTrue(d.chdir(tmpdirPath));
+
+        # more entries than the listing reads before it checks for cancellation
+        for (int i = 0; i < 250; ++i) {
+            File f();
+            f.open2(tmpdirPath + DirSep + sprintf("f%03d", i), O_CREAT | O_WRONLY | O_TRUNC);
+        }
+        assertEq(250, d.list().size());
+
+        Queue q();
+        Queue results();
+        code<nothing()> lister = sub () {
+            # the outcomes, which are always reported, also when the thread fails; the request is cleared first, as
+            # the push is a check point
+            list<string> r = ();
+            on_exit {
+                clear_thread_cancel();
+                results.push(r);
+            }
+            try {
+                # returns when the thread is cancelled
+                q.get();
+                r += "not cancelled";
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                r += ex.err;
+            }
+            # the request stays in effect until it is cleared: each listing raises it partway; with no loop here, as a
+            # loop is a check point too
+            r += tryListing(sub () { d.list(); });
+            r += tryListing(sub () { d.listInfo(); });
+            r += tryListing(sub () { d.listFiles(True); });
+        };
+        int tid = background lister();
+        assertTrue(cancel_thread(tid));
+        assertEq(("THREAD-CANCELLED", "THREAD-CANCELLED: listing", "THREAD-CANCELLED: listing",
+            "THREAD-CANCELLED: listing"), results.get());
+        # the listing is complete again after the request was cleared
+        assertEq(250, d.listInfo().size());
+    }
+
+    #! returns the outcome of a listing that is expected to be cancelled
+    static string tryListing(code<nothing()> listing) {
+        try {
+            listing();
+            return "no exception";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc =~ /directory listing/ ? "listing" : ex.desc);
+        }
+    }
+
+    #! a regular expression match that fails after entries were added to the listing raises its error with no result
+    #! (qore#3037)
+    regexMatchErrorTest() {
+%ifdef Windows
+        testSkip("skipping because the test is being run on Windows");
+%endif
+        # removed with everything in it when the test case ends
+        TmpDir tmp("qore-dir-test-");
+        string tmpdirPath = tmp.path;
+        Dir d("UTF-8");
+        assertTrue(d.chdir(tmpdirPath));
+
+        for (int i = 0; i < 50; ++i) {
+            File f();
+            f.open2(tmpdirPath + DirSep + sprintf("f%03d", i), O_CREAT | O_WRONLY | O_TRUNC);
+        }
+        # an entry whose name is not valid UTF-8; APFS rejects such names
+        int rc = system(sprintf("touch '%s/'\"$(printf '\\377')\" 2>/dev/null", tmpdirPath));
+        if (rc && PlatformOS == "Darwin") {
+            testSkip("the filesystem does not accept file names that are not valid UTF-8");
+        }
+        assertEq(0, rc);
+        assertEq(51, d.list().size());
+
+        # the match of its name fails with the entries read before it, if any, already added: the order of the entries
+        # depends on the filesystem
+        assertThrows("INVALID-ENCODING", "not valid UTF-8", sub () { d.listFiles("^f", 0, True); });
+        assertThrows("INVALID-ENCODING", "not valid UTF-8", sub () { d.listNames("^f"); });
+        assertThrows("INVALID-ENCODING", "not valid UTF-8", sub () { d.listDirInfo("^f"); });
     }
 }

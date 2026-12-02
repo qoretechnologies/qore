@@ -7,6 +7,7 @@
 
 sub probe() {
     printf("%y %y %y\n", TzAmbient::dates(), TzLiteralOrder::before(), TzLiteralOrder::after());
+    printf("%y\n", TzAmbient::containers());
 }
 
 probe();

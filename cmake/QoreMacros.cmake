@@ -498,10 +498,23 @@ function(QORE_QCC_SIDECAR_FLAGS _out_var _output)
     set(${_out_var} ${_flags} PARENT_SCOPE)
 endfunction()
 
+# The identity that names a source's objects and sidecars: the same rule as qore_aot_script_source_id() in libqore,
+# which names the objects of a batch compile (qcc -c --output-dir).  It is the real path with every byte outside
+# [A-Za-z0-9_] replaced by "_"; when that is longer than 128 bytes (QORE_AOT_SOURCE_ID_MAX), it is "_h", the first 32
+# hex digits of the SHA-256 digest of the real path, "_" and the last 93 bytes of the replaced path, so that the file
+# names derived from it fit within the file-name limit (NAME_MAX) whatever the length of the path (qore#8136)
 function(QORE_QCC_SOURCE_ID _out_var _path)
     get_filename_component(_qore_qcc_source_id_abs "${_path}" ABSOLUTE)
     get_filename_component(_qore_qcc_source_id_real "${_qore_qcc_source_id_abs}" REALPATH)
     string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _qore_qcc_source_id "${_qore_qcc_source_id_real}")
+    string(LENGTH "${_qore_qcc_source_id}" _qore_qcc_source_id_len)
+    if (_qore_qcc_source_id_len GREATER 128)
+        string(SHA256 _qore_qcc_source_id_hash "${_qore_qcc_source_id_real}")
+        string(SUBSTRING "${_qore_qcc_source_id_hash}" 0 32 _qore_qcc_source_id_hash)
+        math(EXPR _qore_qcc_source_id_tail "${_qore_qcc_source_id_len} - 93")
+        string(SUBSTRING "${_qore_qcc_source_id}" ${_qore_qcc_source_id_tail} -1 _qore_qcc_source_id)
+        set(_qore_qcc_source_id "_h${_qore_qcc_source_id_hash}_${_qore_qcc_source_id}")
+    endif ()
     set(${_out_var} "${_qore_qcc_source_id}" PARENT_SCOPE)
 endfunction()
 
@@ -1415,6 +1428,19 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                         ${_qore_qcc_direct_dep_source_content_digest})
                 endif ()
             endforeach()
+            # Ninja decides which edges are dirty when the build starts, so the aggregate contract, which the build
+            # rewrites (qcc writes it with the object, and the coordinator, which runs before this recipe, when it
+            # compiles a stale component), is this recipe's byproduct there: Ninja checks it again when the recipe
+            # has run (restat), and a script aggregate that depends on it runs when it changed and only then.  A
+            # Makefile generator checks a prerequisite when it reaches it, after this recipe, and gets the rule
+            # without a prerequisite below instead.  Only the script aggregates read this contract; the compile and
+            # declaration contracts, which the members of the group read, keep their rules with each generator: the
+            # coordinator compiles the consumers of a changed contract itself, and as byproducts they would make the
+            # recipes of a cyclic component depend on each other (qore#8175).
+            set(_qore_qcc_aggregate_contract_byproduct)
+            if (CMAKE_GENERATOR MATCHES "Ninja")
+                set(_qore_qcc_aggregate_contract_byproduct ${_qore_qcc_output}.aggregate-contract.stamp)
+            endif ()
             add_custom_command(OUTPUT ${_qore_qcc_stamp}
                 BYPRODUCTS
                     ${_qore_qcc_output}
@@ -1424,6 +1450,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     ${_qore_qcc_output}.content.stamp
                     ${_qore_qcc_output}.source.manifest.json
                     ${_qore_qcc_output}.source-parse-defines
+                    ${_qore_qcc_aggregate_contract_byproduct}
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_QORE_QCO_OUTPUT_DIR}
                 COMMAND ${CMAKE_COMMAND} -E env
                     "QORE_QCC_BATCH_BOOTSTRAP_STAMP=${_qore_qcc_bootstrap_stamp}"
@@ -1475,10 +1502,12 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             # This content-preserving contract is the aggregate's semantic
             # dependency. Like the compile contract above, it must not inherit
             # the always-touched object success stamp as a timestamp input.
-            add_custom_command(
-                OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
-                COMMAND ${CMAKE_COMMAND} -E true
-                VERBATIM)
+            if (NOT _qore_qcc_aggregate_contract_byproduct)
+                add_custom_command(
+                    OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
+                    COMMAND ${CMAKE_COMMAND} -E true
+                    VERBATIM)
+            endif ()
             # The declaration contract consumers depend on, the same way.
             add_custom_command(
                 OUTPUT ${_qore_qcc_output}.declaration-contract.stamp
@@ -3208,14 +3237,15 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             VERBATIM
         )
         # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
-        # compiled again for nothing; the command touches the .optional.ran stamp after it, from which run_tests.sh
-        # tells whether the build has a change of the script (qore#7902)
+        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161); the
+        # command touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
+        # change of the script (qore#7902)
         add_custom_command(
             OUTPUT ${_qmod_optional_stamp}
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
-            BYPRODUCTS ${_qmod_out}.optional.ran
+            BYPRODUCTS ${_qmod_out}.optional.ran ${_qmod_optional_stamp}.list
             DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             VERBATIM
         )

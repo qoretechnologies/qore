@@ -12,8 +12,8 @@
           "message": "Partizionamento di documenti e flussi di ingestione Unstructured.io"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.desc": {
-          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
-          "message": "Fornisce accesso a [Unstructured.io](https://unstructured.io), che trasforma i documenti in dati utilizzabili da un'applicazione di IA.\n\n- **Partizionare i documenti**: suddividere PDF, file Office, HTML, immagini ed e-mail in un albero di elementi tipizzati (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), con OCR, inferenza della struttura delle tabelle e suddivisione in blocchi adatta al recupero come opzioni\n- **Costruire pipeline di ingestione**: collegare un sistema di origine a un archivio vettoriale tramite un flusso di lavoro, eseguirlo in base a una pianificazione o su richiesta e seguire ogni esecuzione\n- **Reagire alle esecuzioni completate**: generare un evento al termine di un'esecuzione del flusso di lavoro, in modo che i documenti elaborati vengano ripresi non appena arrivano\n\nUtilizzare il backend `UnstructuredChunker` per il percorso di ingestione RAG tramite `RagPipeline`."
+          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Extract structured data** — read the fields that a JSON Schema describes out of invoices, contracts and forms, with citations of where each value was found\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
+          "message": "Fornisce accesso a [Unstructured.io](https://unstructured.io), che trasforma i documenti in dati utilizzabili da un'applicazione di IA.\n\n- **Partizionare i documenti**: suddividere PDF, file Office, HTML, immagini ed e-mail in un albero di elementi tipizzati (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), con OCR, inferenza della struttura delle tabelle e suddivisione in blocchi adatta al recupero come opzioni\n- **Estrarre dati strutturati**: leggere i campi descritti da un JSON Schema da fatture, contratti e moduli, con citazioni del punto in cui è stato trovato ogni valore\n- **Costruire pipeline di ingestione**: collegare un sistema di origine a un archivio vettoriale tramite un flusso di lavoro, eseguirlo in base a una pianificazione o su richiesta e seguire ogni esecuzione\n- **Reagire alle esecuzioni completate**: generare un evento al termine di un'esecuzione del flusso di lavoro, in modo che i documenti elaborati vengano ripresi non appena arrivano\n\nUtilizzare il backend `UnstructuredChunker` per il percorso di ingestione RAG tramite `RagPipeline`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -1170,6 +1170,142 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Se `True`, gli elementi `Table` vengono restituiti interi anziché essere suddivisi."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
+          "source": "Extract structured data",
+          "message": "Estrai dati strutturati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.short_desc": {
+          "source": "Extract data that matches a JSON Schema from a document",
+          "message": "Estrarre da un documento i dati conformi a un JSON Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.desc": {
+          "source": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, with citations that say where in the document each value was found.\n\n**Typical uses**:\n- Turning invoices, receipts and purchase orders into records an integration can post\n- Pulling the parties, dates and amounts out of contracts\n- Reading forms and scans, including images, into typed fields\n\nGive the document as `file_data` or by `file_path`, or extract from a completed parse with `parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up to `max_wait` seconds.",
+          "message": "Legge un documento con [Unstructured.io](https://unstructured.io) e restituisce i dati descritti da un JSON Schema (i campi di una fattura, di un contratto o di un modulo) come un unico record, con citazioni che indicano dove è stato trovato ogni valore nel documento.\n\n**Usi tipici**:\n- Trasformare fatture, ricevute e ordini di acquisto in record che un'integrazione può registrare\n- Ricavare le parti, le date e gli importi dai contratti\n- Leggere moduli e scansioni, incluse le immagini, in campi tipizzati\n\nIndicare il documento come `file_data` o tramite `file_path`, oppure estrarre da un'analisi completata con `parse_id`.  Un'estrazione lunga prosegue presso Unstructured; l'azione la attende fino a `max_wait` secondi."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema dei dati da estrarre"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "Il JSON Schema che descrive i dati da estrarre, indicato come oggetto o come stringa JSON.\n\nLa sua radice è un oggetto le cui `properties` indicano i campi da estrarre, ad esempio:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured richiede ogni proprietà di ogni oggetto e non ne ammette altre, quindi un valore che il documento non contiene dovrebbe poter essere `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Dati del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Content of the document to extract data from",
+          "message": "Contenuto del documento da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.desc": {
+          "source": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "Contenuto del documento da cui estrarre i dati: un documento PDF, DOCX o PPTX, oppure un'immagine BMP, HEIC, JPEG, PNG o TIFF fino a 100 MB.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Percorso del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Local path of the document to extract data from",
+          "message": "Percorso locale del documento da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of the document to read and extract data from.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the file system cannot give a path.",
+          "message": "Percorso locale del documento da leggere e da cui estrarre i dati.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`.  Il codice che non può usare il file system non può indicare un percorso."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Nome del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Nome del documento, la cui estensione ne indica il tipo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Nome del documento; Unstructured ricava il tipo del documento dalla sua estensione.  Il valore predefinito è il nome di base di `file_path`; per `file_data` senza nome, vengono riconosciuti i contenuti PDF, PNG, JPEG, BMP e TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Prompt"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Istruzioni per l'estrazione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Istruzioni che guidano l'estrazione, ad esempio come trattare i valori che il documento riporta in più punti."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.display_name": {
+          "source": "Parse ID",
+          "message": "ID analisi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.short_desc": {
+          "source": "ID of a completed parse to extract data from",
+          "message": "ID di un'analisi completata da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.desc": {
+          "source": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "ID di un'analisi Unstructured completata da cui estrarre i dati, invece di un documento.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Profilo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.short_desc": {
+          "source": "Extraction profile",
+          "message": "Profilo di estrazione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.desc": {
+          "source": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+          "message": "Il profilo di estrazione; `balanced` è il valore predefinito.  Non usato con `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Bilanciato"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Bilanciare velocità, costo e precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Migliore"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Privilegiare la precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Attesa massima"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Tempo massimo di attesa del risultato, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Il tempo massimo di attesa del risultato, in secondi.\n\nUn'estrazione che richiede più tempo prosegue presso Unstructured e l'azione non riesce con un errore che indica l'ID e la posizione del job."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Tempo tra i controlli di un'estrazione in corso, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Il tempo tra i controlli di un'estrazione che Unstructured prosegue in background, in secondi."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.display_name": {
           "source": "List workflows",

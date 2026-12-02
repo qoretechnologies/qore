@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%requires reflection
+
+%exec-class DeprecatedClassesTest
+
+# the deprecated keyword for classes (qore#95)
+public class DeprecatedClassesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DeprecatedClassesTest", "1.0") {
+        addTestCase("declaration", \declarationTest());
+        addTestCase("new", \newTest());
+        addTestCase("types", \typeTest());
+        addTestCase("inheritance", \inheritanceTest());
+        addTestCase("static members", \staticMemberTest());
+        addTestCase("own class", \ownClassTest());
+        addTestCase("deprecated context", \deprecatedContextTest());
+        addTestCase("namespace", \namespaceTest());
+        addTestCase("generic", \genericTest());
+        addTestCase("disable warning", \disableWarningTest());
+        addTestCase("imported class", \importedClassTest());
+        addTestCase("reflection", \reflectionTest());
+        addTestCase("other modifiers", \otherModifierTest());
+        set_return_value(main());
+    }
+
+    #! the deprecated class declaration the cases use
+    const Decl = "deprecated class Old {
+    public {
+        const X = 1;
+        static int sv = 2;
+        int m;
+    }
+    static int sm() { return 3; }
+}
+";
+
+    #! returns the warnings of the parse of the given code
+    static list<hash<ExceptionInfo>> getWarnings(string code, int warn = WARN_DEPRECATED) {
+        Program p(PO_NEW_STYLE | PO_STRICT_TYPES);
+        *hash<ExceptionInfo> wh = p.parse(code, "test", warn);
+        list<hash<ExceptionInfo>> rv = ();
+        while (wh) {
+            rv += wh - "next";
+            wh = wh.next;
+        }
+        return rv;
+    }
+
+    #! returns the deprecated-class warnings of the parse of the given code
+    static list<hash<ExceptionInfo>> getClassWarnings(string code) {
+        return (select DeprecatedClassesTest::getWarnings(code), $1.err == "DEPRECATED"
+            && $1.desc =~ /deprecated class/) ?? ();
+    }
+
+    #! checks that the parse of the given code raises one deprecated-class warning for each of the given lines
+    private checkWarnings(string code, list<int> lines, string cls = "Old") {
+        list<hash<ExceptionInfo>> wl = getClassWarnings(code);
+        assertEq(lines, (map $1.line, wl), code);
+        foreach hash<ExceptionInfo> w in (wl) {
+            assertEq("reference to deprecated class '" + cls + "'; to disable this warning, use "
+                "'%disable-warning deprecated' in your code", w.desc);
+        }
+    }
+
+    declarationTest() {
+        # the declaration alone raises no warning
+        assertEq((), getWarnings(Decl, WARN_ALL));
+    }
+
+    newTest() {
+        checkWarnings(Decl + "Old o = new Old();\n", (9, 9));
+        checkWarnings(Decl + "object o = new Old();\n", (9,));
+        checkWarnings(Decl + "auto o = new Old();\n", (9,));
+    }
+
+    typeTest() {
+        # variable, parameter, return and member types
+        checkWarnings(Decl + "*Old o;\n", (9,));
+        checkWarnings(Decl + "sub f(*Old o) {}\n", (9,));
+        checkWarnings(Decl + "*Old sub f() {}\n", (9,));
+        checkWarnings(Decl + "class B {\n    public { *Old o; }\n}\n", (10,));
+        checkWarnings(Decl + "list<Old> l;\n", (9,));
+        # a declaration with a constructor call raises one warning
+        checkWarnings(Decl + "Old o();\n", (9,));
+        checkWarnings(Decl + "object x; auto y = cast<Old>(x);\n", (9,));
+        checkWarnings(Decl + "object x; bool b = x instanceof Old;\n", (9,));
+    }
+
+    inheritanceTest() {
+        checkWarnings(Decl + "class B inherits Old {}\n", (9,));
+        # a deprecated subclass raises no warning
+        checkWarnings(Decl + "deprecated class B inherits Old {}\n", ());
+        # nor does a reference to the subclass
+        checkWarnings(Decl + "class B inherits Old {}\nB b();\n", (9,));
+        # a subclass that names the class raises a warning; a call of an inherited method that does not does not
+        checkWarnings(Decl + "class B inherits Old {\n    m() { int i = Old::sm(); i = sm(); }\n}\n", (9, 10));
+    }
+
+    staticMemberTest() {
+        checkWarnings(Decl + "int i = Old::sm();\n", (9,));
+        checkWarnings(Decl + "int i = Old::X;\n", (9,));
+        checkWarnings(Decl + "int i = Old::sv;\n", (9,));
+        checkWarnings(Decl + "code c = \\Old::sm();\n", (9,));
+    }
+
+    ownClassTest() {
+        # references in the class itself raise no warning
+        checkWarnings("deprecated class Old {
+    public {
+        const X = 1;
+        static int sv = 2;
+        *Old next;
+    }
+    static int sm() { return X; }
+    static Old make() { Old o(); int i = Old::sm() + Old::X + Old::sv; return o; }
+    copy(Old other) {}
+}
+", ());
+        # nor in an out-of-line method of the class
+        checkWarnings("deprecated class Old { public { const X = 1; } }
+Old::m() { Old o(); int i = Old::X; }
+", ());
+    }
+
+    deprecatedContextTest() {
+        # references in another deprecated class raise no warning
+        checkWarnings(Decl + "deprecated class B {
+    public { *Old o; }
+    m() { Old o(); int i = Old::sm() + Old::X; }
+}
+", ());
+        # references in a class that is not deprecated do
+        checkWarnings(Decl + "class B {
+    m() { Old o = new Old(); int i = Old::sm(); }
+}
+", (10, 10, 10));
+    }
+
+    namespaceTest() {
+        checkWarnings("namespace N { deprecated class Old {} }\nN::Old o = new N::Old();\n", (2, 2));
+        checkWarnings("namespace N {}\ndeprecated class N::Old {}\nnamespace N { class B { m() { Old o(); } } }\n",
+            (3,));
+    }
+
+    genericTest() {
+        checkWarnings("deprecated class G<T> { public { *T v; } }\nG<int> g = new G<int>();\n", (2, 2), "G");
+        checkWarnings("deprecated class G<T> { public { *T v; } }\nclass B inherits G<int> {}\n", (2,), "G");
+    }
+
+    disableWarningTest() {
+        checkWarnings("%disable-warning deprecated\n" + Decl + "Old o = new Old();\n", ());
+        # without the deprecated warning in the mask
+        assertEq((), getWarnings(Decl + "Old o = new Old();\n", WARN_DEFAULT & ~WARN_DEPRECATED));
+    }
+
+    importedClassTest() {
+        # an imported deprecated class keeps its flag (the class is copied to the importing Program)
+        # the class is declared in a Program parsed at run time, which imports it into a Program of its own
+        Program src(PO_NEW_STYLE);
+        src.parse("deprecated class ImportedOld {}
+Program sub make() {
+    Program p(PO_NEW_STYLE);
+    p.importClass(\"ImportedOld\");
+    return p;
+}", "src");
+        Program p = src.callFunction("make");
+        *hash<ExceptionInfo> wh = p.parse("ImportedOld o();", "test", WARN_DEPRECATED);
+        assertEq("DEPRECATED", wh.err);
+        assertEq("reference to deprecated class 'ImportedOld'; to disable this warning, use '%disable-warning "
+            "deprecated' in your code", wh.desc);
+        assertNothing(wh.next);
+    }
+
+    reflectionTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("deprecated class Old {} class New {} deprecated final class Both {}", "test");
+        Class old = Class::forName(p, "Old");
+        assertEq(("deprecated",), old.getModifierList());
+        assertEq(MC_DEPRECATED, old.getModifiers() & MC_DEPRECATED);
+        Class nw = Class::forName(p, "New");
+        assertEq((), nw.getModifierList());
+        assertEq(0, nw.getModifiers() & MC_DEPRECATED);
+        Class both = Class::forName(p, "Both");
+        assertEq(("final", "deprecated"), both.getModifierList());
+        # a builtin class is not deprecated
+        assertEq(0, Class::forName("Qore::Thread::Mutex").getModifiers() & MC_DEPRECATED);
+    }
+
+    otherModifierTest() {
+        # the modifier is still illegal for the other declarations
+        foreach list<string> l in ((
+            ("deprecated hashdecl H { int i; }", "hashdecl"),
+            ("deprecated namespace N {}", "namespace declaration"),
+            ("deprecated enum E { A = 1 }", "enum declaration"),
+        )) {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", "illegal 'deprecated' modifier in " + l[1], \p.parse(), (l[0], "test"));
+        }
+    }
+}

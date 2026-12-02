@@ -656,6 +656,18 @@ static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink
     return result;
 }
 
+//! Calls a self call (also a scoped one, Class::method(args) within the class hierarchy, lowered through a CallStatic
+//! slot) through a copy of its node with the evaluated arguments \a args
+/** Out of line: the frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code,
+    and the node copy, which cannot share its stack slot with the lvalue helpers there, took a slot of its own
+    (qore#8081).
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCall(const SelfFunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    SelfFunctionCallNode clone(call, args);
+    return evalTmpCallAndRef(&clone, xsink);
+}
+
 //! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
 //! buildArgListFromIROperands()), which it releases when the call has returned, as evalTmpCallAndRef() releases those
 //! of a copy of the node made with them
@@ -2605,7 +2617,8 @@ static QoreListNode* buildArgListFromIROperands(
     // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
     // thread evaluates (a background expression) is a new one
     // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
-    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args(end - first) : new QoreListNode(autoTypeInfo),
+        nullptr);
     qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
@@ -4339,14 +4352,14 @@ static void updateLocalVarFromLvalue(
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 //! Returns a new list of the evaluated arguments of a call
-/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+/** The list is one of the thread's spare argument lists if it has one (thread_take_call_args()): a call that
     releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
     arguments (qore#8056); a list released otherwise is freed as any other.
 */
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
     // held until it is returned: the reservation can fail with std::bad_alloc
-    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    QoreCallArgsHolder args(thread_take_call_args(operands.size() - start_index), xsink);
     qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
@@ -6183,6 +6196,23 @@ private:
     bool argv_instantiated = false;
 };
 
+//! Returns true if the callee, which has no IR yet, can be lowered by a call: its Program runs in a mode that lowers
+//! code (ir, jit, tiered) and its parse options support IR (see UserVariantBase::evalIntern())
+/** A call site whose callee is not lowered yet stays unchecked only for such a callee (qore#5719), so that the site of
+    a callee that is never lowered (code without %modern, code of a Program in AST mode) is rejected once, as before,
+    and its calls do not take and release the claim of the site
+*/
+static bool qore_ir_unlowered_callee_may_be_lowered(const UserVariantBase* uvb) {
+    if (uvb->irLoweringFailed() || !uvb->pgm) {
+        return false;
+    }
+    const qore_exec_mode_t mode = uvb->pgm->getExecMode();
+    if (mode != QEM_IR && mode != QEM_JIT && mode != QEM_TIERED) {
+        return false;
+    }
+    return qore_parse_options_support_ir(uvb->getParseOptions(qore_program_private::getParseOptions(*uvb->pgm)));
+}
+
 //! Resolves and memoizes a direct call site's inline call state.
 /** @param payload_claimed true when the caller already holds the instruction's inline
     call-state claim (see QoreIRInlineStateClaim); the payload writes below then extend
@@ -6241,6 +6271,11 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
+    // a method that is not lowered yet, but can be (a method of a user module, which is lowered on its first call;
+    // qore#5719), is lowered by the call path, so the call site is checked again by a later call
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
+        return QORE_IR_INLINE_UNCHECKED;
+    }
     const UserSignature* sig = uvb->getUserSignature();
     if (!callee_ir || !sig
             || sig->needsTypeParameterSubstitution()
@@ -6485,9 +6520,11 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
-    // a function of another Program is not lowered with the caller's Program; the call path lowers it once it is
-    // called often enough, so the call site is checked again by a later call
-    if (!callee_ir && uvb->pgm != caller_pgm && !uvb->irLoweringFailed()) {
+    // a callee that is not lowered yet, but can be, is lowered by the call path (a function of a user module on its
+    // first call, another once it is called often enough), so the call site is checked again by a later call: a
+    // function of another Program, which is not lowered with the caller's Program, and a function of a user module,
+    // whose Program does not lower its code when it is committed (qore#5719)
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
         return QORE_IR_INLINE_UNCHECKED;
     }
     const UserSignature* sig = uvb->getUserSignature();
@@ -8084,6 +8121,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     QoreProgram* method_caller_pgm = getProgram();
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability()); the site's state is kept, as other receivers of the
+    // site are inlined (qore#5719)
+    if (exec_pgm != method_caller_pgm
+            && qore_object_private::fastMethodCallMayEnterCapability(self, method_caller_pgm)) {
+        return false;
+    }
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
     ProgramThreadCountContextHelper ptcch(xsink,
@@ -8317,9 +8362,10 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     // Claim the cache for the whole resolution below: this receiver/method triple and the
     // callee state filled by ensureInterpreterResolvedInlineIRCallState() are published
-    // together by that function's release store, so they need a single writer.  Every bail
-    // out between here and the payload writes leaves the cache untouched, and the claim is
-    // released by the guard so a later call can retry.
+    // together by that function's release store, so they need a single writer.  A bail out
+    // between here and the payload writes can leave the receiver and method fields written
+    // (ex: a callee that is not lowered yet), which are read only behind an eligible or
+    // suspended state, and the claim is released by the guard so a later call can retry.
     QoreIRInlineStateClaim claim(inst->inline_ir_state);
     if (!claim.held()) {
         // another thread is resolving this call site; use the generic path this pass
@@ -23821,9 +23867,8 @@ load_local_done:
                         }
                     } else if (effective_opcode == QoreIROpcode::CallMethod) {
                         if (auto* call = qore_get_self_function_call_node(call_expr.getInternalNode())) {
-                            // Direct evalImpl() — avoids evalExprNode() overhead
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            // through a copy of the node, out of line (evalTmpSelfCall())
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(
                                 call_expr.getInternalNode()); dot && dot->getMethodCall()
@@ -23846,8 +23891,7 @@ load_local_done:
                             // expr. Dispatch via the self-call node with the IR operand args so the
                             // call receives its arguments (the AST node itself carries none — the
                             // args live in inv->operands).
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* call = qore_get_function_call_node(
                                 call_expr.getInternalNode())) {
@@ -26944,15 +26988,30 @@ public:
 
     DLLLOCAL ~LValueMergeDerefHelper() {
         if (value_list) {
-            for (QoreValue value : *value_list) {
-                lvalue.saveTemp(value);
-            }
-            value_list->clear();
+            saveValues();
         }
     }
 
 private:
     LValueHelper& lvalue;
+
+    //! Saves the values in the lvalue's helper; out of line: the destructor is inlined in the frames of the
+    //! interpreter's loop, which its exception handling would grow (qore#8081)
+    DLLLOCAL __attribute__((noinline)) void saveValues() {
+        // room for all of them first, so that no save fails in the destructor; if there is none, the lvalue's
+        // helper takes over the whole list, without an allocation, and releases it after its locks (qore#8081)
+        try {
+            lvalue.reserveTemp(value_list->size());
+        } catch (std::bad_alloc&) {
+            lvalue.adoptPendingValues(value_list);
+            value_list = nullptr;
+            return;
+        }
+        for (QoreValue value : *value_list) {
+            lvalue.saveTemp(value);
+        }
+        value_list->clear();
+    }
 };
 
 //! Merges into the object \a o after the lvalue that holds it has released its lock

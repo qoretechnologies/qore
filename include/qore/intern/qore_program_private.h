@@ -1652,9 +1652,11 @@ public:
     */
     std::atomic<bool> sandboxed{false};
 
-    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present)
+    //! Sets @ref sandboxed, and records that sandboxed code exists in the process (qore_sandboxed_code_present,
+    //! qore_owner_rules_present)
     DLLLOCAL void setSandboxedFlag() {
         qore_sandboxed_code_present.store(true, std::memory_order_release);
+        qore_owner_rules_present.store(true, std::memory_order_release);
         sandboxed.store(true, std::memory_order_release);
     }
 
@@ -5489,7 +5491,9 @@ public:
     /** Top-level local variables have global scope, and each thread has its own values of them; those inherited from
         a parent Program are not variables of the code of this one
     */
-    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink);
+    //! returns the top-level local variables instantiated in the current thread; with \a mark_native, a variable that
+    //! AOT-compiled code keeps in native code is given as \c "unavailable", without a value (as by get_local_vars())
+    DLLLOCAL QoreHashNode* getTopLevelLocalVars(ExceptionSink* xsink, bool mark_native = false);
 
     //! Adds the names of the top-level local variables of the Program, which its code can refer to, to a list
     DLLLOCAL void addTopLevelLocalVarNames(QoreListNode& l, std::set<std::string>& names, ExceptionSink* xsink) {
@@ -7119,6 +7123,19 @@ public:
         return qore_root_ns_private::getGlobalVars(*RootNS);
     }
 
+    //! returns the variables of the Program with a value for each thread, with the current thread's values (qore#2685)
+    /** The top-level local variables that are instantiated in the thread (\c "type": \c "local" or \c "closure") and
+        the thread_local variables, by their namespace-qualified names (\c "type": \c "thread_local"), as hashes in
+        the format of get_local_vars()
+    */
+    DLLLOCAL QoreHashNode* getThreadVars(ExceptionSink* xsink);
+
+    //! sets the current thread's value of a top-level local variable or of a thread_local variable (qore#2685)
+    /** @return 0 for OK, -1 if an exception was raised (UNKNOWN-VARIABLE if the name is neither, also for a global
+        variable that is not thread_local; AOT-FRAME-ERROR if AOT-compiled code keeps the variable in native code)
+    */
+    DLLLOCAL int setThreadVarValue(const char* name, QoreValue val, ExceptionSink* xsink);
+
     DLLLOCAL LocalVar* createLocalVar(const char* name, const QoreTypeInfo* typeInfo);
 
     //! creates a local variable with runtime_metadata_lock and the stripe lock (threadContainerLock()) held
@@ -7282,6 +7299,11 @@ public:
     */
     DLLLOCAL static QoreParseOptions getParseOptions(const QoreProgram& pgm) {
         return pgm.priv->pwo.parse_options.loadShared();
+    }
+
+    //! returns the lent-domain gate of the classes of the Program (qore#8007; see qore_program_lent_gate())
+    DLLLOCAL static std::shared_ptr<std::atomic<bool>> getLentGate(const QoreProgram& pgm) {
+        return pgm.priv->pwo.parse_options.lent_gate;
     }
 
     //! returns the parse options in effect for the current thread: its scoped options of the Program, if any

@@ -371,6 +371,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_FileOutputStream.qpp
     lib/QC_EncodingConversionOutputStream.qpp
     lib/QC_StreamPipe.qpp
+    lib/QC_CallContext.qpp
     lib/QC_Digest.qpp
     lib/QC_WebSocketCloseRecord.qpp
     lib/QC_PipeInputStream.qpp
@@ -507,6 +508,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/160_overloading.dox.tmpl
     doxygen/lang/165_time_zones.dox.tmpl
     doxygen/lang/170_character_encoding.dox.tmpl
+    doxygen/lang/172_streams.dox.tmpl
     doxygen/lang/175_expressions.dox.tmpl
     doxygen/lang/180_operators.dox.tmpl
     doxygen/lang/185_qore_regex.dox.tmpl
@@ -2060,6 +2062,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreBigFloatNode.cpp
     lib/StreamPipe.cpp
     lib/CompressionTransforms.cpp
+    lib/Base64Transforms.cpp
     lib/EncryptionTransforms.cpp
     lib/Transform.cpp
     lib/QorePseudoMethods.cpp
@@ -2410,6 +2413,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/FunctionalOperator.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/StreamPipe.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/CompressionTransforms.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/Base64Transforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/EncryptionTransforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/Transform.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSerializable.cpp\"
@@ -2539,6 +2543,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StringOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FileOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StreamPipe.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CallContext.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Digest.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WebSocketCloseRecord.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_PipeInputStream.cpp\"
@@ -3233,6 +3238,11 @@ add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
 target_include_directories(qore-asn1-time-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(qore-asn1-time-test PRIVATE libqore ${OPENSSL_LIBRARIES})
+# the thread cleanup list changed while foreign threads end (qore#8090)
+add_executable(qore-thread-cleanup-list-test examples/test/qore/threads/thread_cleanup_list.cpp)
+target_include_directories(qore-thread-cleanup-list-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-thread-cleanup-list-test PRIVATE libqore Threads::Threads)
 add_executable(qore-native-thread-cleanup-test
     examples/test/qore/classes/ThreadPool/native_thread_cleanup.cpp)
 target_include_directories(qore-native-thread-cleanup-test PRIVATE

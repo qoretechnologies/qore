@@ -10,7 +10,7 @@
 #
 # environment (and those of cgmin.sh, which it passes on):
 #   ROWS         the rows as <script>:<row> words (scripts in bench/), or "standard" (default: the standard rows) or
-#                "all" (every row of README.md's list)
+#                "all" (the standard rows and the batch rows of README.md's list)
 #   MODES        the modes (default: "ast ir jit")
 #   P            the number of cells run at a time (default 4)
 #   CGROW_WRAP   a command prefix for each cgmin.sh run, ex: "qbuild --count --" to run them in count slots
@@ -23,7 +23,8 @@ NEW=$1
 BASE=$2
 STANDARD="bench.q:fs bench-func.q:fc bench-func.q:sc bench-method.q:m bench-map.q:mp bench-map.q:mm"
 ALL="$STANDARD bench-method.q:mse bench-map.q:mmse bench-pseudo.q:pv bench-pseudo.q:pl bench-pseudo.q:pt \
-bench-member.q:mr bench-member.q:mw bench-member.q:pr bench-member.q:pi bench-cf.q:cf bench-cf.q:cfa"
+bench-member.q:mr bench-member.q:mw bench-member.q:pr bench-member.q:pi bench-cf.q:cf bench-cf.q:cfa \
+bench-implicit.q:mi bench-implicit.q:ms bench-implicit.q:si"
 case ${ROWS:-standard} in
     standard) ROWS=$STANDARD ;;
     all) ROWS=$ALL ;;

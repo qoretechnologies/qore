@@ -975,6 +975,8 @@ QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, con
 
 int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
         const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    // a call without a variant selects it for the arguments and is not checked here (qore#8227)
+    assert(variant);
     if (!variant->getFunctionality()) {
         return 0;
     }
@@ -2277,6 +2279,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     hierarchy_initialized = old.hierarchy_initialized;
     // a copy of a class that belongs to no binary module is not a binary module's class (qore#7533)
     not_module_decl = old.not_module_decl;
+    // a copy of a deprecated class is deprecated (qore#95)
+    deprecated = old.deprecated;
     if (!old.initialized)
         const_cast<qore_class_private&>(old).initialize();
 
@@ -4914,6 +4918,10 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
         }
         //printd(5, "BCNode::tryResolveClass() cls: %p '%s' inherits %p '%s' final: %d\n", cls, cls->getName(),
         //  sclass, sclass ? sclass->getName() : "n/a", sclass ? sclass->priv->final : 0);
+        // inheriting a deprecated class (qore#95); the class is resolved here once
+        if (sclass) {
+            sclass->priv->parseCheckDeprecated(loc, cls->priv);
+        }
     }
     return sclass ? 0 : -1;
 }
@@ -6931,12 +6939,66 @@ bool qore_class_private::isOrHasBuiltinAncestor() const {
     if (state >= 0) {
         return state;
     }
+    return walkBuiltinAncestor();
+}
+
+// not inlined, so that the frame of the walk is not set up for the cached answer that object creation reads
+__attribute__((noinline)) bool qore_class_private::walkBuiltinAncestor() const {
+    // an iterative walk, so that the depth of the hierarchy does not use the thread's stack (qore#8299); the classes
+    // whose whole hierarchy has been walked are kept, as none of them has a builtin ancestor if the walk finds none
     bool rv = false;
     if (scl) {
+        HierarchyWalkStack<const qore_class_private*> stack;
+        std::vector<const qore_class_private*> walked;
+        // only a class reached through two paths can be seen twice, which takes a class with two base classes
+        std::unordered_set<const qore_class_private*> seen;
+        bool multi = scl->size() > 1;
         for (const BCNode* node : *scl) {
-            if (node->sclass && qore_class_private::get(*node->sclass)->isOrHasBuiltinAncestor()) {
+            if (node->sclass) {
+                stack.push(qore_class_private::get(*node->sclass));
+            }
+        }
+        while (!stack.empty()) {
+            const qore_class_private* c = stack.back();
+            stack.pop();
+            // not counted as a step of the walks that QORE_CLASS_HIERARCHY_WALK_STEP() measures (the constructor
+            // walks, see diamond-hierarchy-steps.qtest): this walk runs once per committed class, and expands each
+            // class once
+            if (c->sys) {
                 rv = true;
                 break;
+            }
+            signed char c_state = c->builtin_ancestor_state.load(std::memory_order_relaxed);
+            if (c_state > 0) {
+                rv = true;
+                break;
+            }
+            if (!c_state) {
+                // known: none in its hierarchy
+                continue;
+            }
+            if (multi && !seen.insert(c).second) {
+                continue;
+            }
+            walked.push_back(c);
+            if (c->scl) {
+                if (!multi && c->scl->size() > 1) {
+                    multi = true;
+                    seen.insert(walked.begin(), walked.end());
+                }
+                for (const BCNode* node : *c->scl) {
+                    if (node->sclass) {
+                        stack.push(qore_class_private::get(*node->sclass));
+                    }
+                }
+            }
+        }
+        // a committed class's hierarchy no longer changes: no committed class walked has a builtin ancestor
+        if (!rv) {
+            for (const qore_class_private* c : walked) {
+                if (c->committed) {
+                    c->builtin_ancestor_state.store(0, std::memory_order_relaxed);
+                }
             }
         }
     }
@@ -6961,6 +7023,23 @@ bool QoreClass::isAbstract() const {
 
 bool QoreClass::isFinal() const {
     return priv->final;
+}
+
+bool QoreClass::isDeprecated() const {
+    return priv->deprecated;
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc, const qore_class_private* ctx) const {
+    if (!deprecated || (ctx && (ctx == this || ctx->deprecated))) {
+        return;
+    }
+    qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_DEPRECATED, "DEPRECATED", "reference to "
+        "deprecated class '%s'; to disable this warning, use '%%disable-warning deprecated' in your code",
+        name.c_str());
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc) const {
+    parseCheckDeprecated(loc, parse_get_class_priv());
 }
 
 bool QoreClass::isInjected() const {
@@ -7597,8 +7676,10 @@ int QoreClass::runtimeCheckDomain(const QoreProgram& pgm, ExceptionSink* xsink) 
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the
     // Program, and a domain the Program has to allow explicitly (e.g. DEBUGGER) must be set
     if (!qore_parse_options_allow_domain(pgm.getParseOptions(), priv->domain)) {
+        // the domains that the parse options deny, and the options that deny them (qore#152)
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", getName());
+            "access to the '%s' class; functional domain: %s", getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(pgm.getParseOptions(), priv->domain)).c_str());
         return -1;
     }
     return 0;
@@ -7612,10 +7693,11 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
             // the code runs in the Program: its network and filesystem options are those of the code itself, which
             // the effective runtime parse options hold and are checked below - those of module code running for a
             // sandboxed caller are the module's own (see get_module_own_access_parse_options())
-            if (!qore_parse_options_allow_domain(pgm->getParseOptions() & ~get_module_own_access_parse_options(),
-                    qc.priv->domain)) {
+            QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
+            if (!qore_parse_options_allow_domain(po, qc.priv->domain)) {
                 xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-                    "access to the '%s' class", qc.getName());
+                    "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                        qore_parse_options_denied_domains(po, qc.priv->domain)).c_str());
                 return -1;
             }
         } else if (qc.runtimeCheckDomain(*pgm, xsink)) {
@@ -7628,7 +7710,8 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     if (pgm && pgm == ::getProgram()
             && !qore_parse_options_allow_domain(runtime_get_parse_options(), qc.priv->domain)) {
         xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class", qc.getName());
+            "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(runtime_get_parse_options(), qc.priv->domain)).c_str());
         return -1;
     }
     return qc.priv->runtimeCheckInstantiateClass(xsink);
@@ -10809,9 +10892,13 @@ QoreObject* QoreClass::execConstructor(const QoreClass& obj_cls, const QoreListN
 
 QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* mv, const QoreListNode *args,
         ExceptionSink* xsink) const {
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()),
-            *mv->getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)) {
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086); without one (nullptr),
+    // the call selects it for the arguments as execConstructor() does, which checks the variant that it selects
+    // (qore#8227)
+    if (mv ? qore_check_external_fixed_method_variant(
+                reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()), *mv->getClass(),
+                reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)
+            : qore_check_constructor_deleted_owner(*this, xsink)) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -12161,6 +12248,10 @@ void QoreClass::setCopy(const void* ptr, q_external_copy_t m) {
 // sets the final flag
 void QoreClass::setFinal() {
     qore_class_private::setFinal(*this);
+}
+
+void QoreClass::setDeprecated() {
+    qore_class_private::setDeprecated(*this);
 }
 
 void QoreClass::setSerializer(q_serializer_t m) {

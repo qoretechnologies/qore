@@ -93,6 +93,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Backslash at the End of a Line Continues a String
+    A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
+    string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
+    <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
+
     @par Rebuilding AOT Artifacts from Earlier 3.0 Development Builds
     Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
     with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
@@ -468,6 +473,12 @@
     get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
     (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
+    @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
+    The code of a class that code restricted from the file system, the network or external information declared, also
+    by parse options only, cannot use the non-public members and methods of an object of a trusted class that the host
+    lent it through inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
+    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>).
+
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
     A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
     included, of a class declared by trusted code but can override them and call an overridden method's base version;
@@ -560,6 +571,10 @@
     A WebSocket text message or close reason that is not valid UTF-8 closes the connection with code 1007 (RFC 6455
     section 8.1) before the application sees it, in @ref websockethandlerintro "WebSocketHandler" and
     @ref websocketclientintro "WebSocketClient" over HTTP/1.1, HTTP/2 and HTTP/3 (issues #6554, #6604).
+
+    @par Reading a WebSocket Text Frame Checks Its Encoding
+    @ref WebSocketUtil::ws_read_message() "ws_read_message()" raises \c WEBSOCKET-INVALID-PAYLOAD when a complete
+    text frame with no extension bits contains invalid UTF-8 (issue #6756).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
@@ -1260,6 +1275,12 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
+    @par "%y" Escapes Control Characters in Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
+    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
+    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
+    @ref yaml_format_escapes.
+
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
     return a new object for each call, so such objects must be compared by their IDs, not by identity; see
@@ -1582,6 +1603,49 @@
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
     clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
 
+
+    @par Option Descriptions and Usage Text in GetOpt
+    A @ref Qore::GetOpt "GetOpt" option can be given with its description (@ref Qore::GetOptOptionInfo
+    "GetOptOptionInfo"), and @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the usage text of the options
+    (<a href="https://github.com/qoretechnologies/qore/issues/1664">issue 1664</a>).
+
+    @par Class Constants in qpp
+    The qpp code generator declares the constants of builtin classes (<tt>const Class::NAME = value;</tt> in the
+    class's qpp file), registering and documenting them with the class
+    (<a href="https://github.com/qoretechnologies/qore/issues/1789">issue 1789</a>).
+
+    @par Running Work in the Context of the Submitting Call
+    @ref Qore::get_call_context() "get_call_context()" captures the context of a call and
+    @ref Qore::with_call_context() "with_call_context()" runs work in it on a worker thread, so that the work runs for
+    the caller's application under its restrictions (see @ref sandbox_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
+
+    @par Thread Variables
+    @ref Qore::get_thread_vars() "get_thread_vars()" and @ref Qore::set_thread_var_value() "set_thread_var_value()"
+    read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
+
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
+    @par Truncating and Rounding Dates to a Unit
+    @ref <date>::truncate() "<date>::truncate()" and @ref <date>::round() "<date>::round()" truncate or round a date
+    to a @ref Qore::DateUnit "DateUnit" from microseconds to years in the local time of its time zone (see
+    @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
+
+    @par Sandboxing Errors Name the Restriction
+    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
+    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
+    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+
+    @par Deprecated Classes
+    A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
+    @ref deprecated-warning "deprecated warning" (see @ref deprecated_classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/95">issue 95</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -2349,6 +2413,7 @@
       @ref debugger_running_code).
 
     @subsection qore_3_0_0_updated_modules Updated Modules
+
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -2405,6 +2470,8 @@
         @ref httpclientiointro "HttpClientIo" I/O with HTTP/2 and HTTP/3; the \c http_version option accepts
         \c "auto" (the default), \c "2.0" and \c "3.0"
       - connection texts can be translated (see @ref connectionprovider_presentation)
+      - English @ref connectionprovider_presentation "connection option labels" in bundled providers use
+        sentence case (issue #8120)
       - connection option errors name the options but no longer contain the options provided or the values of
         sensitive options, which can be credentials (see @ref connectionprovider_3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
@@ -2537,8 +2604,12 @@
       - see @ref fixedlengthutil_v1_7 for all changes
 
     - @ref fsutilintro "FsUtil" module
+      - @ref FsUtil::walk() visits a directory tree in top-down or bottom-up order with optional symbolic link traversal
+        (see @ref fsutil_v1_5, issue #3000)
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - the new @ref FsUtil::create_file_no_replace() writes a file that appears at its path only complete and never
+        replaces a file there (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
@@ -2595,6 +2666,7 @@
         @ref httpserverhttp3)
       - limits on decompressed request bodies, HTTP/1.0 compliance fixes, and the \c after_send callback (see
         @ref httpserver_after_send)
+      - a trusted handler can request closure of an individual HTTP/1.x session during setup (see @ref http_session_token, issue #8134)
       - the thread of a persistent HTTP/1.x connection does not count against \c max_handler_threads
         (<a href="https://github.com/qoretechnologies/qore/issues/5758">issue 5758</a>)
       - the \c http_fields_at_top_level option gives the fields of a request only under \c "headers" (see
@@ -3222,8 +3294,9 @@
     - @ref unbouncerestclientintro "UnbounceRestClient": REST client for the Unbounce API
     - @ref unleasheddataproviderintro "UnleashedDataProvider": data provider for Unleashed inventory management
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
-    - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document and workflow actions with processing
-      locality and billing metadata
+    - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
+      @ref unstructureddataproviderextract "structured data extraction" actions with processing
+      locality and billing metadata (issue #8146)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3255,6 +3328,25 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
+      @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
+      @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
+      (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
+
+    - @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the first
+      instant of the local day in a time zone whose clock is changed at midnight, instead of a time on the previous
+      day or the second midnight (<a href="https://github.com/qoretechnologies/qore/issues/8165">issue 8165</a>)
+    - a @ref date_local_time_conversion "local time converted to a date" in a time zone whose UTC offset was far from
+      its current standard offset (ex: \c Pacific/Apia in 2011) gives the instant with that local time instead of one
+      an hour or more away (<a href="https://github.com/qoretechnologies/qore/issues/8178">issue 8178</a>)
+    - adding or subtracting @ref date_calendar_arithmetic_local_time "years, months or days" keeps the local time of
+      day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
+      local time in a gap or an overlap as date construction does
+      (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+
+    - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
+      \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
+
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;
@@ -3263,6 +3355,9 @@
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
       <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
+    - the @ref remove "remove" and @ref delete "delete" operators on a variable that holds a reference to a member of
+      an object remove the member of the object that the reference names; in the AST interpreter, code with no object
+      of its own crashed (<a href="https://github.com/qoretechnologies/qore/issues/8094">issue 8094</a>)
     - @ref Qore::mkdir() "mkdir()" and @ref Qore::mkdir_ex() "mkdir_ex()" with \c parents and
       @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
       process created one of the missing directories at the same time; such a directory is no longer an error
@@ -3271,6 +3366,13 @@
       actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
       concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
       <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - the thread cleanup list of the binary modules can be changed while threads that end run it, and a module can
+      remove its own function with the new \c tclist.remove() (\c tclist.pop() removed the most recently added
+      function, also of another module); see "Thread Cleanup Functions" in the module development guide of the C++ API
+      documentation (<a href="https://github.com/qoretechnologies/qore/issues/8090">issue 8090</a>)
+    - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
+      when rethrowing a server-defined error (issue #8114)
+
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
@@ -3279,6 +3381,9 @@
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
       (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - an @ref assignment_operator assignment or other update of an lvalue now releases the value it was holding if
+      memory runs out while saving that value for later release
+      (<a href="https://github.com/qoretechnologies/qore/issues/8081">issue 8081</a>)
     - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
       unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
       (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
@@ -3298,10 +3403,19 @@
       consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
       @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - the AST interpreter raises one \c STACK-LIMIT-EXCEEDED exception where the stack limit is reached at the start
+      of a statement; it raised it again for every statement left in the blocks that the exception left, chained to
+      the first (<a href="https://github.com/qoretechnologies/qore/issues/8171">issue 8171</a>)
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
       the top of the stack (see get_stack_size();
+
+    - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
+      program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
+      limit was not derived from the bounds of the stack (see get_stack_size();
       <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
+    - copying a @ref list_type "list" now releases the partially built copy if an element cannot be copied because
+      memory is exhausted (<a href="https://github.com/qoretechnologies/qore/issues/7950">issue 7950</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
@@ -3450,8 +3564,9 @@
       removeFile()) refuse a name with a slash or backslash, and the @ref sandbox_filesystem "sandbox file-system policy"
       checks the path that is created or removed
       (<a href="https://github.com/qoretechnologies/qore/issues/7662">issue 7662</a>)
-    - Type mismatch and member access errors identify same-named classes by their @ref namespace_paths "namespace
-      paths", including a program's root class and a class in a Qore sub-namespace (issue #7378).
+    - Type mismatch and member access errors identify same-named classes by their
+      @ref namespace_paths "namespace paths", including a program's root class and a class in a Qore sub-namespace
+      (issue #7378).
     - fixed a memory-safety issue with a child @ref Qore::Program "Program" that outlives its parent: the parent's
       classes, hashdecls and enums that the child did not inherit but that its inherited functions, constants,
       typedefs or global variables name are now kept with the child
@@ -4232,9 +4347,9 @@
       @ref Qore::hours() "hours()", @ref Qore::minutes() "minutes()", @ref Qore::seconds() "seconds()",
       @ref Qore::milliseconds() "milliseconds()" and @ref Qore::microseconds() "microseconds()" now raise
       \c INVALID-DATE for a value that a relative date cannot hold; it wrapped to another duration (issue #6101)
-    - a float out of the range of an integer, an infinite float and NaN now @ref float_to_int_conversion "convert to an
-      integer" as a number does in every mode, saturated with NaN giving 0; the result was undefined and differed
-      between the execution modes (issue #6181)
+    - a float out of the range of an integer, an infinite float and NaN now
+      @ref float_to_int_conversion "convert to an integer" as a number does in every mode, saturated with NaN giving 0;
+      the result was undefined and differed between the execution modes (issue #6181)
     - an absolute date from an arbitrary-precision numeric value (ex: a \c softdate assignment) has the right
       microseconds (\c 1731690000.5n gave a date 16 seconds later), and a value out of range, infinity and NaN
       @ref conversions "convert to seconds" as an integer conversion does (issue #6212)
@@ -4374,6 +4489,8 @@
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" read a 64-bit WebSocket frame length with its most
       significant bit set as a negative length, and then read the socket until the peer closed it, buffering without
       limit; such a frame is now an error (issue #5878)
+    - @ref WebSocketUtil::ws_read_message() "ws_read_message()" previously tagged text frames with the socket's
+      encoding and now returns them as UTF-8 (issue #6756)
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" accepted a close frame with a one-byte payload or a
       close code that a close frame may not have (ex: 1005, 1006, 999); it is now an error (issue #6755)
     - the parse result types of the @ref plus_operator "+", @ref minus_operator "-", @ref multiplication_operator "*"
@@ -5383,6 +5500,9 @@
       @ref weak_assignment_operator "weak reference", is converted to \c softlist or \c softlist<T>; the converted
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
+    - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
+      that of the failed load (see @ref openssl_legacy_provider)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

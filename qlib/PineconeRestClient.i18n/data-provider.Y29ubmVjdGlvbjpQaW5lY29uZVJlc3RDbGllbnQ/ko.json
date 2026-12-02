@@ -24,7 +24,7 @@
           "message": "서비스 계정이 생성되거나 회전될 때 발급되는 비밀번호입니다."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "클라이언트 시크릿"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "Pinecone API 키는 `Api-Key` 헤더로 전송됩니다 (NOT `Authorization: Bearer`).\n\n[Pinecone 콘솔](https://app.pinecone.io/)에서 **API 키** 아래에서 생성하세요. 키는 하나의 프로젝트에 속하며, 해당 프로젝트의 권한을 가집니다. 읽기 권한이 있는 키는 인덱스를 생성하거나 삭제할 수 없습니다."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

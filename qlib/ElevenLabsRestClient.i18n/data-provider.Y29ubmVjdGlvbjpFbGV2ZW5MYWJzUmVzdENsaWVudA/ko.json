@@ -24,7 +24,7 @@
           "message": "인증에 사용되는 ElevenLabs API 키입니다; `xi-api-key` 헤더로 전송됩니다. 키를 얻으려면 [elevenlabs.io](https://elevenlabs.io)에 로그인하여 왼쪽 하단 메뉴의 **프로필 + API 키**로 이동하세요"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

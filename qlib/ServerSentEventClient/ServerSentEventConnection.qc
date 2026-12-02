@@ -67,7 +67,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Sets the data serialization option",
                     "type": "string",
                     "desc": "Sets the data serialization option",
@@ -84,7 +84,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                     "default_value": "none",
                 },
                 "last_event_id": <ConnectionOptionInfo>{
-                    "display_name": "Last Event ID",
+                    "display_name": "Last event ID",
                     "short_desc": "Request the server restart sending events from this ID",
                     "type": "softstring",
                     "desc": "Request the server restart sending events from this ID. This will be send in the "
@@ -98,14 +98,14 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                     "default_value": False,
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token",
                     "type": "string",
                     "desc": "Any token to use for the initial HTTP request to authenticate with the server",
                     "sensitive": True,
                 },
                 "token_type": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token Type",
+                    "display_name": "Authorization token type",
                     "short_desc": "The type of authorization token",
                     "type": "string",
                     "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -113,7 +113,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                     "default_value": "Bearer",
                 },
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "ServerSentEvent Version",
+                    "display_name": "ServerSentEvent version",
                     "short_desc": "Sets the ServerSentEvent protocol version",
                     "type": "int",
                     "desc": "The ServerSentEvent protocol version to use in the client",
@@ -129,7 +129,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                     ),
                 },
                 "method": <ConnectionOptionInfo>{
-                    "display_name": "HTTP Method",
+                    "display_name": "HTTP method",
                     "short_desc": "HTTP method for the SSE connection request",
                     "type": "string",
                     "desc": "The HTTP method to use for the SSE connection request; default: "
@@ -138,7 +138,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                     "default_value": "GET",
                 },
                 "body": <ConnectionOptionInfo>{
-                    "display_name": "Request Body",
+                    "display_name": "Request body",
                     "short_desc": "Request body for non-GET SSE requests",
                     "type": "string",
                     "desc": "The request body to send with the SSE connection request; only "
@@ -146,13 +146,13 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
                         "attempt",
                 },
                 "asyncapi": <ConnectionOptionInfo>{
-                    "display_name": "AsyncAPI Schema",
+                    "display_name": "AsyncAPI schema",
                     "short_desc": "AsyncAPI schema URL or file path",
                     "type": "string",
                     "desc": "AsyncAPI schema URL or file path used to validate received SSE event data",
                 },
                 "asyncapi_channel": <ConnectionOptionInfo>{
-                    "display_name": "AsyncAPI Channel",
+                    "display_name": "AsyncAPI channel",
                     "short_desc": "AsyncAPI channel for validation",
                     "type": "string",
                     "desc": "AsyncAPI channel name to use when `asyncapi` is configured",

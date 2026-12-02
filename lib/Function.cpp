@@ -80,6 +80,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <pthread.h>
 #include <string>
 #include <unordered_map>
@@ -9491,12 +9492,12 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     those parameters on the runtime stack (BatchCalleeInfo::ref_fast_entry, issue #7271)
 */
 static bool isApproachBEligible(const UserVariantBase* uvb, const QoreIRFunction* callee_ir,
-        QoreProgram* root_pgm, bool* ref_fast_entry = nullptr) {
+        QoreProgram* caller_pgm, bool* ref_fast_entry = nullptr) {
     // not "debug", which would hide the debugging level that printd() compares with
     bool batch_debug = QORE_ENV_IS_SET("QORE_BATCH_DEBUG");
 
-    // Must be same program (no ProgramThreadCountContextHelper needed)
-    if (uvb->pgm != root_pgm) {
+    // Must be same program as the caller (no ProgramThreadCountContextHelper needed; qore#8246)
+    if (!caller_pgm || uvb->pgm != caller_pgm) {
         if (batch_debug) {
             printd(5, "  APPROACH_B: '%s' ineligible: different program\n",
                 callee_ir->name.c_str());
@@ -9725,6 +9726,22 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
     return hold(uvb->pgm);
 }
 
+//! Returns true if the body of a static method can run through a fast entry of the Program (qore#5697)
+/** The call of the bound path runs the body with the parse options of the variant (QoreRtUserCallOverrideHelper and
+    the body's options, qore_set_user_call_runtime_po_override()), which a fast entry does not set: a variant whose
+    body has other parse options than its Program stays on the bound path.  The class must be one of the Program (a
+    class that a module defines runs in the Program of the module).
+*/
+static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, QoreProgram* root_pgm) {
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(uvb);
+    if (!method_variant || !uvb->pgm || uvb->pgm != root_pgm) {
+        return false;
+    }
+    // the options of the body are the Program's
+    return uvb->getParseOptions(qore_program_private::getParseOptions(*root_pgm))
+        == qore_program_private::getParseOptions(*root_pgm);
+}
+
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
@@ -9755,8 +9772,14 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
     std::vector<QoreJIT::BatchCallee> callees;
-    std::unordered_set<const AbstractQoreFunctionVariant*> seen;
-    std::vector<const QoreIRFunction*> worklist{&func};
+    // Maps variant -> index in callees (or SIZE_MAX if rejected) so a callee first seen from a cross-Program caller
+    // can still be upgraded to Approach B when later reached from a same-Program caller in the same batch (qore#8246).
+    std::unordered_map<const AbstractQoreFunctionVariant*, size_t> seen_idx;
+    struct WorkItem {
+        const QoreIRFunction* ir;
+        QoreProgram* pgm;
+    };
+    std::vector<WorkItem> worklist{{&func, root_pgm}};
     bool collect_transitive = !QORE_ENV_IS_SET("QORE_DISABLE_JIT_TRANSITIVE_BATCH");
     size_t check_count = 0;
 
@@ -9767,7 +9790,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     }
 
     for (size_t work_i = 0; work_i < worklist.size(); ++work_i) {
-        const QoreIRFunction* current = worklist[work_i];
+        const QoreIRFunction* current = worklist[work_i].ir;
+        QoreProgram* caller_pgm = worklist[work_i].pgm;
         for (const auto& block : current->blocks) {
             for (const auto& inst : block->instructions) {
                 if (++check_count % 100 == 0
@@ -9777,6 +9801,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 const AbstractQoreFunctionVariant* variant = nullptr;
                 const char* callee_name = nullptr;
                 bool batch_only = false;
+                // the callee is a static method: a batch callee only if it has a fast entry (qore#5697)
+                bool static_method = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -9788,9 +9814,40 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     if (direct->func) {
                         callee_name = direct->func->getName();
                     }
+                } else if (inst->opcode == QoreIROpcode::CallStaticDirect) {
+                    // a static method of the Program (qore#5697)
+                    const auto* sdirect = static_cast<const QoreIRCallStaticDirectInstruction*>(inst.get());
+                    const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                            sdirect->expr.getInternalNode());
+                    const QoreTypeInfo* receiver_ti = sdirect->receiver_type_info
+                        ? sdirect->receiver_type_info : (snode ? snode->getReceiverTypeInfo() : nullptr);
+                    const QoreTypeParamInstantiation* explicit_inst = sdirect->explicit_type_param_inst
+                        ? sdirect->explicit_type_param_inst
+                        : (snode ? snode->getExplicitTypeParamInstantiation() : nullptr);
+                    if (sdirect->method && sdirect->method->isStatic() && sdirect->variant && !receiver_ti
+                            && !explicit_inst) {
+                        if (!callee_pgms.holdVariant(sdirect->variant)) {
+                            continue;
+                        }
+                        variant = sdirect->variant;
+                        callee_name = sdirect->method->getName();
+                        static_method = true;
+                    }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
-                    if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
+                    if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect) {
+                        const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                                inv->expr.getInternalNode());
+                        if (snode && snode->getMethod() && snode->getMethod()->isStatic() && snode->getVariant()
+                                && !snode->getReceiverTypeInfo() && !snode->getExplicitTypeParamInstantiation()) {
+                            if (!callee_pgms.holdVariant(snode->getVariant())) {
+                                continue;
+                            }
+                            variant = snode->getVariant();
+                            callee_name = snode->getMethod()->getName();
+                            static_method = true;
+                        }
+                    } else if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
                         const auto* call = qore_get_function_call_node(
                                 inv->expr.getInternalNode());
                         if (call) {
@@ -9822,10 +9879,28 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     }
                 }
 
-                if (!variant || seen.count(variant)) {
+                if (!variant) {
                     continue;
                 }
-                seen.insert(variant);
+                auto seen_it = seen_idx.find(variant);
+                if (seen_it != seen_idx.end()) {
+                    // If this callee was previously collected only from a cross-Program caller, upgrade its
+                    // Approach B eligibility now that we see a same-Program caller in this batch (qore#8246).
+                    if (seen_it->second < callees.size()) {
+                        QoreJIT::BatchCallee& existing = callees[seen_it->second];
+                        if (!existing.approach_b_eligible && !existing.ref_fast_entry
+                                && caller_pgm && existing.pgm == caller_pgm) {
+                            const UserVariantBase* uvb = variant->getUserVariantBase();
+                            bool ref_fast_entry = false;
+                            bool approach_b = isApproachBEligible(uvb, existing.ir_func, caller_pgm,
+                                existing.capture_locals.empty() ? &ref_fast_entry : nullptr);
+                            existing.approach_b_eligible = approach_b;
+                            existing.ref_fast_entry = ref_fast_entry;
+                        }
+                    }
+                    continue;
+                }
+                seen_idx[variant] = SIZE_MAX;
                 if (work_i && callees.size() >= MAX_TRANSITIVE_BATCH_CALLEES) {
                     continue;
                 }
@@ -9886,17 +9961,26 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 // can emit direct LLVM calls to the callee's in-module function,
                 // bypassing the qore_rt_call_fast() runtime dispatch overhead.
 
-                // Check Approach B eligibility (direct LLVM arg passing)
+                // Check Approach B eligibility (direct LLVM arg passing) against the caller's Program (qore#8246)
                 bool ref_fast_entry = false;
                 // a closure with captures given to its fast entry has no reference parameter fast entry
-                bool approach_b = isApproachBEligible(uvb, callee_ir, root_pgm,
-                    capture_locals.empty() ? &ref_fast_entry : nullptr);
+                bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
+                    capture_locals.empty() && !static_method ? &ref_fast_entry : nullptr);
+                // a static method is collected only for its fast entry, which a call takes when its arguments need no
+                // binding; its body must also run in its class's context with its own parse options (qore#5697).
+                // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
+                // only in the root's Program, so its fast entry is never called across Programs
+                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm))) {
+                    continue;
+                }
                 unsigned num_params = uvb->getUserSignature()->numParams();
 
+                seen_idx[variant] = callees.size();
                 callees.push_back(QoreJIT::BatchCallee{
                     callee_ir,
                     uvb->getDeoptCounterPtr(),
                     variant,
+                    uvb->pgm,
                     approach_b,
                     num_params,
                     batch_only,
@@ -9904,7 +9988,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     ref_fast_entry
                 });
                 if (collect_transitive && worklist.size() <= MAX_TRANSITIVE_BATCH_CALLEES) {
-                    worklist.push_back(callee_ir);
+                    worklist.push_back({callee_ir, uvb->pgm});
                 }
             }
         }
@@ -10566,6 +10650,30 @@ void UserVariantBase::recordFastCallExecution() const {
     }
 }
 
+bool UserVariantBase::fastCallPromotesBeforeRun() const {
+    // the conditions of recordFastCallExecution(), without counting the call, and of attemptJITCompilation()'s claim
+    // of the compilation: a compilation that was claimed already (queued, running, refused or done) is not started by
+    // the call.  A compilation that the call starts is taken as made before the body runs, as with
+    // QORE_JIT_SYNC_COMPILE, which makes it so; a background compilation may also finish first
+    if (pgm && pgm->getExecMode() == QEM_IR) {
+        return false;
+    }
+    QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
+    if (jit_compile_failed.load(std::memory_order_acquire) || !ir
+            || jit_compile_state.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
+    if (current_tier.load(std::memory_order_acquire) == TIER_JIT
+            && (cached_jit_fn.load(std::memory_order_acquire) || cached_aot_fn)) {
+        return false;
+    }
+    if (ir->osr_jit_requested.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    uint64_t threshold = (pgm && pgm->getExecMode() == QEM_JIT) ? 1 : QoreJIT::getJITThreshold();
+    return exec_count.load(std::memory_order_relaxed) + 1 >= threshold;
+}
+
 //! Reports a call that tiered execution runs on the AST tier, if QORE_IR_TRACE_AST_TIER is set
 /** So that a test that must run code on the IR tier can prove it did (see ExecModeHarness::run_ir_tier() in the
     tests); every path of a user function call that runs its AST body in tiered mode calls this
@@ -10582,6 +10690,61 @@ static void qore_trace_ast_tier(const char* name) {
 static bool qore_ir_test_promote_in_call() {
     static constinit QoreEnvFlag promote_in_call("QORE_IR_TEST_PROMOTE_IN_CALL");
     return promote_in_call.get();
+}
+
+//! The test hook of the first-call lowering of module code (qore#5719): QORE_IR_TEST_LAZY_LOWER_PAIR=<name>
+/** The lowering of the module variant named <name> on its first call waits until two calls of it have entered the
+    lowering, so that a test can make two threads' first calls of a function lower it at the same time
+    deterministically: the second call then waits for the first one's lowering (std::call_once) and runs the IR that
+    it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
+*/
+// not in an anonymous namespace: the lambdas of evalTiered(), a member of a class with external linkage, capture a
+// pointer to it (-Wsubobject-linkage)
+class QoreIRLazyLowerPairHook {
+public:
+    //! returns the hook if it is set for the given name
+    static QoreIRLazyLowerPairHook* get(const char* name) {
+        static QoreIRLazyLowerPairHook hook;
+        return (!hook.name.empty() && name && hook.name == name) ? &hook : nullptr;
+    }
+
+    //! records that a call entered the lowering
+    void enter() {
+        std::lock_guard<std::mutex> lck(m);
+        ++entered;
+        cond.notify_all();
+    }
+
+    //! waits until two calls have entered the lowering
+    void waitForPair() {
+        std::unique_lock<std::mutex> lck(m);
+        if (!cond.wait_for(lck, std::chrono::seconds(60), [this]() { return entered >= 2; })) {
+            fprintf(stderr, "[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
+            fflush(stderr);
+        }
+    }
+
+private:
+    std::string name;
+    std::mutex m;
+    std::condition_variable cond;
+    int entered = 0;
+
+    QoreIRLazyLowerPairHook() {
+        QoreEnvironmentValue env_holder("QORE_IR_TEST_LAZY_LOWER_PAIR");
+        if (const char* env = env_holder.c_str()) {
+            name = env;
+        }
+    }
+};
+
+//! Reports a first-call lowering of module code if QORE_IR_TRACE_LAZY_LOWERING is set (qore#5719)
+static void qore_trace_lazy_lowering(const char* name, bool lowered) {
+    static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
+    if (trace_lazy_lowering.get()) {
+        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>", lowered ? "lowered" : "failed");
+        fflush(stderr);
+    }
 }
 
 template <typename Completion>
@@ -10992,8 +11155,18 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         // If promotion succeeded, dispatch to JIT on next call; for now, continue with IR or AST
     }
 
+    // The code of a user module (a function or a method, not a closure, whose threshold is that of a script's
+    // closures) is not lowered when the module's Program is committed, but on its first call, in the modes that lower a
+    // script's code when its Program is committed (the modes of this path): so that a module that is loaded costs no
+    // lowering of the code that never runs, and its code runs on the IR tier from its first call, as a script's does
+    // (qore#5719).  A failure to lower it leaves it on the AST tier, reported only as an IR fallback, and is not tried
+    // again (ir_lower_once, ir_lower_failed)
+    // The compiler (qcc) keeps the threshold: module code that runs while it compiles (an initializer) must not get
+    // runtime IR that changes the code it generates
+    const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();
+
     // promotes the function to the IR tier
-    auto promote_to_ir = [this, name]() {
+    auto promote_to_ir = [this, name, lazy_module_code]() {
         // Re-read rather than reuse the entry-time value: another thread may have
         // published a body since this call started, and that body must promote the tier.
         if (getCachedIR()) {
@@ -11002,8 +11175,20 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
             // independently reaches the normal IR threshold.
             current_tier.store(TIER_IR, std::memory_order_release);
         } else {
-            std::call_once(ir_lower_once, [this, name]() {
+            // one call lowers the function; the calls made at the same time wait in std::call_once() until it has
+            // published the IR (or failed), and then run on the tier that it left
+            QoreIRLazyLowerPairHook* pair_hook = lazy_module_code ? QoreIRLazyLowerPairHook::get(name) : nullptr;
+            if (pair_hook) {
+                pair_hook->enter();
+            }
+            std::call_once(ir_lower_once, [this, name, lazy_module_code, pair_hook]() {
+                if (pair_hook) {
+                    pair_hook->waitForPair();
+                }
                 attemptIRLowering(name);
+                if (lazy_module_code) {
+                    qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
+                }
             });
         }
     };
@@ -11025,13 +11210,24 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // tier and runs here for another reason (an attached debugger, a generic specialization that is not available)
     // is not promotable and stays here
     const bool promotable = entry_tier == TIER_AST;
-    if (count >= QoreJIT::getIRThreshold() && !ir_lower_failed) {
+    // module code is promoted only by a call that found it on the AST tier (its first call): a call that runs here for
+    // another reason (an attached debugger, a generic specialization that is not available) must not move code that
+    // is on the JIT tier (native or AOT code) to the IR tier
+    if ((lazy_module_code ? promotable : count >= QoreJIT::getIRThreshold()) && !ir_lower_failed) {
         promote_to_ir();
     }
     // the tier never returns to the AST tier, and the function can be on the JIT tier already when another thread
     // promoted it further in the meantime: the call then runs on the tier that the function has
     if (promotable && current_tier.load(std::memory_order_acquire) != TIER_AST) {
         exec_count.fetch_sub(1, std::memory_order_relaxed);
+        // a function of a user module that its first call lowered in --exec-mode=jit is queued for native compilation
+        // before the call runs, as a script's function is on its first call through the fast-call path
+        // (recordFastCallExecution()), which a module function without IR does not take: with synchronous compilation
+        // (QORE_JIT_SYNC_COMPILE) the call runs the native code, otherwise the IR until the code is ready (qore#5719)
+        if (lazy_module_code && pgm->getExecMode() == QEM_JIT && getCachedIR()
+                && !jit_compile_failed.load(std::memory_order_acquire)) {
+            attemptJITCompilation();
+        }
         return evalTiered(name, argv, self, xsink, caller_has_frame_boundary, completion);
     }
 

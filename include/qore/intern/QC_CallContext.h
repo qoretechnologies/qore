@@ -1,0 +1,97 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/*
+    QC_CallContext.h
+
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Note that the Qore library is released under a choice of three open-source
+    licenses: MIT (as above), LGPL 2+, or GPL 2+; see README-LICENSE for more
+    information.
+*/
+
+#ifndef _QORE_CLASS_CALLCONTEXT_H
+
+#define _QORE_CLASS_CALLCONTEXT_H
+
+#include <qore/AbstractPrivateData.h>
+#include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/qore_thread_intern.h"
+
+DLLEXPORT extern qore_classid_t CID_CALLCONTEXT;
+DLLLOCAL extern QoreClass* QC_CALLCONTEXT;
+DLLLOCAL QoreClass* initCallContextClass(QoreNamespace& ns);
+
+//! The context of a call, captured so that work that a worker thread runs for the call runs in it (qore#6245)
+/** It captures what a thread pool task captures (see ThreadTask): the sandbox that governs the thread, the run-time
+    parse options with the application that the code runs for and its restrictions, and the caller Program, and also
+    the Program that the capturing code runs in.  It is immutable.
+*/
+class QoreCallContext : public AbstractPrivateData {
+public:
+    //! captures the context of the current call
+    DLLLOCAL QoreCallContext();
+
+    //! returns true if the captured context has restrictions or a sandbox
+    DLLLOCAL bool restricted() const {
+        return has_restrictions || sandbox.isSandboxed();
+    }
+
+    //! returns true if the options restrict a functional domain of the code that runs with them
+    /** Positive options grant access and are no restrictions: a context without them only removes grants
+    */
+    DLLLOCAL static bool hasRestrictions(const QoreThreadRuntimeParseOptions& o);
+
+    //! returns the ID of the application Program that the captured code ran for, or 0 if none
+    DLLLOCAL qore_program_id_t getApplicationId() const {
+        return runtime_po.override.app_pgm_id;
+    }
+
+    //! runs the code with its arguments in the captured context on the current thread and returns its value
+    /** The checks of with_call_context() are made first (see its documentation); the previous context is restored
+        when the code returns or raises an exception
+    */
+    DLLLOCAL QoreValue run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+            ExceptionSink* xsink) const;
+
+protected:
+    DLLLOCAL virtual ~QoreCallContext();
+
+private:
+    //! the sandbox that governed the capturing thread
+    const QoreSandboxCapture sandbox;
+    //! the run-time parse options of the capturing code, with the application that it ran for
+    const QoreThreadRuntimeParseOptions runtime_po;
+    //! the caller Program of the capturing code
+    const QoreCallerProgramCapture caller;
+    //! the Program that the capturing code ran in, with a dependency reference; compared by identity only
+    QoreProgram* pgm;
+    //! true if the capturing code had restrictions (see hasRestrictions())
+    const bool has_restrictions;
+
+    //! returns true if this context's restrictions include all of \a cur's, and it grants nothing that \a cur does
+    //! not grant
+    DLLLOCAL bool coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const;
+};
+
+#endif // _QORE_CLASS_CALLCONTEXT_H

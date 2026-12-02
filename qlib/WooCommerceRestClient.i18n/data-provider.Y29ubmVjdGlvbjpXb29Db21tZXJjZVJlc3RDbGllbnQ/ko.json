@@ -24,7 +24,7 @@
           "message": "HTTP 기본 인증의 사용자 이름으로 사용되는 WooCommerce REST API 소비자 키입니다.\n\n**API 자격 증명을 얻으려면:**\n1. WordPress 관리자 패널에 로그인합니다\n2. **WooCommerce > 설정 > 고급 > REST API**로 이동합니다\n3. **키 추가**를 클릭합니다\n4. 설명을 입력하고 사용자를 선택한 후 **읽기/쓰기** 권한을 선택합니다\n5. **API 키 생성**을 클릭합니다\n6. **소비자 키** (`ck_`로 시작)를 복사합니다"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "소비자 키"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "HTTP 기본 인증의 비밀번호로 사용되는 WooCommerce REST API 소비자 시크릿입니다.\n\n**API 자격 증명을 얻으려면:**\n1. 위의 소비자 키와 동일한 단계를 따르세요\n2. **소비자 시크릿**(`cs_`로 시작)을 복사하세요\n\n**참고:** 소비자 시크릿은 생성 시 한 번만 표시됩니다. 분실할 경우 새 자격 증명을 생성해야 합니다."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "소비자 시크릿"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

@@ -32,7 +32,7 @@
           "message": "用於 Bearer 憑證驗證的 Segment 公共 API 憑證。\n\n**取得您的 API 憑證：**\n1. 登入 [Segment](https://app.segment.com)\n2. 前往 **設定 > 工作區設定 > 存取管理 > 憑證**\n3. 建立新的公共 API 憑證\n\n**注意：** 僅工作區擁有者可建立 API 憑證。"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

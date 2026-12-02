@@ -9,7 +9,7 @@ local, run 2: through the path: {run: 2}
 ancestor then container: through the path: {marker: 1}, through w2: {marker: 1}
 slice: {}
 memberGate: {}
-string index: b
+string index: c'b'
 missing: null
 untyped object root: through the path: 1
 reads once: "anything", key evaluations: 2, memberGate calls: 1
@@ -20,7 +20,7 @@ private member in the class, run 2: as assigned: {q: {}}
 private member in the class, run 2: through the path: 1
 private member outside the class: PRIVATE-MEMBER: 'p' is a private member of class 'Priv'
 deleted weak object: OBJECT-ALREADY-DELETED
-string index -1: c
+string index -1: c'c'
 binary index 1: 11
 member of a string index: null
 done

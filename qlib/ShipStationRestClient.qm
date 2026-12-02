@@ -355,7 +355,7 @@ public class ShipStationRestConnection inherits RestClient::RestConnection {
                     "default_value": ShipStationRestClientBase::DefaultData,
                 }),
                 "api_key": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "ShipStation V1 API key for authentication",
                     "type": "string",
                     "desc": "The ShipStation **V1** API key used as the username for HTTP Basic Auth.\n\n"
@@ -372,7 +372,7 @@ public class ShipStationRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api_secret": <ConnectionOptionInfo>{
-                    "display_name": "API Secret",
+                    "display_name": "API secret",
                     "short_desc": "ShipStation V1 API secret for authentication",
                     "type": "string",
                     "desc": "The ShipStation **V1** API secret used as the password for HTTP Basic Auth.\n\n"

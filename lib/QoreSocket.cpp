@@ -301,70 +301,27 @@ static QoreObject* qore_socket_new_poll_result_queue_object(Queue* queue) {
 static int qore_socket_close_private_from_controller(qore_socket_private* priv);
 
 #ifdef DEBUG
-//! set by dbg_socket_drop_network_policy(): the policy lookup of the thread finds no policy (issue #6913)
-static thread_local bool qore_socket_dbg_drop_policy = false;
-
-QoreSocketDbgDropPolicyHelper::QoreSocketDbgDropPolicyHelper() : old(qore_socket_dbg_drop_policy) {
-    qore_socket_dbg_drop_policy = true;
+QoreSandboxDbgDropPolicyHelper::QoreSandboxDbgDropPolicyHelper() : old(qore_sandbox_dbg_set_drop_policy(true)) {
 }
 
-QoreSocketDbgDropPolicyHelper::~QoreSocketDbgDropPolicyHelper() {
-    qore_socket_dbg_drop_policy = old;
+QoreSandboxDbgDropPolicyHelper::~QoreSandboxDbgDropPolicyHelper() {
+    qore_sandbox_dbg_set_drop_policy(old);
 }
 #endif
-
-//! Returns a manager that denies every network and file system access, for code whose policy cannot be resolved
-static QoreSandboxManager* qore_socket_ref_deny_all_sandbox_manager() {
-    // created once and kept for the life of the process: a manager with no rules and the default policy "deny"
-    static QoreSandboxManager* deny_all = new QoreSandboxManager();
-    deny_all->ref();
-    return deny_all;
-}
 
 //! Returns a reference to the sandbox manager whose network policy applies to the calling thread, if any
 /** Socket operations run on the async I/O controller's threads, which have no Program and therefore no sandbox, so
     every operation resolves the manager when it is created, on the thread that requests it, and keeps it for the
     checks it makes later.  A policy check honors an active policy barrier, so trusted infrastructure called with
-    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.
+    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.  The policy lookup
+    fails closed: a sandboxed Program whose policy cannot be resolved gets a manager that denies every access
+    (issues #6913, #6942)
 */
 QoreSandboxManager* qore_socket_ref_policy_sandbox_manager() {
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    bool found = static_cast<bool>(smh);
-#ifdef DEBUG
-    if (qore_socket_dbg_drop_policy) {
-        found = false;
-    }
-#endif
-    if (!found) {
-        // fails closed in every build: code of a sandboxed Program is always governed by a network policy; a policy
-        // barrier or an applied sandbox context never lowers the sandbox of the Program that is running (see
-        // find_thread_sandbox_stack_ref_intern()), so a sandboxed Program whose policy cannot be resolved is denied
-        // network access (issue #6913)
-        // the current Program, if any: a native thread has no thread data and no Program
-        QoreProgram* pgm = qore_thread_current_program_if_any();
-        // a sandbox manager of its own or the policy manager of the code that created it; not while library code is
-        // initialized: the policy walk does not look at the Program that loads it, whose sandbox does not govern the
-        // initialization (see QoreModuleInitSandboxBarrierHelper)
-        if (pgm && qore_program_has_policy_sandbox(pgm) && !qore_module_init_library()) {
-            // a manager set by another thread since the walk: the walk finds it now
-            QoreSandboxManagerHelper again(QoreSandboxManagerHelper::Policy);
-            if (again
-#ifdef DEBUG
-                    && !qore_socket_dbg_drop_policy
-#endif
-                    ) {
-                QoreSandboxManager* sm = again.get();
-                sm->ref();
-                return sm;
-            }
-#ifdef DEBUG
-            assert(qore_socket_dbg_drop_policy && "a sandboxed Program has no network policy");
-#endif
-            return qore_socket_ref_deny_all_sandbox_manager();
-        }
+    if (!smh) {
         return nullptr;
     }
-
     QoreSandboxManager* sm = smh.get();
     sm->ref();
     return sm;
@@ -9691,6 +9648,15 @@ void QoreCaresNameInfoResolver::complete(int new_status, char* node) {
 
 // --- Happy Eyeballs (RFC 8305) async poll state ---
 
+#ifdef DEBUG
+QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
+
+//! the index of an address family in QoreDbgHappyEyeballsCounters
+static int qore_dbg_he_family_idx(int family) {
+    return family == AF_INET6 ? 1 : 0;
+}
+#endif
+
 SocketConnectInetHappyEyeballsPollState::SocketConnectInetHappyEyeballsPollState(ExceptionSink* xsink,
         qore_socket_private* sock, const char* host, const char* service, int family, int type, int protocol,
         QoreSandboxManager* sandbox_manager)
@@ -10127,6 +10093,18 @@ int SocketConnectInetHappyEyeballsPollState::startNextConnect(ExceptionSink* xsi
             throw;
         }
 
+#ifdef DEBUG
+        {
+            int fi = qore_dbg_he_family_idx(p.family);
+            qore_dbg_he_counters.started[fi].fetch_add(1, std::memory_order_relaxed);
+            for (const auto& other : active_attempts) {
+                if (other.fd != QORE_INVALID_SOCKET) {
+                    qore_dbg_he_counters.started_while_racing[fi].fetch_add(1, std::memory_order_relaxed);
+                    break;
+                }
+            }
+        }
+#endif
         int rc;
         while (true) {
             rc = ::connect(fd, reinterpret_cast<const struct sockaddr*>(&p.addr), p.addrlen);
@@ -10202,6 +10180,16 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
     SocketResolvedAddrInfo& wp = addrs[sorted_addrs[winner.addr_idx]];
 
 #ifdef DEBUG
+    // the other attempts still active are in progress: an attempt that failed has been given up already; they are
+    // counted once the winner is decided, also when the socket then turns out to have been closed or changed, as
+    // closeAllFds() counts no attempt after a winner (qore#7054)
+    for (size_t i = 0; i < active_attempts.size(); ++i) {
+        if ((int)i != winning_idx && active_attempts[i].fd != QORE_INVALID_SOCKET) {
+            qore_dbg_he_counters.lost_in_progress[qore_dbg_he_family_idx(
+                addrs[sorted_addrs[active_attempts[i].addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     // a test closes the socket here, as another thread can after the step has checked it
     if (void (*hook)() = qore_dbg_connect_before_assign_winner.load(std::memory_order_acquire)) {
         hook();
@@ -10376,6 +10364,13 @@ bool SocketConnectInetHappyEyeballsPollState::socketChanged() const {
 void SocketConnectInetHappyEyeballsPollState::closeAllFds() {
     for (auto& a : active_attempts) {
         if (a.fd != QORE_INVALID_SOCKET) {
+#ifdef DEBUG
+            // after a winner, its losers were counted when it was assigned (assignWinner())
+            if (he_state != HEBS_CONNECTED) {
+                qore_dbg_he_counters.ended_in_progress[qore_dbg_he_family_idx(
+                    addrs[sorted_addrs[a.addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+            }
+#endif
             // Don't close the fd if the socket took it over (the socket closes it, also when it has closed it
             // already and the number can belong to another descriptor: qore#6962); the others are extra fds of the
             // operation, which an async I/O thread that has them registered closes when it has removed them
@@ -12644,6 +12639,8 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
             queue->pushAndTakeRef(QoreValue());  // sentinel
             pushed = true;
         }
+        // the stream has ended for the consumer: its end, or an error that follows, adds no second sentinel
+        ended = true;
     }
 
     if (pushed) {
@@ -24452,6 +24449,64 @@ void SocketHttp2ClientMultiplexPollOperation::takeResponseHeaderEvents(
     }
 }
 
+//! Returns the response headers of an extended CONNECT tunnel as delivered for the tunnel's response header
+/** The first value of each header is given (see SocketHttp2ClientMultiplexPollOperation::continuePoll())
+*/
+static QoreHashNode* h2_connect_response_headers(const Http2StreamInfo& stream, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
+    for (auto& [k, vals] : stream.headers) {
+        if (!vals.empty()) {
+            // obs-text is given in ISO-8859-1 (qore#6554)
+            hdrs->setKeyValue(k.c_str(), qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
+        }
+    }
+    return hdrs.release();
+}
+
+void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink) {
+    assert(h2_session);
+    std::unique_ptr<Http2StreamInfo> hdr_stream;
+    std::vector<char> body;
+    if (!h2_session->takeStreamingUndelivered(stream_id, hdr_stream, body)) {
+        return;
+    }
+    // the outputs are made before they are queued, so that they are queued together and in order
+    ReferenceHolder<QoreHashNode> hdr_resp(xsink);
+    if (hdr_stream) {
+        // a headers-only event, as made by the read pass (see continuePoll())
+        hdr_resp = new QoreHashNode(autoTypeInfo);
+        hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
+        if (!hdr_stream->headers.empty()) {
+            hdr_resp->setKeyValue("headers", hdr_stream->is_connect
+                ? h2_connect_response_headers(*hdr_stream, xsink)
+                : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
+        }
+    }
+    ReferenceHolder<QoreHashNode> body_resp(xsink);
+    if (!body.empty()) {
+        // intermediate data, as delivered by the read pass: no end_stream
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(body.data(), body.size());
+        body_resp = new QoreHashNode(autoTypeInfo);
+        body_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        body_resp->setKeyValue("body", b.release(), xsink);
+    }
+    if (*xsink) {
+        return;
+    }
+    AutoLocker al(response_lock);
+    // a reference is released only once the queue has taken it (push_back() changes nothing if it throws)
+    if (hdr_resp) {
+        completed_responses.push_back(*hdr_resp);
+        hdr_resp.release();
+    }
+    if (body_resp) {
+        completed_responses.push_back(*body_resp);
+        body_resp.release();
+    }
+}
+
 void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id, Http2StreamInfo* stream,
         ExceptionSink* xsink) {
     // Build response hash from stream info
@@ -24486,35 +24541,41 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
         return;
     }
 
+    // a streaming response that the peer reset before its END_STREAM gets what it received before the reset, ahead
+    // of the error below: the reset closes the stream in the read that received it, before the read pass delivers
+    // the stream's header and data (see continuePoll()), and the record of the closed stream, which holds them, is
+    // removed then; a stream that the peer refused was not processed (qore#8130)
+    // an extended CONNECT tunnel that is completed here has not been dispatched; its record is kept, but the read
+    // pass would deliver its header and data after the error below, which ends the tunnel's action, and the tunnel's
+    // end a second time: they are queued before the error, also for a tunnel that a GOAWAY excluded after its
+    // response header and data, which the reader of a tunnel dispatched before gets as well (qore#8139)
+    if (stream->state == Http2StreamState::Closed && !stream->end_stream_received
+            && (stream->is_connect || (stream->streaming && stream->error_code != NGHTTP2_REFUSED_STREAM))) {
+        queueStreamingUndelivered(stream_id, xsink);
+    }
+
     // If the stream was reset by the peer (RST_STREAM with non-zero error
     // code), surface it as an err/desc pair so the conn_mgr response path
     // (send_internal_conn_mgr) raises a proper exception instead of letting
     // the partial body bubble up as a successful short response (observed as
     // FUTURE-TIMEOUT with a Content-Length mismatch, because the H1 body
     // reader would otherwise spin waiting for the declared byte count).
-    if (stream->reset && stream->error_code != 0) {
-        // REFUSED_STREAM: the peer did not process the request, which can be sent again on another connection; see
-        // Http2Session::raiseStreamReset()
-        bool refused = stream->error_code == NGHTTP2_REFUSED_STREAM;
-        char errbuf[96];
-        if (refused) {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d was refused by the peer without being processed "
-                "(REFUSED_STREAM)", stream_id);
-        } else {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer "
-                "(error_code=%u)", stream_id, stream->error_code);
+    // A stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well (issue #8101);
+    // see Http2Session::getStreamEndError()
+    {
+        std::string err, desc;
+        if (Http2Session::getStreamEndError(*stream, err, desc)) {
+            response->setKeyValue("err", new QoreStringNode(err), xsink);
+            response->setKeyValue("desc", new QoreStringNode(desc), xsink);
+            response->setKeyValue("stream_id", stream_id, xsink);
+            // Also mark the stream as ended so the waiter stops polling.
+            response->setKeyValue("end_stream", true, xsink);
+            {
+                AutoLocker al(response_lock);
+                completed_responses.push_back(response.release());
+            }
+            return;
         }
-        response->setKeyValue("err", new QoreStringNode(refused ? "HTTP2-STREAM-REFUSED" : "HTTP2-STREAM-RESET"),
-            xsink);
-        response->setKeyValue("desc", new QoreStringNode(errbuf), xsink);
-        response->setKeyValue("stream_id", stream_id, xsink);
-        // Also mark the stream as ended so the waiter stops polling.
-        response->setKeyValue("end_stream", true, xsink);
-        {
-            AutoLocker al(response_lock);
-            completed_responses.push_back(response.release());
-        }
-        return;
     }
 
     response->setKeyValue("stream_id", stream_id, xsink);
@@ -24692,28 +24753,19 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // Deliver headers as output so the caller knows the CONNECT
                 // was accepted — without this, streaming CONNECT responses
                 // would never be visible to getOutput().
-                // NOTE: only check if there are actually CONNECT streams
-                // pending — takeHeadersReadyStreamCopy() marks the stream as
-                // dispatched, which would break normal (non-CONNECT) response
-                // processing if called unconditionally.
-                if (h2_session->hasHeadersReadyConnectStream()) {
-                    std::unique_ptr<Http2StreamInfo> hdr_stream =
-                        h2_session->takeHeadersReadyStreamCopy();
-                    if (hdr_stream && hdr_stream->is_connect) {
+                // NOTE: only a CONNECT stream is taken here: a stream marked dispatched is not completed by
+                // markStreamComplete(), so a normal response taken for a CONNECT response would never be delivered
+                // (issue #8105)
+                {
+                    std::unique_ptr<Http2StreamInfo> hdr_stream = h2_session->takeHeadersReadyConnectStreamCopy();
+                    if (hdr_stream) {
+                        assert(hdr_stream->is_connect);
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
                         // Copy response headers
                         if (!hdr_stream->headers.empty()) {
-                            ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
-                            for (auto& [k, vals] : hdr_stream->headers) {
-                                if (!vals.empty()) {
-                                    // obs-text is given in ISO-8859-1 (qore#6554)
-                                    hdrs->setKeyValue(k.c_str(),
-                                        qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
-                                }
-                            }
-                            resp->setKeyValue("headers", hdrs.release(), xsink);
+                            resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
                         }
                         // NOT end_stream — the CONNECT tunnel is still open
                         // Mark the stream as streaming for subsequent data delivery
@@ -24731,7 +24783,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // (ds_get_recv, send_internal_conn_mgr's per-chunk recv_callback, SSE
                 // parsers) see status_code + Content-Type before any body bytes.  The
                 // CONNECT handshake path above handles CONNECT streams via
-                // takeHeadersReadyStreamCopy (which flips `dispatched`); non-CONNECT
+                // takeHeadersReadyConnectStreamCopy (which flips `dispatched`); non-CONNECT
                 // streaming streams use a separate flag (`headers_streamed`) so
                 // markStreamComplete still fires on END_STREAM to deliver the
                 // terminal event with trailers.
@@ -24820,7 +24872,8 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 {
                     int32_t end_id = 0;
                     QoreHashNode* trailers_raw = nullptr;
-                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw)) {
+                    std::string end_err, end_desc;
+                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw, end_err, end_desc)) {
                         // Wrap trailers immediately so a `new` bad_alloc or any
                         // setKeyValue throw between takeStreamingEndStream and
                         // resp->setKeyValue("trailers", ...) doesn't leak it.
@@ -24829,6 +24882,12 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", end_id, xsink);
                         resp->setKeyValue("end_stream", true, xsink);
+                        // a tunnel that the peer reset, or that a GOAWAY excluded, ends with its error, which its
+                        // action gets instead of the end of the stream (issue #8105)
+                        if (!end_err.empty()) {
+                            resp->setKeyValue("err", new QoreStringNode(end_err), xsink);
+                            resp->setKeyValue("desc", new QoreStringNode(end_desc), xsink);
+                        }
                         if (*trailers) {
                             resp->setKeyValue("trailers", trailers.release(), xsink);
                         }

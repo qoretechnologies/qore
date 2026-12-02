@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# rename_no_replace() falls back to a hard link and the removal of the source where the system or file system has no
+# atomic no-replace rename.  If the source cannot be removed, the link is removed again only while the target name
+# still names the source's file: a file that another process put at the target name in the meantime is never removed
+# (qore#8210).  The fallback and the failure are forced with dbg_rename_no_replace_fallback(), which only a debug
+# build of the library has.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class RenameNoReplaceFallbackTest
+
+class RenameNoReplaceFallbackTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+    }
+
+    constructor() : QUnit::Test("rename_no_replace() fallback", "1.0", \ARGV) {
+        addTestCase("the fallback renames a regular file", \renameTest());
+        addTestCase("the fallback does not replace an existing target", \existingTargetTest());
+        addTestCase("the fallback refuses a directory", \directoryTest());
+        addTestCase("a failed removal of the source removes the link again", \undoTest());
+        addTestCase("a failed removal of the source keeps a file that replaced the link", \replacedTargetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-rename-no-replace-fallback-");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    renameTest() {
+        checkHook();
+        string src = path("r-src");
+        string dst = path("r-dst");
+        writeFile(src, "data");
+        arm(0);
+        rename_no_replace(src, dst);
+        assertFalse(exists hlstat(src), "the source is removed");
+        assertEq("data", readFile(dst), "the target has the data");
+    }
+
+    existingTargetTest() {
+        checkHook();
+        string src = path("e-src");
+        string dst = path("e-dst");
+        writeFile(src, "new");
+        writeFile(dst, "kept");
+        arm(0);
+        assertThrows("PATH-EXISTS-ERROR", \rename_no_replace(), (src, dst));
+        assertEq("new", readFile(src), "the source is left");
+        assertEq("kept", readFile(dst), "the target is not replaced");
+    }
+
+    directoryTest() {
+        checkHook();
+        string src = path("d-src");
+        string dst = path("d-dst");
+        mkdir(src);
+        arm(0);
+        assertThrows("RENAME-UNSUPPORTED", \rename_no_replace(), (src, dst));
+        assertTrue(is_dir(src), "the directory is left");
+        assertFalse(exists hlstat(dst), "nothing is created");
+    }
+
+    # the removal of the source fails: the link made at the target is removed again, and nothing is changed
+    undoTest() {
+        checkHook();
+        string src = path("u-src");
+        string dst = path("u-dst");
+        writeFile(src, "ours");
+        hash<StatInfo> own = hlstat(src);
+        arm(Err::EACCES);
+        hash<ExceptionInfo> ex = getRenameError(src, dst);
+        assertEq("ours", readFile(src), "the source is left");
+        assertEq(1, hlstat(src).nlink, "the source has no other name");
+        assertEq(own.inode, hlstat(src).inode, "the source is the same file");
+        assertFalse(exists hlstat(dst), "the link made at the target is removed again");
+        assertEq("RENAME-ERROR", ex.err);
+        assertEq(Err::EACCES, ex.arg, "the error of the removal of the source");
+        assertRegex("failed: the source cannot be removed: ", ex.desc);
+    }
+
+    # the removal of the source fails, and another process replaced the link made at the target with a file of its
+    # own before the link is removed again: that file is kept (qore#8210)
+    replacedTargetTest() {
+        checkHook();
+        string src = path("t-src");
+        string dst = path("t-dst");
+        string theirs = path("t-theirs");
+        writeFile(src, "ours");
+        writeFile(theirs, "theirs");
+        hash<StatInfo> their_file = hlstat(theirs);
+        arm(Err::EACCES, theirs);
+        hash<ExceptionInfo> ex = getRenameError(src, dst);
+        assertEq("ours", readFile(src), "the source is left");
+        assertEq(1, hlstat(src).nlink, "the link to the source's file was replaced");
+        assertFalse(exists hlstat(theirs), "the other file was renamed to the target");
+        *hash<StatInfo> cur = hlstat(dst);
+        assertTrue(exists cur, "the file that replaced the link is not removed");
+        assertEq(their_file.inode, cur.inode, "the target is the other process's file");
+        assertEq("theirs", readFile(dst), "the other process's data are kept");
+        assertEq("RENAME-ERROR", ex.err);
+        assertEq(Err::EACCES, ex.arg, "the error of the removal of the source");
+        assertRegex("the target was not removed again", ex.desc);
+    }
+
+    #! skips the test case without the test hook (a release build of the library, or Windows)
+    private checkHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_rename_no_replace_fallback")) {
+            testSkip("the fallback is forced with dbg_rename_no_replace_fallback(), which only a debug build of the "
+                "library has");
+        }
+    }
+
+    #! returns the exception of a rename_no_replace() that must fail
+    private hash<ExceptionInfo> getRenameError(string src, string dst) {
+        try {
+            rename_no_replace(src, dst);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("rename_no_replace(%y, %y) succeeded", src, dst);
+    }
+
+    #! arms the test hook for the next rename_no_replace()
+    private arm(int unlink_errno, *string replacement) {
+        call_function("dbg_rename_no_replace_fallback", unlink_errno, replacement);
+    }
+
+    private string path(string name) {
+        return dir + DirSep + name;
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+    }
+
+    private static string readFile(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+}

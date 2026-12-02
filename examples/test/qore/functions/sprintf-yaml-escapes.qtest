@@ -1,0 +1,318 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - iconv encodings of the escaped strings and format strings (ISO-8859-1, ISO-2022-JP, UTF-16LE)
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the "%y" and "%Y" format specifications write strings with the escapes of a Qore string literal, which are also
+# those of a YAML double-quoted scalar: the quote character, "\", the control characters with a name (\a \b \t \n \v
+# \f \r \e), the other C0 control characters and DEL (\xNN), and in UTF-8 output the C1 control characters and the
+# line and paragraph separators (\uNNNN); "%n" and "%N" escape only the quote and "\" (qore#301)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%requires yaml
+
+%exec-class SprintfYamlEscapesTest
+
+class EscObj {
+    public {
+        string s = "a\tb";
+    }
+}
+
+#! a class without member declarations, so that members of any name can be added to its objects
+class EscDynObj {
+}
+
+hashdecl EscHash {
+    string s = "x\ny";
+}
+
+class SprintfYamlEscapesTest inherits QUnit::Test {
+    constructor() : Test("SprintfYamlEscapesTest", "1.0") {
+        addTestCase("escaped characters", \escapedCharacters());
+        addTestCase("long format", \longFormat());
+        addTestCase("containers and keys", \containers());
+        addTestCase("chars", \chars());
+        addTestCase("encodings", \encodings());
+        addTestCase("Qore literal round trip", \qoreRoundTrip());
+        addTestCase("YAML round trip", \yamlRoundTrip());
+        addTestCase("bounded formatting", \bounded());
+        addTestCase("value formats without escapes", \otherFormats());
+        set_return_value(main());
+    }
+
+    escapedCharacters() {
+        # each character with an escape of its own, in a string kept in the value itself (up to 7 bytes) and in a
+        # string node
+        hash<string, string> named = {
+            "\a": "\\a",
+            "\b": "\\b",
+            "\t": "\\t",
+            "\n": "\\n",
+            "\v": "\\v",
+            "\f": "\\f",
+            "\r": "\\r",
+            "\e": "\\e",
+            "\"": "\\\"",
+            "\\": "\\\\",
+        };
+        foreach hash<auto> i in (named.pairIterator()) {
+            assertEq("\"" + i.value + "\"", sprintf("%y", i.key), sprintf("short %y", i.value));
+            assertEq("\"" + i.value + "0123456789\"", sprintf("%y", i.key + "0123456789"),
+                sprintf("long %y", i.value));
+        }
+
+        # the other C0 control characters and DEL are written with two upper-case hexadecimal digits
+        foreach int c in (0x00, 0x01, 0x06, 0x0e, 0x10, 0x1a, 0x1c, 0x1f, 0x7f) {
+            string ch = chr(c);
+            string esc = sprintf("\\x%02X", c);
+            assertEq("\"" + esc + "\"", sprintf("%y", ch), esc);
+            # a hexadecimal digit after the escape is not part of it
+            assertEq("\"a" + esc + "fF9\"", sprintf("%y", "a" + ch + "fF9"), esc + " before hex digits");
+        }
+
+        # every byte from 0 to 0x7f: the printable ASCII characters other than the quote and "\" are unchanged
+        string all;
+        string expected = "\"";
+        for (int c = 0; c < 0x80; ++c) {
+            all += chr(c);
+            if (c == 0x22 || c == 0x5c) {
+                expected += "\\" + chr(c);
+            } else if (c >= 0x20 && c < 0x7f) {
+                expected += chr(c);
+            }
+        }
+        expected += "\"";
+        string out = sprintf("%y", all);
+        # no control character is left in the output
+        assertNothing(out =~ x/([\x00-\x1f\x7f])/);
+        assertEq(expected, out =~ s/\\(x[0-9A-F]{2}|[abtnvfre])//g);
+
+        # the empty string, a string without special characters and non-ASCII UTF-8 are unchanged
+        assertEq("\"\"", sprintf("%y", ""));
+        assertEq("\"plain text\"", sprintf("%y", "plain text"));
+        assertEq("\"ステ é € \U0001F600\"", sprintf("%y", "ステ é € \U0001F600"));
+        # in UTF-8 output, the C1 control characters and the line and paragraph separators are written as \uNNNN
+        assertEq("\"a\\u0085b\\u0080\\u009F\\u2028\\u2029\"", sprintf("%y", "a\u0085b\u0080\u009f\u2028\u2029"));
+        assertEq("\"\\u009B[1m\"", sprintf("%y", "\u009b[1m"));
+        # the characters next to them are not escaped
+        assertEq("\"\u00a0\u007e\u2027\u202a\u00c2\"", sprintf("%y", "\u00a0\u007e\u2027\u202a\u00c2"));
+        # a value is formatted in the default encoding (UTF-8) and converted to the encoding of the format string, so
+        # the escapes are the same with a format string in another encoding
+        string latin1_out = sprintf(convert_encoding("%y %y", "ISO-8859-1"), "a\u0085\t", ("\u0085",));
+        assertEq("ISO-8859-1", latin1_out.encoding());
+        assertEq("\"a\\u0085\\t\" [\"\\u0085\"]", convert_encoding(latin1_out, "UTF-8"));
+
+        # with other text and conversions in the format string
+        assertEq("x=\"1\\t2\" n=3 s=1\t2", sprintf("x=%y n=%d s=%s", "1\t2", 3, "1\t2"));
+        assertEq("\"a\\nb\"", vsprintf("%y", ("a\nb",)));
+        assertEq("\"a\\nb\"", f_sprintf("%y", "a\nb"));
+    }
+
+    longFormat() {
+        assertEq("\"a\\tb\\r\\n\"", sprintf("%Y", "a\tb\r\n"));
+        assertEq("- \"a\\nb\"\n- x: \"c\\td\"", sprintf("%Y", ("a\nb", {"x": "c\td"})));
+        assertEq("k:\n  - \"\\e[1m\"\n\"a\\nb\": \"v\\x01\"", sprintf("%Y", {"k": ("\e[1m",), "a\nb": "v\x01"}));
+        # a hash with more than one key in a list
+        assertEq("- \"a\\tb\": 1\n  c: \"\\x7F\"", sprintf("%Y", ({"a\tb": 1, "c": "\x7f"},)));
+        # a key with a control character in a single-key hash in a list
+        assertEq("- \"\\n\": \"\\n\"", sprintf("%Y", ({"\n": "\n"},)));
+        # objects
+        assertEq("<EscObj object>:\n  s: \"a\\tb\"", sprintf("%Y", new EscObj()));
+    }
+
+    containers() {
+        assertEq("[\"a\\tb\", \"\", [\"\\n\"]]", sprintf("%y", ("a\tb", "", ("\n",))));
+        assertEq("{a: \"x\\ry\", b: {c: \"\\\\\"}}", sprintf("%y", {"a": "x\ry", "b": {"c": "\\"}}));
+        assertEq("{s: \"x\\ny\"}", sprintf("%y", <EscHash>{}));
+        assertEq("{<EscObj object>: {s: \"a\\tb\"}}", sprintf("%y", new EscObj()));
+        assertEq("[{<EscObj object>: {s: \"a\\tb\"}}]", sprintf("%y", (new EscObj(),)));
+
+        # a key with a control character is quoted and escaped; other keys are unchanged, also with a quote or "\"
+        assertEq("{\"a\\nb\": 1}", sprintf("%y", {"a\nb": 1}));
+        assertEq("{\"\\t\\\"\\\\\": 1}", sprintf("%y", {"\t\"\\": 1}));
+        assertEq("{\"\\x7F\": 1}", sprintf("%y", {"\x7f": 1}));
+        assertEq("{a\"b: 1, c\\d: 2, ステ: 3, a b: 4}", sprintf("%y", {"a\"b": 1, "c\\d": 2, "ステ": 3, "a b": 4}));
+        # a key with a C1 control character or a line separator, and a key that starts with a double quote
+        assertEq("{\"\\u0085\": 1, \"a\\u2028\": 2}", sprintf("%y", {"\u0085": 1, "a\u2028": 2}));
+        assertEq("{\"\\\"a\\\\nb\\\"\": 1, \"a\\nb\": 2}", sprintf("%y", {"\"a\\nb\"": 1, "a\nb": 2}));
+        assertEq("\"\\\"\": 1", sprintf("%Y", {"\"": 1}));
+        assertEq("{: 1}", sprintf("%y", {"": 1}));
+
+        # a member name of an object with a control character
+        object o = new EscDynObj();
+        o.s = "a\tb";
+        o."m\n" = "\b";
+        assertEq("{<EscDynObj object>: {s: \"a\\tb\", \"m\\n\": \"\\b\"}}", sprintf("%y", o));
+        assertEq("<EscDynObj object>:\n  s: \"a\\tb\"\n  \"m\\n\": \"\\b\"", sprintf("%Y", o));
+
+        # values of other types are not affected
+        assertEq("[1, 1.5, True, null, <NULL>]", sprintf("%y", (1, 1.5, True, NOTHING, NULL)));
+        assertEq("!!binary YQo=", sprintf("%y", binary("a\n")));
+        assertEq("[!!binary CQ==]", sprintf("%y", (binary("\t"),)));
+    }
+
+    chars() {
+        # a char is written as an escaped char literal with "%y" and "%Y", at the top level and in containers
+        assertEq("c'a'", sprintf("%y", c'a'));
+        assertEq("c'\\t'", sprintf("%y", c'\t'));
+        assertEq("c'\\n'", sprintf("%Y", c'\n'));
+        assertEq("c'\\''", sprintf("%y", c'\''));
+        assertEq("c'\"'", sprintf("%y", c'"'));
+        assertEq("c'\\\\'", sprintf("%y", c'\\'));
+        assertEq("c'\\x01'", sprintf("%y", c'\x01'));
+        assertEq("c'ス'", sprintf("%y", c'ス'));
+        assertEq("[c'\\r', c'x']", sprintf("%y", (c'\r', c'x')));
+        assertEq("{k: c'\\e'}", sprintf("%y", {"k": c'\e'}));
+        assertEq("- c'\\v'", sprintf("%Y", (c'\v',)));
+    }
+
+    encodings() {
+        # a string in another encoding is converted to the encoding of the output, and only its ASCII control
+        # characters are escaped
+        string latin1 = convert_encoding("Ä\t\"ö", "ISO-8859-1");
+        assertEq("ISO-8859-1", latin1.encoding());
+        assertEq("\"Ä\\t\\\"ö\"", sprintf("%y", latin1));
+        assertEq("[\"Ä\\t\\\"ö\"]", sprintf("%y", (latin1,)));
+
+        # a string in a stateful encoding
+        string jis = convert_encoding("日\n本", "ISO-2022-JP");
+        assertEq("\"日\\n本\"", sprintf("%y", jis));
+
+        # a string in an encoding that is not ASCII-compatible
+        string utf16 = convert_encoding("a\tス", "UTF-16LE");
+        assertEq("\"a\\tス\"", sprintf("%y", utf16));
+
+        # the output is in the encoding of the format string
+        string fmt = convert_encoding("%y", "ISO-8859-1");
+        string out = sprintf(fmt, "Ä\n");
+        assertEq("ISO-8859-1", out.encoding());
+        assertEq("\"Ä\\n\"", convert_encoding(out, "UTF-8"));
+
+        # a format string in an encoding that is not ASCII-compatible
+        fmt = convert_encoding("%y|%y", "UTF-16LE");
+        out = sprintf(fmt, "ス\r", ("\t",));
+        assertEq("UTF-16LE", out.encoding());
+        assertEq("\"ス\\r\"|[\"\\t\"]", convert_encoding(out, "UTF-8"));
+
+
+        # a character that the encoding of the output does not have raises an exception
+        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), "日\t"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (convert_encoding("%y", "ISO-8859-1"), ("日\t",)));
+
+        # last, as a skip ends the test case: a format string in a stateful encoding; the iconv library of some
+        # platforms (ex: the one of macOS on CI) cannot encode this text in ISO-2022-JP, and then the case is skipped
+        fmt = convert_encoding("日%y", "ISO-2022-JP");
+        try {
+            out = sprintf(fmt, "本\e");
+            assertEq("日\"本\\e\"", convert_encoding(out, "UTF-8"));
+        } catch (hash<ExceptionInfo> ex) {
+            *string reason = iso2022jpUnsupported(ex);
+            if (!reason) {
+                rethrow;
+            }
+            testSkip("%s", reason);
+        }
+    }
+
+    #! returns the reason to skip the ISO-2022-JP case if the iconv library of the platform cannot encode its text
+    /** @param ex the exception that sprintf() raised
+
+        @return a reason to skip, or nothing if the platform can encode the text, so that the exception is a failure
+    */
+    private *string iso2022jpUnsupported(hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            return;
+        }
+        # sprintf() formats in UTF-8 and converts its output to the encoding of the format string (see
+        # qore_sprintf_intern()), so the case is skipped if the platform cannot convert that output
+        try {
+            string encoded = convert_encoding("日\"本\\e\"", "ISO-2022-JP");
+            assertTrue(encoded.size() > 0);
+        } catch (hash<ExceptionInfo> probe) {
+            if (probe.err == "ENCODING-CONVERSION-ERROR") {
+                return sprintf("ISO-2022-JP: skipped: the iconv library of the platform cannot encode the text: %s",
+                    probe.desc);
+            }
+            rethrow;
+        }
+    }
+
+    qoreRoundTrip() {
+        # the output of "%y" for a string or a char is a Qore literal of the same value
+        list<auto> values = (
+            "", "plain", "a\tb\r\nc", "\a\b\v\f\e", "\"quoted\" \\ back", "\x00\x01\x1f\x7f", "a\x01F",
+            "ステ é \U0001F600", "\x00", "trailing\\", c'\t', c'\'', c'\\', c'\x7f', c'ス', strmul("\t\n", 100),
+            "\u0085  \u009f", c'\u0085',
+        );
+        string src;
+        int i = 0;
+        foreach auto v in (values) {
+            src += sprintf("auto sub v%d() { return %y; }\n", i++, v);
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse(src, "round-trip");
+        for (i = 0; i < values.size(); ++i) {
+            auto v = p.callFunction("v" + i);
+            assertEq(values[i].type(), v.type(), sprintf("type %d", i));
+            assertEq(values[i], v, sprintf("value %d: %y", i, values[i]));
+        }
+
+        # a container
+        hash<auto> h = {"a": ("x\ty", c'\n'), "b": {"c": "\e\x00"}};
+        p = new Program(PO_NEW_STYLE);
+        # a key is not quoted in the output, so the container is checked by its values
+        p.parse(sprintf("auto sub get() { return (%y, %y, %y); }", h.a[0], h.a[1], h.b.c), "round-trip-container");
+        assertEq((h.a[0], h.a[1], h.b.c), p.callFunction("get"));
+    }
+
+    yamlRoundTrip() {
+        # the escapes are also those of a YAML double-quoted scalar
+        hash<auto> h = {
+            "s": "a\tb\r\nc\a\b\v\f\e\x01\x1f\x7f\"\\ ステ \u0085  ",
+            "l": ("\n", "x\ty", ""),
+            "a\nb": "key with a newline",
+            "t\t": {"\x7f": "del"},
+        };
+        assertEq(h, parse_yaml(sprintf("%y", h)));
+        assertEq(h, parse_yaml(sprintf("%Y", h)));
+        assertEq(h.s, parse_yaml(sprintf("%y", h.s)));
+        assertEq(h.l, parse_yaml(sprintf("%y", h.l)));
+        assertEq(h.l, parse_yaml(sprintf("%Y", h.l)));
+    }
+
+    bounded() {
+        # a string cut to the output budget is escaped as well
+        string v = "\t" + strmul("b", 100);
+        string out = format_bounded(v, <FormatBounds>{"max_bytes": 20});
+        assertEq("\"\\tbbb", out.substr(0, 6));
+        assertRegex("^\"\\\\tb+\"\\.\\.\\.<truncated>$", out);
+        assertNothing(out =~ x/(\t)/);
+
+        out = format_bounded({"k\n": "\r\n"}, <FormatBounds>{"max_bytes": 100});
+        assertEq("{\"k\\n\": \"\\r\\n\"}", out);
+        assertEq("x: [\"\\n\"]", sprintf_bounded("x: %y", ("\n",)));
+        assertEq("x: \"\\n\" \"\n\"", sprintf_bounded("x: %y %n", "\n", "\n"));
+        out = vsprintf_bounded("%y", (strmul("\n", 50),), <FormatBounds>{"max_bytes": 10});
+        assertRegex("^\"(\\\\n)+\"\\.\\.\\.<truncated>$", out);
+    }
+
+    otherFormats() {
+        # "%n", "%N" and "%s" are not affected: the quote and "\" are escaped, control characters are not
+        string s = "a\tb\"c\\d\ne\x01";
+        assertEq("\"a\tb\\\"c\\\\d\ne\x01\"", sprintf("%n", s));
+        assertEq("\"a\tb\\\"c\\\\d\ne\x01\"", sprintf("%N", s));
+        assertEq(s, sprintf("%s", s));
+        assertEq("list: (\"\t\")", sprintf("%n", ("\t",)));
+        assertEq("hash: (a\nb : \"\r\")", sprintf("%n", {"a\nb": "\r"}));
+        assertEq("\"x\ty\"", sprintf("%N", "x\ty"));
+        # a char at the top level is written as its character with "%n" and "%N", and as a literal in a container
+        assertEq("\t", sprintf("%n", c'\t'));
+        assertEq("list: (c'\t')", sprintf("%n", (c'\t',)));
+    }
+}

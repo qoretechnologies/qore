@@ -24,7 +24,7 @@
           "message": "用於驗證的 BaseLinker API 金鑰。它會在每次請求中作為 `X-BLToken` HTTP 標頭傳送（原始金鑰，無 `Bearer` 前綴）。\n\n**取得您的 API 金鑰：**\n1. 登入您的 BaseLinker 面板\n2. 開啟 **帳戶與其他** → **我的帳戶**\n3. 開啟 **API** 標籤\n4. 產生新金鑰並複製其值"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 金鑰"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

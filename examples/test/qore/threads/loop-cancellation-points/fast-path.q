@@ -191,11 +191,15 @@ foreach string kind in (Kinds) {
     printf("cancel-%s -> %s\n", kind, run_stopped(sub (Counter started) { spin(kind, 0, started); },
         sub (int tid) { cancel_thread(tid, "t"); }));
 
-    # the request of a cancellation scope, made by another thread
+    # the request of a cancellation scope, made by another thread; the scope is released when the closure exits: its
+    # request is withdrawn only by its release, and the object lives on while the requesting thread still holds it, so
+    # without the release, the catch block of run_stopped() would be cancelled again by the scope at its first
+    # cancellation point, depending on when that thread drops its reference
     {
         Queue scopes();
         printf("scope-cancel-%s -> %s\n", kind, run_stopped(sub (Counter started) {
                 CancellationScope s();
+                on_exit s.release();
                 scopes.push(s);
                 spin(kind, 0, started);
             }, sub (int tid) { scopes.get().cancel("s"); }));

@@ -12,8 +12,8 @@
           "message": "Unstructured.io 문서 분할 및 수집 워크플로"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.desc": {
-          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
-          "message": "[Unstructured.io](https://unstructured.io)에 대한 액세스를 제공합니다. 문서를 AI 애플리케이션이 사용할 수 있는 데이터로 바꿔 주는 서비스입니다.\n\n- **문서 분할** — PDF, Office 파일, HTML, 이미지, 이메일을 타입이 지정된 요소 트리(`Title` / `NarrativeText` / `ListItem` / `Table` / ...)로 분해하며, OCR과 표 구조 추론, 검색에 알맞은 크기의 청크 분할을 선택할 수 있습니다\n- **수집 파이프라인 구축** — 워크플로로 소스 시스템과 벡터 저장소를 연결하고, 일정에 따라 또는 필요할 때 실행하며, 각 실행을 추적합니다\n- **완료된 실행에 대한 대응** — 워크플로 실행이 끝나면 이벤트를 발생시켜, 처리된 문서를 도착 즉시 가져갈 수 있게 합니다\n\n`RagPipeline`을 통한 RAG 수집 경로에는 `UnstructuredChunker` 백엔드를 사용하세요."
+          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Extract structured data** — read the fields that a JSON Schema describes out of invoices, contracts and forms, with citations of where each value was found\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
+          "message": "[Unstructured.io](https://unstructured.io)에 대한 액세스를 제공합니다. 문서를 AI 애플리케이션이 사용할 수 있는 데이터로 바꿔 주는 서비스입니다.\n\n- **문서 분할** — PDF, Office 파일, HTML, 이미지, 이메일을 타입이 지정된 요소 트리(`Title` / `NarrativeText` / `ListItem` / `Table` / ...)로 분해하며, OCR과 표 구조 추론, 검색에 알맞은 크기의 청크 분할을 선택할 수 있습니다\n- **구조화된 데이터 추출** — 청구서, 계약서, 양식에서 JSON Schema가 설명하는 필드를 읽고, 각 값을 찾은 위치에 대한 인용을 함께 제공합니다\n- **수집 파이프라인 구축** — 워크플로로 소스 시스템과 벡터 저장소를 연결하고, 일정에 따라 또는 필요할 때 실행하며, 각 실행을 추적합니다\n- **완료된 실행에 대한 대응** — 워크플로 실행이 끝나면 이벤트를 발생시켜, 처리된 문서를 도착 즉시 가져갈 수 있게 합니다\n\n`RagPipeline`을 통한 RAG 수집 경로에는 `UnstructuredChunker` 백엔드를 사용하세요."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -1170,6 +1170,142 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "`True`이면 `Table` 요소가 청크로 나뉘지 않고 통째로 반환됩니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
+          "source": "Extract structured data",
+          "message": "구조화된 데이터 추출"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.short_desc": {
+          "source": "Extract data that matches a JSON Schema from a document",
+          "message": "문서에서 JSON Schema와 일치하는 데이터를 추출합니다"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.desc": {
+          "source": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, with citations that say where in the document each value was found.\n\n**Typical uses**:\n- Turning invoices, receipts and purchase orders into records an integration can post\n- Pulling the parties, dates and amounts out of contracts\n- Reading forms and scans, including images, into typed fields\n\nGive the document as `file_data` or by `file_path`, or extract from a completed parse with `parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up to `max_wait` seconds.",
+          "message": "[Unstructured.io](https://unstructured.io)로 문서를 읽고, JSON Schema가 설명하는 데이터(청구서, 계약서 또는 양식의 필드)를 하나의 레코드로 반환하며, 문서의 어디에서 각 값을 찾았는지 알려 주는 인용을 함께 제공합니다.\n\n**일반적인 용도**:\n- 청구서, 영수증, 구매 주문서를 통합에서 게시할 수 있는 레코드로 변환\n- 계약서에서 당사자, 날짜, 금액 추출\n- 이미지를 포함한 양식과 스캔을 타입이 지정된 필드로 읽기\n\n문서를 `file_data` 또는 `file_path`로 지정하거나, `parse_id`로 완료된 구문 분석에서 추출하세요.  오래 걸리는 추출은 Unstructured 쪽에서 계속되며, 작업은 최대 `max_wait`초 동안 기다립니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "스키마"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "추출할 데이터의 JSON Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "추출할 데이터를 설명하는 JSON Schema로, 객체 또는 JSON 문자열로 지정합니다.\n\n루트는 객체이며, 그 `properties`가 추출할 필드를 지정합니다. 예:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured는 모든 객체의 모든 속성을 필수로 하고 다른 속성은 허용하지 않으므로, 문서에 없는 값은 `null`이 될 수 있도록 허용해야 합니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "파일 데이터"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Content of the document to extract data from",
+          "message": "데이터를 추출할 문서의 내용"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.desc": {
+          "source": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "데이터를 추출할 문서의 내용입니다. PDF, DOCX, PPTX 문서 또는 최대 100 MB의 BMP, HEIC, JPEG, PNG, TIFF 이미지입니다.\n\n`file_data`, `file_path`, `parse_id` 중 정확히 하나를 지정하세요."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "파일 경로"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Local path of the document to extract data from",
+          "message": "데이터를 추출할 문서의 로컬 경로"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of the document to read and extract data from.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the file system cannot give a path.",
+          "message": "읽어서 데이터를 추출할 문서의 로컬 경로입니다.\n\n`file_data`, `file_path`, `parse_id` 중 정확히 하나를 지정하세요.  파일 시스템을 사용할 수 없는 코드는 경로를 지정할 수 없습니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "파일 이름"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "확장자로 유형을 나타내는 문서 이름"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "문서 이름입니다. Unstructured는 확장자로 문서 유형을 판단합니다.  기본값은 `file_path`의 기본 이름이며, 이름 없는 `file_data`의 경우 PDF, PNG, JPEG, BMP, TIFF 내용을 인식합니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "프롬프트"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "추출에 대한 지침"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "추출을 안내하는 지침입니다. 예를 들어 문서가 여러 곳에서 제시하는 값을 어떻게 처리할지 지정합니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.display_name": {
+          "source": "Parse ID",
+          "message": "구문 분석 ID"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.short_desc": {
+          "source": "ID of a completed parse to extract data from",
+          "message": "데이터를 추출할 완료된 구문 분석의 ID"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.desc": {
+          "source": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "문서 대신 데이터를 추출할 완료된 Unstructured 구문 분석의 ID입니다.\n\n`file_data`, `file_path`, `parse_id` 중 정확히 하나를 지정하세요."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "프로필"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.short_desc": {
+          "source": "Extraction profile",
+          "message": "추출 프로필"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.desc": {
+          "source": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+          "message": "추출 프로필이며 기본값은 `balanced`입니다.  `parse_id`와 함께 사용되지 않습니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "균형"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "속도, 비용, 정확도의 균형 유지"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "최상"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "정확도 우선"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "최대 대기 시간"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "결과를 기다리는 최대 시간(초)"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "결과를 기다리는 최대 시간(초)입니다.\n\n더 오래 걸리는 추출은 Unstructured 쪽에서 계속되며, 작업은 작업 ID와 위치를 알려 주는 오류로 실패합니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "진행 중인 추출을 확인하는 간격(초)"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Unstructured가 백그라운드에서 계속하는 추출을 확인하는 간격(초)입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.display_name": {
           "source": "List workflows",

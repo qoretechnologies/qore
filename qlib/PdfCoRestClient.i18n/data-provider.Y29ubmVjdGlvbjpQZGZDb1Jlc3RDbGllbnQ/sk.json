@@ -24,7 +24,7 @@
           "message": "Kľúč API PDF.co používaný na overenie.\n\nZískajte svoj kľúč API z vášho [dashboardu PDF.co](https://app.pdf.co/)."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

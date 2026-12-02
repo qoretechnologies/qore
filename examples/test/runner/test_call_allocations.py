@@ -20,8 +20,17 @@ A call of a function of two variants whose arguments have no type when it is par
 read from a list<auto>) is matched at run time: the IR interpreter's generic call code and the
 native code's call helper built a new argument list for it, the generic call code also a copy of the call's node, and
 the helper an exception sink, in every call (3 calls of operator new and 5 of malloc).  They take the list from the
-thread's spare implicit argument lists now, which get it back when the called code kept no reference to it (qore#8056),
-and the call allocates nothing either.
+thread's spare lists now (the spare implicit argument lists for up to 15 arguments, a larger one kept with storage for up
+to 256 values, which a call of up to 205 arguments grows it to), which get it back when the called code kept no
+reference to it (qore#8056), and such a call allocates nothing either.
+
+A call of a function of more than about 120 parameters fills more than one block of the thread's local variable stack
+(64 entries), on which the IR interpreter binds the parameters of a direct call and the generic call code those of a
+call matched at run time: the stack kept only one block after the current one, so that the call freed the others when
+it returned and allocated them again in the next call (2 calls of operator new and 2 of malloc for 205 parameters).
+The stack keeps the blocks that it has used now, up to a bound (qore#8106): direct calls of 130, 205 and 300 arguments
+allocate nothing, and calls of that many arguments matched at run time allocate only what a call of 16 arguments does,
+whose argument list grows beyond what a spare list holds.
 
 The qore tested is QORE_BINARY, else the one in QORE_TEST_BUILD_DIR, else build/qore in this tree, with the libqore of
 its directory; the tests are skipped without one or without valgrind.
@@ -70,11 +79,48 @@ def qore_binary():
 RUNTIME_MATCHED_KINDS = ("object", "int", "string")
 
 
-#: the numbers of arguments of the calls matched at run time: a spare list holds up to 15 (LIST_PAD) without growing
-RUNTIME_MATCHED_NARGS = (1, 2, 15)
+#: the numbers of arguments of the calls matched at run time: a small spare list holds up to 15 (LIST_PAD) without
+#: growing, and the larger spare list of a thread is kept with storage for up to 256 values, which a call of up to 205
+#: arguments grows it to (QORE_THREAD_CALL_ARGS_LARGE_MAX in qore_thread_intern.h)
+RUNTIME_MATCHED_NARGS = (1, 2, 15, 16, 32)
 
-#: a call of more arguments grows its list, which is then freed instead of being kept as a spare list
-RUNTIME_MATCHED_GROWING_NARGS = 16
+#: a call of many arguments, which reuses the larger spare list; checked in ir mode only, as the JIT compiles a function
+#: of so many parameters slowly under callgrind, and its call helper takes the same lists.  A call of up to 205
+#: arguments reuses its list, but a function of more than about 120 parameters allocates blocks of the thread's local
+#: variable stack in every call (qore#8106), so this one has fewer
+RUNTIME_MATCHED_MANY_NARGS = 100
+
+#: a call of more arguments grows its list beyond that, so it is freed when the call returns
+RUNTIME_MATCHED_GROWING_NARGS = 206
+
+
+def _intern_define(header, name):
+    """Returns the integer value of a #define in an internal header of the library"""
+    text = (ROOT / "include" / "qore" / "intern" / header).read_text()
+    m = re.search(r"^#define\s+" + name + r"\s+(\d+)\b", text, re.M)
+    assert m, f"#define {name} not found in {header}"
+    return int(m.group(1))
+
+
+def _largest_kept_spare_nargs():
+    """Returns the largest number of arguments of a call whose argument list the thread keeps as its larger spare list
+    (qore#8056): a call of n arguments grows a new list to n + max(n / 4, LIST_PAD) entries, and the list is kept when
+    that is at most QORE_THREAD_CALL_ARGS_LARGE_MAX"""
+    list_pad = _intern_define("qore_list_private.h", "LIST_PAD")
+    large_max = _intern_define("qore_thread_intern.h", "QORE_THREAD_CALL_ARGS_LARGE_MAX")
+    n = list_pad + 1
+    while (n + 1) + max((n + 1) // 4, list_pad) <= large_max:
+        n += 1
+    return n
+
+
+#: the largest number of run-time-matched arguments whose list is reused (205 with the current constants)
+RUNTIME_MATCHED_KEPT_NARGS = _largest_kept_spare_nargs()
+
+
+#: the numbers of arguments of the calls whose parameters fill more than one block of the thread's local variable stack
+#: (64 entries), which keeps its blocks between calls (qore#8106)
+MANY_LOCALS_NARGS = (130, 205, 300)
 
 
 def runtime_matched_script(kind, nargs=1):
@@ -239,9 +285,12 @@ class CallAllocationTest(unittest.TestCase):
         if not script.exists():
             script.write_text(runtime_matched_script(kind, nargs))
         tag = "runtime-matched-%s-%d-%s-%s" % (kind, nargs, mode, location)
-        c0 = self.count(script, mode, location, N0, tag + "-0")
-        c1 = self.count(script, mode, location, N1, tag + "-1")
-        return {kind: (c1[kind] - c0[kind]) / (N1 - N0) for kind in ("operator new", "malloc")}
+        # a call of hundreds of arguments runs so slowly under callgrind that the counts are taken from shorter runs
+        # (the counts are of calls of the allocation functions, so the number per call does not depend on the lengths)
+        n0, n1 = (N0, N1) if nargs <= 32 else (N0 // 10, N1 // 10)
+        c0 = self.count(script, mode, location, n0, tag + "-0")
+        c1 = self.count(script, mode, location, n1, tag + "-1")
+        return {kind: (c1[kind] - c0[kind]) / (n1 - n0) for kind in ("operator new", "malloc")}
 
     def run_cells(self, cells, allocating=False, distinct=False):
         """Returns the allocations per call of the cells (nargs, mode, location), run side by side"""
@@ -277,17 +326,50 @@ class CallAllocationTest(unittest.TestCase):
         # calls whose variant is matched at run time take their argument list from the thread's spare lists (qore#8056)
         cells = [(kind, mode, location, 1) for mode in ("ir", "tiered", "jit") for location in ("fn", "top")
                  for kind in RUNTIME_MATCHED_KINDS]
-        # the numbers of arguments that a spare list holds without growing
-        cells += [("object", mode, "fn", nargs) for mode in ("ir", "tiered", "jit")
+        # the numbers of arguments that a spare list holds without growing, also at the top level
+        cells += [("object", mode, location, nargs) for mode in ("ir", "tiered", "jit") for location in ("fn", "top")
                   for nargs in RUNTIME_MATCHED_NARGS if nargs != 1]
+        cells.append(("object", "ir", "fn", RUNTIME_MATCHED_MANY_NARGS))
         for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
             with self.subTest(kind=kind, mode=mode, location=location, nargs=nargs):
                 self.assertEqual({"operator new": 0, "malloc": 0}, counts)
 
+    def test_calls_of_many_parameters_allocate_nothing(self):
+        # the parameters of a call of more than 120 fill more than one block of the thread's local variable stack,
+        # whose blocks are kept between calls (qore#8106): the IR interpreter binds them there (ir, tiered and the jit
+        # mode's top level); a function that jit mode compiles to native code keeps them in native storage, and its
+        # cells check that it allocates nothing either
+        cells = [(nargs, mode, "fn") for mode in ("ir", "tiered", "jit") for nargs in MANY_LOCALS_NARGS]
+        cells += [(nargs, "jit", "top") for nargs in MANY_LOCALS_NARGS]
+        for (nargs, mode, location), counts in self.run_cells(cells).items():
+            with self.subTest(nargs=nargs, mode=mode, location=location):
+                self.assertEqual({"operator new": 0, "malloc": 0}, counts)
+
+    def test_runtime_matched_calls_of_many_parameters_allocate_only_their_list(self):
+        # a call matched at run time binds its parameters on the thread's local variable stack too, which keeps its
+        # blocks between calls (qore#8106), so a call of more than 120 arguments allocates at most its argument list:
+        # - nothing for up to RUNTIME_MATCHED_KEPT_NARGS arguments, whose list the thread keeps as its larger spare
+        #   list (qore#8056)
+        # - what a call of RUNTIME_MATCHED_GROWING_NARGS arguments allocates for more, whose list grows beyond that and
+        #   is freed (see test_runtime_matched_calls_of_many_arguments_allocate()); the list grows once, to its full
+        #   size, so that its allocations do not depend on the number of arguments
+        self.assertEqual(RUNTIME_MATCHED_KEPT_NARGS + 1, RUNTIME_MATCHED_GROWING_NARGS)
+        cells = [("object", mode, "fn", nargs) for mode in ("ir", "tiered", "jit")
+                 for nargs in (RUNTIME_MATCHED_GROWING_NARGS,) + MANY_LOCALS_NARGS]
+        results = self.run_runtime_matched_cells(cells)
+        for (kind, mode, location, nargs), counts in results.items():
+            if nargs == RUNTIME_MATCHED_GROWING_NARGS:
+                continue
+            with self.subTest(mode=mode, nargs=nargs):
+                if nargs <= RUNTIME_MATCHED_KEPT_NARGS:
+                    self.assertEqual({"malloc": 0, "operator new": 0}, dict(counts))
+                else:
+                    self.assertEqual(results[(kind, mode, location, RUNTIME_MATCHED_GROWING_NARGS)], counts)
+
     def test_runtime_matched_calls_of_many_arguments_allocate(self):
-        # negative test: a call of more arguments than a spare list holds grows its list, which is freed when the call
-        # returns, so it allocates in every call
-        cells = [("object", mode, "fn", RUNTIME_MATCHED_GROWING_NARGS) for mode in ("ir", "jit")]
+        # negative test: a call of more arguments than the larger spare list is kept for grows its list beyond that,
+        # and the list is freed when the call returns, so it allocates in every call
+        cells = [("object", "ir", "fn", RUNTIME_MATCHED_GROWING_NARGS)]
         for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
             with self.subTest(mode=mode, nargs=nargs):
                 self.assertGreaterEqual(counts["malloc"], 1)

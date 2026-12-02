@@ -33,7 +33,9 @@
 
 void QoreLogger::setParent(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
         ReferenceHolder<QoreLogger>& p) {
-    // the parent is marked before the lock is taken (qore#7882)
+    // the parent is marked before the lock is taken (qore#7882); the parent that the member held is released after
+    // the lock (see setParentIntern())
+    ValueHolder displaced(xsink);
     QoreLoggerStoreMark sm(self);
     while (true) {
         if (sm.mark(*parent, xsink)) {
@@ -43,14 +45,16 @@ void QoreLogger::setParent(ExceptionSink* xsink, ReferenceHolder<QoreObject>& pa
         if (sm.registeredMeanwhile()) {
             continue;
         }
-        setParentIntern(xsink, parent, p);
+        setParentIntern(xsink, parent, p, displaced);
         return;
     }
 }
 
 void QoreLogger::setLevel(ExceptionSink* xsink, ReferenceHolder<QoreObject>& level,
         ReferenceHolder<QoreLoggerLevel>& l) {
-    // the level is marked before the lock is taken (qore#7882)
+    // the level is marked before the lock is taken (qore#7882); the level that the member held is released after
+    // the lock (see setLevelIntern())
+    ValueHolder displaced(xsink);
     QoreLoggerStoreMark sm(self);
     while (true) {
         if (sm.mark(*level, xsink)) {
@@ -60,7 +64,7 @@ void QoreLogger::setLevel(ExceptionSink* xsink, ReferenceHolder<QoreObject>& lev
         if (sm.registeredMeanwhile()) {
             continue;
         }
-        setLevelIntern(xsink, level, l);
+        setLevelIntern(xsink, level, l, displaced);
         return;
     }
 }
@@ -135,6 +139,8 @@ QoreLoggerLevel* QoreLogger::getLoggerLevel(ExceptionSink* xsink, bool effective
 
 //! Decrement logger level
 QoreValue QoreLogger::decLevel(ExceptionSink* xsink) {
+    // the level that the member held, released after the lock (see setLevelIntern())
+    ValueHolder displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
 
     if (!currentLevel) {
@@ -148,13 +154,15 @@ QoreValue QoreLogger::decLevel(ExceptionSink* xsink) {
         if (*xsink) {
             return QoreValue();
         }
-        setLevelIntern(xsink, lvl, l);
+        setLevelIntern(xsink, lvl, l, displaced);
     }
     return self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
 }
 
 //! Increment logger level
 QoreValue QoreLogger::incLevel(ExceptionSink* xsink) {
+    // the level that the member held, released after the lock (see setLevelIntern())
+    ValueHolder displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
 
     if (!currentLevel) {
@@ -168,7 +176,7 @@ QoreValue QoreLogger::incLevel(ExceptionSink* xsink) {
         if (*xsink) {
             return QoreValue();
         }
-        setLevelIntern(xsink, lvl, l);
+        setLevelIntern(xsink, lvl, l, displaced);
     }
     return self->getReferencedMemberNoMethod("currentLevel", QC_LOGGER, xsink);
 }
@@ -223,6 +231,8 @@ void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
     assert(m);
     bool use_appender = m->isBuiltin();
 
+    // the list that the member held, released after the lock (see setAppenderMember())
+    ValueHolder displaced(xsink);
     QoreLoggerStoreMark sm(self);
     while (true) {
         // the new appender list is marked before the lock is taken, once the change is known to be made: the
@@ -249,12 +259,18 @@ void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
                 return;
             }
         }
+        // the capacity of the list is made before the member is written, so that adding the appender to it cannot
+        // fail once the member has it (amortized: doubled when full)
+        if (appenders.size() == appenders.capacity()) {
+            appenders.reserve(appenders.empty() ? 4 : appenders.size() * 2);
+        }
         // the reference to the appender object is held by the appenders internal member: the member is written
         // first, so that a write that is refused (the object is shared or registered, or was deleted) leaves the
-        // appender list as it was, with no appender that no reference keeps (qore#7882)
-        if (setAppenderMember(xsink, appender)) {
+        // appender list as it was, with no appender that no reference keeps (qore#7882, qore#7950)
+        if (setAppenderMember(xsink, displaced, nullptr, appender)) {
             return;
         }
+        assert(appenders.size() < appenders.capacity());
         appenders.push_back(AppenderInfo(const_cast<QoreObject*>(appender), use_appender ? a.release() : nullptr));
         return;
     }
@@ -268,15 +284,23 @@ int QoreLogger::markAppenders(QoreLoggerStoreMark& sm, ExceptionSink* xsink) {
     return sm.markElements(cur->getType() == NT_LIST ? cur->get<const QoreListNode>() : nullptr, xsink);
 }
 
-int QoreLogger::setAppenderMember(ExceptionSink* xsink, const QoreObject* add, const QoreObject* skip) {
+int QoreLogger::setAppenderMember(ExceptionSink* xsink, ValueHolder& displaced, const QoreObject* skip,
+        const QoreObject* add) {
     ReferenceHolder<QoreListNode> l(new QoreListNode(QC_LOGGERAPPENDER->getTypeInfo()), xsink);
     for (auto& i : appenders) {
-        if (i.app != skip) {
-            l->push(i.app->objectRefSelf(), xsink);
+        if (i.app != skip && l->push(i.app->objectRefSelf(), xsink)) {
+            // the list could not be made (ex: no memory): the member is not written
+            return -1;
         }
     }
-    if (add) {
-        l->push(add->objectRefSelf(), xsink);
+    if (add && l->push(add->objectRefSelf(), xsink)) {
+        return -1;
+    }
+    // the list that the member holds is kept, so that the write releases nothing that runs code (the destructor of an
+    // appender): the write then fails only if it is refused, and changes nothing then (qore#7950)
+    displaced = self->getReferencedMemberNoMethod("appenders", QC_LOGGER, xsink);
+    if (*xsink) {
+        return -1;
     }
     return self->setMemberValue("appenders", QC_LOGGER, l.release(), xsink);
 }
@@ -285,6 +309,8 @@ int QoreLogger::setAppenderMember(ExceptionSink* xsink, const QoreObject* add, c
 void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender) {
     // the appender is released after the lock, so that its destructor, if it runs, does not run with the lock held
     ReferenceHolder<QoreObject> removed(xsink);
+    // the list that the member held, released after the lock (see setAppenderMember())
+    ValueHolder displaced(xsink);
     QoreLoggerStoreMark sm(self);
     while (true) {
         // the appenders that the new list holds are marked before the lock is taken (qore#7882)
@@ -297,11 +323,13 @@ void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender
         }
         for (app_vec_t::iterator i = appenders.begin(), e = appenders.end(); i != e; ++i) {
             if ((*i).app == appender) {
-                removed = (*i).app->objectRefSelf();
-                // the member is written first: a write that is refused leaves the list as it was (qore#7882)
-                if (setAppenderMember(xsink, nullptr, appender)) {
+                // the member is written first: a write that is refused leaves the list as it was, and the appender
+                // stays (qore#7882, qore#7950)
+                ReferenceHolder<QoreObject> app((*i).app->objectRefSelf(), xsink);
+                if (setAppenderMember(xsink, displaced, appender)) {
                     break;
                 }
+                removed = app.release();
                 (*i).deref(xsink, owns_apps);
                 appenders.erase(i);
                 break;
@@ -318,15 +346,16 @@ void QoreLogger::removeAllAppenders(ExceptionSink* xsink) {
     ValueHolder removed(xsink);
     {
         QoreAutoRWWriteLocker awl(lock);
-        removed = self->getReferencedMemberNoMethod("appenders", QC_LOGGER, xsink);
+        ValueHolder old(self->getReferencedMemberNoMethod("appenders", QC_LOGGER, xsink), xsink);
         if (*xsink) {
             return;
         }
-        // the member is written first: a write that is refused leaves the list as it was (qore#7882)
-        ReferenceHolder<QoreListNode> l(new QoreListNode(QC_LOGGERAPPENDER->getTypeInfo()), xsink);
-        if (self->setMemberValue("appenders", QC_LOGGER, l.release(), xsink)) {
+        // the member is written first: the appenders stay if the write is refused (qore#7882, qore#7950)
+        if (self->setMemberValue("appenders", QC_LOGGER, new QoreListNode(QC_LOGGERAPPENDER->getTypeInfo()),
+                xsink)) {
             return;
         }
+        removed = old.release();
         for (auto& i : appenders) {
             i.deref(xsink, owns_apps);
         }
@@ -350,9 +379,11 @@ QoreListNode* QoreLogger::getAppenders(ExceptionSink* xsink) {
     // a read: other readers, and the visitor of the registration walks (qore#7882), are not kept waiting
     QoreAutoRWReadLocker arl(lock);
     for (auto& i : appenders) {
-        rv->push(i.app->objectRefSelf(), xsink);
+        // a list that cannot be made (ex: no memory) gives no result (qore#7950)
+        if (rv->push(i.app->objectRefSelf(), xsink)) {
+            return nullptr;
+        }
     }
-    assert(!*xsink);
     return rv.release();
 }
 
@@ -423,11 +454,13 @@ void QoreLogger::setParentIntern(ExceptionSink* xsink, QoreObject* parent) {
             return;
         }
     }
-    setParentIntern(xsink, holder, p);
+    // the parent that the member held, released when the change is made
+    ValueHolder displaced(xsink);
+    setParentIntern(xsink, holder, p, displaced);
 }
 
 void QoreLogger::setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& holder,
-        ReferenceHolder<QoreLogger>& p) {
+        ReferenceHolder<QoreLogger>& p, ValueHolder& displaced) {
     if (p) {
         ReferenceHolder<QoreLogger> lholder(xsink);
         QoreLogger* l = this;
@@ -445,9 +478,11 @@ void QoreLogger::setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObjec
             lholder = l;
         }
     }
-    // the member holds the reference to the parent object: it is written first, so that a write that is refused
-    // leaves the parent as it was (qore#7882)
-    if (self->setInternalMemberValue("parent", QC_LOGGER, holder.release(), xsink)) {
+    // the member is written first: a write that is refused (a shared logger changed by restricted code) leaves the
+    // logger as it was (qore#7950); the parent that it holds is kept, so that the write releases nothing that runs
+    // code (the destructor of the parent), and released by the caller after the lock
+    displaced = self->getReferencedInternalMemberValue("parent", QC_LOGGER, xsink);
+    if (*xsink || self->setInternalMemberValue("parent", QC_LOGGER, holder.release(), xsink)) {
         return;
     }
     if (this->parent) {
@@ -465,13 +500,18 @@ void QoreLogger::setLevelIntern(ExceptionSink* xsink, QoreObject* level) {
             return;
         }
     }
-    setLevelIntern(xsink, holder, l);
+    // the level that the member held, released when the change is made
+    ValueHolder displaced(xsink);
+    setLevelIntern(xsink, holder, l, displaced);
 }
 
 void QoreLogger::setLevelIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& level,
-        ReferenceHolder<QoreLoggerLevel>& l) {
-    // the member is written first, so that a write that is refused leaves the level as it was (qore#7882)
-    if (self->setInternalMemberValue("currentLevel", QC_LOGGER, level.release(), xsink)) {
+        ReferenceHolder<QoreLoggerLevel>& l, ValueHolder& displaced) {
+    // the member is written first: a write that is refused (a shared logger changed by restricted code) leaves the
+    // logger as it was (qore#7950); the level that it holds is kept, so that the write releases nothing that runs
+    // code, and released by the caller after the lock
+    displaced = self->getReferencedInternalMemberValue("currentLevel", QC_LOGGER, xsink);
+    if (*xsink || self->setInternalMemberValue("currentLevel", QC_LOGGER, level.release(), xsink)) {
         return;
     }
     if (currentLevel) {

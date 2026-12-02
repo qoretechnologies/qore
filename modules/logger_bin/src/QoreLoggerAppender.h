@@ -179,19 +179,24 @@ protected:
     }
 
     //! Sets the filters internal member to the given list and points to it; called with the lock held
-    /** The member is written first; the list is consumed in any case
+    /** The member is written first: a write that is refused (a shared or registered object changed by restricted
+        code, or a deleted object) releases the list and leaves the appender as it was (qore#7882, qore#7950); the
+        list that the member held is kept in \a displaced, so that the write releases nothing that runs code (the
+        destructor of a filter), and the caller releases it after the lock
 
-        @return 0 for OK, -1 if the write was refused (an exception was raised): the filters are unchanged
+        @return 0 if the filters were set, -1 if an exception was raised
     */
-    DLLLOCAL int setFiltersLocked(ExceptionSink* xsink, QoreListNode* l);
+    DLLLOCAL int setFiltersLocked(ExceptionSink* xsink, QoreListNode* l, ReferenceHolder<QoreListNode>& displaced);
 
-    //! Sets the queue; called with the lock held, once the queue was marked (qore#7882)
+    //! Sets the queue; called with the lock held, once the queue was marked (qore#7882); the queue object that the
+    //! member held is kept in \a displaced, which the caller releases after the lock (qore#7950)
     DLLLOCAL void setQueueLocked(ExceptionSink* xsink, const QoreObject* queue,
-            ReferenceHolder<QoreLoggerAppenderQueue>& holder);
+            ReferenceHolder<QoreLoggerAppenderQueue>& holder, ReferenceHolder<QoreObject>& displaced);
 
-    //! Adds the filter; called with the lock held, once the new filter list was marked (qore#7882)
+    //! Adds the filter; called with the lock held, once the new filter list was marked (qore#7882); the list that
+    //! the member held is kept in \a displaced, which the caller releases after the lock (qore#7950)
     DLLLOCAL void addFilterLocked(ExceptionSink* xsink, const QoreObject* filter, ReferenceHolder<QoreObject>& filt,
-            bool top);
+            bool top, ReferenceHolder<QoreListNode>& displaced);
 
     //! Returns true if the filter is in the filter list now
     DLLLOCAL bool hasFilter(const QoreObject* filter);

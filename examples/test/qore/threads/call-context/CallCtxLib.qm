@@ -1,0 +1,167 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module for call-context.qtest: a long-lived worker thread runs the work that the module's callers submit,
+#! in the context of the submitting call or in its own (qore#6245)
+module CallCtxLib {
+    version = "1.0";
+    desc = "test library module whose worker thread runs work in the context of the call that submitted it";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+public namespace CallCtxLib {
+public class Lib {
+    private:internal {
+        #! the requests of the worker thread
+        static Queue requests();
+        #! the context kept by keepContext()
+        static *CallContext kept;
+    }
+
+    #! starts the worker thread; called by the host, so that the thread has no restrictions
+    static startWorker() {
+        background Lib::worker();
+    }
+
+    #! stops the worker thread
+    static stopWorker() {
+        Queue r();
+        requests.push({"op": "stop", "reply": r});
+        r.get(60s);
+    }
+
+    #! has the worker run the operation, in the context of this call if \a use_ctx; returns its result, or the error
+    #! that it raised
+    static auto inWorker(string op, bool use_ctx, *CallContext other, *code c) {
+        Queue r();
+        requests.push({
+            "op": op,
+            "ctx": use_ctx ? get_call_context() : NOTHING,
+            "other": other,
+            "code": c,
+            "reply": r,
+        });
+        hash<auto> h = r.get(60s);
+        return h.hasKey("error") ? h.error : h.result;
+    }
+
+    #! returns the context of this call
+    static CallContext getContext() {
+        return get_call_context();
+    }
+
+    #! keeps the context of this call for runKept() and runKeptHere()
+    static keepContext() {
+        kept = get_call_context();
+    }
+
+    #! has the worker run work in the kept context; returns its result, or the error that it raised
+    static auto runKept() {
+        Queue r();
+        requests.push({"op": "restricted", "ctx": kept, "reply": r});
+        hash<auto> h = r.get(60s);
+        return h.hasKey("error") ? h.error : h.result;
+    }
+
+    #! runs work in the kept context in this call; returns its result, or the error that it raised
+    static auto runKeptHere() {
+        try {
+            return with_call_context(kept, bool sub () {
+                return SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL);
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! releases the kept context
+    static clearKept() {
+        remove kept;
+    }
+
+    #! the worker thread
+    private:internal static worker() {
+        while (True) {
+            hash<auto> r = requests.get();
+            if (r.op == "stop") {
+                r.reply.push({"result": True});
+                return;
+            }
+            try {
+                code work = Lib::getWork(r);
+                auto rv = r.ctx ? with_call_context(r.ctx, work) : work();
+                if (r.op == "throw") {
+                    # not reached: the work raises an exception
+                    rv = "no exception";
+                }
+                r.reply.push({"result": rv});
+            } catch (hash<ExceptionInfo> ex) {
+                if (r.op == "throw") {
+                    # the context of the worker is restored: no restriction, and a timer of no application
+                    r.reply.push({"result": {
+                        "error": ex.err,
+                        "restricted": SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL),
+                        "timer": AsyncIoController::addTimerDelay(1D, True),
+                    }});
+                } else {
+                    r.reply.push({"error": ex.err});
+                }
+            }
+        }
+    }
+
+    #! returns the work of a request
+    private:internal static code getWork(hash<auto> r) {
+        switch (r.op) {
+            case "timer":
+                return int sub () { return AsyncIoController::addTimerDelay(1D, True); };
+            case "restricted":
+                return bool sub () { return SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL); };
+            case "background":
+                # a thread started in the context keeps its restrictions, but not its application
+                return hash<auto> sub () {
+                    Queue q();
+                    background q.push({
+                        "restricted": SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL),
+                        "timer": AsyncIoController::addTimerDelay(1D, True),
+                    });
+                    return q.get(60s);
+                };
+            case "nested-same":
+                # the same context again inside it, then the state after it
+                return hash<auto> sub () {
+                    CallContext ctx = r.ctx;
+                    bool inner = with_call_context(ctx, bool sub () {
+                        return SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL);
+                    });
+                    return {
+                        "inner": inner,
+                        "after": SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL),
+                        "timer": AsyncIoController::addTimerDelay(1D, True),
+                    };
+                };
+            case "nested-other":
+                # another call's context inside a restricted one is refused
+                return auto sub () {
+                    CallContext other = r.other;
+                    try {
+                        return with_call_context(other, bool sub () {
+                            return SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL);
+                        });
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err;
+                    }
+                };
+            case "throw":
+                return sub () { throw "TEST-ERROR", "the work fails"; };
+            case "code":
+                # code of the submitting call
+                return r.code;
+        }
+        throw "TEST-ERROR", sprintf("unknown operation %y", r.op);
+    }
+}
+}

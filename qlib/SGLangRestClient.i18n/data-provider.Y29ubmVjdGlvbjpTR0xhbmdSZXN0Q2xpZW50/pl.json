@@ -16,7 +16,7 @@
           "message": "Segment wersji interfejsu API kompatybilnego z OpenAI używany do routingu `/v1/*`. Domyślnie `v1`; SGLang aktualnie udostępnia tylko `v1`, ale ta opcja zapewnia kompatybilność przyszłości."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "Wersja interfejsu API zgodnego z OpenAI"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Opcjonalny klucz API dla wdrożeń SGLang z włączoną autoryzacją; wysyłany jako nagłówek `Authorization: Bearer`. Lokalne wdrożenia inferencyjne zwykle nie wymagają klucza."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Nazwa modelu udostępnianego przez docelowy serwer SGLang; SGLang obsługuje dokładnie jeden model na serwer, więc połączenie przechowuje ją tutaj. Używane przez kod klienta (np. przez `getModel()`) do uzupełnienia pola `model` w ciałach żądań zgodnych z OpenAI."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Nazwa modelu"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

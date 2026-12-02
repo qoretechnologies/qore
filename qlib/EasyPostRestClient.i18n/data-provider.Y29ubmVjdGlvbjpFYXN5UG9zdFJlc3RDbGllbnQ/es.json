@@ -24,7 +24,7 @@
           "message": "Su clave de API de EasyPost. Las claves de prueba tienen el prefijo `EZTK...` y solo devuelven datos simulados de etiquetas y seguimiento; las claves de producción tienen el prefijo `EZAK...` y facturan el monedero por envíos reales. Obtenga una clave en https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

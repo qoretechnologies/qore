@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - system zoneinfo regions and the resolution of their local times at UTC offset changes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DateLocalTimeConversionTest
+
+#! tests the conversion of a local time to an instant in a time zone (qore#8178)
+class DateLocalTimeConversionTest inherits QUnit::Test {
+    public {
+        #! the format of the results: the local time with microseconds and the UTC offset
+        const Fmt = "YYYY-MM-DDTHH:mm:SS.xxZ";
+
+        #! the format of the local time of a result, as given to the conversion
+        const LocalFmt = "YYYY-MM-DDTHH:mm:SS.xx";
+    }
+
+    constructor() : QUnit::Test("DateLocalTimeConversionTest", "1.0") {
+        addTestCase("Pacific/Apia in 2011", \apia2011());
+        addTestCase("sweep of Pacific/Apia in 2011", \apiaSweep());
+        addTestCase("all conversions of a local time", \conversions());
+        addTestCase("gaps and overlaps in typical zones", \typicalZones());
+        addTestCase("gaps and overlaps in zones whose standard offset is the summer one", \summerStandardZones());
+        addTestCase("sweep of the gaps and overlaps of zones", \ruleSweep());
+        addTestCase("dates before 1970", \negativeEpochs());
+        addTestCase("UTC and fixed UTC offsets", \fixedOffsets());
+        set_return_value(main());
+    }
+
+    #! returns True if the zone data of Europe/Dublin is in the vanguard form
+    /** In the vanguard form (ex: Linux distributions that ship it), the standard offset is +01:00 (IST) and winter
+        time (GMT) is a negative daylight saving time, so a winter date is in daylight saving time; in the rearguard
+        form (ex: macOS), the standard offset is +00:00 (GMT) and summer time (IST) is daylight saving time.
+    */
+    private static bool dublin_vanguard(TimeZone dublin) {
+        return date_info(dublin.date("2026-01-15T12:00:00")).dst;
+    }
+
+    #! returns the local time of a date (without the UTC offset)
+    private static string local(date d) {
+        return d.format(LocalFmt);
+    }
+
+    apia2011() {
+        TimeZone apia("Pacific/Apia");
+        # the local time occurs once, at -11:00 (after the end of daylight saving time, -10:00, at
+        # 2011-04-02T14:00:00Z); the standard offset of the zone is +13:00
+        date d = apia.date("2011-04-03T00:00:00");
+        assertEq("2011-04-03T00:00:00.000000-11:00", d.format(Fmt));
+        assertEq(2011-04-03T11:00:00Z, d);
+        # the local time occurs once, at -10:00 (after the start of daylight saving time at 2011-09-24T14:00:00Z)
+        d = apia.date("2011-09-24T12:00:00");
+        assertEq("2011-09-24T12:00:00.000000-10:00", d.format(Fmt));
+        assertEq(2011-09-24T22:00:00Z, d);
+        # after the change of the date line: 2011-12-30 does not exist in Apia (-10:00 -> +14:00)
+        assertEq("2011-12-29T23:59:59.000000-10:00", apia.date("2011-12-29T23:59:59").format(Fmt));
+        assertEq("2011-12-31T00:00:00.000000+14:00", apia.date("2011-12-31T00:00:00").format(Fmt));
+    }
+
+    #! every local time of Apia in 2011 that exists is converted to an instant with that local time
+    apiaSweep() {
+        TimeZone apia("Pacific/Apia");
+        # the instants of 2011 and around it, every 15 minutes: their local times are the local times that exist
+        hash<string, bool> occurs();
+        for (date t = 2010-12-30T00:00:00Z; t < 2012-01-03T00:00:00Z; t += 15m) {
+            occurs{local(apia.date(t))} = True;
+        }
+        int checked = 0;
+        int skipped = 0;
+        for (date t = 2011-01-01T00:00:00Z; t < 2012-01-01T00:00:00Z; t += 15m) {
+            # the local time to convert: the UTC time read as a local time in Apia
+            string l = t.format(LocalFmt);
+            if (!occurs{l}) {
+                ++skipped;
+                continue;
+            }
+            date d = apia.date(l);
+            assertEq(l, local(d), "Apia " + l);
+            ++checked;
+        }
+        # the local times of 2011-12-30 (the change of the date line) and from 03:00 to 04:00 on 2011-09-24 (the start
+        # of daylight saving time) do not exist
+        assertEq(96 + 4, skipped);
+        assertEq(365 * 96 - 100, checked);
+    }
+
+    #! every way of converting a local time: strings, format masks, date literals and the local epoch
+    conversions() {
+        TimeZone apia("Pacific/Apia");
+        string expected = "2011-04-03T00:00:00.000000-11:00";
+        assertEq(expected, apia.date("2011-04-03T00:00:00").format(Fmt), "TimeZone::date(string)");
+        assertEq(expected, apia.date("20110403000000").format(Fmt), "TimeZone::date(string) without separators");
+        assertEq(expected, apia.date("2011-04-03 00:00", "YYYY-MM-DD HH:mm").format(Fmt),
+            "TimeZone::date(string, string)");
+        # the microseconds of the local time from the epoch
+        int local_us = 2011-04-03T00:00:00Z.getEpochSeconds() * 1000000;
+        # in the current time zone of a Program: date(), date literals, date_us()
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setTimeZoneRegion("Pacific/Apia");
+        p.parse("string sub str() { return date(\"2011-04-03T00:00:00\").format(\"" + Fmt + "\"); }
+string sub mask() { return date(\"03/04/2011\", \"DD/MM/YYYY\").format(\"" + Fmt + "\"); }
+string sub lit() { return 2011-04-03T00:00:00.format(\"" + Fmt + "\"); }
+string sub us() { return date_us(" + local_us + ").format(\"" + Fmt + "\"); }
+string sub lit2() { return 2011-09-24T12:00:00.format(\"" + Fmt + "\"); }
+", "conv");
+        assertEq(expected, p.callFunction("str"), "date(string)");
+        assertEq(expected, p.callFunction("mask"), "date(string, string)");
+        assertEq(expected, p.callFunction("lit"), "date literal");
+        assertEq(expected, p.callFunction("us"), "date_us()");
+        assertEq("2011-09-24T12:00:00.000000-10:00", p.callFunction("lit2"), "date literal 2");
+    }
+
+    #! the resolution of a local time in a gap or an overlap in zones whose standard UTC offset is the winter one
+    /** The local time is converted with the standard UTC offset of the zone first: a local time in a gap is moved
+        back by the gap, and a local time in an overlap gives the later occurrence
+    */
+    typicalZones() {
+        # Europe/Prague (+01:00 CET, +02:00 CEST)
+        TimeZone prague("Europe/Prague");
+        # the gap: 2026-03-29 02:00 CET -> 03:00 CEST
+        assertEq("2026-03-29T01:30:00.000000+01:00", prague.date("2026-03-29T02:30:00").format(Fmt));
+        assertEq("2026-03-29T01:00:00.000000+01:00", prague.date("2026-03-29T02:00:00").format(Fmt));
+        assertEq("2026-03-29T01:59:59.000000+01:00", prague.date("2026-03-29T01:59:59").format(Fmt));
+        assertEq("2026-03-29T03:00:00.000000+02:00", prague.date("2026-03-29T03:00:00").format(Fmt));
+        # the overlap: 2026-10-25 03:00 CEST -> 02:00 CET
+        assertEq("2026-10-25T02:30:00.000000+01:00", prague.date("2026-10-25T02:30:00").format(Fmt));
+        assertEq(2026-10-25T01:30:00Z, prague.date("2026-10-25T02:30:00"));
+        assertEq("2026-10-25T02:00:00.000000+01:00", prague.date("2026-10-25T02:00:00").format(Fmt));
+        assertEq("2026-10-25T01:59:59.000000+02:00", prague.date("2026-10-25T01:59:59").format(Fmt));
+        assertEq("2026-10-25T03:00:00.000000+01:00", prague.date("2026-10-25T03:00:00").format(Fmt));
+        # the same for date literals in the zone and for the second resolution of a date
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setTimeZoneRegion("Europe/Prague");
+        p.parse("string sub gap() { return 2026-03-29T02:30:00.format(\"" + Fmt + "\"); }
+string sub overlap() { return 2026-10-25T02:30:00.format(\"" + Fmt + "\"); }
+", "pin");
+        assertEq("2026-03-29T01:30:00.000000+01:00", p.callFunction("gap"), "literal in the gap");
+        assertEq("2026-10-25T02:30:00.000000+01:00", p.callFunction("overlap"), "literal in the overlap");
+
+        # America/New_York: the gap 2026-03-08 02:00 EST -> 03:00 EDT, the overlap 2026-11-01 02:00 EDT -> 01:00 EST
+        TimeZone ny("America/New_York");
+        assertEq("2026-03-08T01:30:00.000000-05:00", ny.date("2026-03-08T02:30:00").format(Fmt));
+        assertEq("2026-11-01T01:30:00.000000-05:00", ny.date("2026-11-01T01:30:00").format(Fmt));
+        assertEq("2026-11-01T00:59:59.000000-04:00", ny.date("2026-11-01T00:59:59").format(Fmt));
+    }
+
+    #! the resolution of a local time in a gap or an overlap in zones whose standard UTC offset is the summer one
+    /** A local time in a gap is moved forward by the gap, and a local time in an overlap gives the earlier
+        occurrence
+    */
+    summerStandardZones() {
+        # America/Asuncion: the standard offset is -03:00 (permanent since 2024), the summer offset of its former
+        # daylight saving time
+        TimeZone asuncion("America/Asuncion");
+        # the gap: 2023-10-01 00:00 -04 -> 01:00 -03
+        assertEq("2023-10-01T01:30:00.000000-03:00", asuncion.date("2023-10-01T00:30:00").format(Fmt));
+        # the overlap: 2023-03-26 00:00 -03 -> 2023-03-25 23:00 -04
+        assertEq("2023-03-25T23:30:00.000000-03:00", asuncion.date("2023-03-25T23:30:00").format(Fmt));
+        assertEq(2023-03-26T02:30:00Z, asuncion.date("2023-03-25T23:30:00"));
+        assertEq("2023-03-25T22:59:59.000000-03:00", asuncion.date("2023-03-25T22:59:59").format(Fmt));
+        assertEq("2023-03-26T00:00:00.000000-04:00", asuncion.date("2023-03-26T00:00:00").format(Fmt));
+
+        # Europe/Dublin: the gap 2026-03-29 01:00 GMT -> 02:00 IST, the overlap 2026-10-25 02:00 IST -> 01:00 GMT;
+        # in the "vanguard" form of the zone data (ex: Linux distributions that ship it), the standard offset is
+        # +01:00 (IST), and winter time (GMT) is a negative daylight saving time; in the "rearguard" form (ex: macOS),
+        # the standard offset is +00:00 (GMT), and summer time (IST) is daylight saving time, as for Europe/London
+        TimeZone dublin("Europe/Dublin");
+        if (dublin_vanguard(dublin)) {
+            # the standard offset is the summer one: a gap moves forward, an overlap gives the earlier occurrence
+            assertEq("2026-03-29T02:30:00.000000+01:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            assertEq("2026-10-25T01:30:00.000000+01:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
+            assertEq(2026-10-25T00:30:00Z, dublin.date("2026-10-25T01:30:00"));
+        } else {
+            # the standard offset is the winter one: a gap moves back, an overlap gives the later occurrence
+            assertEq("2026-03-29T00:30:00.000000+00:00", dublin.date("2026-03-29T01:30:00").format(Fmt));
+            assertEq("2026-10-25T01:30:00.000000+00:00", dublin.date("2026-10-25T01:30:00").format(Fmt));
+            assertEq(2026-10-25T01:30:00Z, dublin.date("2026-10-25T01:30:00"));
+        }
+        assertEq("2026-10-25T00:59:59.000000+01:00", dublin.date("2026-10-25T00:59:59").format(Fmt));
+        assertEq("2026-10-25T02:00:00.000000+00:00", dublin.date("2026-10-25T02:00:00").format(Fmt));
+        assertEq("2026-01-15T12:00:00.000000+00:00", dublin.date("2026-01-15T12:00:00").format(Fmt));
+        assertEq("2026-07-15T12:00:00.000000+01:00", dublin.date("2026-07-15T12:00:00").format(Fmt));
+
+        # Pacific/Apia: a local time on the day skipped by the change of the date line (2011-12-30, -10:00 -> +14:00)
+        # is moved forward by the gap (the standard offset is +13:00)
+        TimeZone apia("Pacific/Apia");
+        assertEq("2011-12-31T12:00:00.000000+14:00", apia.date("2011-12-30T12:00:00").format(Fmt));
+    }
+
+    #! every local time in the given years of zones with daylight saving time, every 30 minutes
+    /** A local time that occurs once is converted to that instant; a local time in an overlap to the later occurrence
+        in a zone whose standard offset is the winter one and to the earlier occurrence in a zone whose standard
+        offset is the summer one; a local time in a gap is moved back by the gap in the first kind of zone and forward
+        in the second.  The years are before the last transition of the zoneinfo files (1985) and after it (2040), where
+        local time is given by the time zone rule at the end of the file.
+    */
+    ruleSweep() {
+        # zone: True if its standard offset is the winter one
+        hash<string, bool> zones = {
+            "Europe/Prague": True,
+            "America/New_York": True,
+            # southern hemisphere: daylight saving time at the start and at the end of the year
+            "Australia/Sydney": True,
+            # daylight saving time of 30 minutes
+            "Australia/Lord_Howe": True,
+            # in the vanguard form of the zone data, the standard offset (IST, +01:00) is the summer one and winter time
+            # (GMT) is a negative daylight saving time; in the rearguard form, the standard offset is the winter one
+            "Europe/Dublin": !dublin_vanguard(new TimeZone("Europe/Dublin")),
+        };
+        foreach hash<auto> i in (zones.pairIterator()) {
+            TimeZone tz(i.key);
+            foreach int year in ((1985, 2040)) {
+                int gaps = 0;
+                int overlaps = 0;
+                # the instants of each local time
+                hash<string, list<date>> occurrences();
+                date end = date(sprintf("%04d-01-02T00:00:00Z", year + 1));
+                for (date t = date(sprintf("%04d-12-30T00:00:00Z", year - 1)); t < end; t += 30m) {
+                    date d = tz.date(t);
+                    occurrences{local(d)} += d;
+                }
+                end = date(sprintf("%04d-01-01T00:00:00Z", year + 1));
+                for (date t = date(sprintf("%04d-01-01T00:00:00Z", year)); t < end; t += 30m) {
+                    string l = t.format(LocalFmt);
+                    date d = tz.date(l);
+                    string msg = sprintf("%s %s", i.key, l);
+                    *list<date> occ = occurrences{l};
+                    if (!occ) {
+                        # a gap
+                        ++gaps;
+                        if (i.value) {
+                            assertTrue(local(d) < l, msg + " moved back");
+                        } else {
+                            assertTrue(local(d) > l, msg + " moved forward");
+                        }
+                        continue;
+                    }
+                    if (occ.size() == 1) {
+                        assertEq(occ[0], d, msg);
+                        assertEq(l, local(d), msg + " local time");
+                        continue;
+                    }
+                    ++overlaps;
+                    assertEq(2, occ.size(), msg + " occurrences");
+                    assertEq(i.value ? occ[1] : occ[0], d, msg + (i.value ? " later" : " earlier"));
+                }
+                # each year has a gap and an overlap of 30 minutes (one local time) or more
+                string msg = sprintf("%s %d", i.key, year);
+                assertGt(0, gaps, msg + " gaps");
+                assertGt(0, overlaps, msg + " overlaps");
+            }
+        }
+    }
+
+    negativeEpochs() {
+        # Europe/Prague in 1946: the gap 1946-05-06 02:00 CET -> 03:00 CEST, the overlap 1946-10-06 03:00 CEST ->
+        # 02:00 CET
+        TimeZone prague("Europe/Prague");
+        assertEq("1946-05-06T01:30:00.000000+01:00", prague.date("1946-05-06T02:30:00").format(Fmt));
+        assertEq("1946-10-06T02:30:00.000000+01:00", prague.date("1946-10-06T02:30:00").format(Fmt));
+        assertEq("1946-07-01T12:00:00.000000+02:00", prague.date("1946-07-01T12:00:00").format(Fmt));
+        # local mean time before the first transition
+        assertEq("1890-01-01T12:00:00.000000+00:57:44", prague.date("1890-01-01T12:00:00").format(Fmt));
+        # Apia before 1970 (-11:30 until 1950, then -11:00)
+        TimeZone apia("Pacific/Apia");
+        assertEq("1949-06-01T12:00:00.000000-11:30", apia.date("1949-06-01T12:00:00").format(Fmt));
+        assertEq("1960-06-01T12:00:00.000000-11:00", apia.date("1960-06-01T12:00:00").format(Fmt));
+        date d = apia.date("1969-12-31T12:59:59");
+        assertEq("1969-12-31T12:59:59.000000-11:00", d.format(Fmt));
+        assertEq(-1, d.getEpochSeconds());
+        # every local time of Apia from 1949 to 1952 (over the change from -11:30 to -11:00) that exists
+        hash<string, bool> occurs();
+        for (date t = 1948-12-30T00:00:00Z; t < 1953-01-03T00:00:00Z; t += 30m) {
+            occurs{local(apia.date(t))} = True;
+        }
+        for (date t = 1949-01-01T00:00:00Z; t < 1953-01-01T00:00:00Z; t += 30m) {
+            string l = t.format(LocalFmt);
+            if (occurs{l}) {
+                assertEq(l, local(apia.date(l)), "Apia " + l);
+            }
+        }
+    }
+
+    fixedOffsets() {
+        TimeZone utc("UTC");
+        assertEq("2011-04-03T00:00:00.000000+00:00", utc.date("2011-04-03T00:00:00").format(Fmt));
+        assertEq(2011-04-03T00:00:00Z, utc.date("2011-04-03T00:00:00"));
+        assertEq("1900-01-01T00:00:00.000000+00:00", utc.date("1900-01-01T00:00:00").format(Fmt));
+        TimeZone plus(19800);
+        assertEq("2011-04-03T00:00:00.000000+05:30", plus.date("2011-04-03T00:00:00").format(Fmt));
+        assertEq(2011-04-02T18:30:00Z, plus.date("2011-04-03T00:00:00"));
+        TimeZone minus(-12600);
+        assertEq("1960-01-01T00:00:00.000000-03:30", minus.date("1960-01-01T00:00:00").format(Fmt));
+        assertEq(1960-01-01T03:30:00Z, minus.date("1960-01-01T00:00:00"));
+    }
+}

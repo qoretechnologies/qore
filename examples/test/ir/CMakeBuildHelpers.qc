@@ -145,7 +145,7 @@ qore_user_modules(\"qlib/Fixture\")
             "public class FixtureTwo {\n"
             "    static int two() { return 2; }\n"
             "}\n");
-        string build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        string build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(("Fixture.qm", "FixtureOne.qc", "FixtureTwo.qc"),
             installedModuleSources(build_dir, "Fixture"),
             "a source added to the module joins the install list on the next build: " + build);
@@ -160,7 +160,7 @@ qore_user_modules(\"qlib/Fixture\")
 
         # and removing one must drop it again
         unlink(module_dir + "/FixtureTwo.qc");
-        string rebuild = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        string rebuild = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(("Fixture.qm", "FixtureOne.qc"), installedModuleSources(build_dir, "Fixture"),
             "a source removed from the module leaves the install list: " + rebuild);
     }
@@ -1024,7 +1024,7 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
         code<int()> compiles = int sub () {
             return is_file(log) ? read(log).split("\n").size() : 0;
         };
-        string build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        string build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertTrue(is_file(qmod), "the fixture qmod is compiled: " + configure + build);
         assertEq(1, compiles());
         assertRegex("aot-runtime-identity=aaaa", read(stamp), "the stamp records the identity qcc reports");
@@ -1037,25 +1037,29 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
             "the Qore library directory precedes the configure-time LD_LIBRARY_PATH: " + ld_path);
 
         # nothing changed: nothing is recompiled
-        run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(1, compiles(), "an unchanged build recompiles nothing");
 
         # a new Qore library is installed and qcc is not: the qmods are recompiled
-        TestFileTime::set_file_times(now() + 2s, library);
-        build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        touchFile(library);
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "a new Qore library recompiles the qmods: " + build);
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(2, compiles(), "the build after the new Qore library recompiles nothing");
 
         # a new qcc reporting a new identity: recompiled, and the stamp names the new identity
         write(identity_file, "bbbb\n");
-        TestFileTime::set_file_times(now() + 4s, qcc);
-        build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        touchFile(qcc);
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "a new qcc recompiles the qmods: " + build);
         assertRegex("aot-runtime-identity=bbbb", read(stamp));
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(3, compiles(), "the build after the new qcc recompiles nothing");
 
         # a qcc that reports no identity fails the build before any module is compiled
         write(identity_file, "");
-        TestFileTime::set_file_times(now() + 6s, qcc);
-        build = run(sprintf("cmake --build %s; echo RC=$?", shellQuote(build_dir)));
+        touchFile(qcc);
+        build = runBuild(tmp.path, sprintf("cmake --build %s; echo RC=$?", shellQuote(build_dir)));
         assertRegex("does\\s+not\\s+report\\s+an\\s+AOT\\s+runtime\\s+identity", build);
         assertFalse(build =~ /RC=0/, "the build fails: " + build);
         assertEq(3, compiles(), "no module is compiled with a qcc that reports no identity");
@@ -1143,7 +1147,7 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
         # (qore#6598)
         assertRegex("cannot check the AOT modules", configure, "a qcc without the check is reported");
         string qmod = build_dir + "/qlib-qmod/OptFixture.qmod";
-        string build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        string build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertTrue(is_file(qmod), "the fixture qmod is compiled: " + configure + build);
         # each module is compiled once
         assertEq(2, compiles());
@@ -1151,32 +1155,138 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
         assertTrue(is_file(build_dir + "/qlib-qmod/OptParen.qmod.optional.stamp"),
             "a %try-module($ex) directive is found too");
 
-        # nothing changed: nothing is recompiled
-        run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        # nothing changed: nothing is recompiled, and the stamp is not rewritten
+        string optional_stamp = qmod + ".optional.stamp";
+        string candidates = qmod + ".d.optional";
+        code<string()> stamp_state = string sub () {
+            return sprintf("%y %y", read(optional_stamp), mtime(optional_stamp));
+        };
+        string stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "an unchanged build recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unchanged build does not rewrite the stamp");
 
         # another file in the directory where the module could be installed: nothing is recompiled
         write(module_dir + "/Unrelated.qmod", "another module\n");
         write(module_dir + "/notes.txt", "a file\n");
-        run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "an unrelated file in the module directory recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unrelated file in the module directory does not rewrite the stamp");
 
         # the optional module is installed: the qmod is recompiled, once
+        # (the time of the candidate list that the check of this build sees, which the installs below give it again)
+        date listed_at = fileTime(candidates);
         write(candidate, "the optional module\n");
-        build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "the installed optional module recompiles the qmod: " + build);
-        run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "the build after the recompile recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the recompile does not rewrite the stamp");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(3, compiles(), "an unchanged build after the recompile recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unchanged build after the recompile does not rewrite the stamp");
 
-        # the module is removed and the qmod is recompiled without it; installing it again recompiles it again
+        # the module is removed and the qmod is recompiled without it; installing it again, edited, recompiles it
+        # again, also when the compile without it dated the candidate list in the second of the list that the check
+        # of the first install saw (qore#8161)
         unlink(candidate);
-        TestFileTime::set_file_times(now() + 2s, src_dir + "/qlib/OptFixture.qm");
-        run(sprintf("cmake --build %s", shellQuote(build_dir)));
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(4, compiles(), "a changed source recompiles the qmod");
-        TestFileTime::set_file_times(now() + 4s, build_dir + "/qlib-qmod/OptFixture.qmod.d.optional");
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(4, compiles(), "the build after the changed source recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the changed source does not rewrite the stamp");
+        TestFileTime::set_file_times(listed_at, candidates, False);
         write(candidate, "the optional module again\n");
-        build = run(sprintf("cmake --build %s", shellQuote(build_dir)));
-        assertEq(5, compiles(), "the module installed again recompiles the qmod: " + build);
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(5, compiles(), "the module installed again, edited, recompiles the qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(5, compiles(), "the build after the second install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the second install does not rewrite the stamp");
+
+        # the same without an edit: the module installed again as it was recompiles the qmod
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(6, compiles(), "a changed source recompiles the qmod again");
+        TestFileTime::set_file_times(listed_at, candidates, False);
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "the module installed again, unchanged, recompiles the qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "the build after the third install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the third install does not rewrite the stamp");
+        # the check keeps the generation of the candidate list beside the stamp; without it (a build tree of an earlier
+        # version), a build that has nothing to do still does nothing
+        assertTrue(is_file(optional_stamp + ".list"), "the check keeps the generation of the candidate list");
+        unlink(optional_stamp + ".list");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "a build without the generation of the candidate list recompiles nothing");
+        assertEq(stamped, stamp_state(), "a build without the generation of the candidate list does not rewrite the "
+            "stamp");
+        assertTrue(is_file(optional_stamp + ".list"), "the check writes the generation of the candidate list again");
+
+        # a damaged generation, one that cannot be counted up among them, is replaced; the build does not fail
+        write(optional_stamp + ".list", "damaged\n99999999999999999999\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s; echo RC=$?", shellQuote(build_dir)));
+        assertRegex("RC=0", build, "a damaged generation of the candidate list does not fail the build");
+        assertEq(7, compiles(), "a build with a damaged generation of the candidate list recompiles nothing");
+        assertEq(stamped, stamp_state(), "a build with a damaged generation of the candidate list does not rewrite "
+            "the stamp");
+        assertFalse(read(optional_stamp + ".list") =~ /damaged/, "the damaged generation is replaced");
+
+        # the stamp of an earlier version of the check (the time of the candidate list to the second) and no
+        # generation, as in a build tree that the check of this version sees first: a module installed again after
+        # the qmod was compiled without it recompiles the qmod, and nothing else does (the stamp keeps its time, so
+        # that only its content can make the qmod out of date)
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(8, compiles(), "a changed source recompiles the qmod once more");
+        date stamp_time = fileTime(optional_stamp);
+        write(optional_stamp, sprintf("%d\n%s\n", get_epoch_seconds(listed_at), candidate));
+        TestFileTime::set_file_times(stamp_time, optional_stamp, False);
+        unlink(optional_stamp + ".list");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(8, compiles(), "the stamp of an earlier version without the module recompiles nothing");
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(9, compiles(), "the module installed again after the stamp of an earlier version recompiles the "
+            "qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(9, compiles(), "the build after it recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after it does not rewrite the stamp");
+
+        # a stamp of this version, which names the module, and no generation of the list: the generation that
+        # replaces it is the one after the stamp's, so that the module installed again after the qmod was compiled
+        # without it recompiles the qmod
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(10, compiles(), "a changed source recompiles the qmod a last time");
+        stamp_time = fileTime(optional_stamp);
+        write(optional_stamp, sprintf("5\n%s\n", candidate));
+        TestFileTime::set_file_times(stamp_time, optional_stamp, False);
+        unlink(optional_stamp + ".list");
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(10, compiles(), "the stamp of generation 5 without the module recompiles nothing");
+        assertEq(stamped, stamp_state(), "the stamp of generation 5 without the module is not rewritten");
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(11, compiles(), "the module installed again after the stamp of generation 5 recompiles the qmod: "
+            + build);
+        assertEq(sprintf("6\n%s\n", candidate), read(optional_stamp),
+            "the stamp names the generation after the stamp's");
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(11, compiles(), "the build after the last install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the last install does not rewrite the stamp");
 
         # the real qcc lists the paths where a module of a failed %try-module directive could be installed
         string real_qcc = qore_build_dir + "/qcc";
@@ -1332,7 +1442,8 @@ qore_external_user_module(\"qlib/OptBad6598.qm\" \"\")
         string last_build;
         # the modules that a build compiles
         code build = list<string> sub () {
-            last_build = run(sprintf("%s cmake --build %s 2>&1; echo RC=$?", lib_env, shellQuote(build_dir)));
+            last_build = runBuild(tmp.path, sprintf("%s cmake --build %s 2>&1; echo RC=$?", lib_env,
+                shellQuote(build_dir)));
             assertRegex("RC=0", last_build, generator + ": the build succeeds");
             list<string> rv = ();
             foreach string name in (names) {
@@ -1392,7 +1503,8 @@ qore_external_user_module(\"qlib/OptBad6598.qm\" \"\")
         # a qmod whose fingerprints cannot be read fails the build, which names the qmod and the file
         string fingerprints = qmod_dir + "/Req6598.qmod.d.fingerprints";
         write(fingerprints, "not a fingerprint file\n");
-        string out = run(sprintf("%s cmake --build %s 2>&1; echo RC=$?", lib_env, shellQuote(build_dir)));
+        string out = runBuild(tmp.path, sprintf("%s cmake --build %s 2>&1; echo RC=$?", lib_env,
+            shellQuote(build_dir)));
         assertFalse(out =~ /RC=0/, generator + ": a qmod that cannot be checked fails the build: " + out);
         assertTrue(out.find("cannot check AOT module '" + qmod_dir + "/Req6598.qmod'") >= 0
             && out.find(fingerprints) >= 0, generator + ": the error names the qmod and the file: " + out);
@@ -1470,7 +1582,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/helper-vars.txt\"
         assertTrue(vars.find("--skip-if-manifest-current") != -1,
             "sidecar manifest skip flag exported: " + vars);
 
-        string build1 = run(sprintf("cmake --build %s --target input-digest", build_dir));
+        string build1 = runBuild(tmp.path, sprintf("cmake --build %s --target input-digest", build_dir));
         assertTrue(is_file(build_dir + "/input.sha256"),
             "content digest target built: " + build1);
         string digest1 = read(build_dir + "/input.sha256");
@@ -1478,12 +1590,12 @@ file(WRITE \"${CMAKE_BINARY_DIR}/helper-vars.txt\"
         assertTrue(digest1.find("input.txt") != -1, "digest names input: " + digest1);
 
         write(input, "stable content\n");
-        string build2 = run(sprintf("cmake --build %s --target input-digest", build_dir));
+        string build2 = runBuild(tmp.path, sprintf("cmake --build %s --target input-digest", build_dir));
         assertEq(digest1, read(build_dir + "/input.sha256"),
             "same-content rebuild does not change digest content: " + build2);
 
         write(input, "changed content\n");
-        string build3 = run(sprintf("cmake --build %s --target input-digest", build_dir));
+        string build3 = runBuild(tmp.path, sprintf("cmake --build %s --target input-digest", build_dir));
         assertNeq(digest1, read(build_dir + "/input.sha256"),
             "changed content updates digest: " + build3);
     }
@@ -1606,7 +1718,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
                     + depend_info);
         }
 
-        string clean = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string clean = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(3, occurrences(clean, "qcc: script-context .qo"),
             "the clean build compiles every member: " + clean);
         string external_depfile = build_dir + "/qo/.qcc-scc/.qcc-external-inputs.stamp.d";
@@ -1617,7 +1729,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
         # beta starts requiring the module; only its standalone compile records it.
         write(snippets_dir + "/beta.qc", "%new-style\n%requires ExtInput\n"
             "string sub betaName() {\n    return extInputName();\n}\n");
-        string edited = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(1, occurrences(edited, "qcc: script-context .qo"),
             "only the edited member is recompiled: " + edited);
         assertEq(1, occurrences(edited, "one at a time"),
@@ -1628,25 +1740,25 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
             "the group's external inputs now name the module: " + read(external_depfile));
         date recorded = mtime(external_depfile);
 
-        string settled = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string settled = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(0, occurrences(settled, "qcc: script-context .qo"),
             "the next build compiles nothing: " + settled);
         assertEq(recorded, mtime(external_depfile),
             "and leaves an unchanged external-input set unwritten");
         if (!makefiles) {
             # the build after it has nothing to do: no rule runs in every build (qore#7189)
-            string idle = run(sprintf("cmake --build %s -- -j9", build_dir));
+            string idle = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
             assertRegex("no work to do", idle, "a settled Ninja build runs no rule: " + idle);
         }
 
         # An edit to the module rebuilds the member that reads it, and nothing else.
         write(module_path, replace(module_source, "NAME", "two"));
-        string module_edit = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string module_edit = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(1, occurrences(module_edit, "qcc: script-context .qo"),
             "a module edit rebuilds the one member that reads it: " + module_edit);
         assertTrue(module_edit.find("beta") >= 0,
             "and that member is beta: " + module_edit);
-        string after_module = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string after_module = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(0, occurrences(after_module, "qcc: script-context .qo"),
             "the build after the module edit converges: " + after_module);
         if (!makefiles) {
@@ -1667,7 +1779,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
             "and an interrupted rewrite's temporary file");
         assertEq(0, read(generation_dir + "/compiler_depend.make").find("# Empty compiler generated"),
             "and leaves the file the target's makefile includes in CMake's initial form");
-        string after_reset = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string after_reset = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(0, occurrences(after_reset, "qcc: script-context .qo"),
             "a build after the reset compiles nothing: " + after_reset);
     }
@@ -1768,7 +1880,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             "the components are the ring, the mutual pair, and two singletons: "
                 + scc_map);
 
-        string clean = run(buildCommand(build_dir));
+        string clean = runBuild(tmp.path, buildCommand(build_dir));
         assertTrue(is_file(build_dir + "/linked.qo"),
             "clean cyclic build links the object set: " + clean);
         assertEq(0, occurrences(clean, "retrying ("),
@@ -1776,7 +1888,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         assertEq(0, occurrences(clean, "moved during"),
             "a clean cyclic build publishes without a rebuild: " + clean);
 
-        string no_op = run(buildCommand(build_dir));
+        string no_op = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(0, occurrences(no_op, "qcc: script-context .qo"),
             "a no-op cyclic rebuild recompiles nothing: " + no_op);
         assertEq(0, occurrences(no_op, "one shared parse"),
@@ -1789,7 +1901,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             string member = snippets_dir + "/" + attempt.member + ".qc";
             write(member, read(member)
                 + sprintf("# %s edit at -j%d\n", attempt.member, attempt.jobs));
-            string edited = run(sprintf("cmake --build %s -- -j%d", build_dir,
+            string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j%d", build_dir,
                 attempt.jobs));
             assertEq(1, occurrences(edited, "one shared parse"),
                 sprintf("editing %s performs exactly one component compilation "
@@ -1800,7 +1912,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             assertEq(0, occurrences(edited, "moved during"),
                 sprintf("editing %s publishes without a rebuild: %s",
                     attempt.member, edited));
-            string converged = run(sprintf("cmake --build %s -- -j%d", build_dir,
+            string converged = runBuild(tmp.path, sprintf("cmake --build %s -- -j%d", build_dir,
                 attempt.jobs));
             assertEq(0, occurrences(converged, "qcc: script-context .qo"),
                 sprintf("the build after editing %s converges: %s",
@@ -1810,13 +1922,13 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         # A ring larger than the old retry limit is still one build unit.
         string ring_member = snippets_dir + "/ring07.qc";
         write(ring_member, read(ring_member) + "# ring edit\n");
-        string ring_edit = run(buildCommand(build_dir));
+        string ring_edit = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(1, occurrences(ring_edit, "one shared parse"),
             sprintf("editing a %d-member ring performs exactly one component "
                 "compilation: %s", ring_size, ring_edit));
         assertEq(0, occurrences(ring_edit, "retrying ("),
             "a ring larger than the old retry limit needs no retry: " + ring_edit);
-        assertEq(0, occurrences(run(buildCommand(build_dir)),
+        assertEq(0, occurrences(runBuild(tmp.path, buildCommand(build_dir)),
                 "qcc: script-context .qo"),
             "the build after a ring edit converges");
 
@@ -1830,7 +1942,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         }
         write(snippets_dir + "/ring03.qc",
             read(snippets_dir + "/ring03.qc") + "# concurrent ring edit\n");
-        string concurrent = run(buildCommand(build_dir));
+        string concurrent = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(1, occurrences(concurrent, "one shared parse"),
             "concurrent requests for different members publish exactly one "
                 "generation: " + concurrent);
@@ -1874,7 +1986,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         assertTrue(is_file(build_dir + "/qo-scripts/qcc-batch.sh"),
             "while the configure output beside it survives");
 
-        string recovered = run(buildCommand(build_dir));
+        string recovered = runBuild(tmp.path, buildCommand(build_dir));
         assertTrue(is_file(build_dir + "/linked.qo"),
             "the build recovers from a wiped object tree: " + recovered);
         assertTrue(occurrences(recovered, "scheduling against dependency graph") > 0,
@@ -1885,7 +1997,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         assertEq(4, occurrences(read(generation_map), "generation="),
             "every component is published again: " + read(generation_map));
 
-        assertEq(0, occurrences(run(buildCommand(build_dir)),
+        assertEq(0, occurrences(runBuild(tmp.path, buildCommand(build_dir)),
                 "qcc: script-context .qo"),
             "and the build after the recovery converges");
 
@@ -1907,7 +2019,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
         string broken = snippets_dir + "/ring05.qc";
         string broken_text = read(broken);
         write(broken, broken_text + "\nthis is not valid qore source\n");
-        string failed = run(buildCommand(build_dir));
+        string failed = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(1, occurrences(failed, "one shared parse"),
             "a broken member of a multi-source component reaches the shared "
                 "parse: " + failed);
@@ -1925,10 +2037,22 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             "and so leaves no member of the group looking stale: " + failed);
 
         write(broken, broken_text);
-        string repaired = run(buildCommand(build_dir));
-        assertEq(0, occurrences(run(buildCommand(build_dir)),
+        string repaired = runBuild(tmp.path, buildCommand(build_dir));
+        assertEq(0, occurrences(runBuild(tmp.path, buildCommand(build_dir)),
                 "qcc: script-context .qo"),
             "the build after the repair converges: " + repaired);
+    }
+
+    #! The identity that names the objects of the source at \a path (QORE_QCC_SOURCE_ID(), qore_aot_script_source_id())
+    /** The path with every character outside [A-Za-z0-9_] replaced by "_", or, when that is longer than 128 bytes,
+        "_h", 32 hex digits of the SHA-256 digest of the path, "_" and the last 93 bytes of the replaced path.
+    */
+    private string qccSourceId(string path) {
+        string id = regex_subst(path, "[^A-Za-z0-9_]", "_", RE_Global);
+        if (id.size() <= 128) {
+            return id;
+        }
+        return "_h" + SHA256(path).substr(0, 32) + "_" + id.substr(id.size() - 93);
     }
 
     #! How many of \a stamps predate \a token, which is how many look stale.
@@ -2016,8 +2140,8 @@ add_custom_target(all-qo ALL DEPENDS ${AGG_STAMPS} ${AGG_PARTIAL_STAMP} ${AGG_FU
 ");
         string configure = run(sprintf("cmake -S %s -B %s%s", shellQuote(src_dir), shellQuote(build_dir),
             qore_dir ? " -DQore_DIR=" + shellQuote(qore_dir) : ""));
-        assertTrue(is_file(build_dir + "/Makefile"), "configured the object group: " + configure);
-        string built = run(sprintf("cmake --build %s -- -j4", shellQuote(build_dir)));
+        assertTrue(isConfigured(build_dir), "configured the object group: " + configure);
+        string built = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", shellQuote(build_dir)));
         assertTrue(is_file(build_dir + "/qo/AGG_link/AGG_PARTIAL.qo"),
             "the partial aggregate links the contracts its members baked: " + built);
         assertTrue(is_file(build_dir + "/qo/AGG_link/AGG_FULL.qo"), "the complete aggregate links: " + built);
@@ -2081,13 +2205,13 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertTrue(is_file(build_dir + "/qo-scripts/scc-map.cmake"), "configured the object group: " + configure);
         string token = build_dir + "/qo/.qcc-scc/.qcc-batch-bootstrap.stamp";
         # an object is named by the path of its source
-        list<string> objects = map build_dir + "/qo/" + regex_subst(snippets_dir + "/" + $1, "[^A-Za-z0-9_]", "_",
-            RE_Global) + "_qc.qo", ("alpha", "beta", "gamma");
+        list<string> objects = map build_dir + "/qo/" + qccSourceId(snippets_dir + "/" + $1 + ".qc") + ".qo",
+            ("alpha", "beta", "gamma");
         string build = buildCommand(build_dir) + "; echo \"build-status=$?\"";
 
         # a fresh build tree: no ordering token before the bootstrap
         assertFalse(is_file(token), "a fresh build tree has no ordering token");
-        string fresh = run(build);
+        string fresh = runBuild(tmp.path, build);
         assertEq(-1, fresh.find("No rule to make target"), "the fallback leaves the token the build needs: " + fresh);
         assertRegex("(?m)^build-status=0$", fresh, "the fresh build succeeds: " + fresh);
         assertTrue(fresh.find("batch bootstrap failed; falling back to per-source compilation") >= 0,
@@ -2100,11 +2224,18 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertTrue(is_file(token), "the token exists after the fallback");
         assertEq(1970-01-01Z, mtime(token), "dated at the epoch, which marks no member stale");
 
-        string next = run(build);
+        string next = runBuild(tmp.path, build);
         assertRegex("(?m)^build-status=0$", next, "the next build succeeds: " + next);
         assertEq(0, occurrences(next, "qcc: script-context .qo"), "and compiles nothing: " + next);
 
         # a built tree: the token is put back with the date it had
+        if (isNinjaBuild(build_dir)) {
+            # Ninja recorded the bootstrap's run and does not run it again for a group whose members are built, so
+            # the token keeps the epoch (a Makefile generator compares the token's date with the inputs and runs the
+            # bootstrap again, which dates it); the test dates it as a build of the bootstrap would (qore#8175)
+            assertEq(1970-01-01Z, mtime(token), "Ninja does not run the bootstrap of a built group again");
+            run("touch " + shellQuote(token));
+        }
         date before = mtime(token);
         assertNeq(1970-01-01Z, before, "the token of the built tree is dated by a build");
         # a group context newer than every member is a generation transition of the whole group: the bootstrap runs
@@ -2113,7 +2244,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         string group_context = build_dir + "/qo-scripts/.qcc-context";
         assertTrue(is_file(group_context), "the group has a context");
         write(group_context, read(group_context));
-        string rebuilt = run(build);
+        string rebuilt = runBuild(tmp.path, build);
         assertRegex("(?m)^build-status=0$", rebuilt, "the rebuild succeeds: " + rebuilt);
         assertTrue(rebuilt.find("batch bootstrap failed; falling back to per-source compilation") >= 0,
             "the batch compile fails and falls back again: " + rebuilt);
@@ -2255,7 +2386,7 @@ endif()
         assertFalse(is_dir(build_dir + "/qo/LEGACY_GROUP")
                 || is_dir(build_dir + "/qo-scripts/LEGACY_GROUP"),
             "first managed configure prunes recognized pre-manifest groups");
-        string initial_build = run(sprintf("cmake --build %s -- -j17", build_dir));
+        string initial_build = runBuild(tmp.path, sprintf("cmake --build %s -- -j17", build_dir));
         list<string> initial_a = trim(read(build_dir + "/a-objects.txt")).split("\n");
         list<string> initial_b = trim(read(build_dir + "/b-objects.txt")).split("\n");
         assertEq(2, initial_a.size(), "initial group A contains two outputs");
@@ -2287,7 +2418,7 @@ endif()
         }
         assertEq(retained_mtime, mtime(initial_a[0]),
             "source replacement configuration preserves retained object timestamps");
-        string replacement_build = run(sprintf("cmake --build %s -- -j17", build_dir));
+        string replacement_build = runBuild(tmp.path, sprintf("cmake --build %s -- -j17", build_dir));
         assertTrue(is_file(replacement_a[1] + ".source.manifest.json"),
             "parallel build creates the replacement object: " + replacement_build);
 
@@ -2313,7 +2444,7 @@ endif()
             "single-source transition prunes the obsolete incremental-plan stamp");
         assertEq(retained_after_replace, mtime(replacement_a[0]),
             "source removal configuration preserves the retained object timestamp");
-        string single_build = run(sprintf("cmake --build %s -- -j17", build_dir));
+        string single_build = runBuild(tmp.path, sprintf("cmake --build %s -- -j17", build_dir));
         assertTrue(is_file(replacement_a[0] + ".stamp"),
             "parallel build after source removal succeeds: " + single_build);
 

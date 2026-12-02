@@ -155,8 +155,8 @@ static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char
 }
 #endif
 
-QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const QoreString *regex, int regex_options,
-        bool full, bool omit_unreadable) const {
+ReferenceHolder<QoreListNode> qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const QoreString *regex,
+        int regex_options, bool full, bool omit_unreadable) const {
     // the sandbox manager whose policy decides which entries are left out, if any
     std::unique_ptr<QoreSandboxManagerHelper> smh;
     if (omit_unreadable) {
@@ -167,15 +167,16 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
 
     if (dirname.empty()) {
         xsink->raiseException("DIR-READ-ERROR", "cannot list directory; no directory is set");
-        return nullptr;
+        return ReferenceHolder<QoreListNode>(xsink);
     }
 
     SimpleRefHolder<QoreRegex> re(0);
 
     if (regex) {
         re = new QoreRegex(*regex, regex_options, xsink);
-        if (*xsink)
-            return nullptr;
+        if (*xsink) {
+            return ReferenceHolder<QoreListNode>(xsink);
+        }
     }
 
     const QoreTypeInfo* value_type = full ? hashdeclDirStatInfo->getTypeInfo() : stringTypeInfo;
@@ -187,7 +188,7 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
     if (!dptr) {
         xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "error opening directory '%s' for reading",
             qore_msg_path(dirname.c_str()).c_str());
-        return nullptr;
+        return ReferenceHolder<QoreListNode>(xsink);
     }
     ON_BLOCK_EXIT(closedir, dptr);
 
@@ -198,7 +199,7 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
     {
         QoreSandboxManagerHelper psmh(QoreSandboxManagerHelper::Policy);
         if (psmh && q_check_opened_file_policy(*psmh.get(), dirfd(dptr), dirname.c_str(), QSEC_READ, xsink)) {
-            return nullptr;
+            return ReferenceHolder<QoreListNode>(xsink);
         }
         // the entries are checked as entries of the directory opened, not of the directory that its name reaches now
         if (sm) {
@@ -208,7 +209,7 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
                 xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the directory opened "
                     "cannot be identified by a path, so the security policy cannot be applied to it",
                     qore_msg_path(dirname.c_str()).c_str());
-                return nullptr;
+                return ReferenceHolder<QoreListNode>(xsink);
             }
             check_dir = std::move(canon);
         }
@@ -219,20 +220,23 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
     int cancel_check = 0;
     while ((de = readdir(dptr))) {
         if (++cancel_check % 100 == 0 && qore_check_cancel(xsink, "directory listing")) {
-            return nullptr;
+            return ReferenceHolder<QoreListNode>(xsink);
         }
 
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
             continue;
+        }
 
         // if there is a regular expression, see if the name matches
         if (regex) {
             QoreString targ(de->d_name, enc);
             bool b = re->exec(&targ, xsink);
-            if (*xsink)
-                return nullptr;
-            if (!b)
+            if (*xsink) {
+                return ReferenceHolder<QoreListNode>(xsink);
+            }
+            if (!b) {
                 continue;
+            }
         }
 
         QoreString fname;
@@ -305,7 +309,7 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
                         if (len < 0) {
                             xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "readlink('%s') failed",
                                 qore_msg_path(fname.getBuffer()).c_str());
-                            return 0;
+                            return ReferenceHolder<QoreListNode>(xsink);
                         }
                         assert(len <= QORE_PATH_MAX);
                         lbuf[len] = '\0';
@@ -325,8 +329,9 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
 #endif
             }
 
-            if (stat_filter != -1 && !(buf.st_mode & stat_filter))
+            if (stat_filter != -1 && !(buf.st_mode & stat_filter)) {
                 continue;
+            }
 
             if (!full) {
                 lst->push(new QoreStringNode(de->d_name, enc), xsink);
@@ -336,8 +341,9 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
             QoreHashNode* h = stat_to_hash(buf, hashdeclDirStatInfo);
             qore_hash_private::get(*h)->setKeyValueIntern("name", new QoreStringNode(de->d_name, enc));
 #ifdef HAVE_LSTAT
-            if (*lpath)
+            if (*lpath) {
                 qore_hash_private::get(*h)->setKeyValueIntern("link", lpath.release());
+            }
 #endif
             lst->push(h, xsink);
             continue;
@@ -348,25 +354,25 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
         continue;
     }
 
-    return lst.release();
+    return ReferenceHolder<QoreListNode>(lst.release(), xsink);
 }
 
-QoreHashNode* qore_qd_private::hstat(ExceptionSink *xsink) const {
+ReferenceHolder<QoreHashNode> qore_qd_private::hstat(ExceptionSink *xsink) const {
     AutoLocker al(m);
 
     if (dirname.empty()) {
         xsink->raiseException("DIR-HSTAT-ERROR", "cannot stat; no directory is set");
-        return nullptr;
+        return ReferenceHolder<QoreHashNode>(xsink);
     }
 
     struct stat sbuf;
     if (::stat(dirname.c_str(), &sbuf)) {
         xsink->raiseErrnoException("DIR-HSTAT-FAILURE", errno, "stat() call failed on '%s'",
             qore_msg_path(dirname.c_str()).c_str());
-        return nullptr;
+        return ReferenceHolder<QoreHashNode>(xsink);
     }
 
-    return stat_to_hash(sbuf);
+    return ReferenceHolder<QoreHashNode>(stat_to_hash(sbuf), xsink);
 }
 
 //! file status information hash as returned by @ref Qore::Dir::listInfo() "Dir::listInfo()", @ref Qore::Dir::listFileInfo() "Dir::listFileInfo()", @ref Qore::Dir::listDirInfo() "Dir::listDirInfo()", or by @ref Qore::Dir::list() "Dir::list()", @ref Qore::Dir::listFiles() "Dir::listFiles()", and @ref Qore::Dir::listDirs() "Dir::listDirs()" if the appropriate arguments are used

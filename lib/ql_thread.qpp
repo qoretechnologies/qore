@@ -42,6 +42,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/QC_FutureImpl.h"
+#include "qore/intern/QC_CallContext.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QC_Promise.h"
 #include "qore/intern/QC_Channel.h"
@@ -1302,19 +1303,24 @@ int size = get_stack_size();
 
     @return the current thread's stack size in bytes
 
-    @note for TID 1 (the initial thread) on Linux and macOS, this returns the stack size limit of the process
-    (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit, even if less of the stack is mapped
-    so far, as the initial thread's stack is extended automatically up to that limit; it is less if the stack cannot
-    grow that far (a mapping lies below it, or the system reports a smaller stack); once a runtime that enforces
-    the initial thread's stack size, such as a JVM, has been started, this returns the stack size that the runtime
-    lets the thread use
+    @note for TID 1 (the initial thread) on Linux and macOS, if it is the process's main thread, this returns the
+    stack size limit of the process (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit,
+    even if less of the stack is mapped so far, as the main thread's stack is extended automatically up to that
+    limit; it is less if the stack cannot grow that far (a mapping lies below it, less the kernel's stack guard gap,
+    or the system reports a smaller stack); where the kernel's command line, which sets the stack guard gap, cannot
+    be read, the room above a mapping below the stack is a bounded estimate (the gap is assumed to be the larger of
+    the kernel's default gap and an eighth of the distance to the mapping); on Linux without \c /proc, the size is an
+    estimate: the size limit, bounded by a mapping found below the stack; a stack size limit of 0 leaves the thread's
+    code no stack; if a program initialized the library in another thread, this returns the size of that thread's
+    stack; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
+    returns the stack size that the runtime lets the thread use
 
-    @note the arguments, the environment and the auxiliary vector of the process are at the top of the initial
+    @note the arguments, the environment and the auxiliary vector of the process are at the top of the main
     thread's stack and count against its size limit, so the initial thread's stack limit, at which
     \c STACK-LIMIT-EXCEEDED is raised, lies the stack size (less the stack guard) below the top of the stack: a large
-    environment leaves less stack to the thread's code (on Linux and macOS; elsewhere, where the top of the stack
-    cannot be determined, the stack limit leaves room for the largest arguments and environment that the system
-    accepts, \c ARG_MAX)
+    environment leaves less stack to the thread's code; the stack limit is derived only from bounds of the stack
+    that the library could verify: where they cannot be verified, or where the stack has already reached its size
+    limit when the library is initialized, this returns 0, and the thread's code fails with a stack error
 
     @since %Qore 0.9.0
  */
@@ -2926,4 +2932,76 @@ nothing qore_test_advance_fast_clock(softint ms) {
     }
     HttpFastCell::advanceClockForTest(ms * 1000);
 }
+//! Captures the context of the current call, so that work that another thread runs for it runs in it
+/** Module code that hands work to a long-lived worker thread of its own (through a @ref Qore::Thread::Queue "Queue",
+    for example) captures the context in the call that submits the work and gives it to the worker with the work; the
+    worker runs the work with @ref with_call_context() in that context.  Without it, the work runs for no application
+    (timers that it adds belong to no application), and under the restrictions of the worker thread instead of those
+    of the call.
+
+    The context captures the sandbox that governs the call, the application that the call runs for and its
+    restrictions, the caller of the call, and the Program that the capturing code runs in.
+
+    @par Example:
+    @code{.py}
+# in the call that submits the work
+queue.push({"ctx": get_call_context(), "work": work});
+    @endcode
+
+    Capturing a context grants nothing, so it can be done in any call, also by module code that runs for a caller
+    with restrictions.
+
+    @return the context of the current call
+
+    @see @ref sandbox_call_context
+
+    @since %Qore 3.0
+*/
+CallContext get_call_context() {
+    return new QoreObject(QC_CALLCONTEXT, getProgram(), new QoreCallContext);
+}
+
+//! Runs code on the current thread in a captured call context and returns its value
+/** The code runs for the application of the captured call (timers that it adds belong to that application, and the
+    cancellations that it makes are checked against that application), under the restrictions and the sandbox of the
+    captured call, with the caller of the captured call as its caller.  The context of the current thread is restored
+    when the code returns or raises an exception.  Threads that the code starts keep the restrictions and the sandbox
+    of the context, but not its application, as for any thread that code starts.
+
+    A context only adds to the restrictions of the running code, and the call fails closed:
+    - code that has restrictions or a sandbox of its own can only run work in a context with the same sandbox and
+      application and with all of its restrictions; a context of another sandbox or application, or one with fewer
+      restrictions, raises \c PERMISSION-DENIED
+    - the context can only be used in the Program that captured it
+    - the application that the context runs for must still exist
+    - the code is checked against the restrictions of the context as code that a module runs for its caller in
+      another thread is (the code of a restricted caller is not run with the privileges of the module)
+
+    @par Example:
+    @code{.py}
+# in the worker thread
+hash<auto> h = queue.get();
+with_call_context(h.ctx, h.work);
+    @endcode
+
+    @param ctx the captured context (see @ref get_call_context())
+    @param code the code to run
+    @param ... the arguments to the code
+
+    @return the value that the code returns
+
+    @throw PERMISSION-DENIED the running code has restrictions or a sandbox, and the context has another sandbox or
+    application or does not have all of its restrictions
+    @throw CALL-CONTEXT-ERROR the context was captured in another Program, or its application no longer exists
+
+    @see @ref sandbox_call_context
+
+    @since %Qore 3.0
+*/
+auto with_call_context(CallContext[QoreCallContext] ctx, code c, ...) [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
+    ReferenceHolder<QoreListNode> vargs(num_args(args) > 2 ? args->copyListFrom(2) : nullptr, xsink);
+    return ctx->run(c, *vargs, xsink);
+}
+
 ///@}
+

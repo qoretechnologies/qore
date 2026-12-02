@@ -28,9 +28,11 @@
 #include <qore/OutputStream.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
+#include <qore/QoreTypeSafeReferenceHelper.h>
 #include <qore/QoreColumnarResult.h>
 
 #include <alloca.h>
+#include <new>
 #include <atomic>
 #include <cerrno>
 #include <climits>
@@ -1672,6 +1674,61 @@ bool cpp_api_env_is_set(string name) [dom=EXTERNAL_INFO] {
     return SystemEnvironment::isSet(name->c_str());
 }
 
+//! returns a copy of the read-only copy of the environment at library initialization (qore_get_startup_environment())
+/** @return a copy of the hash that qore_get_startup_environment() returns, with its type; an empty hash if it
+    returns \c nullptr
+*/
+hash<auto> cpp_api_startup_env() [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    const QoreHashNode* env = qore_get_startup_environment();
+    return env ? env->copy() : new QoreHashNode(autoTypeInfo);
+#else
+    return new QoreHashNode(autoTypeInfo);
+#endif
+}
+
+//! reads a variable of the environment at library initialization with qore_get_startup_environment_value()
+/** @param name the name of the variable
+
+    @return the value of the variable, or @ref nothing if it was not set
+*/
+*string cpp_api_startup_env_value(string name) [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    std::string value = "unchanged";
+    if (!qore_get_startup_environment_value(name->c_str(), value)) {
+        // the value is left unchanged for a variable that was not set
+        if (value != "unchanged") {
+            return xsink->raiseException("STARTUP-ENV-ERROR", "the value was changed for a variable that was not "
+                "set");
+        }
+        return QoreValue();
+    }
+    return new QoreStringNode(value);
+#else
+    return xsink->raiseException("STARTUP-ENV-ERROR", "_QORE_HAS_STARTUP_ENVIRONMENT is not defined");
+#endif
+}
+
+//! returns how qore_get_startup_environment() behaves from a binary module's view
+/** @return a hash with the keys:
+    - \c macro: True if the headers define _QORE_HAS_STARTUP_ENVIRONMENT
+    - \c same: True if two calls return the same hash, which is not \c nullptr
+    - \c null_name: True if qore_get_startup_environment_value() returns false for a \c nullptr name
+*/
+hash<auto> cpp_api_startup_env_info() [dom=EXTERNAL_INFO] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    rv->setKeyValue("macro", true, xsink);
+    const QoreHashNode* env = qore_get_startup_environment();
+    rv->setKeyValue("same", env && env == qore_get_startup_environment(), xsink);
+    std::string value;
+    rv->setKeyValue("null_name", !qore_get_startup_environment_value(nullptr, value), xsink);
+#else
+    rv->setKeyValue("macro", false, xsink);
+#endif
+    return rv.release();
+}
+
 //! tries to change and read the environment while holding a QoreEnvironmentReadLock
 /** A thread holding the lock shared cannot change the environment: SystemEnvironment::set() and
     SystemEnvironment::unset() and the functions of an AtomicEnvironmentSetter created meanwhile (which nests the
@@ -3059,6 +3116,113 @@ object cpp_api_columnar_add_column(auto data, string kind, int precision = 0, in
 */
 object cpp_api_columnar_from_driver_column_hash(hash<auto> columns, *hash<auto> desc) {
     return qore_columnar_result_to_object(QoreColumnarResult::fromColumnHash(columns, desc, xsink), xsink);
+}
+
+
+//! Pushes the value of a variable to a new list of one element and returns the size of the list after the push
+/** For the test of a push whose preparation of the value fails (qore#7950): a list or hash that a weak reference
+    designates is pushed as a copy of its own, whose allocation can fail with std::bad_alloc (debug builds:
+    dbg_fail_allocation()); the probe catches it, and the list must be unchanged then.  The value is read through a
+    reference, so that the container itself is pushed (an argument given by value would be the copy already)
+
+    @param r a reference to the variable whose value to push
+
+    @return a hash with \c size, the size of the list after the push, and \c failed, true if the push failed
+*/
+hash<auto> cpp_api_list_push_size(reference r) [flags=RET_VALUE_ONLY] {
+    ValueHolder val(xsink);
+    {
+        QoreTypeSafeReferenceHelper helper(r, xsink);
+        if (!helper) {
+            return QoreValue();
+        }
+        // a reference of its own to the value of the variable; the lock of the variable is released before the push
+        val = helper.getValue().refSelf();
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+    if (l->push(1, xsink)) {
+        return QoreValue();
+    }
+    bool failed = false;
+    try {
+        if (l->push(val.release(), xsink)) {
+            failed = true;
+        }
+    } catch (std::bad_alloc&) {
+        failed = true;
+    }
+    if (*xsink) {
+        // the failure raised in the sink is reported in the result
+        xsink->clear();
+        failed = true;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("size", static_cast<int64>(l->size()), xsink);
+    rv->setKeyValue("failed", failed, xsink);
+    return rv.release();
+}
+
+//! Pushes the value of a variable to a new list<softstring> and returns the reference count of the value after it
+/** For the test of a push whose conversion of the value fails (qore#7950, qore#8071): a number pushed to a
+    list<softstring> is converted to a string, whose allocation can fail with std::bad_alloc (debug builds:
+    dbg_fail_allocation(), which the probe arms itself right before the push when \a fail is set, so that no other
+    allocation of the call fails); the probe catches it.  The variable keeps a reference to the value, so the count
+    after the push is 1 if the push released the value that it was given, and more if it lost it
+
+    @param r a reference to the variable whose value to push
+    @param fail makes the first allocation of string storage of the push fail (debug builds only)
+
+    @return a hash with \c size, the size of the list after the push, \c failed, true if the push failed, and
+    \c refs, the reference count of the value after the push
+*/
+hash<auto> cpp_api_softstring_list_push(reference r, bool fail = False) [flags=RET_VALUE_ONLY] {
+    ValueHolder val(xsink);
+    {
+        QoreTypeSafeReferenceHelper helper(r, xsink);
+        if (!helper) {
+            return QoreValue();
+        }
+        val = helper.getValue().refSelf();
+    }
+    const AbstractQoreNode* node = val->getInternalNode();
+    if (!node) {
+        xsink->raiseException("CPP-API-ERROR", "the value must be a node");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(softStringTypeInfo), xsink);
+    // arms (1) and disarms (0) the debug hook of a failed allocation, the first of at least one byte
+    auto arm = [] (int64 n, ExceptionSink* sink) -> bool {
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), sink);
+        args->push(n, sink);
+        args->push(1, sink);
+        ValueHolder rv(getProgram()->callFunction("dbg_fail_allocation", *args, sink), sink);
+        return !*sink;
+    };
+    if (fail && !arm(1, xsink)) {
+        return QoreValue();
+    }
+    bool failed = false;
+    try {
+        if (l->push(val.release(), xsink)) {
+            failed = true;
+        }
+    } catch (std::bad_alloc&) {
+        failed = true;
+    }
+    if (fail) {
+        // the hook is disarmed whatever happened in the push, with a sink of its own
+        ExceptionSink disarm_sink;
+        arm(0, &disarm_sink);
+    }
+    if (*xsink) {
+        xsink->clear();
+        failed = true;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("size", static_cast<int64>(l->size()), xsink);
+    rv->setKeyValue("failed", failed, xsink);
+    rv->setKeyValue("refs", static_cast<int64>(node->reference_count()), xsink);
+    return rv.release();
 }
 
 ///@}

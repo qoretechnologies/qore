@@ -62,13 +62,19 @@ class CallStackGuardBase inherits StackGuardCaseTest {
         };
 
         #! the nested literals and the nested calls whose native compilation is short (part 2); the other nested
-        #! expressions are operators (part 1)
+        #! expressions are operators (part 1, but for NestedSlowOperators)
         const NestedLiteralsAndCalls = ("list literal", "hash literal", "hashdecl initializer",
             "function call arguments", "static method call arguments", "constructor arguments");
 
         #! the nested calls whose native compilation takes the longest: evaluated once (part 3) and at every depth
         #! (part 4)
         const NestedLongCalls = ("method call arguments", "closure call arguments");
+
+        #! the nested operator whose native compilation takes the longest (part 5): 450 nested assignments took about
+        #! 2.5 s of CPU to compile in a debug build, in each JIT and tiered run of each of its two cases, as much as
+        #! the other nested operators together, which with the recursion paths took up to 106 s alone on a slower host
+        #! and more than the 300 s limit of run_tests.sh under load (qore#8137)
+        const NestedSlowOperators = ("assignment",);
 
         #! the cases, by name
         const Cases = {
@@ -205,7 +211,10 @@ our code cb = sub () { p.callFunction(\"r\", cb); };",
         # the recursion paths and the nested operators
         map addPartCase(1, $1.key, \testCase(), ($1.key, $1.value)), Cases.pairIterator();
         map addPartCase(1, $1.key, \testCase(), ($1.key, $1.value)),
-            getNestedCases(NestedExpressions - (NestedLiteralsAndCalls + NestedLongCalls)).pairIterator();
+            getNestedCases(NestedExpressions - (NestedLiteralsAndCalls + NestedLongCalls + NestedSlowOperators))
+                .pairIterator();
+        map addPartCase(5, $1.key, \testCase(), ($1.key, $1.value)),
+            getNestedCases(NestedExpressions{NestedSlowOperators}).pairIterator();
         map addPartCase(2, $1.key, \testCase(), ($1.key, $1.value)),
             getNestedCases(NestedExpressions{NestedLiteralsAndCalls}).pairIterator();
         map addPartCase(3, $1.key, \testCase(), ($1.key, $1.value)),
