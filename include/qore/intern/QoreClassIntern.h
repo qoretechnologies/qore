@@ -8288,12 +8288,6 @@ public:
         setInline(c);
     }
 
-    //! takes the source Program of the class, always inlined; may be called once
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
-        assert(!pgm);
-        pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
-    }
-
     //! takes the source Program of the class as set() does, inlined explicitly; may be called once
     /** For the inline calls of methods in the IR interpreter (executeInterpreterInlineIRMethodTarget(),
         tryExecuteInterpreterInlineIRStaticMethod()), which are on the path of a recursion of interpreted code: called
