@@ -15355,6 +15355,159 @@ static llvm::Value* qore_llvm_emit_no_debugger_attached(llvm::IRBuilder<>& b, ll
     return b.CreateICmpULT(mode, llvm::ConstantInt::get(i32_type, 2), "aot_no_debugger");
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::isRetainedReceiverLocal(const LocalVar* local) const {
+    // see the stable receiver of emitAotBatchFastEntryOrFallback() (qore#7631): only a local whose entry value the
+    // function holds until it exits (its entry cleanup), whose storage no handler run out of line releases and that
+    // no outlined helper writes
+    return local && preinstantiated_entry_cleanup_by_local.count(local)
+        && !(has_on_block_exit_handlers && releasesReloadStorageForHandlers(local))
+        && !aot_helper_written_locals.count(local);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::collectRetainedReceiverOwners(uint32_t value_id, std::vector<const LocalVar*>& owners) const {
+    std::vector<uint32_t> pending{value_id};
+    std::unordered_set<uint32_t> visited;
+    size_t remaining = 16;
+    while (!pending.empty()) {
+        if (!remaining--) {
+            return false;
+        }
+        uint32_t id = pending.back();
+        pending.pop_back();
+        if (!visited.insert(id).second) {
+            continue;
+        }
+        auto definition = value_definitions.find(id);
+        if (definition == value_definitions.end()) {
+            return false;
+        }
+        if (definition->second->opcode == QoreIROpcode::Phi) {
+            const auto* phi = static_cast<const QoreIRPhiInstruction*>(definition->second);
+            if (phi->incoming.size() + pending.size() > remaining) {
+                return false;
+            }
+            for (const auto& incoming : phi->incoming) {
+                pending.push_back(incoming.value.id);
+            }
+            continue;
+        }
+        auto stable = stable_exact_receiver_loads.find(id);
+        if (definition->second->opcode != QoreIROpcode::LoadLocal || stable == stable_exact_receiver_loads.end()
+                || !isRetainedReceiverLocal(stable->second)) {
+            return false;
+        }
+        if (std::find(owners.begin(), owners.end(), stable->second) == owners.end()) {
+            if (owners.size() == 4) {
+                return false;
+            }
+            owners.push_back(stable->second);
+        }
+    }
+    return !owners.empty();
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitRetainedOverrideReceiverClass(uint32_t value_id, llvm::Value* value,
+        llvm::FunctionCallee receiver_helper, llvm::Module& module, llvm::Function* llvm_func) {
+    std::vector<const LocalVar*> owners;
+    if (QORE_ENV_IS_SET("QORE_DISABLE_AOT_RETAINED_OVERRIDE_RECEIVER") || !current_ir_func
+            || current_ir_func->blocks.empty() || !collectRetainedReceiverOwners(value_id, owners)) {
+        return nullptr;
+    }
+    auto entry_it = block_map.find(current_ir_func->blocks.front().get());
+    if (entry_it == block_map.end() || entry_it->second->getParent() != llvm_func) {
+        return nullptr;
+    }
+    // weak: a runtime without it takes the receiver class helper at each call
+    llvm::FunctionCallee status_helper = module.getOrInsertFunction("qore_rt_get_object_status_view_v1",
+        llvm::FunctionType::get(ptr_type, {i64_type}, false));
+    auto* status_fn = llvm::cast<llvm::Function>(status_helper.getCallee());
+    status_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    llvm::Value* null_ptr = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
+    // the class of a receiver that the helper does not admit
+    llvm::Value* not_admitted = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, 1), ptr_type);
+    // the storage of the retained receiver that the receiver is, if any
+    llvm::Value* class_slot = null_ptr;
+    llvm::Value* status_slot = null_ptr;
+    for (const LocalVar* owner : owners) {
+        AotRetainedReceiver& r = aot_retained_receivers[owner];
+        if (!r.snapshot) {
+            auto alloca_it = local_allocas.find(owner);
+            if (alloca_it == local_allocas.end()) {
+                return nullptr;
+            }
+            // the entry value, which the function holds until it exits (no reference is taken)
+            llvm::IRBuilder<> eb(entry_it->second, entry_it->second->getFirstInsertionPt());
+            r.snapshot = loadLocalCacheValue(owner, alloca_it->second, module, &eb, "retained_receiver");
+            llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+            llvm::IRBuilder<> ab(&entry, entry.getFirstInsertionPt());
+            r.class_slot = ab.CreateAlloca(ptr_type, nullptr, "retained_receiver_class_slot");
+            r.status_slot = ab.CreateAlloca(ptr_type, nullptr, "retained_receiver_status_slot");
+            ab.CreateStore(null_ptr, r.class_slot);
+            ab.CreateStore(null_ptr, r.status_slot);
+        }
+        // the identity of the receiver: a local that the code or a reflection rebinds holds another value
+        llvm::Value* same = builder->CreateICmpEQ(value, r.snapshot, "retained_same_receiver");
+        class_slot = builder->CreateSelect(same, r.class_slot, class_slot);
+        status_slot = builder->CreateSelect(same, r.status_slot, status_slot);
+    }
+    llvm::BasicBlock* retained_bb = llvm::BasicBlock::Create(ctx, "retained_receiver", llvm_func);
+    llvm::BasicBlock* fetch_bb = llvm::BasicBlock::Create(ctx, "retained_receiver_fetch", llvm_func);
+    llvm::BasicBlock* cached_bb = llvm::BasicBlock::Create(ctx, "retained_receiver_cached", llvm_func);
+    llvm::BasicBlock* live_bb = llvm::BasicBlock::Create(ctx, "retained_receiver_live", llvm_func);
+    llvm::BasicBlock* helper_bb = llvm::BasicBlock::Create(ctx, "retained_receiver_helper", llvm_func);
+    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "retained_receiver_merge", llvm_func);
+    builder->CreateCondBr(builder->CreateAnd(builder->CreateIsNotNull(class_slot),
+        builder->CreateIsNotNull(status_fn)), retained_bb, helper_bb);
+    // the class and the status address, fetched by the first call of the invocation
+    builder->SetInsertPoint(retained_bb);
+    llvm::Value* cached_class = builder->CreateLoad(ptr_type, class_slot, "retained_receiver_class");
+    llvm::Value* cached_status = builder->CreateLoad(ptr_type, status_slot, "retained_receiver_status");
+    builder->CreateCondBr(builder->CreateIsNull(cached_class), fetch_bb, cached_bb,
+        llvm::MDBuilder(ctx).createBranchWeights(1, 999));
+    builder->SetInsertPoint(fetch_bb);
+    llvm::Value* fetched_class = builder->CreateCall(receiver_helper, {aot_ctx_arg, value});
+    llvm::Value* fetched_status = builder->CreateCall(status_helper, {value});
+    // a receiver that the helper does not admit (another Program, provenance, deleted) never is later: those do not
+    // change; a status address that the helper does not give admits nothing
+    llvm::Value* admitted = builder->CreateAnd(builder->CreateIsNotNull(fetched_class),
+        builder->CreateIsNotNull(fetched_status));
+    fetched_class = builder->CreateSelect(admitted, fetched_class, not_admitted);
+    builder->CreateStore(fetched_class, class_slot);
+    builder->CreateStore(fetched_status, status_slot);
+    builder->CreateBr(cached_bb);
+    builder->SetInsertPoint(cached_bb);
+    llvm::PHINode* klass = builder->CreatePHI(ptr_type, 2, "retained_receiver_class");
+    klass->addIncoming(cached_class, retained_bb);
+    klass->addIncoming(fetched_class, fetch_bb);
+    llvm::PHINode* status_view = builder->CreatePHI(ptr_type, 2, "retained_receiver_status");
+    status_view->addIncoming(cached_status, retained_bb);
+    status_view->addIncoming(fetched_status, fetch_bb);
+    builder->CreateCondBr(builder->CreateICmpEQ(klass, not_admitted), merge_bb, live_bb);
+    // the status, read at each call: an object that is not OS_OK takes the helper, which checks it completely
+    // (qore_object_private::checkFastCallEntry())
+    builder->SetInsertPoint(live_bb);
+    llvm::LoadInst* status = builder->CreateLoad(i32_type, status_view, "retained_receiver_live_status");
+    status->setAlignment(llvm::Align(4));
+    status->setAtomic(llvm::AtomicOrdering::Monotonic);
+    llvm::BasicBlock* live_ok_bb = builder->GetInsertBlock();
+    builder->CreateCondBr(builder->CreateICmpEQ(status, llvm::ConstantInt::get(i32_type, 0)), merge_bb, helper_bb,
+        llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+    // another value than a retained receiver, a runtime without the status helper, or a status other than OS_OK
+    builder->SetInsertPoint(helper_bb);
+    llvm::Value* helper_class = builder->CreateCall(receiver_helper, {aot_ctx_arg, value},
+        "override_receiver_class");
+    builder->CreateBr(merge_bb);
+    builder->SetInsertPoint(merge_bb);
+    llvm::PHINode* result = builder->CreatePHI(ptr_type, 3, "retained_override_receiver_class");
+    result->addIncoming(null_ptr, cached_bb);
+    result->addIncoming(klass, live_ok_bb);
+    result->addIncoming(helper_class, helper_bb);
+    return result;
+}
+
 llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, int32_t slot, llvm::Function* fast_fn,
@@ -15806,9 +15959,15 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             builder->CreateCondBr(available, overrides_bb, overrides_done_bb);
             builder->SetInsertPoint(overrides_bb);
             // the receiver's class, checked at every call (its validity, provenance and Program)
-            llvm::Value* receiver_class = hoist
-                ? builder->CreateCall(receiver_helper, {aot_ctx_arg, object_base}, "override_receiver_class")
-                : nullptr;
+            llvm::Value* receiver_class = nullptr;
+            if (hoist) {
+                receiver_class = emitRetainedOverrideReceiverClass(object_base_id, object_base, receiver_helper,
+                    module, llvm_func);
+                if (!receiver_class) {
+                    receiver_class = builder->CreateCall(receiver_helper, {aot_ctx_arg, object_base},
+                        "override_receiver_class");
+                }
+            }
             // a value that no class has: the override is not admitted
             llvm::Value* not_admitted = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, 1), ptr_type);
             for (const ScalarOverride& o : overrides) {
@@ -19113,6 +19272,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     aot_call_target_contexts.clear();
     aot_override_target_classes.clear();
     aot_function_has_loop = -1;
+    aot_retained_receivers.clear();
     aot_cross_module_targets.clear();
     cross_module_call_state_storage = nullptr;
     native_method_context_storage = nullptr;

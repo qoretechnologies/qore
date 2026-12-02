@@ -805,6 +805,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_get_aot_override_class_v1) },
     { "qore_rt_get_live_aot_override_receiver_class_v1",
         reinterpret_cast<void*>(&qore_rt_get_live_aot_override_receiver_class_v1) },
+    { "qore_rt_get_object_status_view_v1",
+        reinterpret_cast<void*>(&qore_rt_get_object_status_view_v1) },
     { "qore_rt_load_object_getter_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
@@ -24611,6 +24613,17 @@ extern "C" DLLEXPORT const QoreClass* qore_rt_get_aot_override_class_v1(QoreAOTC
 extern "C" DLLEXPORT const QoreClass* qore_rt_get_live_aot_override_receiver_class_v1(QoreAOTContext* ctx,
         uint64_t value) {
     return qore_rt_aot_override_receiver_class(ctx, value);
+}
+
+// documented in JITRuntime.h
+extern "C" DLLEXPORT const void* qore_rt_get_object_status_view_v1(uint64_t value) {
+    QoreValue receiver = fromBits(value);
+    if (receiver.getType() != NT_OBJECT) {
+        return nullptr;
+    }
+    static_assert(sizeof(std::atomic<int>) == sizeof(int32_t) && std::atomic<int>::is_always_lock_free,
+        "AOT code reads the status of an object as a lock-free 32-bit atomic");
+    return &qore_object_private::get(*receiver.get<QoreObject>())->status;
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_call_direct_aot(QoreAOTContext* ctx,

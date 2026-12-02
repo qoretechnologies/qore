@@ -36,15 +36,19 @@ class AOTOverrideInliningTest inherits QUnit::Test {
 
         #! the fixture's output
         const Expected = "OiBase:8:8:8:4.0:17\nOiA:9:9:9:2.0:18\nOiB:21:21:21:4.0:19\nOiC:2:2:2:2.0:20\n"
-            "OiD:8:8:8:4.0:21\nloop:30:100\ndeleted:OBJECT-ALREADY-DELETED\noverload:7\n"
-            "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "OiD:8:8:8:4.0:21\nloop:30:100\nrebind:45\ndelete-in-loop:2:OBJECT-ALREADY-DELETED\n"
+            "deleted:OBJECT-ALREADY-DELETED\noverload:7\nthrowing:DIVISION-BY-ZERO:OiThrow::div:50\n"
             "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\noverride-inlining: ok\n";
 
         #! the functions whose calls have the guard of the overrides
-        const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing");
+        const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",
+            "oiRebind", "oiDeleteInLoop");
         #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
         #! step 5a-3); the others check each override with the combined guard
-        const Looped = {"oiLoop": True};
+        const Looped = {"oiLoop": True, "oiRebind": True, "oiDeleteInLoop": True};
+        #! the functions whose receivers are the entry values of parameters that the function holds for the whole
+        #! invocation, whose class is read once per invocation and whose status at each call (#5578 step 5a-2)
+        const Retained = {"oiLoop": True, "oiDeleteInLoop": True};
 
         #! the functions whose calls have no guard of the overrides (a final method has no override, and its summary
         #! is not run for a typed receiver, which can hold a deleted object)
@@ -100,8 +104,8 @@ class AOTOverrideInliningTest inherits QUnit::Test {
         # the guard of an override: in a function with a loop the receiver's class, checked at every call for all of
         # the call's overrides, compared with each override's class, which is read once per invocation (#5578 step
         # 5a-3); elsewhere, and with QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST, the combined guard (step 5a-1)
-        foreach string prefix in (("", "QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST=1 ",
-                "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
+        foreach string prefix in (("", "QORE_DISABLE_AOT_RETAINED_OVERRIDE_RECEIVER=1 ",
+                "QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST=1 ", "QORE_DISABLE_AOT_POLYMORPHIC_SCALAR_IMPORT=1 ")) {
             bool combined = prefix.equalPartial("QORE_DISABLE_AOT_SCALAR_OVERRIDE_GUARD_HOIST");
             foreach string flags in (("-O0 --strip-source", "-O3 --strip-source", "-g -O0 --strip-source")) {
                 # code compiled with qcc -g makes its method calls through the runtime, which a debugger sees
@@ -114,6 +118,10 @@ class AOTOverrideInliningTest inherits QUnit::Test {
                     string fn = body(ir, name);
                     # only a function with a loop reads the overrides' classes once per invocation
                     bool hoisted = inlined && !combined && Looped{name};
+                    bool retained = hoisted && Retained{name}
+                        && !prefix.equalPartial("QORE_DISABLE_AOT_RETAINED_OVERRIDE_RECEIVER");
+                    assertEq(retained, regex(fn, "retained_receiver_live_status"),
+                        name + ": retained receiver: " + label);
                     assertEq(inlined && !hoisted, regex(fn, "call i32 @qore_rt_object_has_exact_aot_override_v1"),
                         name + ": combined override guard: " + label);
                     assertEq(hoisted, regex(fn, "call ptr @qore_rt_get_live_aot_override_receiver_class_v1"),

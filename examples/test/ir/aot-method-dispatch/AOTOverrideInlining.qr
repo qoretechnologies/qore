@@ -53,6 +53,33 @@ int sub oiLoop(OiBase a, OiBase b, int count) {
     }
     return t;
 }
+# receivers that the function holds for its whole invocation (#5578 step 5a-2): a local rebound in the loop, and a
+# receiver deleted in the loop through another local, which the next call refuses
+int sub oiRebind(OiBase a, OiBase b, int count) {
+    int t = 0;
+    for (int i = 0; i < count; ++i) {
+        t += a.next(i);
+        if (i == 2) {
+            a = b;
+        }
+    }
+    return t;
+}
+string sub oiDeleteInLoop(OiBase a, OiBase b, int count) {
+    OiBase alias = a;
+    int t = 0;
+    try {
+        for (int i = 0; i < count; ++i) {
+            t += (i % 2 ? a : b).next(i);
+            if (i == 2) {
+                delete alias;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%d:%s", t, ex.err);
+    }
+    return sprintf("%d", t);
+}
 string sub oiDeleted(OiBase receiver, int v) {
     # the alias keeps the deleted object, which a call refuses
     OiBase alias = receiver;
@@ -96,6 +123,8 @@ foreach OiBase r in (receivers) {
         oiFloat(r, 8.0), oiMany(r, 7));
 }
 out += sprintf("loop:%d:%d", oiLoop(receivers[1], receivers[3], 10), oiLoop(receivers[2], receivers[0], 10));
+out += sprintf("rebind:%d", oiRebind(new OiA(), new OiB(), 6));
+out += sprintf("delete-in-loop:%s", oiDeleteInLoop(new OiC(), new OiB(), 8));
 out += sprintf("deleted:%s", oiDeleted(new OiC(), 7));
 out += sprintf("overload:%d", oiOverload(new OiOverload(), 7));
 out += sprintf("throwing:%s:%s", oiThrowing(new OiThrow(), 7), oiThrowing(new OiThrow(), 9));
