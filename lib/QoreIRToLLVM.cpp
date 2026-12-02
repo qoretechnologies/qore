@@ -1178,6 +1178,28 @@ static bool qore_ir_fast_entry_plain_container_param_accepts(const QoreTypeInfo*
     return (param_ti == hashTypeInfo && arg_type == NT_HASH) || (param_ti == listTypeInfo && arg_type == NT_LIST);
 }
 
+//! Returns true if a parameter of the type hash<auto> or list<auto> takes an argument of another hash or list type
+//! because the callee only reads it in ways that cannot tell the types apart (qore#8015, step 2b)
+/** Binding converts nothing for these types, so the body reads the container as it is whatever its type; the function
+    must be one whose every use of the parameter is on the list of qore_ir_collect_insensitive_read_params()
+    (QoreIRFunction::insensitive_read_param_locals).  In the module of the callee only, as the facts come from its IR
+    (see qore_ir_fast_entry_args_need_no_binding(), \a module_local)
+*/
+static bool qore_ir_fast_entry_insensitive_read_param_accepts(const UserVariantBase* uvb, const LocalVar* param,
+        const QoreTypeInfo* param_ti, const QoreTypeInfo* arg_ti, bool module_local) {
+    if (!module_local || !arg_ti || !param
+            || QORE_ENV_IS_SET("QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY")) {
+        return false;
+    }
+    qore_type_t arg_type = QoreTypeInfo::getSingleType(arg_ti);
+    if (!((param_ti == autoHashTypeInfo && arg_type == NT_HASH) || (param_ti == autoListTypeInfo && arg_type == NT_LIST))) {
+        return false;
+    }
+    const QoreIRFunction* callee_ir = uvb ? uvb->getCachedIR() : nullptr;
+    return callee_ir && callee_ir->unreferenced_params_computed
+        && callee_ir->insensitive_read_param_locals.count(reinterpret_cast<const void*>(param));
+}
+
 //! Returns true if an \c object parameter takes an argument of a class type unchanged (qore#8015)
 /** An \c object parameter accepts the object of every class, and binding does no conversion for it (the value is the
     same object, and its class check is true for the type of the argument): the argument is not accepted by
@@ -1273,7 +1295,9 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                     || (unreached_containers
                         && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))
                     || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti)
-                    || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)) {
+                    || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)
+                    || qore_ir_fast_entry_insensitive_read_param_accepts(uvb, sig->lv[i], param_ti, arg_ti,
+                        unreached_containers)) {
                 continue;
             }
             uint8_t date_kind = date_kind_guards && QoreTypeInfo::isInputIdentical(param_ti, arg_ti)
