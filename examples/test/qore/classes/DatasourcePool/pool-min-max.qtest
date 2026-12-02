@@ -56,6 +56,8 @@ class DatasourcePoolMinMaxTest inherits QUnit::Test {
             ("label": "min NULL max 2", "options": {"min": NULL, "max": 2}, "min": 2, "max": 2),
             ("label": "min 15 max NULL", "options": {"min": 15, "max": NULL}, "min": 15, "max": 15),
             ("label": "min NOTHING max NOTHING", "options": {"min": NOTHING, "max": NOTHING}, "min": 3, "max": 10),
+            ("label": "min NULL max 0", "options": {"min": NULL, "max": 0}, "err": "maximum connections must be > 0"),
+            ("label": "min 2 max NOTHING", "options": {"min": 2, "max": NOTHING}, "min": 2, "max": 10),
             # min 0 explicit with each kind of max
             ("label": "min 0", "options": {"min": 0}, "min": 3, "max": 10),
             ("label": "min 0 max 1", "options": {"min": 0, "max": 1}, "min": 1, "max": 1),

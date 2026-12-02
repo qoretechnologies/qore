@@ -492,10 +492,12 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     @par DatasourcePool Minimum and Maximum Connections
     A \c "min" option that is missing, zero, @ref nothing or @ref null means the default minimum: 3, or the maximum
     if a \c "max" option below 3 is given (since %Qore 3.0, a default minimum is never greater than the maximum: it
-    was 3 before); a \c "max" option that is missing, @ref nothing or @ref null means the default maximum: 10, or the minimum if a \c "min" option above 10 is given (since
-    %Qore 3.0).  A negative \c "min", a \c "max" of zero or less, a \c "max" below an explicit \c "min" and values
-    greater than 2147483647 are errors.  The same rules apply to the \c "min" and \c "max" options of a datasource
-    string, and to the \c min_connections and \c max_connections arguments of the constructor that takes the
+    was 3 before); a \c "max" option that is missing, @ref nothing or @ref null means the default maximum: 10, or
+    the minimum if a \c "min" option above 10 is given (since %Qore 3.0: before, the default maximum was always 10,
+    and a \c "max" of @ref nothing or @ref null was an error).  A negative \c "min", a \c "max" of zero or less,
+    a \c "max" below an explicit \c "min" and values greater than 2147483647 are errors.  The same rules apply to
+    the \c "min" and \c "max" options of a datasource string, and to the \c min_connections and
+    \c max_connections arguments of the constructor that takes the
     connection values as separate arguments, where an argument that is not given, @ref nothing or @ref null takes the
     default and a \c min_connections of zero is an error (since %Qore 3.0: before, their defaults of 3 and 10 applied
     like values given, so a \c max_connections below 3 needed a \c min_connections, and a \c min_connections above
