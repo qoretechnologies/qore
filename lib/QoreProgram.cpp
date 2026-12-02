@@ -5016,6 +5016,14 @@ void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, 
     }
 }
 
+void qore_program_private::onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        p->onDataBreakpointExpired(pgm, ids, xsink);
+    }
+}
+
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
@@ -5343,7 +5351,11 @@ void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, Qo
     // the watches of the local variables of the frame end with it, also those that are disabled: the frame boundary
     // of the function is still on the stack of local variables
     if (dbg_data_watches.load(std::memory_order_relaxed)) {
-        pp->data_watches.frameExit(this, lvstack.getFrameCount());
+        std::vector<unsigned> expired;
+        pp->data_watches.frameExit(this, lvstack.getFrameCount(), &expired);
+        if (!expired.empty()) {
+            dbgDataBreakpointsExpired(expired);
+        }
     }
     dbgFunctionExitIntern(statement, returnValue, xsink);
 }
@@ -5354,7 +5366,11 @@ void ThreadLocalProgramData::dbgFunctionExitIntern(const StatementBlock* stateme
     // exit event of a frame that was running when the debugger attached (native code), whose frame boundary has
     // been removed, or of a frame that ended with an exception (qore#5565)
     if (dbg_data_watches.load(std::memory_order_relaxed)) {
-        pgm->priv->data_watches.frameExit(this, lvstack.getFrameCount() + 1);
+        std::vector<unsigned> expired;
+        pgm->priv->data_watches.frameExit(this, lvstack.getFrameCount() + 1, &expired);
+        if (!expired.empty()) {
+            dbgDataBreakpointsExpired(expired);
+        }
     }
     if (runState == DBG_RS_STOPPED || runState == DBG_RS_DETACH) {
         // no code
@@ -5418,7 +5434,12 @@ void ThreadLocalProgramData::dbgDataBreakpoints(const AbstractStatement* stateme
     qore_program_private* pp = pgm->priv;
     // an error of the comparison is raised to the code at the event, after an exception that it raises already
     ExceptionSink wsink;
-    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink), &wsink);
+    // the watches of local variables that the comparison found out of scope
+    std::vector<unsigned> expired;
+    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink, true, &expired), &wsink);
+    if (!expired.empty()) {
+        dbgDataBreakpointsExpired(expired);
+    }
     if (hits) {
         printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, hits: %d, tid: %d\n", this, runState,
             (int)hits->size(), q_gettid());
@@ -5467,7 +5488,11 @@ void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
     }
     // the snapshots of the values that the debugger set while the thread was stopped, which do not stop the thread
     ExceptionSink wsink;
-    pp->data_watches.check(this, &wsink, false);
+    std::vector<unsigned> expired;
+    pp->data_watches.check(this, &wsink, false, &expired);
+    if (!expired.empty()) {
+        dbgDataBreakpointsExpired(expired);
+    }
     if (wsink) {
         xsink->assimilate(wsink);
     }
@@ -5475,6 +5500,20 @@ void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
 
 void ThreadLocalProgramData::dbgDropDataWatches() {
     pgm->priv->data_watches.dropThread(this);
+}
+
+void ThreadLocalProgramData::dbgDataBreakpointsExpired(const std::vector<unsigned>& ids) {
+    assert(!ids.empty());
+    // the debugged code does not stop here: the exceptions of the debugger's callback are not raised to it
+    ExceptionSink xsink;
+    {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), &xsink);
+        for (unsigned id : ids) {
+            l->push(static_cast<int64>(id), &xsink);
+        }
+        pgm->priv->onDataBreakpointExpired(*l, &xsink);
+    }
+    xsink.clear();
 }
 
 void qore_program_private::dbgRunExit(QoreValue& rv, ExceptionSink* xsink) {
@@ -7485,6 +7524,9 @@ void QoreDebugProgram::onExit(QoreProgram *pgm, const StatementBlock *statement,
 
 void QoreDebugProgram::onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
         const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+}
+
+void QoreDebugProgram::onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
 }
 
 unsigned QoreDebugProgram::addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {

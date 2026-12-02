@@ -48,6 +48,9 @@ module DebugUtil {
     The %DebugUtil module provides common functionality for implementing debugger utilities
 
     @subsection du_v0_2 v0.2
+    - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::DataBreakpoint", @ref DebugUtil::DebugDataBreakpointChange,
+      @ref DebugUtil::DebugDataBreakpointFunc and @ref DebugUtil::DebugDataBreakpointAccess for data breakpoints
+      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning" for the warnings of the runtime about a debugged
       program (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - added @ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit" for the end of a program run with its result
@@ -344,7 +347,42 @@ public namespace DebugUtil {
         #! A warning of the runtime about a debugged program (\c "err", \c "desc", \c "info"); see
         #! Qore::DebugProgram::onWarning() (since %Qore 3.0)
         Warning = "warning",
+        #! A data breakpoint was created, deleted, enabled, disabled or removed because the scope of its local variable
+        #! ended (\c "event": a @ref DebugDataBreakpointChange value, \c "info": the data breakpoint, and \c "reason"
+        #! for a removal); see @ref debugging_data_breakpoints (since %Qore 3.0)
+        DataBreakpoint = "databreakpoint",
     }
+
+    #! The changes of data breakpoints in @ref DebugEventCmd "DebugEventCmd::DataBreakpoint" events
+    /** @since DebugUtil 0.2
+    */
+    public enum DebugDataBreakpointChange : string {
+        #! A data breakpoint was created
+        Create = "create",
+        #! A data breakpoint was deleted
+        Delete = "delete",
+        #! A data breakpoint was enabled
+        Enabled = "enabled",
+        #! A data breakpoint was disabled
+        Disabled = "disabled",
+        #! A data breakpoint of a local variable was removed because the frame of the variable ended, with the reason
+        #! in \c "reason"
+        Removed = "removed",
+    }
+
+    #! The \c func of an interrupt event of a thread that stopped because values watched by data breakpoints changed
+    /** The event gives the data breakpoints in \c "hits"; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointFunc = "data";
+
+    #! The only access type of data breakpoints: a change of the value
+    /** Reads cannot be watched; see @ref debugging_data_breakpoints
+
+        @since DebugUtil 0.2
+    */
+    public const DebugDataBreakpointAccess = "write";
 
     #! base class for controlling debugging
     public class AbstractDebugControl inherits Logger::LoggerWrapper {

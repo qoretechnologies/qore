@@ -216,14 +216,29 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     - A local variable is given with its frame in the current thread, counted as for
       @ref Qore::get_local_vars() "get_local_vars()", so a debugger adds the data breakpoint in a callback of the
       thread, where frame \c 1 is the debugged code.  The data breakpoint ends with the frame
-      (@ref Qore::DataBreakpointInfo::active "DataBreakpointInfo::active" is @ref False); the last change of the
-      variable before its frame ends is not reported.
+      (@ref Qore::DataBreakpointInfo::active "DataBreakpointInfo::active" is @ref False), which the thread tells the
+      debugger with @ref Qore::DebugProgram::onDataBreakpointExpired() "DebugProgram::onDataBreakpointExpired()"
+      without stopping; the last change of the variable before its frame ends is not reported.
     - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
     - \c thread_local variables, closure-bound variables and the members of objects cannot be watched.
     - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
       of breakpoints.
     - A program without a data breakpoint, and a write of a variable that no data breakpoint watches, run as without
       them.
+
+    The debuggers of %Qore share the data breakpoints of a debugged program through the debug protocol of
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" (see @ref debugprogramcontrolintro):
+    - \c qdbg: <tt>watch h.lines[1]</tt> watches a local variable of the current frame, or a global variable, and
+      <tt>watch list</tt>, <tt>watch delete|enable|disable id</tt> list and change the data breakpoints; a stop shows
+      the old and new values, as in <tt>h.lines[1] changed from 2 to 5</tt> (see @ref debugging_qdbg)
+    - Visual Studio Code: "Break on Value Change" on a variable, an element or a key in the variables view, and
+      "Add Data Breakpoint" with the path of a variable, such as \c h.lines[1] (see @ref debugging_vscode)
+    - coding agents: the \c qore_debug_set_data_breakpoint tool of \c qdbg-mcp, whose stops give the old and new
+      values (see @ref debugging_mcp)
+
+    A data breakpoint of a local variable is set while its thread is paused, in a frame of the pause; one of a global
+    variable at any time.  When the frame of a local variable ends, its data breakpoint is removed, and the debuggers
+    are told.  Data breakpoints are not kept in saved sessions, as they refer to the variables of a run.
 
     @subsection debugging_warnings Warnings
 
@@ -284,7 +299,8 @@ int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "pat
     The adapter supports source, function and exception breakpoints with conditions, hit conditions and log messages,
     breakpoints on any statement of a line (column breakpoints), stepping, also into a chosen call of a statement
     (step-in targets), pausing, all threads stopping together, call stacks, variables as trees whose values can be set,
-    and expressions for watches, hovers and the debug console, where a line whose first word is a \c qdbg command is
+    and expressions for watches, hovers and the debug console, data breakpoints on variables and on the elements and
+    keys of their values (see @ref debugging_data_breakpoints), where a line whose first word is a \c qdbg command is
     processed as the command; the shortcuts and aliases of \c qdbg, such as \c n and \c backtrace, are not commands
     there, as they can be the names of variables, and a line that starts with \c $ is always an expression.
 
@@ -352,6 +368,8 @@ exception filter uncaught
     |<tt>thread local [name [value]]</tt>|lists the local variables of the current frame, or shows or sets one
     |<tt>thread var path [from index \| = expression]</tt>|shows a variable or an element, key or member of it, as in <tt>h.lines[1]</tt> or <tt>h{key}</tt>, with its elements, keys and members, also from an index, or sets it to the value of an expression
     |<tt>display [expression]</tt>, <tt>undisplay [n]</tt>|adds an expression that is shown at each stop, or lists them, and removes one or all of them
+    |<tt>watch path</tt>|adds a data breakpoint, which pauses the thread that changes a local variable of the current frame or a global variable, or an element or key of its value, as in <tt>h.lines[1]</tt>; the pause shows the old and new values (see @ref debugging_data_breakpoints)
+    |<tt>watch [list [all]]</tt>, <tt>watch enable\|disable\|delete id</tt>|lists the data breakpoints of the current program or of all programs, and enables, disables or deletes one
     |<tt>eval expression</tt>|evaluates an expression with the variables of the current frame
     |<tt>thread list</tt>, <tt>bt all</tt>|lists the threads of the current program, whether they are paused, and where they are, and shows their call stacks
     |<tt>program stop [tid]</tt>|stops the threads of the program, or one of them
@@ -400,7 +418,9 @@ claude mcp add --transport http qore-debug http://127.0.0.1:8100/mcp
 
     The agent launches a script with \c qore_debug_launch, which runs in the process of the server and pauses at its
     start, or attaches to a debug server, such as \c qdbg-server or Qorus, with \c qore_debug_attach.  It sets
-    breakpoints with conditions with \c qore_debug_set_breakpoint, and resumes threads with \c qore_debug_continue,
+    breakpoints with conditions with \c qore_debug_set_breakpoint, data breakpoints, which pause the thread that
+    changes a variable and give the old and new values, with \c qore_debug_set_data_breakpoint, and resumes threads
+    with \c qore_debug_continue,
     which returns when a thread pauses, the program ends, or its timeout passes; then the program is paused, so that
     a loop that does not end can be inspected.  At a pause, \c qore_debug_stack, \c qore_debug_variables and
     \c qore_debug_evaluate read the program; \c qore_debug_command runs any command of \c qdbg.  Each tool reports
@@ -475,9 +495,8 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints (see @ref debugging_data_breakpoints) are only available to debuggers written with
-      @ref Qore::DebugProgram "DebugProgram" so far: the debug protocol, \c qdbg and the Visual Studio Code adapter do
-      not support them yet (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+    - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads, and not the members of
+      objects, closure-bound variables or \c thread_local variables; they have no conditions or hit conditions.
     - Jumping to a line and restarting a frame
       (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled

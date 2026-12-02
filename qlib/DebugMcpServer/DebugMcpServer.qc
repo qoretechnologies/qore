@@ -147,7 +147,22 @@ public const DebugMcpFields = {
     "id": {
         "display_name": "Breakpoint",
         "type": AbstractDataProviderTypeMap."int",
-        "desc": "The number of the breakpoint",
+        "desc": "The number of the breakpoint or of the data breakpoint",
+    },
+    "variable": {
+        "display_name": "Variable",
+        "type": AbstractDataProviderTypeMap."string",
+        "desc": "The variable whose changes pause the thread that makes them, with an optional path of keys and "
+            "indices into its value, as `count`, `h.lines[1]` or `h{\"a b\"}`: a local variable of the frame of a "
+            "paused thread, which is watched while the frame runs, or a global variable; the members of objects "
+            "cannot be watched",
+        "example_value": "h.lines[1]",
+    },
+    "access": {
+        "display_name": "Access",
+        "type": AbstractDataProviderTypeMap."*string",
+        "desc": "The access that pauses the thread: only `write` (the default), a change of the value, is supported; "
+            "reads cannot be watched",
     },
     "filters": {
         "display_name": "Filters",
@@ -256,7 +271,8 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
         #! the instructions of the server for the agents
         const Instructions = "Debugs Qore programs. Start with qore_debug_launch (a script, which pauses at its start) "
             "or qore_debug_attach (a debug server such as qdbg-server or Qorus). Set breakpoints with "
-            "qore_debug_set_breakpoint, then resume with qore_debug_continue, which returns when a thread pauses, the "
+            "qore_debug_set_breakpoint, and data breakpoints, which pause the thread that changes a variable, with "
+            "qore_debug_set_data_breakpoint, then resume with qore_debug_continue, which returns when a thread pauses, the "
             "program ends, or its timeout passes (then the program is paused). Read qore_debug_stack, "
             "qore_debug_variables and qore_debug_evaluate at a pause. Each tool reports the events (pauses with their "
             "location and exceptions, with hints for common Qore pitfalls), the output of the program and the state "
@@ -320,8 +336,13 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
             "of a function of the current program, with an optional condition, hit condition or log message; returns "
             "its number",
             ("location", "condition", "hit_condition", "log_message"), \setBreakpointTool());
-        addTool("qore_debug_delete_breakpoint", "Deletes a breakpoint", ("id",),
+        addTool("qore_debug_delete_breakpoint", "Deletes a breakpoint or a data breakpoint", ("id",),
             \deleteBreakpointTool());
+        addTool("qore_debug_set_data_breakpoint", "Sets a data breakpoint, which pauses the thread that changes a "
+            "variable or an element or key of its value, before its next statement, and gives the old and new values "
+            "in the stop; a local variable of a frame of a paused thread is watched while the frame runs; returns "
+            "its number, which qore_debug_delete_breakpoint deletes",
+            ("variable", "thread", "frame", "access"), \setDataBreakpointTool());
         addTool("qore_debug_exception_filter", "Sets the exceptions that pause threads",
             ("filters",), \exceptionFilterTool());
         addTool("qore_debug_continue", "Resumes a paused thread: runs it, steps into or over its statement, or "
@@ -481,10 +502,23 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
             + (select opt_rv.events ?? (), $1.breakpoint != id)};
     }
 
-    #! Deletes a breakpoint
+    #! Deletes a breakpoint or a data breakpoint, whose numbers are distinct
     private hash<auto> deleteBreakpointTool(*hash<auto> args) {
         AutoLock al(toolLock);
-        return checkSession().execute(sprintf("break delete %d", args.id));
+        DebugMcpSession s = checkSession();
+        return s.execute(sprintf("%s delete %d", s.isDataBreakpoint(args.id) ? "watch" : "break", args.id));
+    }
+
+    #! Sets a data breakpoint
+    private hash<auto> setDataBreakpointTool(*hash<auto> args) {
+        AutoLock al(toolLock);
+        DebugMcpSession s = checkSession();
+        if (exists args.access && args.access != DebugDataBreakpointAccess) {
+            return s.makeReport({"ok": False, "error": sprintf("access %y is not supported: a data breakpoint "
+                "pauses the thread that changes the value (%y); reads cannot be watched", args.access,
+                DebugDataBreakpointAccess)});
+        }
+        return s.setDataBreakpoint(args.variable, args.thread, args.frame);
     }
 
     #! Sets the exception filters

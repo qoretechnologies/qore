@@ -84,6 +84,27 @@ class StopRaceCommandLine inherits TestDebugCommandLine {
     }
 }
 
+#! a command line whose debug server answers each command by its name, for the watch command
+class WatchCommandLine inherits TestDebugCommandLine {
+    public {
+        #! the answers by command
+        hash<string, hash<auto>> responses = {};
+        #! the commands sent
+        list<hash<auto>> sent = ();
+        #! True if the current thread is paused
+        bool paused;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        push sent, data;
+        return responses{data.cmd};
+    }
+
+    public bool isThreadPaused(softint pgm_id, softint tid) {
+        return paused;
+    }
+}
+
 #! a command line with JSON output, whose lines are kept
 class TestJsonCommandLine inherits TestDebugCommandLine {
     public {
@@ -129,6 +150,8 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("the wait timeout option", \waitTimeoutOptionTests());
         addTestCase("the wait for the start of a program", \waitForStartTests());
         addTestCase("a thread that pauses or ends right after the wait for a stop timed out", \stopRaceTests());
+        addTestCase("the watch command", \watchCommandTests());
+        addTestCase("data breakpoint events", \dataBreakpointEventTests());
         set_return_value(main());
     }
 
@@ -913,5 +936,146 @@ public class DebugCmdLineTest inherits QUnit::Test {
         }};
         assertEq({"1": "main", "2": "worker", "3": NOTHING}, dcl.getThreadNames());
         assertEq("program//list", dcl.lastCommandData.cmd);
+    }
+
+    #! The watch command: data breakpoints of local and global variables, their lists and changes (qore#5565)
+    watchCommandTests() {
+        WatchCommandLine dcl();
+        dcl.setContextValue("programId", 1);
+        dcl.setContextValue("threadId", 5);
+        dcl.paused = True;
+        dcl.responses."thread/local//list" = {"result": ("h", "x")};
+        dcl.responses."thread/databreakpoint/create" = {"result": {"id": 3}};
+
+        # a local variable of the current frame, with a path
+        assertTrue(dcl.processCmdLine("watch h.a[1]{\"b c\"}"));
+        assertEq(("thread/local//list", "thread/databreakpoint/create"), map $1.cmd, dcl.sent);
+        assertEq(5, dcl.sent[1].tid);
+        assertEq({"local": "h"}, dcl.sent[1].root);
+        assertEq(("a", 1, "b c"), dcl.sent[1].path);
+        assertEq((), dcl.outputLines);
+
+        # a global variable
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch g"));
+        assertEq({"global": "g"}, dcl.sent[1].root);
+        assertEq((), dcl.sent[1].path);
+
+        # create, also for a variable with the name of a subcommand
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch create list"));
+        assertEq("thread/databreakpoint/create", dcl.sent[1].cmd);
+        assertEq({"global": "list"}, dcl.sent[1].root);
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("w cr x"));
+        assertEq({"local": "x"}, dcl.sent[1].root);
+
+        # without a paused thread, a global variable is watched with a command of the program
+        dcl.sent = ();
+        dcl.paused = False;
+        dcl.responses."program/1/databreakpoint//create" = {"result": {"id": 4}};
+        assertTrue(dcl.processCmdLine("watch g"));
+        assertEq(("program/1/databreakpoint//create",), map $1.cmd, dcl.sent);
+        assertEq({"global": "g"}, dcl.sent[0].root);
+        dcl.paused = True;
+
+        # lists
+        dcl.sent = ();
+        dcl.responses."program/1/databreakpoint//list" = {"result": (
+            {"id": 3, "programId": 1, "description": "h.a", "local": True, "tid": 5, "frame": 1, "enabled": True,
+                "active": True},
+            {"id": 4, "programId": 1, "description": "g", "local": False, "enabled": False, "active": True},
+        )};
+        assertTrue(dcl.processCmdLine("watch"));
+        assertEq(("program/1/databreakpoint//list",), map $1.cmd, dcl.sent);
+        assertEq(("3: h.a (local variable of thread 5, frame 1; enabled)\n",
+            "4: g (global variable of program 1; disabled)\n"), dcl.outputLines);
+        dcl.outputLines = ();
+        dcl.sent = ();
+        assertTrue(dcl.processCmdLine("watch list"));
+        assertEq(("program/1/databreakpoint//list",), map $1.cmd, dcl.sent);
+        assertEq(2, dcl.outputLines.size());
+        dcl.outputLines = ();
+        dcl.sent = ();
+        dcl.responses."program//databreakpoint//list" = {"result": ()};
+        assertTrue(dcl.processCmdLine("watch list all"));
+        assertEq(("program//databreakpoint//list",), map $1.cmd, dcl.sent);
+        assertEq(("no data breakpoints\n",), dcl.outputLines);
+
+        # delete, enable, disable
+        foreach string c in (("delete", "enable", "disable")) {
+            dcl.sent = ();
+            assertTrue(dcl.processCmdLine("watch " + c + " 3"));
+            assertEq(("program//databreakpoint/3/" + c,), map $1.cmd, dcl.sent);
+        }
+
+        # negative: not a number, no variable, an invalid path
+        dcl.outputLines = ();
+        dcl.sent = ();
+        # an argument that is not a number is refused when the command is parsed, as for the other commands
+        assertThrows("CMD-ARG-ERROR", "not integer", \dcl.processCmdLine(), "watch delete x");
+        assertEq((), map $1.cmd, dcl.sent);
+        dcl.outputLines = ();
+        assertTrue(dcl.processCmdLine("watch create"));
+        assertRegex("the variable is missing", dcl.outputLines.join(""));
+        assertEq((), dcl.sent);
+        dcl.outputLines = ();
+        assertTrue(dcl.processCmdLine("watch h.["));
+        assertRegex("invalid variable path", dcl.outputLines.join(""));
+        assertEq((), dcl.sent);
+        # no current program
+        dcl.setContextValue("programId", NOTHING);
+        dcl.outputLines = ();
+        assertTrue(dcl.processCmdLine("watch g"));
+        assertRegex("there is no current program", dcl.outputLines.join(""));
+
+        # help
+        dcl.outputLines = ();
+        dcl.processCmdLine("help watch");
+        assertRegex("data breakpoints", dcl.outputLines.join(""));
+    }
+
+    #! The events of data breakpoints and the stops that they make (qore#5565)
+    dataBreakpointEventTests() {
+        TestDebugCommandLine dcl();
+        hash<auto> info = {"id": 3, "programId": 1, "var": "x", "path": (), "local": True, "description": "x",
+            "access": "write", "enabled": True, "active": True, "tid": 5, "frame": 0};
+        hash<auto> ev = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::DataBreakpoint, "stamp": now_us(),
+            "info": info};
+        assertEq("Data breakpoint 3 created: x (local variable of thread 5, frame 0)",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Create}));
+        assertEq("Data breakpoint 3 created: g", dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Create,
+            "info": info + {"local": False, "description": "g"}}));
+        assertEq("Data breakpoint 3 deleted", dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Delete}));
+        assertEq("Data breakpoint 3 enabled", dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Enabled}));
+        assertEq("Data breakpoint 3 disabled", dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Disabled}));
+        assertEq("Data breakpoint 3 removed: x (the frame of the local variable ended)",
+            dcl.formatEvent(ev + {"event": DebugDataBreakpointChange::Removed,
+                "reason": "the frame of the local variable ended"}));
+
+        # a stop: the data breakpoints with their old and new values
+        hash<auto> stop = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "pgmid": 1, "tid": 5,
+            "func": DebugDataBreakpointFunc, "file": "t.q", "line": 6, "stamp": now_us(), "hits": (
+                {"id": 3, "description": "x", "old": {"type": "int", "text": "1"}, "new": {"type": "int", "text": "2"}},
+                {"id": 4, "description": "h.a", "old": {"type": "nothing", "text": "NOTHING"},
+                    "new": {"type": "list<auto>", "text": "[1, 2]"}},
+            )};
+        string text = dcl.formatEvent(stop);
+        assertEq(("Paused at data breakpoints 3, 4 at t.q:6 (thread 5)", "x changed from 1 to 2",
+            "h.a changed from NOTHING to [1, 2]"), text.split("\n"));
+        text = dcl.formatEvent(stop + {"hits": (stop.hits[0],)});
+        assertEq("Paused at data breakpoint 3 at t.q:6 (thread 5)", text.split("\n")[0]);
+
+        # JSON output: the event with its data
+        TestJsonCommandLine jdcl();
+        jdcl.printData(stop);
+        assertEq(1, jdcl.objects.size());
+        assertEq("interrupt", jdcl.objects[0].event);
+        assertEq((3, 4), map $1.id, jdcl.objects[0].data.hits);
+        assertEq("2", jdcl.objects[0].data.hits[0].new.text);
+        jdcl.objects = ();
+        jdcl.printData(ev + {"event": DebugDataBreakpointChange::Removed, "reason": "the frame ended"});
+        assertEq("databreakpoint", jdcl.objects[0].event);
+        assertEq("Data breakpoint 3 removed: x (the frame ended)", jdcl.objects[0].text);
     }
 }

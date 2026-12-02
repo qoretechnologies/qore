@@ -185,12 +185,28 @@ public:
        @param rts "run to" statement
        @param xsink if an error occurs, the Qore-language exception information will be added here
 
-       @note This virtual method is the last one of the class (appended in %Qore 3.0)
-
        @since %Qore 3.0
    */
    DLLEXPORT virtual void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
       const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
+
+   //! Executed when data breakpoints of local variables end with the scope of their variables
+   /** Called in the thread of the variables, which does not stop, when the frame of the variables exits or when a
+       comparison finds that a variable is no longer on the stack; such a data breakpoint never stops again and
+       cannot be enabled (its \c active key of getDataBreakpoints() is \c False) until it is removed.  A data
+       breakpoint that ends when the data of its thread in the Program is deleted is not given.
+
+       The default implementation does nothing.
+
+       @param pgm the Program
+       @param ids the IDs of the data breakpoints that ended: a list of integers
+       @param xsink the exceptions raised here are ignored, as the thread does not stop
+
+       @note This virtual method is the last one of the class (appended in %Qore 3.0)
+
+       @since %Qore 3.0
+   */
+   DLLEXPORT virtual void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink);
 
    //! Adds a data breakpoint, which stops the thread that changes a watched value
    /** @param pgm a Program that this debugger debugs (see addProgram())

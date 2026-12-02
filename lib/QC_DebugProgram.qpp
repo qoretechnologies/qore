@@ -413,6 +413,27 @@ abstract nothing DebugProgram::onExit(ProgramControl[QoreProgram] program, int s
 nothing DebugProgram::onDataBreakpoint(ProgramControl[QoreProgram] program, int[doc] statement_id, list<hash<DataBreakpointHit>>[doc] hits, reference[doc] run_state, reference[doc] run_to_statement_id) [flags=NAMED_ARGS] {
 }
 
+//! Executed when data breakpoints of local variables end with the scope of their variables
+/** Called in the thread of the variables, which does not stop, when the frame of the variables exits, or when a
+    comparison finds that a variable is no longer on the stack (as when its block was left and its slot holds another
+    variable); such a data breakpoint never stops again and cannot be enabled, and
+    @ref Qore::DebugProgram::getDataBreakpoints() "getDataBreakpoints()" gives it with \c active @ref False until it
+    is removed.  A data breakpoint that ends because the data of its thread in the program is deleted is not given.
+
+    The exceptions raised here are ignored, as the thread does not stop.
+
+    The default implementation does nothing.
+
+    @param program the program being debugged
+    @param ids the IDs of the data breakpoints that ended
+
+    @see @ref debugging_data_breakpoints
+
+    @since %Qore 3.0
+ */
+nothing DebugProgram::onDataBreakpointExpired(ProgramControl[QoreProgram] program, list<int>[doc] ids) [flags=NAMED_ARGS] {
+}
+
 //! Adds a data breakpoint to a program that the debugger debugs, which stops the thread that changes the watched value
 /** The data breakpoint is enabled.  A local variable (with \c frame) is looked up in the current thread, which is
     the thread of a debugger callback (@ref Qore::DebugProgram::onStep() "onStep()" for example) when it is called

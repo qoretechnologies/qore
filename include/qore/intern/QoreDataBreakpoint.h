@@ -36,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 class QoreProgram;
 class QoreHashNode;
@@ -99,13 +100,19 @@ public:
         @param report false to take new snapshots of the watches without comparing them (the values that the
         debugger set while the thread was stopped); then nullptr is returned
 
+        @param expired if not null, the IDs of the watches of local variables that the comparison found out of scope
+        are appended (see ThreadLocalProgramData::dbgDataBreakpointsExpired())
+
         @return the hits (a list of Qore::DataBreakpointHit hashes), or nullptr if no watched value changed
     */
-    DLLLOCAL QoreListNode* check(ThreadLocalProgramData* tlpd, ExceptionSink* xsink, bool report = true);
+    DLLLOCAL QoreListNode* check(ThreadLocalProgramData* tlpd, ExceptionSink* xsink, bool report = true,
+            std::vector<unsigned>* expired = nullptr);
 
     //! ends the watches of the local variables of the frames that end (those whose frame depth is at least
     //! \a depth) in the thread of \a tlpd
-    DLLLOCAL void frameExit(ThreadLocalProgramData* tlpd, int depth);
+    /** @param expired if not null, the IDs of the watches that end are appended
+    */
+    DLLLOCAL void frameExit(ThreadLocalProgramData* tlpd, int depth, std::vector<unsigned>* expired = nullptr);
 
     //! ends the watches of the local variables of a thread whose data in the Program is deleted
     DLLLOCAL void dropThread(ThreadLocalProgramData* tlpd);
@@ -131,8 +138,9 @@ private:
     //! uncounts a watch that is removed or expires (see activate() and ThreadLocalProgramData::dbg_data_watches);
     //! \a m must be held
     DLLLOCAL void unlink(Watch& w);
-    //! ends a watch of a local variable that went out of scope; \a m must be held
-    DLLLOCAL void expire(Watch& w);
+    //! ends a watch of a local variable that went out of scope; \a m must be held; returns true if it ended now,
+    //! false if it had ended before
+    DLLLOCAL bool expire(Watch& w);
     //! releases a removed watch, with no lock held
     DLLLOCAL static void release(std::unique_ptr<Watch> w);
 };

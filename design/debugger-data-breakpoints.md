@@ -1,9 +1,9 @@
 # Debugger data breakpoints (qore#5565)
 
 A data breakpoint ("watch") stops the thread that changes a watched value.  This file describes the mechanism in
-libqore (phase 1 of qore#5565): the registry, the detection at the debugger events, the marking of the threads that
-write watched global variables, and the API.  The protocol of `DebugProgramControl` and its clients (DAP, qdbg,
-qdbg-mcp) and object members are not covered yet (see "Not implemented" at the end).
+libqore: the registry, the detection at the debugger events, the marking of the threads that write watched global
+variables, and the API; and the protocol of `DebugProgramControl` with its clients (DAP, qdbg, qdbg-mcp).  Object
+members are not covered yet (see "Not implemented" at the end).
 
 ## Principle: detect at the debugger events, not in the stores
 
@@ -122,6 +122,14 @@ and cannot be enabled) when:
 - the thread's data in the Program is deleted (`ThreadLocalProgramData::del()` calls `dropThread()`), so the
   registry never keeps the address of freed thread data.
 
+The thread tells the debugger which watches ended at a frame exit or a comparison
+(`ThreadLocalProgramData::dbgDataBreakpointsExpired()` → `QoreDebugProgram::onDataBreakpointExpired()`, Qore
+`DebugProgram::onDataBreakpointExpired()`), with no lock held and without stopping; the exceptions of the callback are
+ignored, as the debugged code does not stop there.  `frameExit()` and `check()` return the IDs of the watches that
+ended then (`expire()` returns true only for a watch that ends now), so a watch is reported once.  A watch that ends in
+`dropThread()` is not reported: the thread's data is being deleted, and the debugger is not called there; a client
+finds it with `active` false (`DebugProgramControl` removes such watches when it lists them).
+
 A slot of a block-scoped variable whose block has exited (`block_cleared`) is not compared until the block is entered
 again.  The last change of a local variable before its scope ends is not seen, as no event runs between the change
 and the release of the slot; a hook at the end of each scope would cost on every block exit.
@@ -162,11 +170,12 @@ the code at the event, after an exception that the event already has.
 
 - C++ (include/qore/QoreDebugProgram.h, `QORE_HAS_DEBUG_PROGRAM_DATA_BREAKPOINTS`):
   `QoreDebugProgram::addDataBreakpoint()`, `removeDataBreakpoint()`, `setDataBreakpointEnabled()`,
-  `getDataBreakpoints()`, and the virtual `onDataBreakpoint()`, appended after `onWarning()`, whose default does
-  nothing.
+  `getDataBreakpoints()`, and the virtuals `onDataBreakpoint()` and `onDataBreakpointExpired()`, appended after
+  `onWarning()` (the latter is the last virtual of the class), whose defaults do nothing.
 - Qore (lib/QC_DebugProgram.qpp): the `DebugProgram` methods `addDataBreakpoint()`, `removeDataBreakpoint()`,
-  `setDataBreakpointEnabled()`, `getDataBreakpoints()` and the non-abstract `onDataBreakpoint()`; the hashdecls
-  `DataBreakpointTarget`, `DataBreakpointHit` and `DataBreakpointInfo`.  The methods are in the `DEBUGGER` domain of
+  `setDataBreakpointEnabled()`, `getDataBreakpoints()` and the non-abstract `onDataBreakpoint()` and
+  `onDataBreakpointExpired()`; the hashdecls `DataBreakpointTarget`, `DataBreakpointHit` and
+  `DataBreakpointInfo`.  The methods are in the `DEBUGGER` domain of
   the class, so the builtin domain table of the qcc format fingerprint is unchanged.
 - Only the `write` access type is supported: reads have no common point to detect them and leave no trace to compare;
   `read` and `readWrite` raise `DATA-BREAKPOINT-ERROR`.
@@ -182,16 +191,61 @@ Each one is in one place:
 - exact comparisons of whole containers: `dw_snap_equal()`;
 - write access only: `dw_check_access()`.
 
+## Protocol (DebugProgramControl) and clients
+
+`DebugProgramControl` keeps the data breakpoints in the registry of the debugged Program and its own metadata in
+`dataBkpts` (by ID: the Program, the description of the target, the frame of a local variable as the client gave it);
+all clients share them.  The targets use the `root` (`{"local": name}` or `{"global": name}`) and `path` of
+`thread/variable/get`.
+
+- Commands (qlib/DebugProgramControl.qm, see the `dc_data_breakpoints` section of its docs):
+  `thread/databreakpoint/create` and `thread/databreakpoint/info` run in the stopped thread (`handleInterrupt()`), as
+  a local variable is looked up in a frame of the current thread: the frame is the client's frame plus `frameOffset`,
+  counted from `handleInterrupt()`, and `createDataBreakpoint()`/`checkDataBreakpoint()` add one for each method they
+  are called through, so they must be called directly from `handleInterrupt()`.
+  `program/<id>/databreakpoint//create` adds a global variable at any time; `program/[<id>]/databreakpoint/...`
+  `list`, `delete`, `enable` and `disable` work with the ID alone (`findDataBreakpointProgram()`).
+- `info` checks a target by adding and removing a data breakpoint at once, without an event, so that the runtime makes
+  all of its checks (thread-local, closure-bound and AOT-native variables, frames); `DebugProgramControl` refuses a
+  path through an object itself (the runtime would accept it and never stop) and access types other than `write`.
+- Events: `DebugEventCmd::DataBreakpoint` with `event` (`DebugDataBreakpointChange`: `create`, `delete`, `enabled`,
+  `disabled`, `removed`) and `info`; `removed` carries `reason`.  `onDataBreakpointExpired()` removes the ended
+  watches from the registry and broadcasts `removed`; `listDataBreakpoints()` does the same for watches that ended
+  without a callback (`dropThread()`).
+- Stops: `onDataBreakpoint()` calls `handleInterrupt()` with `func` `"data"` (`DebugDataBreakpointFunc`) and the hits
+  in `hits`: `id`, `description`, and `old`/`new`, each `{type, text, value?}`, where `value` is serialized only for a
+  value that is not an object and has at most `DataBreakpointSerializeMax` elements and keys in all.
+- qdbg (qlib/DebugCmdLine.qm): `watch <path>` (the command's fallback inserts `create`, or `list` without arguments),
+  `watch list [all]`, `watch delete|enable|disable <id>`; a local variable of the current frame when the current
+  thread is paused (`thread/databreakpoint/create`), otherwise a global variable (`program/<id>/databreakpoint//create`).
+  The events and the stop are formatted by `formatEvent()`/`formatInterrupt()` (`formatDataBreakpointHit()`).
+- VS Code (qlib/VscDebugAdapter.qm): `supportsDataBreakpoints`; `dataBreakpointInfo` maps a `variablesReference` and
+  `name` (a local of a frame below `VarRefBase`, the globals scope, or a child of a structured value, whose key is
+  recorded by `vsc_variables` in `childKeys` or read from the debugger), or a path with a `frameId`, to a target, checks
+  it with `thread/databreakpoint/info`, and returns a `dataId` that is the JSON of the target, with the thread, frame
+  and stop (`stopId`, set at each stop by `setStoppedThread()`) of a local variable; `canPersist` is false.
+  `setDataBreakpoints` keeps the data breakpoints of `dataId`s that were set before, creates the others (a local
+  variable only at the stop of its `dataId`, as its frame number is only valid there), deletes those not in the
+  request, and does not verify `read`/`readWrite` access types, conditions and invalid or foreign `dataId`s.  A stop
+  gives the reason `"data breakpoint"`, `hitBreakpointIds` of the client's data breakpoints and the old and new values
+  in `text`; a `removed` or foreign `delete` event gives a `breakpoint` event (`changed`, not verified).
+- qdbg-mcp (qlib/DebugMcpServer): `qore_debug_set_data_breakpoint` (`variable`, `thread`, `frame`, `access`) calls the
+  commands directly (`DebugMcpSession::setDataBreakpoint()`), so that a frame can be given without selecting it;
+  `qore_debug_delete_breakpoint` deletes a data breakpoint with `watch delete` when the ID is one
+  (`isDataBreakpoint()`).  A stop has the reason `"data breakpoint"` and `dataBreakpoints` with the old and new
+  values; the events of data breakpoints give `dataBreakpoint`, `change` and `variable`.
+
 ## Tests
 
-examples/test/qore/debug/data-breakpoints/data-breakpoints.qtest; the comparison with no lock held is checked with a
+examples/test/qore/debug/data-breakpoints/data-breakpoints.qtest (also `onDataBreakpointExpired()` at a frame exit and
+for a slot that another variable takes); the protocol and the clients in
+examples/test/qlib/DebugProgramControl/DebugProgramControl.qtest, examples/test/qlib/DebugCmdLine/DebugCmdLine.qtest,
+examples/test/qlib/VscDebugAdapter/VscDebugAdapter.qtest and examples/test/qlib/DebugMcpServer/DebugMcpServer.qtest; the comparison with no lock held is checked with a
 gate of debug builds (`dbg_arm_data_breakpoint_gate()`, `dbg_wait_data_breakpoint_gate()`,
 `dbg_release_data_breakpoint_gate()`), which stops a comparison after it has read the value, while another thread
 writes the variable.
 
 ## Not implemented
 
-- The protocol of `DebugProgramControl` (commands, events, the `removed` event of a watch that goes out of scope)
-  and its clients: VscDebugAdapter (`dataBreakpointInfo`, `setDataBreakpoints`), qdbg (`watch`) and qdbg-mcp.
 - Object members (a `WATCHED` bit in the object's write gate), closure-bound variables, `thread_local` variables
   (they need a snapshot per thread), conditions and hit counts, and the reporting of writers with no debugger event.

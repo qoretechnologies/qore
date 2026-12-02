@@ -475,6 +475,13 @@ private:
     //! ends the data breakpoints of the thread's local variables when its data is deleted (qore#5565)
     DLLLOCAL void dbgDropDataWatches();
 
+    //! tells the debugger that data breakpoints of the thread's local variables ended with the scope of their
+    //! variables (qore#5565); see QoreDebugProgram::onDataBreakpointExpired()
+    /** Called in the thread with no lock held when a frame exit or a comparison ended them; the exceptions of the
+        debugger's callback are ignored, as the debugged code does not stop there
+    */
+    DLLLOCAL void dbgDataBreakpointsExpired(const std::vector<unsigned>& ids);
+
     // not implemented
     DLLLOCAL ThreadLocalProgramData(const ThreadLocalProgramData& old) = delete;
 
@@ -8112,6 +8119,8 @@ public:
     //! the stop of a thread for data breakpoints whose watched values changed (qore#5565)
     DLLLOCAL void onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink);
+    //! data breakpoints of local variables that ended with the scope of their variables (qore#5565)
+    DLLLOCAL void onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink);
 
     //! the data breakpoints of the Program (qore#5565); cleared when the Program leaves its debugger
     QoreDataWatchRegistry data_watches;
@@ -9068,6 +9077,14 @@ public:
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+    }
+
+    //! tells the debugger that data breakpoints of local variables ended with the scope of their variables
+    //! (qore#5565)
+    DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onDataBreakpointExpired(pgm, ids, xsink);
     }
 
     //! adds a data breakpoint to a Program that the debugger debugs; returns its ID, or 0 for an error (qore#5565)

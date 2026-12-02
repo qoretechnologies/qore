@@ -49,6 +49,11 @@ module DebugCmdLine {
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
     @subsection dcl_v0_1_3 v0.1.3
+    - the \c watch command adds data breakpoints, which pause the thread that changes a local variable of the current
+      frame or a global variable, or an element or key of its value, as with \c watch in gdb (<tt>watch h.lines[1]</tt>);
+      <tt>watch list [all]</tt> and <tt>watch delete|enable|disable &lt;id&gt;</tt> list and change them; a pause
+      shows the old and new values, and the end of the frame of a local variable removes its data breakpoint (see
+      @ref debugging_data_breakpoints; <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
     - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") is shown as
       <tt>warning: </tt> and its description, and in JSON mode as an \c "event" object
       (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
@@ -196,7 +201,8 @@ public namespace DebugCmdLine {
   finish                 run until the current function returns, and show the value
   bt, locals             show the call stack and the local variables
   print <expression>     show the value of an expression
-  quit                   end the debugger
+  watch <variable>       pause the thread that changes a variable, or an element or key of it
+  quit                  end the debugger
 Commands can be shortened while they stay unique, such as \"br cr 10\" for \"break create 10\".
 ";
         }
@@ -1286,6 +1292,87 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                         },
                         'desc': 'Stop showing an expression at every pause, or all of them. Usage: undisplay '
                             '[<number>]',
+                    ),
+
+                    'watch': (
+                        '>': (
+                            'create': (
+                                'desc': 'Pause the thread that changes a variable, or an element or key of its value, '
+                                    'as with "watch" in gdb (a data breakpoint): a local variable of the current '
+                                    'frame, which is watched while the frame runs, or a global variable; the thread '
+                                    'pauses before its next statement and the old and new values are shown. Usage: '
+                                    'watch create <name>[.key|[index]|{key}...]',
+                                'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                    dcl.createWatch();
+                                },
+                            ),
+                            'list': (
+                                'desc': 'List the data breakpoints of the current program; "all" lists those of all '
+                                    'programs.',
+                                'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                    dcl.showDataBreakpoints(dcl.doCommand({"cmd": "program/" + dcl.checkProgramId()
+                                        + "/databreakpoint//list"}, False).result);
+                                },
+                                '>': (
+                                    'all': (
+                                        'desc': 'List the data breakpoints of all programs.',
+                                        'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                            dcl.showDataBreakpoints(dcl.doCommand({
+                                                "cmd": "program//databreakpoint//list",
+                                            }, False).result);
+                                        },
+                                    ),
+                                ),
+                            ),
+                            'delete': (
+                                '*': (
+                                    'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        return DebugCommandLine::enumDataBreakpointId(dcl, path, args);
+                                    },
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.doCommand({"cmd": "program//databreakpoint/" + pop path + "/delete"},
+                                            False);
+                                    },
+                                ),
+                                'desc': 'Delete a data breakpoint. Usage: watch delete <number>',
+                            ),
+                            'enable': (
+                                '*': (
+                                    'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        return DebugCommandLine::enumDataBreakpointId(dcl, path, args);
+                                    },
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.doCommand({"cmd": "program//databreakpoint/" + pop path + "/enable"},
+                                            False);
+                                    },
+                                ),
+                                'desc': 'Turn a data breakpoint on again; its value then is the old value of its next '
+                                    'pause. Usage: watch enable <number>',
+                            ),
+                            'disable': (
+                                '*': (
+                                    'enum': list sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        return DebugCommandLine::enumDataBreakpointId(dcl, path, args);
+                                    },
+                                    'validate': \DebugCommandLine::validateInt(),
+                                    'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
+                                        dcl.doCommand({"cmd": "program//databreakpoint/" + pop path + "/disable"},
+                                            False);
+                                    },
+                                ),
+                                'desc': 'Turn a data breakpoint off without deleting it. Usage: watch disable '
+                                    '<number>',
+                            ),
+                        ),
+                        # "watch <path>" watches the path, and "watch" alone lists the data breakpoints
+                        'fallback': sub(DebugCommandLine dcl, softlist path, reference args) {
+                            unshift args, (args[0] ?? '') == '' ? 'list' : 'create';
+                        },
+                        'desc': 'Commands for data breakpoints, which pause the thread that changes the value of a '
+                            'variable. Start with: watch <name>[.key|[index]|{key}...]; a variable whose name '
+                            'starts a subcommand, as "list", is watched with "watch create <name>".',
                     ),
 
                     'exception': (
@@ -3638,6 +3725,29 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     return tc.info(text);
                 }
 
+                case DebugEventCmd::DataBreakpoint: {
+                    string text = sprintf("Data breakpoint %d", data.info.id);
+                    switch (data.event) {
+                        case DebugDataBreakpointChange::Create:
+                            text += sprintf(" created: %s", data.info.description);
+                            if (data.info.local) {
+                                text += sprintf(" (local variable of thread %d, frame %d)", data.info.tid,
+                                    data.info.frame ?? 0);
+                            }
+                            break;
+                        case DebugDataBreakpointChange::Removed:
+                            text += sprintf(" removed: %s (%s)", data.info.description, data.reason ?? "ended");
+                            break;
+                        case DebugDataBreakpointChange::Delete:
+                            text += " deleted";
+                            break;
+                        default:
+                            text += " " + data.event;
+                            break;
+                    }
+                    return tc.info(text);
+                }
+
                 case DebugEventCmd::Welcome:
                     return tc.info(sprintf("Connected to the debug server %y", data.result));
             }
@@ -3703,6 +3813,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             if (data.func == "exception") {
                 what = sprintf("Paused at %sexception %s: %s", data.uncaught ? "uncaught " : "",
                     data.exception.err ?? "", data.exception.desc ?? "");
+            } else if (data.func == DebugDataBreakpointFunc) {
+                list<int> ids = map int($1.id), data.hits;
+                what = sprintf("Paused at data breakpoint%s %s", ids.size() == 1 ? "" : "s",
+                    (map string($1), ids).join(", "));
             } else if (data.bkptids.size() > 1) {
                 what = sprintf("Paused at breakpoints %s", (map string($1), data.bkptids).join(", "));
             } else if (data.bkptid) {
@@ -3731,6 +3845,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             if (data.bkpterror) {
                 outs += "\n" + tc.warning(sprintf("A breakpoint could not be checked: %s", data.bkpterror));
             }
+            # the values that changed, as "h.a changed from 1 to 2"
+            foreach hash<auto> hit in (data.hits) {
+                outs += "\n" + tc.info(DebugCommandLine::formatDataBreakpointHit(hit));
+            }
             # the hint of an exception that matches a common pitfall of Qore
             if (data.func == "exception") {
                 *string hint = AbstractDebugControl::formatRuntimeDiagnostic(data.exception);
@@ -3751,6 +3869,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 });
             }
             return outs;
+        }
+
+        #! Returns the text of a data breakpoint of a stop, as <tt>h.a changed from 1 to 2</tt>
+        /** @param hit a data breakpoint in the \c hits of an interrupt event, with its \c description and its
+            \c old and \c new values
+
+            @since DebugCmdLine 0.1.3
+        */
+        static public string formatDataBreakpointHit(hash<auto> hit) {
+            return sprintf("%s changed from %s to %s", hit.description, hit.old.text ?? "NOTHING",
+                hit.new.text ?? "NOTHING");
         }
 
         #! Returns the current names of the threads of the debugged programs, if the debug server gives them
@@ -3790,6 +3919,76 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     "<thread>\" selects one";
             }
             return threadId;
+        }
+
+        #! Returns the IDs of the data breakpoints of the current program, for the completion of commands
+        /** @since DebugCmdLine 0.1.3
+        */
+        static public softlist enumDataBreakpointId(DebugCommandLine dcl, softlist path, softlist args) {
+            *list<auto> l = dcl.doCommand({"cmd": "program/" + dcl.checkProgramId() + "/databreakpoint//list"},
+                False).result;
+            return map $1.id, l;
+        }
+
+        #! Adds a data breakpoint for the \c watch command: a local variable of the current frame, or a global variable
+        /** The arguments of the command are the path of the value, as for \c thread \c var (see parseVariablePath()); a
+            local variable is watched with the current thread, which must be paused, and a global variable also when
+            no thread is paused.  The event of the new data breakpoint shows its number
+
+            @return the data breakpoint, as the debug server gives it
+
+            @throw DEBUG-COMMAND the path is missing or invalid
+
+            @since DebugCmdLine 0.1.3
+        */
+        public hash<auto> createWatch() {
+            string text = getRawArgs();
+            if (!text.val()) {
+                throw "DEBUG-COMMAND", "the variable is missing: watch <name>[.key|[index]|{key}...]";
+            }
+            hash<auto> pv = DebugCommandLine::parseVariablePath(text);
+            int pgm_id = checkProgramId();
+            *softint tid = getContextValue('threadId');
+            if (!exists tid || !isThreadPaused(pgm_id, tid)) {
+                # without a paused thread, only a global variable can be watched
+                return doCommand({
+                    "cmd": "program/" + pgm_id + "/databreakpoint//create",
+                    "root": {"global": pv.name},
+                    "path": pv.path,
+                }, False).result;
+            }
+            # a local variable of the current frame, or a global variable
+            *list<auto> locals = doCommand({"cmd": "thread/local//list", "tid": tid}, False).result;
+            return doCommand({
+                "cmd": "thread/databreakpoint/create",
+                "tid": tid,
+                "root": inlist(pv.name, locals) ? {"local": pv.name} : {"global": pv.name},
+                "path": pv.path,
+            }, False).result;
+        }
+
+        #! Shows data breakpoints, as the debug server lists them
+        /** @since DebugCmdLine 0.1.3
+        */
+        public showDataBreakpoints(*list<auto> l) {
+            if (!l) {
+                printfImpl("no data breakpoints\n");
+                return;
+            }
+            foreach hash<auto> d in (l) {
+                printfImpl("%s\n", DebugCommandLine::formatDataBreakpoint(d));
+            }
+        }
+
+        #! Returns the text of a data breakpoint, as <tt>3: h.a (global variable of program 1; enabled)</tt>
+        /** @since DebugCmdLine 0.1.3
+        */
+        static public string formatDataBreakpoint(hash<auto> d) {
+            string place = d.local
+                ? sprintf("local variable of thread %d, frame %d", d.tid, d.frame ?? 0)
+                : sprintf("global variable of program %d", d.programId);
+            return sprintf("%d: %s (%s; %s)", d.id, d.description, place,
+                d.active === False ? "ended" : (d.enabled ? "enabled" : "disabled"));
         }
 
         static public softlist enumBreakpointId(DebugCommandLine dcl, softlist path, softlist args) {

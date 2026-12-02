@@ -534,14 +534,15 @@ void QoreDataWatchRegistry::unlink(Watch& w) {
     }
 }
 
-void QoreDataWatchRegistry::expire(Watch& w) {
+bool QoreDataWatchRegistry::expire(Watch& w) {
     assert(w.isLocal());
     if (w.expired) {
-        return;
+        return false;
     }
     unlink(w);
     w.expired = true;
     w.tlpd = nullptr;
+    return true;
 }
 
 void QoreDataWatchRegistry::release(std::unique_ptr<Watch> w) {
@@ -957,12 +958,12 @@ void QoreDataWatchRegistry::clear() {
     }
 }
 
-void QoreDataWatchRegistry::frameExit(ThreadLocalProgramData* tlpd, int depth) {
+void QoreDataWatchRegistry::frameExit(ThreadLocalProgramData* tlpd, int depth, std::vector<unsigned>* expired) {
     std::lock_guard<std::mutex> lg(m);
     for (auto& i : watches) {
         Watch& w = *i.second;
-        if (w.isLocal() && w.tlpd == tlpd && w.depth >= depth) {
-            expire(w);
+        if (w.isLocal() && w.tlpd == tlpd && w.depth >= depth && expire(w) && expired) {
+            expired->push_back(w.id);
         }
     }
 }
@@ -977,7 +978,8 @@ void QoreDataWatchRegistry::dropThread(ThreadLocalProgramData* tlpd) {
     }
 }
 
-QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, ExceptionSink* xsink, bool report) {
+QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, ExceptionSink* xsink, bool report,
+        std::vector<unsigned>* expired) {
     // the watched global variables that the thread wrote since its last event
     DataWatchWrites& tw = data_watch_writes;
     bool owns = tlpd->dbg_data_watches.load(std::memory_order_relaxed);
@@ -1153,7 +1155,9 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     continue;
                 }
                 if (c.expired) {
-                    expire(w);
+                    if (expire(w) && expired) {
+                        expired->push_back(w.id);
+                    }
                     continue;
                 }
                 // another thread compared the watch, or it was enabled again, since the snapshot was read: the

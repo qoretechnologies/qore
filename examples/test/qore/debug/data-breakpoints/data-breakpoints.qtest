@@ -145,6 +145,17 @@ int sub rec(int n) {
     x = 100;
     return x;      # L:rec_after
 }
+
+sub blocks() {
+    {
+        int a = 1;
+        a = 2;       # L:block_watch
+    }
+    {
+        int b = 5;   # L:block_reuse
+        b = 6;       # L:block_after
+    }
+}
 ';
 
 #! a global variable of the test program that a debugged program imports
@@ -207,6 +218,13 @@ class DataDebugger inherits DebugProgram {
     onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
     }
 
+    onDataBreakpointExpired(ProgramControl pgm, list<int> ids) {
+        m.lock();
+        on_exit m.unlock();
+        events += {"type": "expired", "tid": gettid(), "ids": ids,
+            "active": (map $1.active, getDataBreakpoints(pgm), inlist($1.id, ids))};
+    }
+
     onDataBreakpoint(ProgramControl pgm, int sid, list<hash<DataBreakpointHit>> hits, reference rs,
             reference rts) {
         {
@@ -224,6 +242,13 @@ class DataDebugger inherits DebugProgram {
         m.lock();
         on_exit m.unlock();
         return map $1, events, $1.type == "data";
+    }
+
+    #! returns the data breakpoints that ended with the scope of their variables, as given to onDataBreakpointExpired()
+    list<hash<auto>> expiredEvents() {
+        m.lock();
+        on_exit m.unlock();
+        return map $1, events, $1.type == "expired";
     }
 
     setLineAction(int line, code action) {
@@ -289,6 +314,7 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("access types", \accessTest());
         addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
         addTestCase("default onDataBreakpoint()", \defaultCallbackTest());
+        addTestCase("onDataBreakpointExpired() for a block that ended", \blockExpiredTest());
         set_return_value(main());
     }
 
@@ -492,18 +518,24 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(2, ev[1].hits[0].old_value);
         assertEq(3, ev[1].hits[0].new_value);
 
-        # the data breakpoint ended with the frame
+        # the data breakpoint ended with the frame, which the debugger was told in the thread, after the end
         list<hash<DataBreakpointInfo>> l = d.getDataBreakpoints(pgm.getProgram());
         assertEq(1, l.size());
         assertFalse(l[0].active);
         assertEq(tid, l[0].tid);
+        list<hash<auto>> exp = d.expiredEvents();
+        assertEq(1, exp.size(), sprintf("%y", exp));
+        assertEq(tid, exp[0].tid);
+        assertEq((id,), exp[0].ids);
+        assertEq((False,), exp[0].active);
         assertThrows("DATA-BREAKPOINT-ERROR", "out of scope", \d.setDataBreakpointEnabled(), (pgm.getProgram(), id, True));
         d.setDataBreakpointEnabled(pgm.getProgram(), id, False);
         assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].enabled);
 
-        # a new call has a new variable, which the ended data breakpoint does not watch
+        # a new call has a new variable, which the ended data breakpoint does not watch; it does not end again
         runInThread(pgm, "local_test");
         assertEq(2, d.dataEvents().size());
+        assertEq(1, d.expiredEvents().size());
         d.removeDataBreakpoint(pgm.getProgram(), id);
         assertEq((), d.getDataBreakpoints(pgm.getProgram()));
 
@@ -941,5 +973,36 @@ class DataBreakpointTest inherits QUnit::Test {
         d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
         runInThread(pgm, "write_g", 4);
         assertEq(4, pgm.getGlobalVariable("g"));
+    }
+
+    #! The data breakpoint of a variable of a block ends when another variable takes its slot, which the comparison
+    #! finds: the debugger is told in onDataBreakpointExpired() then, before the frame ends
+    blockExpiredTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id;
+        # the line of the statement at which onDataBreakpointExpired() was called; set in onStep()
+        hash<string, int> step_lines = {};
+        d.setLineAction(lines.block_watch, sub (ProgramControl p) {
+            id = d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "a", "frame": 2});
+        });
+        d.setLineAction(lines.block_after, sub (ProgramControl p) {
+            # the comparison before this statement found b in the slot of a
+            step_lines.after = d.expiredEvents().size();
+        });
+        int tid = runInThread(pgm, "blocks");
+        assertGt(0, id);
+        # a = 2 changed the value of a before its block ended
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(0, ev.size(), sprintf("the change before the end of the block is not seen: %y", ev));
+        list<hash<auto>> exp = d.expiredEvents();
+        assertEq(1, exp.size(), sprintf("%y", exp));
+        assertEq((id,), exp[0].ids);
+        assertEq(tid, exp[0].tid);
+        assertEq(1, step_lines.after, "the data breakpoint ended before the statement after the reuse of its slot");
+        assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].active);
     }
 }
