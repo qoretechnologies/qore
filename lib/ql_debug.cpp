@@ -36378,7 +36378,7 @@ static QoreValue f_dbg_scan_wait_notify(const QoreListNode* params, RuntimeConfi
     @param n the number of threads to wait for
     @param timeout_ms the time limit
 
-    @return True if the threads wait, False if the time limit expired first
+    @return True if the threads wait, False if the time limit expired first or the thread ID has no scan slot
 */
 static QoreValue f_dbg_wait_scan_done_waiters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 tid = get_param_value(params, 0).getAsBigInt();

@@ -113,7 +113,7 @@ class ForkScanDoneWaitTest inherits QUnit::Test {
             done.waitForZero();
         }
 
-        code scan = sub (string name, int i) {
+        code<nothing(string, int)> scan = nothing sub (string name, int i) {
             on_exit done.dec();
             hash<auto> h = call_function("dbg_rset_scan", graph, i, True);
             m.lock();
@@ -125,7 +125,7 @@ class ForkScanDoneWaitTest inherits QUnit::Test {
         call_function("dbg_hold_scan", "ForkScanX", a_held, a_release);
         done.inc();
         int a_tid = background scan("A", 0);
-        a_held.waitForZero();
+        assertEq(0, a_held.waitForZero(Timeout), "A holds its root");
 
         # B reaches X and waits on the condition until A has completed
         done.inc();
@@ -198,9 +198,10 @@ class ForkScanDoneWaitTest inherits QUnit::Test {
         flush();
         int pid = fork();
         if (!pid) {
+            # the child never returns to the test, also if the write fails
+            on_exit Qore::exit(0);
             pipe.read.close();
             pipe.write.write(childWork());
-            Qore::exit(0);
         }
         pipe.write.close();
         assertGt(0, pid);
@@ -264,7 +265,7 @@ class ForkScanDoneWaitTest inherits QUnit::Test {
             done.waitForZero();
         }
 
-        code scan = sub (string name, int i) {
+        code<nothing(string, int)> scan = nothing sub (string name, int i) {
             on_exit done.dec();
             hash<auto> h = call_function("dbg_rset_scan", child_graph, i, True);
             m.lock();
@@ -275,7 +276,9 @@ class ForkScanDoneWaitTest inherits QUnit::Test {
         call_function("dbg_hold_scan", "ForkScanCX", c_held, c_release);
         done.inc();
         int c_tid = background scan("C", 0);
-        c_held.waitForZero();
+        if (c_held.waitForZero(Timeout)) {
+            return sprintf("round %d: C did not hold its root", round);
+        }
 
         done.inc();
         background scan("D", 1);

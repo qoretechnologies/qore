@@ -566,13 +566,20 @@ bool q_dbg_wait_scan_done_waiters(int tid, unsigned n, int timeout_ms) {
     }
     ScanDoneWait& w = scan_done_wait();
     std::unique_lock<std::mutex> l(w.lock);
-    ++w.dbg_watchers;
+    // counted while this waits, also if the wait throws; the lock is held whenever the count changes
+    struct WatchHelper {
+        unsigned& watchers;
+        WatchHelper(unsigned& watchers) : watchers(watchers) {
+            ++watchers;
+        }
+        ~WatchHelper() {
+            --watchers;
+        }
+    } wh(w.dbg_watchers);
     // a waiter counts itself under the lock and releases it only in the wait on the condition
-    bool rv = w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot, n]() {
+    return w.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [slot, n]() {
         return slot->waiters.load(std::memory_order_seq_cst) >= n;
     });
-    --w.dbg_watchers;
-    return rv;
 }
 #endif
 
