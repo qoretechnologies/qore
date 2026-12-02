@@ -1646,16 +1646,19 @@ QoreAOTContext::QoreAOTContext() {
 
 QoreAOTContext::~QoreAOTContext() {
     delete concrete_hashdecl_cache.load(std::memory_order_relaxed);
-    // Deref all held expression values (we took a ref in buildAOTContext)
-    for (int i = 0; i < num_exprs; ++i) {
-        QoreValue v;
-        memcpy(&v, &exprs[i], sizeof(v));
-        v.discard(nullptr);
+    // Deref all held expression values (we took a ref in buildAOTContext);
+    // guard against null arrays in case allocate() threw partway through (qore#8291)
+    if (exprs) {
+        for (int i = 0; i < num_exprs; ++i) {
+            QoreValue v;
+            memcpy(&v, &exprs[i], sizeof(v));
+            v.discard(nullptr);
+        }
     }
     // Delete regex case objects only if we own them (created by buildContextFromSlotMap).
     // When built by buildAOTContext(), regex_cases are borrowed pointers from the IR
     // function's SwitchStatement — the SwitchStatement owns and deletes them.
-    if (owns_regex_cases) {
+    if (owns_regex_cases && regex_cases) {
         for (int i = 0; i < num_regex_cases; ++i) {
             delete regex_cases[i];
         }
@@ -36114,6 +36117,32 @@ static void registerHandlerOuterLocals(const QoreIRFunction& handler,
     }
 }
 
+// Register the global or local/closure slot for any VarRefNewObjectNode at the lvalue root of a
+// ParseReferenceNode so qore_aot_write_parse_ref_lvalue() can encode it by slot index (qore#8291).
+static void registerParseRefLValueRootSlot(const QoreValue& lv_expr, AOTSlotMap& slots) {
+    QoreValue cur = lv_expr;
+    while (cur.hasNode()) {
+        if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+            qore_var_t vtype = vrn->getType();
+            if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var) {
+                slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
+            } else if ((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id) {
+                slots.getLocalSlot(reinterpret_cast<const void*>(vrn->ref.id));
+            }
+            return;
+        }
+        if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(cur.getInternalNode())) {
+            cur = sq->getLeft();
+            continue;
+        }
+        if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(cur.getInternalNode())) {
+            cur = hd->getLeft();
+            continue;
+        }
+        return;
+    }
+}
+
 // Walk a lvalue expression tree and register all inner VarRefNodes in the slot maps.
 // Required so ExprTreeSerializer can serialize subscript lvalue expressions even when the
 // base variable only appears inside a *LValue instruction and not in any LoadLocal/StoreLocal.
@@ -36292,6 +36321,11 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     uint64_t bits;
                     memcpy(&bits, &ii->expr, sizeof(bits));
                     recordInvokeExprSlot(bits, inst->opcode, ii->invoke_opcode);
+                    if (ii->invoke_opcode == QoreIROpcode::CreateParseRef) {
+                        if (auto* prn = dynamic_cast<const ParseReferenceNode*>(ii->expr.getInternalNode())) {
+                            registerParseRefLValueRootSlot(prn->getLVExp(), slots);
+                        }
+                    }
                     if (ii->invoke_opcode == QoreIROpcode::CallDirect) {
                         recordCallRelocation(bits, QoreAOTCallRelocationTargetKind::FUNCTION);
                     } else if (ii->invoke_opcode == QoreIROpcode::CallStaticDirect) {
@@ -36538,6 +36572,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                                 break;
                             }
                         }
+                        registerParseRefLValueRootSlot(lv_expr, slots);
                     }
                     uint64_t bits;
                     memcpy(&bits, &pri->expr, sizeof(bits));
@@ -37173,7 +37208,8 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
     }
 
     // Pass 2: Counts match, allocate context and fill with refs
-    QoreAOTContext* ctx = new QoreAOTContext();
+    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContext* ctx = ctx_owner.get();
     ctx->num_locals = num_locals;
     ctx->num_globals = num_globals;
     ctx->num_exprs = num_exprs;
@@ -37687,7 +37723,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
         }
     }
 
-    return ctx;
+    return ctx_owner.release();
 }
 
 //! Helper: get type path string for a QoreTypeInfo (empty string if null)

@@ -42222,6 +42222,11 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_stack_block(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -5 makes an AOT context / PARSE_REF allocation fail instead (qore#8291; -3 and -4 are taken)
+    if (min_size == -5) {
+        qore_dbg_fail_aot_parse_ref_alloc(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());

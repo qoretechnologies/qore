@@ -872,6 +872,50 @@ QoreValue VarRefNewObjectNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, Ex
     return evalImplInternal<false>(rc, needs_deref, xsink);
 }
 
+QoreValue AOTGlobalVarRefInitNode::evalCallArg(ExceptionSink* xsink) const {
+    bool needs_deref = true;
+    QoreValue v = evalImpl(needs_deref, xsink);
+    if (*xsink) {
+        if (needs_deref) {
+            v.discard(xsink);
+        }
+        return QoreValue();
+    }
+    return needs_deref ? v : v.refSelf();
+}
+
+QoreValue AOTGlobalVarRefInitNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+    RuntimeConfig& rc = rc_get_current_ref();
+    return evalImpl(rc, needs_deref, xsink);
+}
+
+QoreValue AOTGlobalVarRefInitNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
+    ValueEvalRefHolder value(rc, init_expr, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    LValueHelper lv(QoreValue(const_cast<AOTGlobalVarRefInitNode*>(this)), rc, xsink);
+    if (!lv) {
+        return QoreValue();
+    }
+    lv.enableBindRetry();
+    int arc = lv.assign(value.takeReferencedValue());
+    if (arc && lv.isBindPending()) [[unlikely]] {
+        auto op = [&](LValueHelper& h, QoreValue v) -> int {
+            return h.assign(v);
+        };
+        if (qore_ast_store_bind_retry(lv, QoreValue(const_cast<AOTGlobalVarRefInitNode*>(this)), rc, nullptr, op)) {
+            return QoreValue();
+        }
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    needs_deref = true;
+    return lv.getReferencedValue();
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     ReferenceHolder<> value(xsink);

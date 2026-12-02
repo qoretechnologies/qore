@@ -6179,4 +6179,15 @@ void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary,
     qore_dbg_stack_block_failures = 0;
     qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
 }
+
+//! the AOT PARSE_REF allocations left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_aot_parse_ref_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
+    qore_dbg_aot_parse_ref_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_aot_parse_ref_alloc_fails() {
+    return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
 #endif
