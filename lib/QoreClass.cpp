@@ -6933,6 +6933,11 @@ bool qore_class_private::isOrHasBuiltinAncestor() const {
     if (state >= 0) {
         return state;
     }
+    return walkBuiltinAncestor();
+}
+
+// not inlined, so that the frame of the walk is not set up for the cached answer that object creation reads
+__attribute__((noinline)) bool qore_class_private::walkBuiltinAncestor() const {
     // an iterative walk, so that the depth of the hierarchy does not use the thread's stack (qore#8299); the classes
     // whose whole hierarchy has been walked are kept, as none of them has a builtin ancestor if the walk finds none
     bool rv = false;
