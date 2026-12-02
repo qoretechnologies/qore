@@ -9491,12 +9491,12 @@ void UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     those parameters on the runtime stack (BatchCalleeInfo::ref_fast_entry, issue #7271)
 */
 static bool isApproachBEligible(const UserVariantBase* uvb, const QoreIRFunction* callee_ir,
-        QoreProgram* root_pgm, bool* ref_fast_entry = nullptr) {
+        QoreProgram* caller_pgm, bool* ref_fast_entry = nullptr) {
     // not "debug", which would hide the debugging level that printd() compares with
     bool batch_debug = QORE_ENV_IS_SET("QORE_BATCH_DEBUG");
 
-    // Must be same program (no ProgramThreadCountContextHelper needed)
-    if (uvb->pgm != root_pgm) {
+    // Must be same program as the caller (no ProgramThreadCountContextHelper needed; qore#8246)
+    if (!caller_pgm || uvb->pgm != caller_pgm) {
         if (batch_debug) {
             printd(5, "  APPROACH_B: '%s' ineligible: different program\n",
                 callee_ir->name.c_str());
@@ -9755,8 +9755,14 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
     std::vector<QoreJIT::BatchCallee> callees;
-    std::unordered_set<const AbstractQoreFunctionVariant*> seen;
-    std::vector<const QoreIRFunction*> worklist{&func};
+    // Maps variant -> index in callees (or SIZE_MAX if rejected) so a callee first seen from a cross-Program caller
+    // can still be upgraded to Approach B when later reached from a same-Program caller in the same batch (qore#8246).
+    std::unordered_map<const AbstractQoreFunctionVariant*, size_t> seen_idx;
+    struct WorkItem {
+        const QoreIRFunction* ir;
+        QoreProgram* pgm;
+    };
+    std::vector<WorkItem> worklist{{&func, root_pgm}};
     bool collect_transitive = !QORE_ENV_IS_SET("QORE_DISABLE_JIT_TRANSITIVE_BATCH");
     size_t check_count = 0;
 
@@ -9767,7 +9773,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     }
 
     for (size_t work_i = 0; work_i < worklist.size(); ++work_i) {
-        const QoreIRFunction* current = worklist[work_i];
+        const QoreIRFunction* current = worklist[work_i].ir;
+        QoreProgram* caller_pgm = worklist[work_i].pgm;
         for (const auto& block : current->blocks) {
             for (const auto& inst : block->instructions) {
                 if (++check_count % 100 == 0
@@ -9822,10 +9829,28 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     }
                 }
 
-                if (!variant || seen.count(variant)) {
+                if (!variant) {
                     continue;
                 }
-                seen.insert(variant);
+                auto seen_it = seen_idx.find(variant);
+                if (seen_it != seen_idx.end()) {
+                    // If this callee was previously collected only from a cross-Program caller, upgrade its
+                    // Approach B eligibility now that we see a same-Program caller in this batch (qore#8246).
+                    if (seen_it->second < callees.size()) {
+                        QoreJIT::BatchCallee& existing = callees[seen_it->second];
+                        if (!existing.approach_b_eligible && !existing.ref_fast_entry
+                                && caller_pgm && existing.pgm == caller_pgm) {
+                            const UserVariantBase* uvb = variant->getUserVariantBase();
+                            bool ref_fast_entry = false;
+                            bool approach_b = isApproachBEligible(uvb, existing.ir_func, caller_pgm,
+                                existing.capture_locals.empty() ? &ref_fast_entry : nullptr);
+                            existing.approach_b_eligible = approach_b;
+                            existing.ref_fast_entry = ref_fast_entry;
+                        }
+                    }
+                    continue;
+                }
+                seen_idx[variant] = SIZE_MAX;
                 if (work_i && callees.size() >= MAX_TRANSITIVE_BATCH_CALLEES) {
                     continue;
                 }
@@ -9886,17 +9911,19 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 // can emit direct LLVM calls to the callee's in-module function,
                 // bypassing the qore_rt_call_fast() runtime dispatch overhead.
 
-                // Check Approach B eligibility (direct LLVM arg passing)
+                // Check Approach B eligibility (direct LLVM arg passing) against the caller's Program (qore#8246)
                 bool ref_fast_entry = false;
                 // a closure with captures given to its fast entry has no reference parameter fast entry
-                bool approach_b = isApproachBEligible(uvb, callee_ir, root_pgm,
+                bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
                     capture_locals.empty() ? &ref_fast_entry : nullptr);
                 unsigned num_params = uvb->getUserSignature()->numParams();
 
+                seen_idx[variant] = callees.size();
                 callees.push_back(QoreJIT::BatchCallee{
                     callee_ir,
                     uvb->getDeoptCounterPtr(),
                     variant,
+                    uvb->pgm,
                     approach_b,
                     num_params,
                     batch_only,
@@ -9904,7 +9931,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     ref_fast_entry
                 });
                 if (collect_transitive && worklist.size() <= MAX_TRANSITIVE_BATCH_CALLEES) {
-                    worklist.push_back(callee_ir);
+                    worklist.push_back({callee_ir, uvb->pgm});
                 }
             }
         }

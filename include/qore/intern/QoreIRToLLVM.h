@@ -259,6 +259,14 @@ public:
     const BatchCalleeInfo* getBatchCallee(
         const AbstractQoreFunctionVariant* variant) const;
 
+    //! Returns true when calling \a callee from the function currently being lowered crosses a Program boundary
+    //! (or either Program is unknown), so a same-Program fast entry cannot be called without entering the callee's
+    //! Program (qore#8246; #8208 extends this branch for cross-Program direct fast entries).
+    bool batchCalleeNeedsProgramEntry(const BatchCalleeInfo& callee) const {
+        QoreProgram* caller_pgm = current_ir_func ? current_ir_func->pgm : nullptr;
+        return !caller_pgm || !callee.pgm || caller_pgm != callee.pgm;
+    }
+
     //! Set fast entry mode for Approach B: parameters are passed as LLVM function
     //! arguments instead of being loaded from the thread-local variable stack.
     //! @param name the LLVM function name for the fast entry (e.g., "fname_fast")

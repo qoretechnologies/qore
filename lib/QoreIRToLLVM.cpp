@@ -27390,13 +27390,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             ? getBatchCallee(call->getVariant()) : nullptr;
                     if (invoke_batch_callee) {
                         const auto& callee_info = *invoke_batch_callee;
+                        const bool same_pgm = !batchCalleeNeedsProgramEntry(callee_info);
                         FastEntryTakeOver take_over;
-                        if (call_gives_args && callCanTakeOverToFastEntry(inst, arg_start, call->getVariant(),
-                                callee_info)) {
+                        if (same_pgm && call_gives_args && callCanTakeOverToFastEntry(inst, arg_start,
+                                call->getVariant(), callee_info)) {
                             take_over = fastEntryTakeOverSlots(call->getVariant(), callee_info, given_arg_slots);
                         }
                         const bool jit_take_over = take_over.hasOwnedSlot();
-                        if (callee_info.approach_b_eligible
+                        if (same_pgm && callee_info.approach_b_eligible
                                 && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !jit_take_over,
                                     call->getVariant(), inv->expr, arg_start, nargs)
                                 && !fastEntryNativeArgsNeedNothingGuard(
@@ -29903,19 +29904,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             const BatchCalleeInfo* direct_batch_callee =
                 !aot_mode && !explicit_inst && direct_inst->variant
                     ? getBatchCallee(direct_inst->variant) : nullptr;
+            const bool jit_same_pgm = direct_batch_callee && !batchCalleeNeedsProgramEntry(*direct_batch_callee);
             bool has_arg_cleanups = false;
             std::vector<llvm::Value*> given_arg_slots;
             llvm::Value* arg_cleanups = nullptr;
             FastEntryTakeOver jit_slots;
             const int borrowed_prefix = static_cast<int>(direct_inst->aot_borrow_call_operand_count);
-            if (direct_batch_callee && call_gives_args
+            if (jit_same_pgm && call_gives_args
                     && callCanTakeOverToFastEntry(inst, arg_start, direct_inst->variant, *direct_batch_callee)) {
                 arg_cleanups = buildArgCleanupArray(inst, arg_start, llvm_func, nargs, has_arg_cleanups,
                     borrowed_prefix, &given_arg_slots);
                 jit_slots = fastEntryTakeOverSlots(direct_inst->variant, *direct_batch_callee, given_arg_slots);
             }
             const bool jit_take_over = jit_slots.hasOwnedSlot();
-            bool is_approach_b = direct_batch_callee
+            bool is_approach_b = jit_same_pgm
                     && direct_batch_callee->approach_b_eligible
                     && qore_ir_fast_entry_args_need_no_binding(call_gives_args && !jit_take_over,
                         direct_inst->variant, direct_inst->expr, arg_start, nargs, nullptr, nullptr,
@@ -29932,7 +29934,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // JIT: a call of a reference parameter fast entry binds the reference parameters on the runtime stack and
             // calls the fast entry if they are bound, else the batch entry, which binds the arguments and raises the
             // parameter's error (issue #7271)
-            bool jit_ref_fast_entry = !is_approach_b && !jit_date_guarded_approach_b && direct_batch_callee
+            bool jit_ref_fast_entry = !is_approach_b && !jit_date_guarded_approach_b && jit_same_pgm
                 && direct_batch_callee->ref_fast_entry && !direct_batch_callee->approach_b_eligible
                 && !QORE_ENV_IS_SET("QORE_DISABLE_REF_PARAM_FAST_ENTRY")
                 && qore_ir_fast_entry_args_need_no_binding(call_gives_args, direct_inst->variant, direct_inst->expr,
@@ -36929,6 +36931,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 const auto* closure_call = static_cast<const QoreIRExprInstruction*>(inst);
                 int native_nargs = static_cast<int>(inst->operands.size()) - 1;
                 if (callee != batch_callees->end()
+                        && !batchCalleeNeedsProgramEntry(callee->second)
                         && callee->second.approach_b_eligible
                         && qore_ir_native_closure_call_eligible(call_gives_args, immediate_variant,
                             closure_call->expr, current_ir_func, inst->operands,
