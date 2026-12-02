@@ -17467,6 +17467,22 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
     llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant, module, llvm_func, "",
         arg_cleanups, arg_cleanups ? nargs : 0, nullptr, false, true);
     builder->CreateCall(leave, {native_method_context_storage});
+    // the fallback dispatches through the runtime, which can run another method than the variant of the fast entry (an
+    // override, or a variant that a subclass adds) with a result of another type: the results are merged boxed, and
+    // the native result of the fast entry is boxed as the result of the call, which the caller owns
+    switch (callee_info.return_kind) {
+        case BatchCalleeReturnKind::NativeInt:
+            fast_result = boxInt(fast_result);
+            break;
+        case BatchCalleeReturnKind::NativeFloat:
+            fast_result = boxFloat(fast_result);
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            fast_result = boxBool(fast_result);
+            break;
+        case BatchCalleeReturnKind::Boxed:
+            break;
+    }
     builder->CreateBr(merge_bb);
     fast_bb = builder->GetInsertBlock();
 
@@ -17486,7 +17502,7 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
     if (!fallback_result) {
         return nullptr;
     }
-    fallback_result = emitFallbackResultToFastReturnKind(module, callee_info, fallback_result);
+    // the result of the runtime path stays as it is (see the fast path above)
     builder->CreateBr(merge_bb);
     fallback_bb = builder->GetInsertBlock();
 
@@ -32867,7 +32883,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!call_result) {
                         return false;
                     }
-                    call_return_kind = jit_self_method_callee->return_kind;
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
                     call_result = emit_helper_call();
                 }
@@ -33160,7 +33177,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!call_result) {
                         return false;
                     }
-                    call_return_kind = jit_self_method_callee->return_kind;
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
                     call_result = emit_helper_call();
                 }
@@ -34655,7 +34673,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!call_result) {
                         return false;
                     }
-                    call_return_kind = jit_method_callee->return_kind;
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
                     call_result = emit_helper_call();
                 }
@@ -35520,7 +35539,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (!call_result) {
                         return false;
                     }
-                    call_return_kind = jit_method_callee->return_kind;
+                    // merged boxed (emitJitMethodFastEntryOrFallback())
+                    call_return_kind = BatchCalleeReturnKind::Boxed;
                 } else {
                     call_result = emit_helper_call();
                 }
