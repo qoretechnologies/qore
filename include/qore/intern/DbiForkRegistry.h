@@ -121,9 +121,11 @@ DLLLOCAL void qore_dbi_keep_abandoned(void* p);
     qore_dbi_keep_abandoned()), and the container is neither read, changed nor freed.  The container that the child
     creates afterwards is its own; a grandchild gives it up in the same way.
 
-    Every member function except markInherited() and emptyOrInherited() is called with the lock of the owner held;
-    the functions that can give up an inherited container can raise std::bad_alloc (see qore_dbi_keep_abandoned()),
-    and leave the container unchanged and still marked as inherited then.
+    Every member function except markInherited() and emptyOrInherited() is called with the lock of the owner held.
+    Giving up a container raises no exception, so that the paths that release statements and connections in a
+    destructor can give up an inherited container: if the pointer cannot be kept (no memory), the container is left
+    unreachable, but it is still not touched.  Only get(), which creates the container, and replace() can raise
+    std::bad_alloc.
 */
 template <typename T>
 class QoreDbiForkContainer {
@@ -132,13 +134,8 @@ public:
 
     //! frees a container of this process; an inherited container is kept reachable and is not freed
     DLLLOCAL ~QoreDbiForkContainer() {
-        if (inherited && c) {
-            try {
-                qore_dbi_keep_abandoned(c.get());
-            } catch (...) {
-                // no memory to record it: the inherited container is left unreachable, but it is not touched
-            }
-            (void)c.release();
+        if (inherited) {
+            giveUpIntern();
         }
     }
 
@@ -156,7 +153,7 @@ public:
     //! gives up an inherited container without any operation on it
     /** @return true if an inherited container was given up, false if the container is the process's own
     */
-    DLLLOCAL bool discardInherited() {
+    DLLLOCAL bool discardInherited() noexcept {
         if (!inherited) {
             return false;
         }
@@ -166,7 +163,7 @@ public:
     }
 
     //! returns the container of this process, or nullptr if it has none (it is then empty)
-    DLLLOCAL T* peek() {
+    DLLLOCAL T* peek() noexcept {
         discardInherited();
         return c.get();
     }
@@ -181,13 +178,13 @@ public:
     }
 
     //! returns true if the process has no container or an empty one
-    DLLLOCAL bool empty() {
+    DLLLOCAL bool empty() noexcept {
         T* p = peek();
         return !p || p->empty();
     }
 
     //! frees the container of this process; an inherited container is given up instead
-    DLLLOCAL void reset() {
+    DLLLOCAL void reset() noexcept {
         if (!discardInherited()) {
             c.reset();
         }
@@ -197,9 +194,18 @@ public:
     /** For an owner that gives up everything that it holds for the parent of a child process (see
         qore_ds_private::abandon()); the next access creates an empty container
     */
-    DLLLOCAL void giveUp() {
+    DLLLOCAL void giveUp() noexcept {
         giveUpIntern();
         inherited = false;
+    }
+
+    //! gives up the container, inherited or not, without any operation on it, and uses \a n in its place
+    /** For an owner that makes the container of the child before it changes anything else, so that an allocation
+        error leaves it as it was
+    */
+    DLLLOCAL void replace(std::unique_ptr<T>&& n) noexcept {
+        giveUp();
+        c = std::move(n);
     }
 
     //! returns true if the container is inherited or empty; reads no inherited container
@@ -235,9 +241,13 @@ private:
     bool inherited = false;
 
     //! keeps the container reachable without any operation on it, and forgets it
-    DLLLOCAL void giveUpIntern() {
+    DLLLOCAL void giveUpIntern() noexcept {
         if (c) {
-            qore_dbi_keep_abandoned(c.get());
+            try {
+                qore_dbi_keep_abandoned(c.get());
+            } catch (...) {
+                // no memory to record it: the container is left unreachable, but it is not touched
+            }
             (void)c.release();
         }
     }

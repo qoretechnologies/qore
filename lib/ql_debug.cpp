@@ -3419,7 +3419,8 @@ static void ut_fork_dbi_pool_containers(UnitTestCounters& c) {
         }, [&]() -> int {
             ExceptionSink xs;
             if (use == Use::Destroy) {
-                // the pool is not used in the child; its destruction must not free the inherited containers
+                // the pool is not used in the child: its deletion gives up the parent's allocations (the deletion
+                // checks the fork generation first) and frees only the containers of the child
                 dsp->destructor(&xs);
                 dsp->deref(&xs);
                 return xs ? 1 : 0;
@@ -3432,7 +3433,7 @@ static void ut_fork_dbi_pool_containers(UnitTestCounters& c) {
         });
         UT_ASSERT_EQ(c, 0, rc, use == Use::Use
             ? "the child uses the pool without any operation on its inherited thread map and free list"
-            : "the child destroys the pool without freeing its inherited thread map and free list");
+            : "the child deletes the pool without any operation on its inherited thread map and free list");
         {
             SimpleRefHolder<QoreStringNode> str(dsp->toString());
             UT_ASSERT(c, str && strstr(str->c_str(), "thread_map = (), free_list = (0)"),

@@ -279,6 +279,12 @@ int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mod
         }
         return 0;
     }
+    // the free list of the child is made before anything is changed, so that the check is made again if it cannot be
+    // (no memory)
+    std::unique_ptr<free_list_t> fl(new free_list_t);
+    for (unsigned i = 0; i < cmax; ++i) {
+        fl->push_back(i);
+    }
     fork_generation = gen;
     bool held = false;
     bool in_transaction = false;
@@ -297,11 +303,7 @@ int DatasourcePool::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mod
     // the allocations of the parent's threads are forgotten; the containers are given up without any operation on
     // them, as a thread of the parent can have been changing them when the process was copied (qore#8331)
     tmap.giveUp();
-    free_list.giveUp();
-    free_list_t& fl = free_list.get();
-    for (unsigned i = 0; i < cmax; ++i) {
-        fl.push_back(i);
-    }
+    free_list.replace(std::move(fl));
     if (held && remove_resource) {
         // the resource that the forking thread registered in the parent would end the parent's transaction
         remove_thread_resource(this);
@@ -368,15 +370,17 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
     valid = false;
 
     int tid = q_gettid();
-    thread_use_t::iterator i = tmap.get().find(tid);
-    unsigned curr = i == tmap.get().end() ? (unsigned)-1 : i->second;
+    thread_use_t* tm = tmap.peek();
+    thread_use_t::iterator i{};
+    bool found = tm && (i = tm->find(tid)) != tm->end();
+    unsigned curr = found ? i->second : (unsigned)-1;
 
     for (unsigned j = 0; j < cmax; ++j) {
         if (j != curr && pool[j]->isInTransaction())
             xsink->raiseException("DATASOURCEPOOL-ERROR", "%s: TID %d deleted DatasourcePool while TID %d using connection %d/%d was in a transaction", config.getMaskedDesc().c_str(), q_gettid(), tid_list[j], j + 1, cmax);
     }
 
-    if (i != tmap.get().end() && pool[curr]->isInTransaction()) {
+    if (found && pool[curr]->isInTransaction()) {
         xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d deleted DatasourcePool while in a transaction; transaction will be automatically rolled back", config.getMaskedDesc().c_str(), tid);
         sl.unlock();
 
@@ -495,8 +499,12 @@ Datasource* DatasourcePool::findAllocatedDS() {
         // (a transaction of the parent is raised by the next action that uses a connection)
         forkCheckUnlocked(nullptr, QoreDbiForkCheck::Defer);
     }
-    thread_use_t::iterator i = tmap.get().find(q_gettid());
-    return i == tmap.get().end() ? nullptr : pool[i->second];
+    thread_use_t* tm = tmap.peek();
+    if (!tm) {
+        return nullptr;
+    }
+    thread_use_t::iterator i = tm->find(q_gettid());
+    return i == tm->end() ? nullptr : pool[i->second];
 }
 
 void DatasourcePool::closeConnections(ExceptionSink* xsink) {
@@ -828,24 +836,24 @@ QoreStringNode* DatasourcePool::toString() {
         forkCheckUnlocked(nullptr, QoreDbiForkCheck::Defer);
     }
     str->sprintf("this: %p, min: %d, max: %d, cmax: %d, wait_count: %d, thread_map = (", this, min, max, cmax, wait_count);
-    const thread_use_t& tm = tmap.get();
-    thread_use_t::const_iterator ti = tm.begin();
-    while (ti != tm.end()) {
-        str->sprintf("tid %d: %d, ", ti->first, ti->second);
-        ++ti;
+    if (const thread_use_t* tm = tmap.peek()) {
+        for (const auto& i : *tm) {
+            str->sprintf("tid %d: %d, ", i.first, i.second);
+        }
+        if (!tm->empty()) {
+            str->terminate(str->strlen() - 2);
+        }
     }
-    if (!tm.empty())
-        str->terminate(str->strlen() - 2);
 
     str->sprintf("), free_list = (");
-    const free_list_t& fl = free_list.get();
-    free_list_t::const_iterator fi = fl.begin();
-    while (fi != fl.end()) {
-        str->sprintf("%d, ", *fi);
-        ++fi;
+    if (const free_list_t* fl = free_list.peek()) {
+        for (int i : *fl) {
+            str->sprintf("%d, ", i);
+        }
+        if (!fl->empty()) {
+            str->terminate(str->strlen() - 2);
+        }
     }
-    if (!fl.empty())
-        str->terminate(str->strlen() - 2);
     sl.unlock();
     str->concat(')');
     return str;
@@ -907,7 +915,8 @@ bool DatasourcePool::inTransaction() {
         // (a transaction of the parent is raised by the next action that uses a connection)
         forkCheckUnlocked(nullptr, QoreDbiForkCheck::Defer);
     }
-    return tmap.get().find(tid) != tmap.get().end();
+    thread_use_t* tm = tmap.peek();
+    return tm && tm->find(tid) != tm->end();
 }
 
 QoreHashNode* DatasourcePool::getConfigHash(ExceptionSink* xsink) {
