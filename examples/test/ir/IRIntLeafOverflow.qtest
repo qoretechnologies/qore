@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class IRIntLeafOverflowTest
+
+#! integer arithmetic wraps in the functions that the IR interpreter evaluates as native leaves (#5578)
+/** A call to a small function of integer operations is evaluated by the interpreter as a native leaf
+    (qore_ir_try_execute_native_leaf() in lib/QoreIRInterpreter.cpp) without entering the function: a single
+    operation on \c int or untyped parameters (the \c IntBinary and \c DynamicBinary leaves) or a small forward
+    control-flow graph of integer operations with \c int parameters, locals and return value (the \c IntProgram leaf,
+    for a body of more than one block, so each such function here has a branch).  Integer arithmetic wraps (see the
+    operators' documentation), so a result that overflows is the result modulo 2^64, as in every execution mode; the
+    leaves computed it with signed C++ arithmetic, whose overflow is undefined behaviour (reported by
+    -fsanitize=undefined).  Each function is called more than once, with arguments that the parser cannot fold.
+*/
+
+const MaxInt = 9223372036854775807;
+const MinInt = -9223372036854775807 - 1;
+
+int sub leafAdd(int a, int b) {
+    if (a < 0) {
+        return a - b;
+    }
+    return a + b;
+}
+
+int sub leafMul(int a, int b) {
+    if (a == 0) {
+        return 0;
+    }
+    return a * b;
+}
+
+int sub leafNeg(int a) {
+    if (a == 0) {
+        return 0;
+    }
+    return 0 - a;
+}
+
+int sub leafInc(int a) {
+    int x = a;
+    if (x != 0) {
+        ++x;
+    }
+    return x;
+}
+
+int sub leafDec(int a) {
+    int x = a;
+    if (x != 0) {
+        --x;
+    }
+    return x;
+}
+
+int sub leafMulAssign(int a, int b) {
+    int x = a;
+    if (b != 0) {
+        x *= b;
+    }
+    return x;
+}
+
+int sub leafChain(int a, int b) {
+    int t = a * b + a;
+    if (t > 0) {
+        return t - b;
+    }
+    return t + b;
+}
+
+# single operations: the native integer and dynamic binary leaves
+int sub binAdd(int a, int b) {
+    return a + b;
+}
+
+int sub binSub(int a, int b) {
+    return a - b;
+}
+
+int sub binMul(int a, int b) {
+    return a * b;
+}
+
+int sub binMulConst(int a) {
+    return a * 3;
+}
+
+int sub binAddConst(int a) {
+    return a + 1;
+}
+
+auto sub dynAdd(auto a, auto b) {
+    return a + b;
+}
+
+auto sub dynSub(auto a, auto b) {
+    return a - b;
+}
+
+auto sub dynMul(auto a, auto b) {
+    return a * b;
+}
+
+class IRIntLeafOverflowTest inherits QUnit::Test {
+    constructor() : Test("IRIntLeafOverflowTest", "1.0", \ARGV) {
+        addTestCase("addition and subtraction", \addSubTest());
+        addTestCase("multiplication", \mulTest());
+        addTestCase("negation", \negTest());
+        addTestCase("local increments", \incTest());
+        addTestCase("compound multiplication", \mulAssignTest());
+        addTestCase("composed operations", \chainTest());
+        addTestCase("single integer operations", \binaryTest());
+        addTestCase("single dynamic operations", \dynamicTest());
+        addTestCase("values that do not overflow", \noOverflowTest());
+        set_return_value(main());
+    }
+
+    # the calls are repeated: the first call decides whether the callee is a native leaf, later calls run the leaf
+    private static int repeat(code<int(int, int)> c, int a, int b) {
+        int result = c(a, b);
+        for (int i = 0; i < 3; ++i) {
+            int again = c(a, b);
+            if (again != result) {
+                throw "LEAF-MISMATCH", sprintf("call %d gave %d, first call %d", i + 2, again, result);
+            }
+        }
+        return result;
+    }
+
+    addSubTest() {
+        assertEq(MinInt, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MaxInt, 1));
+        assertEq(MinInt + 4, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MaxInt, 5));
+        assertEq(-2, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MaxInt, MaxInt));
+        assertEq(MaxInt, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MinInt, 1));
+        assertEq(0, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MinInt, MinInt));
+        assertEq(MaxInt - 9, repeat(int sub (int a, int b) { return leafAdd(a, b); }, MinInt + 1, 11));
+        # direct calls as well as calls in a closure
+        int big = MaxInt;
+        assertEq(MinInt, leafAdd(big, 1));
+        assertEq(MinInt, leafAdd(big, 1));
+        assertEq(MaxInt, leafAdd(MinInt, 1));
+    }
+
+    mulTest() {
+        assertEq(-2, repeat(int sub (int a, int b) { return leafMul(a, b); }, MaxInt, 2));
+        assertEq(MaxInt - 2, repeat(int sub (int a, int b) { return leafMul(a, b); }, MaxInt, 3));
+        assertEq(1, repeat(int sub (int a, int b) { return leafMul(a, b); }, MaxInt, MaxInt));
+        assertEq(MinInt, repeat(int sub (int a, int b) { return leafMul(a, b); }, MinInt, -1));
+        assertEq(0, repeat(int sub (int a, int b) { return leafMul(a, b); }, MinInt, MinInt));
+        assertEq(0, repeat(int sub (int a, int b) { return leafMul(a, b); }, 4294967296, 4294967296));
+        assertEq(-9223372036709301616, repeat(int sub (int a, int b) { return leafMul(a, b); }, 3037000500,
+            3037000500));
+    }
+
+    negTest() {
+        assertEq(MinInt, repeat(int sub (int a, int b) { return leafNeg(a); }, MinInt, 0));
+        assertEq(-MaxInt, repeat(int sub (int a, int b) { return leafNeg(a); }, MaxInt, 0));
+    }
+
+    incTest() {
+        assertEq(MinInt, repeat(int sub (int a, int b) { return leafInc(a); }, MaxInt, 0));
+        assertEq(MaxInt, repeat(int sub (int a, int b) { return leafDec(a); }, MinInt, 0));
+    }
+
+    mulAssignTest() {
+        assertEq(-2, repeat(int sub (int a, int b) { return leafMulAssign(a, b); }, MaxInt, 2));
+        assertEq(MinInt, repeat(int sub (int a, int b) { return leafMulAssign(a, b); }, MinInt, -1));
+    }
+
+    chainTest() {
+        # MaxInt * MaxInt wraps to 1, + MaxInt wraps to MinInt, + MaxInt gives -1
+        assertEq(-1, repeat(int sub (int a, int b) { return leafChain(a, b); }, MaxInt, MaxInt));
+        assertEq(25, repeat(int sub (int a, int b) { return leafChain(a, b); }, 4611686018427387908, 7));
+    }
+
+    binaryTest() {
+        assertEq(MinInt, repeat(int sub (int a, int b) { return binAdd(a, b); }, MaxInt, 1));
+        assertEq(MaxInt, repeat(int sub (int a, int b) { return binSub(a, b); }, MinInt, 1));
+        assertEq(MinInt, repeat(int sub (int a, int b) { return binSub(a, b); }, 0, MinInt));
+        assertEq(-2, repeat(int sub (int a, int b) { return binMul(a, b); }, MaxInt, 2));
+        assertEq(MaxInt - 2, repeat(int sub (int a, int b) { return binMulConst(a); }, MaxInt, 0));
+        assertEq(MinInt, repeat(int sub (int a, int b) { return binAddConst(a); }, MaxInt, 0));
+        assertEq(5, repeat(int sub (int a, int b) { return binAdd(a, b); }, 2, 3));
+        assertEq(21, repeat(int sub (int a, int b) { return binMulConst(a); }, 7, 0));
+        # direct calls
+        int big = MaxInt;
+        int small = MinInt;
+        for (int i = 0; i < 4; ++i) {
+            assertEq(MinInt, binAdd(big, 1));
+            assertEq(MaxInt, binSub(small, 1));
+            assertEq(-2, binMul(big, 2));
+            assertEq(MaxInt - 2, binMulConst(big));
+            assertEq(MinInt, binAddConst(big));
+        }
+    }
+
+    dynamicTest() {
+        assertEq(MinInt, repeat(int sub (int a, int b) { return dynAdd(a, b); }, MaxInt, 1));
+        assertEq(MaxInt, repeat(int sub (int a, int b) { return dynSub(a, b); }, MinInt, 1));
+        assertEq(MinInt, repeat(int sub (int a, int b) { return dynMul(a, b); }, MinInt, -1));
+        assertEq(-6, repeat(int sub (int a, int b) { return dynMul(a, b); }, 2, -3));
+        # direct calls
+        int big = MaxInt;
+        int small = MinInt;
+        for (int i = 0; i < 4; ++i) {
+            assertEq(MinInt, dynAdd(big, 1));
+            assertEq(MaxInt, dynSub(small, 1));
+            assertEq(MinInt, dynMul(small, -1));
+        }
+    }
+
+    noOverflowTest() {
+        assertEq(5, repeat(int sub (int a, int b) { return leafAdd(a, b); }, 2, 3));
+        assertEq(-5, repeat(int sub (int a, int b) { return leafAdd(a, b); }, -2, 3));
+        assertEq(-6, repeat(int sub (int a, int b) { return leafMul(a, b); }, 2, -3));
+        assertEq(-7, repeat(int sub (int a, int b) { return leafNeg(a); }, 7, 0));
+        assertEq(8, repeat(int sub (int a, int b) { return leafInc(a); }, 7, 0));
+        assertEq(6, repeat(int sub (int a, int b) { return leafDec(a); }, 7, 0));
+        assertEq(21, repeat(int sub (int a, int b) { return leafMulAssign(a, b); }, 7, 3));
+        assertEq(11, repeat(int sub (int a, int b) { return leafChain(a, b); }, 3, 4));
+    }
+}
