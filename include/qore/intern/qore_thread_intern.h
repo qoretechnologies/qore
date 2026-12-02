@@ -6838,6 +6838,10 @@ DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+//! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
+DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
+//! as qore_cancel_thread(), for a thread that the calling code may see (qore#6750)
+DLLLOCAL int qore_cancel_visible_thread(int tid, const char* reason, const QoreThreadVisibility& vis);
 #endif
 
 //! checkpoints stack usage for debugging purposes

@@ -414,22 +414,21 @@ assert(!thread_list().find(tid));
     @since %Qore 3.0
 */
 bool thread_join(int tid, *timeout limit) [dom=THREAD_CONTROL] {
-    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750)
-    {
-        QoreThreadVisibility vis = qore_get_thread_visibility();
-        if (vis.restricted && !qore_thread_visible_to((int)tid, vis)) {
-            return q_thread_join_invisible(tid, xsink) ? false : true;
-        }
-    }
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750); decided by
+    // the join under the lock with which it identifies the thread
+    QoreThreadVisibility vis = qore_get_thread_visibility();
     int64 ms = limit == 0 ? -1 : (limit < 0 ? 0 : limit);
     int rc;
     {
         // a quiescent wait: no type read through a derived type is held across it (issue #6419)
         QoreTypeQuiescentWaitHelper qwh;
-        rc = thread_list.joinThread(tid, ms, xsink);
+        rc = thread_list.joinThread(tid, ms, xsink, vis.restricted ? &vis : nullptr);
     }
     if (*xsink) {
         return false;
+    }
+    if (rc == -2) {
+        return q_thread_join_invisible(tid, xsink) ? false : true;
     }
     return !rc;
 }
@@ -1443,16 +1442,12 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
     @since %Qore 3.0
 */
 *string get_thread_name(softint tid) [dom=THREAD_INFO;flags=RET_VALUE_ONLY] {
-    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750)
-    {
-        QoreThreadVisibility vis = qore_get_thread_visibility();
-        if (vis.restricted && !qore_thread_visible_to((int)tid, vis)) {
-            return QoreValue();
-        }
-    }
 #ifdef QORE_HAVE_THREAD_NAME
+    // a thread that the calling code may not see does not exist for it, as for thread_list() (qore#6750); decided
+    // under the lock with which its name is read
+    QoreThreadVisibility vis = qore_get_thread_visibility();
     SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
-    if (q_get_thread_name((int)tid, **rv)) {
+    if (q_get_visible_thread_name((int)tid, **rv, vis)) {
         return QoreValue();
     }
     return rv->empty() ? QoreValue() : rv.release();
@@ -1598,14 +1593,9 @@ bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_C
             "cannot cancel TID " QLLD "", (int64)thread_id), false;
     }
     // a thread that the calling code may not see does not exist for it, as for thread_list(): no request is delivered
-    // (qore#6750)
-    {
-        QoreThreadVisibility vis = qore_get_thread_visibility();
-        if (vis.restricted && !qore_thread_visible_to((int)thread_id, vis)) {
-            return false;
-        }
-    }
-    int rc = qore_cancel_thread(thread_id, reason ? reason->c_str() : nullptr);
+    // (qore#6750); decided under the lock with which the request is recorded
+    QoreThreadVisibility vis = qore_get_thread_visibility();
+    int rc = qore_cancel_visible_thread(thread_id, reason ? reason->c_str() : nullptr, vis);
     return rc == 0;
 }
 

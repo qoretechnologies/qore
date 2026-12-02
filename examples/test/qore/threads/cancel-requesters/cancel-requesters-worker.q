@@ -137,15 +137,19 @@ class CaseRunner {
     }
 
     #! makes a request: "host" from this (unrestricted) Program, "A" or "B" from the sandboxed Program
-    private request(int tid, string who, *string reason) {
+    /** A sandboxed Program's request is delivered only if the thread, which the host started, runs its code where it
+        waits (\a at): the thread does not exist for the Program otherwise (qore#6750)
+    */
+    private request(int tid, string who, *string reason, string at) {
         bool delivered;
         if (who == "host") {
             delivered = cancel_thread(tid, reason);
         } else {
             delivered = pgms{who}.callFunction("do_cancel", tid, reason);
         }
-        if (!delivered) {
-            throw "TEST-ERROR", sprintf("the request of %y was not delivered", who);
+        bool expected = who == "host" || at == who || (at == "BA" && (who == "A" || who == "B"));
+        if (delivered != expected) {
+            throw "TEST-ERROR", sprintf("the request of %y at %y was %sdelivered", who, at, delivered ? "" : "not ");
         }
     }
 
@@ -170,7 +174,7 @@ class CaseRunner {
                 break;
             }
             foreach list<auto> req in (step.req ?? ()) {
-                request(tid, req[0], req[1]);
+                request(tid, req[0], req[1], step.at);
             }
             go.push(True);
             e = ev.get(Timeout);

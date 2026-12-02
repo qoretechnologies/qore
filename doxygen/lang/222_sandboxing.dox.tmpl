@@ -1543,6 +1543,11 @@ authenticate();
     - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
       for example), whose call stack it gets only from the outermost frame of that code inward.
 
+    A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
+    Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
+    to cancel a thread is honored only in the code of the requesting %Program (see
+    @ref Qore::cancel_thread() "cancel_thread()").
+
     A thread that it does not see does not exist for it:
     @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()" and
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" leave it out,

@@ -3961,6 +3961,8 @@ static const char* getDispatchTypeName(QoreCallDispatcher::DispatchType type) {
 void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
     while (true) {
         AsyncWorkItem async_item{nullptr, nullptr, nullptr, nullptr, DT_ABORT, nullptr, std::string()};
+        // true if async_item is counted in active_per_app (qore#6750)
+        bool app_counted = false;
 
         {
             AutoLocker al(m);
@@ -3995,9 +3997,14 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             } else {
                 // the callback of this worker, which waitForIdle() called on this worker does not wait for
                 counted_callback_dispatcher = this;
-                // the callbacks of an application, which waitForAppIdle() waits for (qore#6750)
+                // the callbacks of an application, which waitForAppIdle() waits for (qore#6750); an item that cannot
+                // be counted for lack of memory is not waited for, and so not uncounted either
                 if (async_item.app_pgm_id && async_item.app_pgm_id != QORE_NO_PROGRAM_ID) {
-                    ++active_per_app[async_item.app_pgm_id];
+                    try {
+                        ++active_per_app[async_item.app_pgm_id];
+                        app_counted = true;
+                    } catch (const std::bad_alloc&) {
+                    }
                 }
             }
             // Track per-program active count for targeted flush
@@ -4654,11 +4661,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 --active_continue_poll;
             } else {
                 counted_callback_dispatcher = nullptr;
-                if (async_item.app_pgm_id && async_item.app_pgm_id != QORE_NO_PROGRAM_ID) {
+                if (app_counted) {
                     auto it = active_per_app.find(async_item.app_pgm_id);
                     if (it != active_per_app.end() && --it->second <= 0) {
                         active_per_app.erase(it);
                     }
+                    app_counted = false;
                 }
             }
             if (async_item.pgm) {
@@ -5914,16 +5922,22 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
                 // tombstone (SubmitOp accept gate).
                 ++submit_seq;
                 cmd.seq_at_push = ++target->submit_seq;
-                // for waitForProcessing() called by sandboxed code, which waits for its own submissions (qore#6750)
-                if (app_id && app_id != QORE_NO_PROGRAM_ID) {
-                    noteAppSubmit(*target, app_id, cmd.seq_at_push);
-                }
+                int pushed_seq = cmd.seq_at_push;
                 if (readsCommands(*target)) {
                     target->cmdq.push(std::move(cmd));
                 } else {
                     // a thread past its last command drain, or stopped, processes the submission when it is started
                     // again (below); it is kept where cancelByProgram() can see it until then (qore#7225)
                     target->preserved_submits.push_back(std::move(cmd));
+                }
+                // for waitForProcessing() called by sandboxed code, which waits for its own submissions (qore#6750);
+                // recorded once the command is queued, so that a failure to record it leaves the counters consistent:
+                // the wait of the application then does not cover this submission
+                if (app_id && app_id != QORE_NO_PROGRAM_ID) {
+                    try {
+                        noteAppSubmit(*target, app_id, pushed_seq);
+                    } catch (const std::bad_alloc&) {
+                    }
                 }
             } catch (...) {
                 // out of memory: the reservation is given back
