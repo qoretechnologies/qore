@@ -4771,7 +4771,10 @@ void Http2Session::endSendRateWaitUnlocked(int32_t stream_id) {
 }
 
 void Http2Session::updateActiveInputStreams() {
-    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty(), std::memory_order_release);
+    // a pending error that ends the connection keeps the connection's processing of its bodies active, which raises it
+    // (qore#7280)
+    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty()
+        || !deferred_bound_error.empty(), std::memory_order_release);
 }
 
 void Http2Session::addBoundBody(int32_t stream_id) {
@@ -4857,6 +4860,10 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error that ends the connection is raised by the connection's operation at once (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        return 0;
+    }
     if (!pump_bound_set) {
         return -1;
     }
@@ -4895,7 +4902,14 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         if (iit != stream_input_streams_.end()) {
             iit->second.eof = true;
         }
-        if (submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr)) {
+        bool rst_failed;
+#ifdef DEBUG
+        // tests simulate a reset that nghttp2 cannot submit (out of memory)
+        rst_failed = qore_dbg_h2_take_rst_submit_failure() || submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#else
+        rst_failed = submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#endif
+        if (rst_failed) {
             // without the reset, the data provider would end the body without its data: the connection is ended
             bound_bodies.erase(stream_id);
             updateActiveInputStreams();
@@ -4964,6 +4978,8 @@ void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
         }
     }
     rate_ended_bodies.insert(rate_ended_bodies.end(), left.begin(), left.end());
+    // the connection's operation processes its bodies, and so raises a pending error, while this is set
+    updateActiveInputStreams();
 }
 
 void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
@@ -4974,6 +4990,7 @@ void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
             xsink->raiseException("HTTP2-SEND-BOUND-ERROR", "%s", deferred_bound_error.c_str());
         }
         deferred_bound_error.clear();
+        updateActiveInputStreams();
     }
     if (!pump_bound_set && send_rate_waiters.empty() && rate_ended_bodies.empty()) {
         return;
