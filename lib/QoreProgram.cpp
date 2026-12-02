@@ -3472,9 +3472,51 @@ void qore_program_private::discardPendingParse(ExceptionSink* xsink, bool idle_o
     parsing_in_progress = false;
 }
 
-// Helper function to eagerly compile all user-defined functions to IR/JIT when --exec-mode is specified.
-// Native (LLVM) compilation is never done here; see the call site for why.
-static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exec_mode) {
+//! Lowers the variant to IR at commit if the committing Program defined it and it has no code compiled ahead of time
+/** @param pgm the committing Program
+    @param raise_on_failure true to raise a parse exception if the variant cannot be lowered (the code of a script or
+    of a Program that the embedder created), false to leave it on the AST tier and report the failure only as an IR
+    fallback (QORE_IR_TRACE_FALLBACK), which is what the code parsed in a module's context does, as the module's own
+    code, which is lowered on its first call (qore#5719)
+*/
+static void eagerlyCompileVariant(const QoreProgram* pgm, const AbstractQoreFunctionVariant* variant, const char* name,
+        qore_exec_mode_t exec_mode, bool raise_on_failure) {
+    UserVariantBase* uvb = const_cast<AbstractQoreFunctionVariant*>(variant)->getUserVariantBase();
+    // the code of another Program (a function imported from a module, a function of a parent Program) is lowered by
+    // the Program that defined it, when that Program is committed; code compiled ahead of time runs its native code
+    if (!uvb || uvb->pgm != pgm || !uvb->hasBody() || uvb->hasCachedAOT()) {
+        return;
+    }
+    if (raise_on_failure) {
+        uvb->eagerlyCompileForExecMode(name, exec_mode);
+    } else {
+        // lowers the variant once and puts it on the IR tier if it was lowered; a failure is recorded as an IR
+        // fallback, and the variant stays on the AST tier.  Unlike eagerlyCompileForExecMode(), it does not promote a
+        // variant whose lowering was already done without promoting it (a batch callee's), which cannot happen here:
+        // no code of the Program has run on the IR tier before its commit
+        uvb->forceIRLowering(name, false, true);
+    }
+}
+
+//! Lowers the code that the committing Program defined to IR when its execution mode runs IR (ir, jit and tiered)
+/** Native (LLVM) compilation is never done here; see the call site for why.
+
+    The code is the code that the Program defined, which is decided by the Program of each variant and the source
+    Program of each class, not by the module that the code came from: a Program that imports a module never lowers
+    the module's code (its commit would otherwise lower every module tree that it imports, ex: the
+    DataProvider/Util/ConnectionProvider stacks).  A user module's Program does not lower its code here either: its
+    code is lowered on its first call (see the AST tier of UserVariantBase::evalTiered(); qore#5719), so that loading a
+    module costs no lowering of the code that never runs.
+
+    The code parsed in a module's context that a Program other than the module's defined (a Program that the
+    module's initialization or constant initializers create and parse) is the module's code too: its lowering failures
+    are not raised, as before qore#5719, when it was lowered only once it was called often enough.
+
+    @param pgm the committing Program
+    @param raise_on_failure see eagerlyCompileVariant()
+*/
+static void eagerlyCompileAllFunctions(const QoreProgram* pgm, qore_ns_private* ns, qore_exec_mode_t exec_mode,
+        bool raise_on_failure) {
     // Walk functions in this namespace
     for (auto i = ns->func_list.begin(), e = ns->func_list.end(); i != e; ++i) {
         FunctionEntry* fe = i->second;
@@ -3483,31 +3525,16 @@ static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exe
             continue;
         }
 
-        // Skip functions imported from modules: eager compilation must cover only
-        // the program's OWN code.  Eager-compiling entire module trees (e.g. the
-        // DataProvider/Util/ConnectionProvider stacks) at parse-commit is
-        // impractically slow; module hot code is promoted to native at runtime
-        // via the tiered execution-count threshold instead.
-        if (func->getModuleName()) {
-            continue;
-        }
-
         // Iterate through all variants of the function
         QoreFunctionIterator vit(*func);
         while (vit.next()) {
-            const AbstractQoreFunctionVariant* variant = vit.getVariant();
-            UserVariantBase* uvb = const_cast<AbstractQoreFunctionVariant*>(variant)->getUserVariantBase();
-            if (!uvb || !uvb->hasBody()) {
-                continue;
-            }
-
-            // Eagerly compile to IR/JIT as requested
-            uvb->eagerlyCompileForExecMode(func->getName(), exec_mode);
+            eagerlyCompileVariant(pgm, vit.getVariant(), func->getName(), exec_mode,
+                raise_on_failure && !func->getModuleName());
         }
     }
 
-    // Eagerly compile class methods for user classes defined in this parse context.
-    // Module-imported classes (from_module non-empty) are skipped here. The HttpServerHttp3Stress
+    // Eagerly compile the methods of the user classes that this Program declared (the source Program of a class that
+    // a module declared is the module's Program, also when another Program imports it).  The HttpServerHttp3Stress
     // timeout problem was investigated extensively (9-second CPU vs 120-second wall-clock) and
     // determined to be caused by lock contention in the polling loop itself, not method compilation
     // overhead. Eager compilation of class methods improves performance for methods that reach
@@ -3520,9 +3547,10 @@ static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exe
             continue;
         }
         qore_class_private* qcp = qore_class_private::get(*qc);
-        if (qcp->sys || !qcp->from_module.empty()) {
+        if (qcp->sys || !qcp->declaredBy(pgm)) {
             continue;
         }
+        const bool raise_class_failure = raise_on_failure && !qcp->getModuleName();
 
         // Non-static methods
         for (auto& kv : qcp->hm) {
@@ -3531,13 +3559,7 @@ static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exe
             MethodFunctionBase* mfb = mp->getFunction();
             QoreFunctionIterator vit(*mfb);
             while (vit.next()) {
-                const AbstractQoreFunctionVariant* av = vit.getVariant();
-                UserVariantBase* uvb =
-                    const_cast<AbstractQoreFunctionVariant*>(av)->getUserVariantBase();
-                if (!uvb || !uvb->hasBody()) {
-                    continue;
-                }
-                uvb->eagerlyCompileForExecMode(m->getName(), exec_mode);
+                eagerlyCompileVariant(pgm, vit.getVariant(), m->getName(), exec_mode, raise_class_failure);
             }
         }
 
@@ -3548,22 +3570,14 @@ static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exe
             MethodFunctionBase* mfb = mp->getFunction();
             QoreFunctionIterator vit(*mfb);
             while (vit.next()) {
-                const AbstractQoreFunctionVariant* av = vit.getVariant();
-                UserVariantBase* uvb =
-                    const_cast<AbstractQoreFunctionVariant*>(av)->getUserVariantBase();
-                if (!uvb || !uvb->hasBody()) {
-                    continue;
-                }
-                uvb->eagerlyCompileForExecMode(m->getName(), exec_mode);
+                eagerlyCompileVariant(pgm, vit.getVariant(), m->getName(), exec_mode, raise_class_failure);
             }
         }
     }
 
     // Recursively compile functions in child namespaces, skipping namespaces
     // imported from modules — their functions/methods belong to the module, not
-    // the program's own code, and eager-compiling the whole module namespace tree
-    // at parse-commit is impractically slow.  Module hot code promotes to native
-    // at runtime via the tiered threshold.
+    // the program's own code; the module's Program lowers them when it is committed
     for (auto ni = ns->nsl.nsmap.begin(), ne = ns->nsl.nsmap.end(); ni != ne; ++ni) {
         QoreNamespace* child_ns = ni->second;
         if (child_ns) {
@@ -3571,7 +3585,7 @@ static void eagerlyCompileAllFunctions(qore_ns_private* ns, qore_exec_mode_t exe
             if (child_priv->imported) {
                 continue;
             }
-            eagerlyCompileAllFunctions(child_priv, exec_mode);
+            eagerlyCompileAllFunctions(pgm, child_priv, exec_mode, raise_on_failure);
         }
     }
 }
@@ -3712,8 +3726,14 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 // via the execution-count promotion path.  Compiling everything up
                 // front floods the background compile queue and stalls program
                 // teardown, so it is intentionally avoided (see eagerlyCompileForExecMode).
-                qore_root_ns_private* root_ns_priv = qore_root_ns_private::get(*RootNS);
-                eagerlyCompileAllFunctions(root_ns_priv, exec_mode);
+                // The code of a user module is not lowered here but on its first call (see the AST tier of
+                // UserVariantBase::evalTiered(); qore#5719), so that loading a module does not lower the code that
+                // never runs; so the compiler (qcc) does not lower it at commit either, and the code it generates does
+                // not change
+                if (!qore_program_is_module_inline(pgm)) {
+                    qore_root_ns_private* root_ns_priv = qore_root_ns_private::get(*RootNS);
+                    eagerlyCompileAllFunctions(pgm, root_ns_priv, exec_mode, true);
+                }
             }
 
             rc = 0;
