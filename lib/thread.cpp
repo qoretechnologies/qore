@@ -20710,23 +20710,21 @@ QoreHashNode* qore_make_thread_cancel_info(const qore_cancel_scope* scope, const
     ReferenceHolder<QoreHashNode> h(typed ? new QoreHashNode(hashdeclThreadCancelInfo, nullptr)
         : new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
+    // the reason and the ID of a scope are only given to the code of the Program that created it
+    QoreValue scope_id;
     if (scope) {
-        ph->setKeyValueIntern("source", new QoreStringNode("scope"));
-        // the reason and the ID of a scope are only given to the code of the Program that created it
         if (full) {
             reason = scope->getRequestReason();
-            ph->setKeyValueIntern("scope_id", scope->getId());
+            scope_id = scope->getId();
         } else {
             reason = nullptr;
         }
-        ph->setKeyValueIntern("expired", scope->isExpired());
-    } else {
-        ph->setKeyValueIntern("source", new QoreStringNode("thread"));
-        ph->setKeyValueIntern("expired", false);
     }
-    if (reason) {
-        ph->setKeyValueIntern("reason", reason->stringRefSelf());
-    }
+    // every key of ThreadCancelInfo, also in the untyped hash, so that both have the same keys
+    ph->setKeyValueIntern("source", new QoreStringNode(scope ? "scope" : "thread"));
+    ph->setKeyValueIntern("reason", reason ? reason->stringRefSelf() : nullptr);
+    ph->setKeyValueIntern("scope_id", scope_id);
+    ph->setKeyValueIntern("expired", scope ? scope->isExpired() : false);
     ph->setKeyValueIntern("tid", static_cast<int64>(tid));
     return h.release();
 }

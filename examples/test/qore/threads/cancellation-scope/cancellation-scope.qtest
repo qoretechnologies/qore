@@ -27,8 +27,9 @@ class CancellationScopeTest inherits QUnit::Test {
                 "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,untyped:True,short:False,no-arg:False,forged:True:False,"
                 "again:THREAD-CANCELLED/scope/own reason/requested,tc:True,info:scope:True,released:none,"
                 "tc-after:False,info-after:null,state:False:True:False,cancel-released:False,deadline:null",
-            "generic handler": "thread:THREAD-CANCELLED:-1:null:external reason,info:hash<ThreadCancelInfo>,"
-                "scope:THREAD-CANCELLED:-1:null:scope reason,own:True,after:none",
+            "generic handler": "thread:THREAD-CANCELLED:-1:null:external reason:source/reason/scope_id/expired/tid,info:hash<ThreadCancelInfo>:expired/reason/scope_id/source/tid,"
+                "scope:THREAD-CANCELLED:-1:null:scope reason:source/reason/scope_id/expired/tid,own:True,after:none,"
+                "noreason:THREAD-CANCELLED:-1:null:-:source/reason/scope_id/expired/tid",
             "at once": "THREAD-CANCELLED/scope/-/expired:True:True,THREAD-CANCELLED/scope/-/expired:True:True,"
                 "THREAD-CANCELLED/scope/-/expired:True:True",
             "deadline fire": Option::HAVE_LIBRARY_DEBUGGING

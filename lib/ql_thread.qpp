@@ -1615,7 +1615,8 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
 }
 
 //! Returns the cancellation request that the next cancellation check point of the current thread would raise as \c THREAD-CANCELLED
-/** The request is the same as the \c arg of the \c THREAD-CANCELLED exception that it raises: an external request
+/** The request is the one that the \c arg of the \c THREAD-CANCELLED exception that it raises gives, with the same keys
+    (the \c arg is an untyped hash with them): an external request
     (@ref Qore::cancel_thread() "cancel_thread()") is given before the request of a
     @ref Qore::Thread::CancellationScope "CancellationScope", and of several requested scopes the outermost.  As for
     @ref Qore::thread_cancelled() "thread_cancelled()", an active deferral does not change the result, and a sandbox

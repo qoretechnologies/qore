@@ -319,7 +319,8 @@ sub basic() {
 }
 
 #! what a handler of any exception sees for a cancellation, as handlers that read the HTTP status of an error do:
-#! "<err>:<status_code ?? -1>:<body>:<reason>" (qore#8313: an unknown key of a hashdecl argument raised INVALID-MEMBER)
+#! "<err>:<status_code ?? -1>:<body>:<reason>:<keys of the argument>" (qore#8313: an unknown key of a hashdecl argument
+#! raised INVALID-MEMBER)
 string sub generic_handler(code c) {
     try {
         c();
@@ -327,7 +328,7 @@ string sub generic_handler(code c) {
     } catch (hash<ExceptionInfo> ex) {
         int code = ex.arg.status_code ?? -1;
         *string body = ex.arg.body;
-        return sprintf("%s:%d:%y:%s", ex.err, code, body, ex.arg.reason ?? "-");
+        return sprintf("%s:%d:%y:%s:%s", ex.err, code, body, ex.arg.reason ?? "-", ex.arg.keys().join("/"));
     }
 }
 
@@ -342,19 +343,24 @@ sub generic() {
             # an external request that cancels a blocking wait, as it cancels a blocking read of a client
             to_main.push(True);
             l += "thread:" + generic_handler(sub () { from_main.get(Timeout); });
-            # the request is still pending, and thread_cancel_info() still returns a hash<ThreadCancelInfo>
-            l += "info:" + thread_cancel_info().fullType();
+            # the request is still pending, and thread_cancel_info() still returns a hash<ThreadCancelInfo>, with the
+            # keys of the argument
+            l += "info:" + thread_cancel_info().fullType() + ":" + sort(thread_cancel_info().keys()).join("/");
             clear_thread_cancel();
             # the request of a scope
             {
                 CancellationScope s(NOTHING, "scope reason");
                 s.cancel();
                 l += "scope:" + generic_handler(\cp());
-                # the handler's view is also that of the scope's own exception
+                # the request is sticky: the next exception is the scope's own exception
                 l += sprintf("own:%y", s.isOwn(ex_at_cp()));
                 s.release();
             }
             l += "after:" + at_cp();
+            # an external request without a reason
+            to_main.push(True);
+            l += "noreason:" + generic_handler(sub () { from_main.get(Timeout); });
+            clear_thread_cancel();
         } catch (hash<ExceptionInfo> ex) {
             l += sprintf("EXCEPTION:%s: %s", ex.err, ex.desc);
         }
@@ -362,6 +368,8 @@ sub generic() {
     }();
     to_main.get(Timeout);
     cancel_thread(tid, "external reason");
+    to_main.get(Timeout);
+    cancel_thread(tid);
     out("generic handler", res.get(Timeout));
 }
 
