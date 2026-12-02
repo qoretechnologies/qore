@@ -17078,11 +17078,13 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
       generic call path would apply nothing of it (no creator restrictions, no sandbox provenance); and the thread's
       call Program context is that Program or none, with no call on behalf of another Program pending
       (runtime_call_context_is_plain()), so that the generic path's ProgramCallContextHelper would change nothing;
-    - the function runs in the caller's Program, or in a module's Program (module lifetime, known once a call from
-      another Program took a reference to it), whose code stays without a reference to it, so that the checks, which
-      read the variant's signature, are all made before any Program is entered, without a reference to it, and a miss
-      leaves no trace (entering a Program runs its thread entry handlers and charges a sandbox's budgets): a function
-      of another Program, which can be deleted, takes the generic call path;
+    - the function runs in the caller's Program, which the running thread holds a count of, or in a module's Program
+      (module lifetime, known once a call from another Program took a reference to it), which the call holds
+      (QoreNativeCallProgramPin) before it reads anything of the variant's code or signature, as module lifetime
+      stays active while the module cleanup deletes the Programs of the modules (qore#8241); the checks are all made
+      before any Program is entered, so that a miss leaves no trace (entering a Program runs its thread entry handlers
+      and charges a sandbox's budgets): a function of another Program, which can be deleted, takes the generic call
+      path;
     - the callee's Program is not being deleted, the variant does not run in another Program
       (UserVariantBase::fastCallBlocked()), and no debugger is attached to the Program (qore_rt_debugger_attached()).
 
