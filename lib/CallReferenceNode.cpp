@@ -80,7 +80,49 @@ void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref
     call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);
 }
 
+static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenceNode* ref,
+        const QoreProgram* code_pgm);
+
+//! tags a call reference or closure for the host attestation's walk (qore#8257); see QoreSandboxContext::attest_untrusted
+[[gnu::noinline, gnu::cold]] static void qore_tag_call_reference_attest_untrusted(const ResolvedCallReferenceNode* ref) {
+    auto& registry = call_reference_provenance_registry();
+    // the context that the reference's construction recorded, if any: only the constructing thread adds or changes it
+    if (call_reference_provenance_count.load(std::memory_order_relaxed)) {
+        std::unique_lock<std::shared_mutex> lock(registry.mutex);
+        auto i = registry.contexts.find(ref);
+        if (i != registry.contexts.end()) {
+            i->second->attest_untrusted = true;
+            return;
+        }
+    }
+    // a context that carries nothing but the tag: it restricts nothing and is governed by no manager
+    std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false, false,
+        QoreSandboxContext::ModuleCleanupFlagsOnly::Flags));
+    context->reference = true;
+    context->attest_untrusted = true;
+    std::unique_lock<std::shared_mutex> lock(registry.mutex);
+    registry.contexts.emplace(ref, context.get());
+    context.release();
+    call_reference_provenance_count.fetch_add(1, std::memory_order_relaxed);
+}
+
 void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm) {
+    qore_capture_call_reference_origin_intern(ref, code_pgm);
+    // the host attestation (qore#8257): a reference or closure to code of a Program that is not a module's and that
+    // is not untrusted itself (whose frame would show when it runs) records that untrusted code created it, or code
+    // on a thread whose chain origin is not clean (a thread or work that untrusted code may have started), so that
+    // the code that calls it later is not attested; only once restricted or sandboxed code ever existed in the
+    // process, which no untrusted creator can precede
+    if ((qore_program_restrictions_seen.load(std::memory_order_relaxed)
+                || qore_sandboxed_code_present.load(std::memory_order_relaxed))
+            && code_pgm && !qore_program_is_module_inline(code_pgm) && !qore_program_code_is_untrusted(code_pgm)
+            && (qore_calling_code_is_untrusted() || qore_thread_chain_origin_not_clean())) {
+        qore_tag_call_reference_attest_untrusted(ref);
+    }
+}
+
+static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenceNode* ref,
+        const QoreProgram* code_pgm) {
     // only a reference whose code runs where the creating code is not on the stack records anything, and then only
     // for restricted creating code
     QoreParseOptions origin = qore_creation_origin_for(code_pgm);
@@ -3345,8 +3387,52 @@ const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQ
     return static_cast<const AbstractCallReferenceNode*>(callback)->getSandboxBoundCallback();
 }
 
+//! returns true if the call reference carries the host attestation's tag (qore#8257)
+static bool qore_call_reference_attest_tagged(const ResolvedCallReferenceNode* ref) {
+    QoreSandboxContext* context = qore_get_call_reference_provenance(ref);
+    if (!context) {
+        return false;
+    }
+    const bool rv = context->attest_untrusted;
+    context->deref();
+    return rv;
+}
+
+static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
+        bool trusted, ExceptionSink* xsink, bool& attest);
+
 ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
         ExceptionSink* xsink) {
+    // the host attestation's tag of the callback or of a binding that is unwrapped stays with the result
+    // (qore#8257): a binding never launders a callback that untrusted code supplied or that the host marked
+    bool attest = false;
+    ResolvedCallReferenceNode* rv = qore_bind_sandbox_call_intern(callback, trusted, xsink, attest);
+    if (!rv || !attest || qore_call_reference_attest_tagged(rv)) {
+        return rv;
+    }
+    // a binding that already existed (a capability registered again) is not changed: it is wrapped
+    if (!rv->is_unique()) {
+        ResolvedCallReferenceNode* wrapper = new SandboxBoundCallReference(rv, false);
+        rv->deref(xsink);
+        rv = wrapper;
+    }
+    qore_tag_call_reference_attest_untrusted(rv);
+    return rv;
+}
+
+ResolvedCallReferenceNode* qore_make_attest_untrusted_call(const ResolvedCallReferenceNode* callback) {
+    ResolvedCallReferenceNode* rv = new SandboxBoundCallReference(callback, false);
+    qore_tag_call_reference_attest_untrusted(rv);
+    return rv;
+}
+
+bool qore_call_reference_is_attest_untrusted(const ResolvedCallReferenceNode* ref) {
+    return qore_call_reference_attest_tagged(ref);
+}
+
+static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
+        bool trusted, ExceptionSink* xsink, bool& attest) {
+    attest = qore_call_reference_attest_tagged(callback);
     if (trusted) {
         // a capability is registered by trusted code only: restricted code, whatever policy barrier is active, fails
         // closed; code that a trusted (governed) sandbox governs is trusted (qore#7737)
@@ -3372,6 +3458,7 @@ ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNod
             if (!bound) {
                 break;
             }
+            attest = attest || qore_call_reference_attest_tagged(bound->getCallback());
             if (bound->isBuild()) {
                 xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a trusted build capability cannot be registered as "
                     "a system-policy callback");

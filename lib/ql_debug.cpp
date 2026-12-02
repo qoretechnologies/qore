@@ -29,6 +29,8 @@
 */
 
 #include <qore/Qore.h>
+#include <qore/QoreEmbedding.h>
+#include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreFuture.h>
@@ -41325,6 +41327,116 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     qore_sandbox_dbg_fail_next_budgets(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+namespace {
+//! a stack location of an external module, as the language modules push when their code calls Qore code (qore#8257)
+class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
+public:
+    const std::string& getCallName() const override {
+        static const std::string name("dbg-foreign-frame");
+        return name;
+    }
+    qore_call_t getCallType() const override {
+        return CT_BUILTIN;
+    }
+    const QoreProgramLocation& getLocation() const override {
+        return loc_builtin;
+    }
+};
+}
+
+//! Calls code with a stack location of an external module on the stack (qore#8257)
+/** Tests that the host attestation fails closed while foreign-language code is on the thread's stack
+*/
+static QoreValue f_dbg_attest_call_with_external_frame(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    DbgForeignStackLocation loc;
+    return call->invoke(nullptr, xsink);
+}
+
+//! Calls code with a foreign-runtime frame of the given defining Program, or of an unknown one (qore#8257)
+static QoreValue f_dbg_attest_call_with_foreign_runtime_frame(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    QoreObject* pobj = get_param_value(params, 1).getType() == NT_OBJECT
+        ? get_param_value(params, 1).get<QoreObject>() : nullptr;
+    ReferenceHolder<QoreProgram> pgm(pobj
+        ? static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink)) : nullptr, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreForeignRuntimeFrameHelper frame(*pgm);
+    return call->invoke(nullptr, xsink);
+}
+
+namespace {
+struct DbgEmbedderThreadArg {
+    const ResolvedCallReferenceNode* call;
+    bool mark;
+    int register_rc = -1;
+    int mark_rc = -1;
+    int mark_after_rc = -1;
+    QoreValue result;
+    std::string error;
+};
+
+extern "C" void* dbg_embedder_thread(void* arg) {
+    DbgEmbedderThreadArg* a = static_cast<DbgEmbedderThreadArg*>(arg);
+    a->register_rc = q_register_foreign_thread();
+    if (a->register_rc != QFT_OK) {
+        return nullptr;
+    }
+    if (a->mark) {
+        a->mark_rc = qore_embedder_mark_thread_clean();
+    }
+    {
+        ExceptionSink xsink;
+        a->result = a->call->invoke(nullptr, &xsink);
+        if (xsink) {
+            QoreValue err = xsink.getExceptionErr();
+            a->error = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str() : "exception";
+            xsink.clear();
+        }
+        // Qore code has run on the thread: it can no longer be marked clean
+        a->mark_after_rc = qore_embedder_mark_thread_clean();
+        a->result.discard(&xsink);
+        xsink.clear();
+    }
+    q_deregister_foreign_thread();
+    return nullptr;
+}
+}
+
+//! Runs code on a new native thread of the "embedding application", registered as a foreign thread, optionally
+//! marked clean before any Qore code runs on it (qore_embedder_mark_thread_clean(); qore#8257)
+/** Returns a hash: \c register_rc, \c mark_rc (of the call before any Qore code ran, if \a mark), \c mark_after_rc
+    (of a second call after the code ran), \c result (the code's return value if it is a string or bool) and \c error
+*/
+static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    DbgEmbedderThreadArg a;
+    a.call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    a.mark = get_param_value(params, 1).getAsBool();
+    pthread_t t;
+    if (pthread_create(&t, nullptr, dbg_embedder_thread, &a)) {
+        xsink->raiseException("DBG-ERROR", "cannot create a thread");
+        return QoreValue();
+    }
+    pthread_join(t, nullptr);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("register_rc", a.register_rc, xsink);
+    h->setKeyValue("mark_rc", a.mark_rc, xsink);
+    h->setKeyValue("mark_after_rc", a.mark_after_rc, xsink);
+    h->setKeyValue("result", a.result.getType() == NT_BOOLEAN ? QoreValue(a.result.getAsBool()) : QoreValue(), xsink);
+    h->setKeyValue("error", a.error.empty() ? QoreValue() : QoreValue(new QoreStringNode(a.error)), xsink);
+    return h.release();
+}
+
+//! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
+static QoreValue f_dbg_attest_mark_current_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_embedder_mark_thread_clean();
+}
+
 //! Makes the next count resolutions of the sandbox that governs the thread fail as if no memory could be allocated
 /** Tests that code that marks what trusted code creates as shared fails closed (qore#6843)
 */
@@ -42234,6 +42346,16 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_attest_call_with_external_frame", f_dbg_attest_call_with_external_frame,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_attest_call_with_foreign_runtime_frame", f_dbg_attest_call_with_foreign_runtime_frame,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "defining_pgm");
+    qns.addBuiltinVariant("dbg_attest_embedder_thread", f_dbg_attest_embedder_thread,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
+    qns.addBuiltinVariant("dbg_attest_mark_current_thread_clean", f_dbg_attest_mark_current_thread_clean,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");

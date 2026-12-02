@@ -49,6 +49,7 @@ class RuntimeConfig;
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/QoreSandboxManager.h"
+#include "qore/intern/QoreChainOrigin.h"
 
 #ifndef QORE_THREAD_STACK_SIZE
 #define QORE_THREAD_STACK_SIZE 1024*512
@@ -1950,6 +1951,25 @@ public:
         work that code hands off acts for the application that the code acted for when it handed it off
     */
     qore_program_id_t app_id = 0;
+    //! The origin of the call chain of the capturing code, for work that the context continues (qore#8257)
+    /** Set by the captures of work (a ThreadPool task, an asynchronous I/O operation or timer) and applied with
+        QoreChainOriginScope where the work runs; QCO_UNKNOWN unless set (also before the first host attestation)
+    */
+    QoreChainOrigin chain_origin;
+    //! True for the provenance of a call reference or closure to code that is not a module's, created by untrusted
+    //! code or by code on a thread whose chain origin is not clean (qore#8257)
+    /** Counted only by the host attestation's walk of the call chain: it restricts nothing and is governed by no
+        manager, so the other rules that look at provenance frames are unaffected
+    */
+    bool attest_untrusted = false;
+
+    //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
+    //! the attestation treat it as no context
+    DLLLOCAL bool isAttestTagOnly() const {
+        return attest_untrusted && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
+            && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
+            && !program_creation.carries();
+    }
 };
 
 //! Makes the sandbox manager lookups of the current thread return a captured context while the object exists

@@ -1587,6 +1587,11 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Fail-Closed Attestation of the Host Context
+    Host services check with @ref Qore::HostAttestation "HostAttestation" that the code that calls them runs for the
+    host, not for restricted code reaching them through modules, threads or callbacks
+    (<a href="https://github.com/qoretechnologies/qore/issues/8257">issue 8257</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its

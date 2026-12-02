@@ -2754,6 +2754,12 @@ public:
     //! true once \c module_name is set
     std::atomic<bool> module_name_set{false};
 
+    //! bit k is set if the Program is in the allowed set of the host attestation with the index k (qore#8257)
+    /** Set once when an attestation is created and never cleared: the indices are never reused, so a bit of an
+        attestation that was destroyed is inert
+    */
+    std::atomic<uint64_t> attestation_mask{0};
+
     //! Returns the block of an AOT closure at the given location, which the debugger's events of the debug IR of the
     //! closure are given with, as the entry block of an AOT function (#5795)
     /** Made and registered once per location, and owned by the Program, as the closure functions of AOT code are made
