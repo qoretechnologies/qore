@@ -350,8 +350,9 @@ public:
         The stream reservation of the caller on @a conn is handed over: when a transitional connection is replaced,
         this call releases its reservation, and the caller owns the reservation of the concrete connection instead
         (with @a reserve_stream) or none; a connection that needs no morphing keeps the caller's reservation, as does
-        a transitional connection that fails (@c nullptr returned), whose reservation the caller releases
-        (qore#7309).
+        a transitional connection that fails (@c nullptr returned), whose reservation the caller releases.  With
+        @a reserve_stream, the hand-over fails with @c HTTPCLIENT-STATE-ERROR if the concrete connection accepts no
+        request (it is closed or draining), so that a connection is returned with a reservation only (qore#7309).
         @param xsink for exception handling
 
         @return the connection to use from now on, with one reference owned by the

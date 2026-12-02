@@ -168,12 +168,14 @@ public:
         @ref releaseStreamReservation: after the submit of its request returns, whether the submit succeeded or
         failed (a submitted request is counted as an active stream of the connection before the submit returns), or
         when it abandons the request without submitting it.  No submit function releases a reservation (qore#7309):
+        - the submit succeeds: the code that took the reservation releases it after the submit returns
+        - the submit fails: the code that took the reservation releases it after the submit returns
+        - the request is abandoned before it is submitted: the code that took the reservation releases it
+        - the reservation is handed over (ex: @ref HttpClientConnectionManagerBase::finalizeAsyncConnection): the code
+          that it is handed over to releases it
 
-        |!Event|!Who releases the reservation
-        |the submit succeeds|the code that took the reservation, after the submit returns
-        |the submit fails|the code that took the reservation, after the submit returns
-        |the request is abandoned before it is submitted|the code that took the reservation
-        |the reservation is handed over (ex: @ref HttpClientConnectionManagerBase::finalizeAsyncConnection)|the code that the reservation is handed over to
+        The library's own callers release it with this method directly, not through the virtual
+        HttpClientConnectionManagerBase::releaseConnection(), which does the same.
 
         Compares @ref getActiveStreamCount + @ref pending_stream_count
         against @ref getMaxConcurrentStreams under @ref reserve_lock —

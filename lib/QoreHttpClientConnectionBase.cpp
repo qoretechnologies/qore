@@ -301,6 +301,8 @@ int64_t HttpClientConnectionBase::submitRequestWithAction(const char* method, co
 QoreHashNode* HttpClientConnectionBase::submitRequestStreamingSend(const char* method, const char* path,
         const QoreHashNode* headers, bool streaming_recv,
         QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink) {
+    // the submit takes the pending streaming-send slot of the caller's reservation whatever its result (qore#7309)
+    qore_http_client_connection_base_ops(this).releasePendingStreamingSend();
     xsink->raiseException("HTTPCLIENT-NOT-IMPLEMENTED",
         "submitRequestStreamingSend not implemented on this connection class");
     return nullptr;

@@ -1172,6 +1172,10 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
     bool neg_evicted = false;
     // true if the concrete connection was swapped into the pool of a retired manager (qore#7741)
     bool retired_swap = false;
+    // true if the caller's stream of the concrete connection is reserved, as requested with reserve_stream: the
+    // reservation is refused by a connection that is closed, draining or closing for its idle timeout, which a new
+    // connection can be already (its close notification has run, or the server sent GOAWAY right after SETTINGS)
+    bool reserved = false;
     {
         std::unique_lock<std::shared_mutex> wl(b->pool_lock_);
         auto it = b->pool_.find(key);
@@ -1209,11 +1213,18 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
                 1u << static_cast<unsigned>(concrete_raw->getProtocol()),
                 std::memory_order_release);
             if (reserve_stream) {
-                // cannot fail: a freshly-adopted connection has no streams yet
-                (void)concrete_raw->tryReserveStream(false);
+                // a freshly-adopted connection has no streams yet, but it can already accept no request
+                reserved = concrete_raw->tryReserveStream(false);
             }
         }
     }
+    if (!swapped && reserve_stream) {
+        // the concrete connection is not pooled; it can be closed already (neg_evicted)
+        reserved = concrete_raw->tryReserveStream(false);
+    }
+    // the hand-over fails if the requested reservation was refused: the caller keeps its reservation of the
+    // transitional connection, which it releases as for any failed hand-over (qore#7309)
+    bool failed = reserve_stream && !reserved;
 
     if (retired_swap) {
         concrete_raw->setIdleTimeoutHook(1);
@@ -1224,8 +1235,11 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
     // drops itself) and, when it was still pooled, the pool's, dropped below.
     // The caller's reservation is handed over here: it owns the one reserved on
     // the concrete connection above (with reserve_stream), or none, and does not
-    // release the transitional connection's (qore#7309)
-    neg->releaseStreamReservation();
+    // release the transitional connection's (qore#7309).  A failed hand-over
+    // leaves it to the caller.
+    if (!failed) {
+        neg->releaseStreamReservation();
+    }
 
     // The transitional connection left the pool here (swapped or neg_evicted): a close notification that it sends
     // later must not reach the manager, as it would queue its pointer for a connection that is no longer pooled, and
@@ -1240,6 +1254,11 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
         // connection it no longer holds.
         // (the caller's reference was taken above, under the pool lock)
         neg->deref(xsink);
+        if (failed) {
+            // the caller's reference to the concrete connection, which stays pooled until its close notification
+            // removes it
+            concrete_raw->deref(xsink);
+        }
     } else {
         // Either the transitional connection was evicted while ALPN was in flight (a racing closeAll(), max-age
         // eviction or closeAndEvict(), each of which already dropped the pool's reference), or it was removed above
@@ -1247,17 +1266,22 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
         // pool's reference is dropped here.  The concrete connection never enters the pool, so it is closed when the
         // caller derefs it; one whose notification has been sent is closed already, and the caller's request on it
         // fails with the connection's error.  The holder's reference becomes the caller's.
-        if (reserve_stream) {
-            // cannot fail: a freshly-adopted connection has no streams yet
-            (void)concrete_raw->tryReserveStream(false);
-        }
         // the caller's connection can outlive this manager, so it must not send its close notification here
         concrete_raw->setManager(nullptr);
-        concrete.release();
+        if (!failed) {
+            concrete.release();
+        }
         if (neg_evicted) {
             // the reference of the pool to the transitional connection, removed above
             neg->deref(xsink);
         }
+    }
+    if (failed) {
+        // the holder releases a concrete connection that was not pooled
+        xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot submit a request on the connection to %s:%d: the "
+            "connection that its ALPN negotiation handed over to accepts no request (it is closed or draining)",
+            neg->getTargetHost(), neg->getTargetPort());
+        return nullptr;
     }
     return concrete_raw;
 }

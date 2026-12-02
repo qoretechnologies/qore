@@ -674,28 +674,28 @@ public class HttpClientStreamHandle {
     }
 
     #! Ends a submission started on this stream
-    /** Called when a submission ends, whatever its result.  A stream cancelled during a submission that recorded no
-        stream ID (the submission failed or was refused) has its reservation released here, as @ref cancel() left it to
-        the submitting thread.
+    /** Called when a submission ends, whatever its result.  A submission that recorded no stream ID (it failed, was
+        refused, or its wait for the connection ended) returns the stream to @ref HttpClientStreamState::Pending
+        "Pending", so that it can be used again; this is done in the same critical section that ends the submission,
+        so that another request cannot take the stream before the submission has ended (qore#7309).  A stream
+        cancelled during such a submission stays cancelled, and its reservation is released here, as @ref cancel() left
+        it to the submitting thread.
     */
     private endSubmission() {
         bool release;
         {
             AutoLock al(lock);
             submitting = False;
-            release = state == HttpClientStreamState::Cancelled && !exists stream_id && takeReservationLocked();
+            if (!exists stream_id) {
+                if (state == HttpClientStreamState::Open) {
+                    state = HttpClientStreamState::Pending;
+                } else if (state == HttpClientStreamState::Cancelled) {
+                    release = takeReservationLocked();
+                }
+            }
         }
         if (release) {
             conn.releaseStreamReservation();
-        }
-    }
-
-    #! Returns a stream whose request was not submitted to @ref HttpClientStreamState::Pending "Pending", so that it can
-    #! be used again; a stream cancelled meanwhile stays cancelled
-    private setPendingIfOpen() {
-        AutoLock al(lock);
-        if (state == HttpClientStreamState::Open) {
-            state = HttpClientStreamState::Pending;
         }
     }
 
@@ -1016,19 +1016,11 @@ public class HttpClientStreamHandle {
                 ? (end_time - clock_get_monotonic_us() + 999) / 1000
                 : connect_timeout * 2;
             ready_wait_deadline_bound = deadline_bound;
-            bool ready;
-            try {
-                ready = remaining_ms > 0 && conn.waitForReady(timeout_ms: remaining_ms);
-            } catch (hash<ExceptionInfo> ex) {
-                # the stream can be used again; the reservation stays with it, as the connection error ends the
-                # request's use of the connection
-                setPendingIfOpen();
-                rethrow;
-            }
-            if (!ready) {
+            # a connection error ends the wait with an exception; the stream can be used again (see endSubmission()),
+            # and its reservation stays with it
+            if (remaining_ms <= 0 || !conn.waitForReady(timeout_ms: remaining_ms)) {
                 # the stream can be used again; its reservation is released, and the connection keeps connecting for
                 # other waiters (#6429, #6430)
-                setPendingIfOpen();
                 throwConnectWaitExpired(remaining_ms > 0 ? remaining_ms : 0);
             }
         }
@@ -1049,8 +1041,6 @@ public class HttpClientStreamHandle {
         try {
             submit_result = conn.submitRequest(method, path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
-            # a stream cancelled meanwhile stays cancelled
-            setPendingIfOpen();
             # the connection's submit releases no reservation, also when it fails (qore#7309)
             releaseReservationIfHeld();
             rethrow;
@@ -1151,12 +1141,6 @@ public class HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 throwConnectWaitExpired(ready_wait);
             }
         }
@@ -1181,12 +1165,6 @@ public class HttpClientStreamHandle {
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }
@@ -1236,12 +1214,6 @@ public class HttpClientStreamHandle {
         # if called from the async I/O thread, since the I/O thread drives the
         # connection to READY).  If the connection is not ready, throw immediately.
         if (!conn.isReady()) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             throw "HTTPCLIENT-NOT-READY",
                 "connection is not ready for async request; "
@@ -1268,12 +1240,6 @@ public class HttpClientStreamHandle {
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             checkSubmissionRefused(ex);
             rethrow;
@@ -1312,10 +1278,6 @@ public class HttpClientStreamHandle {
         on_exit endSubmission();
 
         if (!conn.isReady()) {
-            {
-                AutoLock al(lock);
-                state = HttpClientStreamState::Pending;
-            }
             releaseReservationIfHeld();
             throw "HTTPCLIENT-STATE-ERROR", "connection not ready; use submitAsync() or waitForReady()";
         }
@@ -1330,12 +1292,6 @@ public class HttpClientStreamHandle {
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }
@@ -1391,12 +1347,6 @@ public class HttpClientStreamHandle {
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                {
-                    AutoLock al(lock);
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
-                }
                 throwConnectWaitExpired(ready_wait);
             }
         }
@@ -1422,12 +1372,6 @@ public class HttpClientStreamHandle {
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            {
-                AutoLock al(lock);
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
-            }
             releaseReservationIfHeld();
             rethrow;
         }

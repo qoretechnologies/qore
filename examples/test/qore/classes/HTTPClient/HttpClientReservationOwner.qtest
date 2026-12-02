@@ -284,6 +284,8 @@ class HttpClientReservationOwnerTest inherits QUnit::Test {
 
     testSendRedirect() {
         run(False, sub (H2ProbeServer server, HTTPClient hc) {
+            # the connection is made ready without a request; the blocking send() submits on a ready connection
+            hc.connect();
             assertEq(1, hold(hc), "the other reservation");
             assertEq(204, hc.send(NOTHING, "GET", "/").status_code, "the redirected request is answered");
             assertEq(1, count(hc), "the requests released their reservations only");

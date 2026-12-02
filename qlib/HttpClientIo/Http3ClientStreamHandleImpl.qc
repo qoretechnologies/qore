@@ -254,10 +254,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (notifier) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -270,10 +266,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -311,10 +303,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
@@ -360,10 +348,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                 }
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
@@ -392,10 +376,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
             }
             releaseReservationIfHeld();
