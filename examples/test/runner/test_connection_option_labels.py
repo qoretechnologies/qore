@@ -11,7 +11,7 @@ OPTION = re.compile(r"<(?:ConnectionProvider::)?ConnectionOptionInfo>\s*\{|"
                     r"\bconnection_option_override\s*\([^,{}]+,\s*\{")
 TOKEN = re.compile(r'#[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[{}]', re.S)
 LITERAL = re.compile(r'\s*:\s*"([^"\\]*)"')
-OPTION_MESSAGE = re.compile(r"^connection\..*\.option\.[^.]+\.display_name$")
+OPTION_MESSAGE = re.compile(r"^(?:app\.[^.]+\.)?connection\.(?:.*\.)?option\.[^.]+\.display_name$")
 WORD = re.compile(r"Content-Type|[A-Za-z][A-Za-z0-9]*")
 # Product names and protocol terms can appear after the first word. Mixed-case
 # names (OAuth2, WebSocket) and uppercase acronyms are preserved automatically.

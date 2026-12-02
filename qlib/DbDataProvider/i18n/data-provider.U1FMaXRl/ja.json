@@ -8,7 +8,7 @@
           "message": "接続に使用する文字セット（例：utf8）"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "文字セット"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "プール内の最大接続数"
         },
         "app.U1FMaXRl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "最大プールサイズ"
         },
         "app.U1FMaXRl.connection.option.bWF4.short_desc": {
@@ -56,7 +56,7 @@
           "message": "プール内の最小接続数"
         },
         "app.U1FMaXRl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "最小プールサイズ"
         },
         "app.U1FMaXRl.connection.option.bWlu.short_desc": {
