@@ -1283,6 +1283,21 @@ public:
             const qore_class_private* member_class_ctx,
             ExceptionSink* xsink) const;
 
+    //! Reads the member as getReferencedMemberNoMethodResolvedPrehashed() does for a comparison with the value of
+    //! the bits \a bits (qore#8233)
+    /** The value is compared under the read lock without a reference, so that the comparison needs no reference of
+        its own when the value is identical to the other one: the same bits, not a float (whose NaN compares unequal
+        to itself) and not a value that a read evaluates (a weak reference or a reference); any other value is given
+        to the caller with a reference in \a value, as getReferencedMemberNoMethodResolvedPrehashed() gives it, also
+        the value of an accessor member
+
+        @return 1 if the member holds the value of \a bits (\a value is not set), 0 if \a value holds the member's
+        value with a reference, -1 if an exception was raised (the deleted object)
+    */
+    DLLLOCAL int compareMemberBitsResolvedPrehashed(const char* mem, size_t hash,
+            const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL int getLValueResolved(const char* key,
             const QoreMemberInfo& info,
             const qore_class_private* class_ctx, LValueHelper& lvh,

@@ -10518,6 +10518,222 @@ bool QoreIRToLLVM::findNativeLocalReads(const QoreIRFunction& func) {
     return true;
 }
 
+static bool qore_ir_is_restriction_epoch_call(const QoreMethod* method, const AbstractQoreFunctionVariant* variant,
+        int nargs);
+
+//! Returns true for a comparison that reads its operands without consuming them, and whose native code compares
+//! a borrowed operand as an owned one (see QoreIRToLLVM::findComparedMemberReads())
+static bool qore_ir_is_borrowing_comparison(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqHard:
+        case QoreIROpcode::NeHard:
+        case QoreIROpcode::EqAny:
+        case QoreIROpcode::NeAny:
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::NeInt:
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! Returns true for a constant instruction
+static bool qore_ir_is_constant_opcode(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::ConstInt:
+        case QoreIROpcode::ConstFloat:
+        case QoreIROpcode::ConstBool:
+        case QoreIROpcode::ConstBoolBoxed:
+        case QoreIROpcode::ConstNothing:
+        case QoreIROpcode::ConstNull:
+        case QoreIROpcode::ConstString:
+        case QoreIROpcode::ConstChar:
+        case QoreIROpcode::ConstEnum:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::findComparedMemberReads(const QoreIRFunction& func) {
+    fused_self_member_compares.clear();
+    fused_self_member_loads.clear();
+    shared_self_member_loads.clear();
+    compared_hash_member_reads.clear();
+    static constinit QoreEnvFlag disable_env("QORE_DISABLE_COMPARED_MEMBER_READS");
+    if (disable_env.get()) {
+        return true;
+    }
+    // the uses of each value, also those in the dedicated fields of instructions and in phis
+    std::unordered_map<uint32_t, uint32_t> uses;
+    size_t check_count = 0;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (!inst) {
+                continue;
+            }
+            if (!qore_ir_visit_value_operands(*inst, [&uses](QoreIRValue v) {
+                        if (v.isValid()) {
+                            ++uses[v.id];
+                        }
+                    }, &check_count, "LLVM compared member read analysis")) {
+                return false;
+            }
+        }
+    }
+    auto single_use = [&uses](const QoreIRValue& v) {
+        auto i = uses.find(v.id);
+        return i != uses.end() && i->second == 1;
+    };
+    // the self member site cache is the fused read's
+    const bool fuse_self_members = !QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE");
+    // the reads of self members that a later read shares
+    std::unordered_set<uint32_t> shared_sources;
+    // the class of a method (not a closure, nor the code of a try block lowered on its own, which have no variant),
+    // whose members are known
+    const MethodVariantBase* method_variant = fuse_self_members
+        ? dynamic_cast<const MethodVariantBase*>(func.source_variant) : nullptr;
+    const qore_class_private* lexical_cls = method_variant && dynamic_cast<const UserMethodVariant*>(method_variant)
+        ? method_variant->getClassPriv() : nullptr;
+    for (const auto& block : func.blocks) {
+        const auto& insts = block->instructions;
+        // the repeated reads of members of self: the first read of each member since the last instruction that ends
+        // the sharing, by the kind of read and the member's name
+        if (lexical_cls) {
+            std::unordered_map<std::string, uint32_t> last_reads;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                if (!(++check_count % 100) && qore_check_cancel(nullptr, "LLVM shared member read analysis")) {
+                    return false;
+                }
+                const QoreIRInstruction* inst = insts[i].get();
+                if (!inst) {
+                    continue;
+                }
+                if (inst->opcode == QoreIROpcode::LoadSelfMember && inst->result.isValid()) {
+                    const auto* sm = static_cast<const QoreIRSelfMemberInstruction*>(inst);
+                    // only a member that the class of the method declares, which every subclass declares too, so
+                    // that its read runs no member gate; and one that is no accessor member, whose read runs its
+                    // getter
+                    if (!lexical_cls->members.find(sm->member_name.c_str())
+                            || lexical_cls->findAccessorMember(sm->member_name.c_str())) {
+                        last_reads.clear();
+                        continue;
+                    }
+                    std::string key = (dot_eval_only_bases.count(inst->result.id) ? "c:" : "v:") + sm->member_name;
+                    auto last = last_reads.find(key);
+                    if (last != last_reads.end()) {
+                        // a later read shares the first one's value
+                        shared_self_member_loads.emplace(inst->result.id, last->second);
+                        shared_sources.insert(last->second);
+                        continue;
+                    }
+                    last_reads.emplace(std::move(key), inst->result.id);
+                    continue;
+                }
+                // what may run Qore code, raise, write or be a step of the debugger ends the sharing
+                bool keeps = qore_ir_is_constant_opcode(inst->opcode) || qore_ir_is_borrowing_comparison(inst->opcode)
+                    || inst->opcode == QoreIROpcode::ToBool || inst->opcode == QoreIROpcode::Not;
+                if (!keeps && inst->opcode == QoreIROpcode::LoadLocal) {
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                    keeps = !load->is_ref && !load->is_closure && !readsThroughReference(load->local);
+                } else if (!keeps && inst->opcode == QoreIROpcode::CallStaticDirect) {
+                    const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
+                    keeps = call->aot_string_consumer == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                        && qore_ir_is_restriction_epoch_call(call->method, call->variant,
+                            static_cast<int>(inst->operands.size()));
+                }
+                if (!keeps) {
+                    last_reads.clear();
+                }
+            }
+        }
+        // the position of the definition of each value of the block
+        std::unordered_map<uint32_t, size_t> positions;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (!(++check_count % 100) && qore_check_cancel(nullptr, "LLVM compared member read analysis")) {
+                return false;
+            }
+            const QoreIRInstruction* inst = insts[i].get();
+            if (!inst) {
+                continue;
+            }
+            if (inst->result.isValid()) {
+                positions[inst->result.id] = i;
+            }
+            if (!qore_ir_is_borrowing_comparison(inst->opcode) || inst->operands.size() != 2) {
+                continue;
+            }
+            // the read of a member of self immediately before a hard comparison, as its right operand
+            bool fused = false;
+            if (fuse_self_members && (inst->opcode == QoreIROpcode::EqHard || inst->opcode == QoreIROpcode::NeHard)
+                    && i && insts[i - 1] && insts[i - 1]->opcode == QoreIROpcode::LoadSelfMember
+                    && insts[i - 1]->result.isValid() && insts[i - 1]->result.id == inst->operands[1].id
+                    && inst->operands[0].id != inst->operands[1].id && single_use(inst->operands[1])
+                    && !shared_self_member_loads.count(inst->operands[1].id)
+                    && !shared_sources.count(inst->operands[1].id)) {
+                fused_self_member_compares.emplace(inst->result.id,
+                    static_cast<const QoreIRSelfMemberInstruction*>(insts[i - 1].get()));
+                fused_self_member_loads.insert(inst->operands[1].id);
+                fused = true;
+            }
+            // a constant-key read of a member of a hash in a local, used only by this comparison
+            for (const QoreIRValue& operand : inst->operands) {
+                auto pos = positions.find(operand.id);
+                if (pos == positions.end() || !single_use(operand)) {
+                    continue;
+                }
+                const QoreIRInstruction* read = insts[pos->second].get();
+                if (read->opcode != QoreIROpcode::HashKeyAccess || read->operands.size() != 1) {
+                    continue;
+                }
+                auto base_pos = positions.find(read->operands[0].id);
+                if (base_pos == positions.end() || insts[base_pos->second]->opcode != QoreIROpcode::LoadLocal) {
+                    continue;
+                }
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(insts[base_pos->second].get());
+                const void* key = reinterpret_cast<const void*>(load->local);
+                if (!load->local || load->is_closure || load->is_ref || readsThroughReference(load->local)
+                        || weak_assigned_locals.count(key) || usesReferenceFlag(key)) {
+                    continue;
+                }
+                // nothing between the read and the comparison runs Qore code or writes a local
+                bool safe = true;
+                for (size_t j = pos->second + 1; j < i; ++j) {
+                    const QoreIRInstruction* between = insts[j].get();
+                    if (!between) {
+                        continue;
+                    }
+                    if (between->opcode == QoreIROpcode::LoadLocal) {
+                        const auto* other = static_cast<const QoreIRLocalInstruction*>(between);
+                        if (!other->is_ref && !other->is_closure && !readsThroughReference(other->local)) {
+                            continue;
+                        }
+                    } else if (qore_ir_is_constant_opcode(between->opcode)) {
+                        continue;
+                    } else if (fused && j == i - 1) {
+                        // the fused read of the member of self, which the comparison makes
+                        continue;
+                    } else if (between->opcode == QoreIROpcode::CallStaticDirect) {
+                        const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(between);
+                        if (call->aot_string_consumer == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                                && qore_ir_is_restriction_epoch_call(call->method, call->variant,
+                                    static_cast<int>(between->operands.size()))) {
+                            continue;
+                        }
+                    }
+                    safe = false;
+                    break;
+                }
+                if (safe) {
+                    compared_hash_member_reads.insert(operand.id);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 #ifndef NDEBUG
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::assertNativeLocalReadsUnboxed() const {
@@ -20897,6 +21113,12 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
         if (!non_dot_eval_uses.count(id)) {
             dot_eval_only_bases.insert(id);
         }
+    }
+    // the reads of members that only a comparison uses and the repeated reads of members of self (qore#8233); after
+    // the weak-assigned locals and the DotEval-only bases are known
+    if (!findComparedMemberReads(func)) {
+        error = "cancelled during LLVM compared member read analysis";
+        return false;
     }
     static constinit QoreEnvFlag native_boolean_consumers_env("QORE_DISABLE_NATIVE_BOOLEAN_CONSUMERS");
     const bool native_boolean_consumers = !native_boolean_consumers_env.get();
@@ -35274,30 +35496,44 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         }
 
         // === Hard equality comparisons (with fast-path) ===
-        case QoreIROpcode::EqHard: {
+        case QoreIROpcode::EqHard:
+        case QoreIROpcode::NeHard:
+            if (auto fused = fused_self_member_compares.find(inst->result.id);
+                    fused != fused_self_member_compares.end()) {
+                // the right operand, a member of self, is read by the comparison (see findComparedMemberReads())
+                auto* lhs = getVal(inst->operands[0].id, error);
+                if (!lhs) {
+                    return false;
+                }
+                llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
+                llvm::ArrayType* cache_type = llvm::ArrayType::get(i64_type, QORE_SELF_MEMBER_SITE_CACHE_WORDS);
+                auto* cache = new llvm::GlobalVariable(module, cache_type, false, llvm::GlobalValue::InternalLinkage,
+                    llvm::ConstantAggregateZero::get(cache_type), "self_member_site_cache");
+                cache->setAlignment(llvm::Align(alignof(QoreSelfMemberSiteCache)));
+                auto helper = module.getOrInsertFunction("qore_rt_self_member_cached_hard_eq",
+                    llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, i64_type, i32_type, ptr_type}, false));
+                llvm::Value* result = builder->CreateCall(helper,
+                    {builder->CreateGlobalString(fused->second->member_name, "self_member_name"), cache, lhs_boxed,
+                     llvm::ConstantInt::get(i32_type, inst->opcode == QoreIROpcode::NeHard ? 1 : 0), xsink_arg});
+                values[inst->result.id] = result;
+                nanboxed_values.insert(inst->result.id);
+                // the exceptions of the read, raised where the read was
+                emitExceptionCheck(module, llvm_func, fused->second);
+                return true;
+            }
+            {
+            const bool is_eq = inst->opcode == QoreIROpcode::EqHard;
             auto* lhs = getVal(inst->operands[0].id, error);
             auto* rhs = getVal(inst->operands[1].id, error);
             if (!lhs || !rhs) { return false; }
             llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
             llvm::Value* rhs_boxed = boxValue(rhs, inst->operands[1].id);
-            llvm::Value* result = emitHardEqualityFastPath(true, inst, lhs_boxed, rhs_boxed,
+            llvm::Value* result = emitHardEqualityFastPath(is_eq, inst, lhs_boxed, rhs_boxed,
                     llvm_func, module);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             return true;
-        }
-        case QoreIROpcode::NeHard: {
-            auto* lhs = getVal(inst->operands[0].id, error);
-            auto* rhs = getVal(inst->operands[1].id, error);
-            if (!lhs || !rhs) { return false; }
-            llvm::Value* lhs_boxed = boxValue(lhs, inst->operands[0].id);
-            llvm::Value* rhs_boxed = boxValue(rhs, inst->operands[1].id);
-            llvm::Value* result = emitHardEqualityFastPath(false, inst, lhs_boxed, rhs_boxed,
-                    llvm_func, module);
-            values[inst->result.id] = result;
-            nanboxed_values.insert(inst->result.id);
-            return true;
-        }
+            }
 
         // === Dynamic bitwise/shift operations (with int fast-path) ===
         case QoreIROpcode::AndAny: {
@@ -38018,6 +38254,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             int hashdecl_member_slot = -1;
             bool hashdecl_base_assigned = false;
+            bool hashdecl_member_peek = false;
             if (aot_mode && !preserve_weak_result
                     && !QORE_ENV_IS_SET(
                         "QORE_DISABLE_AOT_HASHDECL_MEMBER_SLOT")) {
@@ -38048,6 +38285,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     if (hashdecl_member_slot > max_direct_hashdecl_member_slot) {
                         hashdecl_member_slot = -1;
                     }
+                    // a member that only a comparison reads, whose type admits no list or hash (so no weak
+                    // reference to one), is read without a reference (qore#8233)
+                    if (hashdecl_member_slot >= 0 && compared_hash_member_reads.count(inst->result.id)) {
+                        const HashDeclMemberInfo* member = typed_hash_decl_private::get(*hashdecl)
+                            ->findMember(hka_inst->key_name.c_str());
+                        const QoreTypeInfo* member_type = member ? member->getTypeInfo() : nullptr;
+                        hashdecl_member_peek = member && QoreTypeInfo::hasType(member_type)
+                            && !QoreTypeInfo::parseAcceptsBaseType(member_type, NT_HASH)
+                            && !QoreTypeInfo::parseAcceptsBaseType(member_type, NT_LIST);
+                    }
                     std::vector<QoreIRValue> assigned_values{
                         inst->operands[0]};
                     hashdecl_base_assigned =
@@ -38063,6 +38310,28 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         QoreTypeInfo::getName(base_type), hashdecl != nullptr,
                         hashdecl_member_slot, hashdecl_base_assigned);
                 }
+            }
+            if (hashdecl_member_peek) {
+                const char* helper_name = hashdecl_base_assigned
+                    ? "qore_rt_hashdecl_member_peek_slot"
+                    : "qore_rt_hashdecl_member_peek_slot_guarded";
+                const char* helper_throwing_name = hashdecl_base_assigned
+                    ? "qore_rt_hashdecl_member_peek_slot_throwing"
+                    : "qore_rt_hashdecl_member_peek_slot_guarded_throwing";
+                auto ft = llvm::FunctionType::get(i64_type, {i64_type, ptr_type, i32_type, i32_type, ptr_type},
+                    false);
+                auto helper = module.getOrInsertFunction(helper_name, ft);
+                auto helper_throwing = module.getOrInsertFunction(helper_throwing_name, ft);
+                values[inst->result.id] = emitMaybeInvoke(helper, helper_throwing,
+                    {base_boxed, key_const,
+                        llvm::ConstantInt::get(i32_type, static_cast<uint32_t>(hka_inst->key_name.size())),
+                        llvm::ConstantInt::get(i32_type, hashdecl_member_slot), xsink_arg},
+                    module, llvm_func, inst);
+                // borrowed from the hash that the local holds until the comparison (see findComparedMemberReads()):
+                // no cleanup
+                nanboxed_values.insert(inst->result.id);
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
             }
             if (hashdecl_member_slot >= 0) {
                 const char* helper_name = hashdecl_base_assigned
@@ -38415,6 +38684,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             return true;
         }
         case QoreIROpcode::LoadSelfMember: {
+            if (fused_self_member_loads.count(inst->result.id)) {
+                // read by the hard comparison that follows (see findComparedMemberReads())
+                return true;
+            }
+            if (auto shared = shared_self_member_loads.find(inst->result.id);
+                    shared != shared_self_member_loads.end()) {
+                // the value of the earlier read of the member, with a reference of its own (see
+                // findComparedMemberReads())
+                auto earlier = values.find(shared->second);
+                if (earlier != values.end() && earlier->second && nanboxed_values.count(shared->second)) {
+                    // a value of its own (not the earlier read's), whose cleanup is distinct from the earlier one's
+                    llvm::Value* result = builder->CreateCall(module.getOrInsertFunction("qore_rt_refself",
+                        llvm::FunctionType::get(i64_type, {i64_type}, false)), {earlier->second}, "shared_member");
+                    values[inst->result.id] = result;
+                    nanboxed_values.insert(inst->result.id);
+                    trackResultForCleanup(result, inst->result.id, llvm_func);
+                    return true;
+                }
+            }
             const auto* sminst = static_cast<const QoreIRSelfMemberInstruction*>(inst);
             llvm::Constant* name_const = builder->CreateGlobalString(sminst->member_name,
                     "self_member_name");
