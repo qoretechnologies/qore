@@ -2463,6 +2463,27 @@ llvm::Value* QoreIRToLLVM::emitCallTargetFastTest(const QoreIRExprInstruction* c
         llvm::Value* null_class = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
         return builder->CreateCall(fast, {target, null_class, null_class, builder->getTrue()});
     }
+    if (aot_mode && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK")) {
+        // an unqualified self call of a variant that is never called virtually (a private:internal one that is not
+        // abstract, or a final one: qore_ir_is_non_overridable_method_target()) calls that variant on an object of
+        // any class, as SelfFunctionCallNode::evalImpl() does: self, which the function's class or a subclass of it
+        // is the class of, needs no other check than that it has not been deleted, which a check after the arguments
+        // makes as well (qore#8233)
+        QoreValue call_val;
+        std::memcpy(&call_val, &call_bits, sizeof(call_val));
+        const AbstractQoreNode* node = call_val.hasNode() ? call_val.getInternalNode() : nullptr;
+        if (node && node->getType() == NT_SELF_CALL) {
+            const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
+            if (self_call->hasSingleName() && !self_call->isAbstractCall() && !self_call->isCopyCall()
+                    && self_call->getMethod() && self_call->getVariant()
+                    && qore_ir_is_non_overridable_method_target(nullptr, self_call->getVariant())) {
+                auto fast = module.getOrInsertFunction("qore_rt_call_target_is_valid_object",
+                    llvm::FunctionType::get(i1_type, {i64_type, ptr_type, ptr_type, i1_type}, false));
+                llvm::Value* null_class = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+                return builder->CreateCall(fast, {target, null_class, null_class, builder->getTrue()});
+            }
+        }
+    }
     if (aot_mode) {
         // the classes of the method are those of the running program: the call's slot gives them
         int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getExprSlot(call_bits);
