@@ -12001,6 +12001,48 @@ static bool qore_immediate_caller_pgm_restricted(const QoreProgram* pgm, bool fo
     return qore_program_code_is_untrusted(pgm);
 }
 
+bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
+    assert(ctx);
+    // the in-module domain only marks the Programs of modules
+    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        & ~QoreParseOptions(QDOM_IN_MODULE);
+    return ctx->restricted || !!(ctx->origin_restrictions & restricting) || ctx->origin_sandboxed
+        || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
+}
+
+void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
+    facts = QoreThreadOriginFacts();
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+        & ~QoreParseOptions(QDOM_IN_MODULE);
+    // not what the thread had when a module initialization barrier was set: the code that loads library code is not
+    // the caller of its initialization (see qore_caller_sandbox_state_intern())
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+        if (!ctx) {
+            continue;
+        }
+        if (mib && (ctx == mib->sandbox_context || ctx == mib->inherited_sandbox_context)) {
+            facts.under_barrier = true;
+            continue;
+        }
+        if (qore_sandbox_context_is_untrusted(ctx)) {
+            facts.untrusted_context = true;
+        }
+    }
+    QoreParseOptions restrictions = td->thread_caller_restrictions & restricting;
+    if (mib) {
+        if (restrictions) {
+            facts.under_barrier = true;
+        }
+    } else {
+        facts.caller_restrictions = restrictions;
+    }
+}
+
 int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     info = QoreImmediateCallerInfo();
     ThreadData* td = thread_data.get();
@@ -12161,27 +12203,16 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     for (size_t i = 0; i <= j && !restricted; ++i) {
         restricted = tainted[i] != 0;
     }
-    // nor do they run for restricted code that started the thread (the sandbox that the thread inherited) or whose
-    // operation or task the thread continues (the thread's sandbox context): every frame of the thread runs for that
-    // code, which is below the start of the thread or of the work, where the walk stops (qore#8256); not the contexts
-    // that the thread had when a module initialization barrier was set, as for the restrictions of the calling code
-    if (!restricted) {
-        const ThreadData::ModuleInitBarrier* cmib = qore_get_caller_module_init_barrier(td);
-        for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
-            if (ctx && !(cmib && (ctx == cmib->sandbox_context || ctx == cmib->inherited_sandbox_context))
-                    && qore_sandbox_context_is_restricted(ctx)) {
-                restricted = true;
-                break;
-            }
-        }
-        // and the functional-domain restrictions of the code that started the thread or submitted the work that it
-        // runs (ThreadData::thread_caller_restrictions), which a restricted Program without a sandbox gives the
-        // thread instead of a sandbox context; the in-module domain only marks the Programs of modules
-        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
-            & ~QoreParseOptions(QDOM_IN_MODULE);
-        if (!restricted && !cmib && !!(td->thread_caller_restrictions & restricting)) {
-            restricted = true;
-        }
+    // nor, for an immediate caller that is not library module code, do they run for code that is not trusted that
+    // started the thread or submitted the work that it runs, below the start of the thread or of the work, where the
+    // walk stops (qore#8256): the thread's sandbox contexts and the restrictions of that code.  Library module code
+    // is the same code whatever thread it runs on, as when it is called synchronously by restricted code: the answer
+    // is per frame (a library-to-library handover, such as a grant of HttpClientCreatorProof, works in a thread or a
+    // task of a tenant as it does in the tenant's own calls)
+    if (!restricted && !(module && pp->library_module)) {
+        QoreThreadOriginFacts facts;
+        qore_get_thread_origin_facts(facts);
+        restricted = facts.untrusted_context || !!facts.caller_restrictions;
     }
     info.pgm = pgm;
     info.pgm_id = pgm->getProgramId();

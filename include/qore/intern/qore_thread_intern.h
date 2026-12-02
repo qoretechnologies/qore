@@ -2089,10 +2089,11 @@ struct QoreImmediateCallerInfo {
     running code was then called through code that restricted code chose; or if an object that code restricted from a
     domain that a host grant lends (file system, network, external information) created had a method called then (an
     object runs its class's code, but such an object was created outside any grant: the objects that a lent method
-    creates for its borrower are lent and have none of those restrictions); or if the thread runs for restricted
-    code: the sandbox that it inherited from the code that started it, or the sandbox context of the operation or task
-    that it continues, is restricted (qore_sandbox_context_is_restricted()), or the code that started the thread or
-    submitted its work had functional-domain restrictions (ThreadData::thread_caller_restrictions; qore#8256).  The
+    creates for its borrower are lent and have none of those restrictions); or, for an immediate caller that is not
+    library module code, if the thread runs for code that is not trusted (qore_get_thread_origin_facts(); qore#8256):
+    the sandbox that it inherited from the code that started it, or the sandbox context of the operation or task that
+    it continues, is untrusted (qore_sandbox_context_is_untrusted()), or the code that started the thread or submitted
+    its work had functional-domain restrictions (ThreadData::thread_caller_restrictions).  The
     provenance of a reference or object is applied by the code that calls it, so it makes that code's frame
     restricted, not the frame of its target: a call reference of restricted code to library code makes its caller's
     frame end the run of trusted code (\a trusted_frame), while the library code that it reaches is still that
@@ -2108,6 +2109,34 @@ struct QoreImmediateCallerInfo {
     @return 0 if the immediate caller was found, -1 if it is unknown
 */
 DLLLOCAL int qore_get_immediate_caller(QoreImmediateCallerInfo& info);
+
+//! Returns true if a sandbox context belongs to code that is not trusted (qore#8256)
+/** Stricter than qore_sandbox_context_is_restricted(): also the context of code that a sandbox governs which trusts
+    it with uncontrolled APIs, or that sandboxed code captured: the context is restricted
+    (QoreSandboxContext::restricted), its origin had restricting functional-domain restrictions, its origin or the
+    code that captured it was sandboxed, it records the Programs of sandboxed code, or a sandbox manager governs it.  The
+    context of a system policy (only a policy manager, captured by code that is not sandboxed) is not
+*/
+DLLLOCAL bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx);
+
+//! What the current thread runs for below the start of the thread or of the work that it runs (qore#8256)
+/** The facts, not a decision: qore_get_immediate_caller() applies them only to an immediate caller that is not library
+    module code, as its answer is per frame; a predicate about the whole chain of callers applies them to every frame
+*/
+struct QoreThreadOriginFacts {
+    //! true if a sandbox context of the thread (of an operation or task that it continues, or the one that it inherited
+    //! from the code that started it) is untrusted (qore_sandbox_context_is_untrusted())
+    bool untrusted_context = false;
+    //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
+    //! it runs (ThreadData::thread_caller_restrictions)
+    QoreParseOptions caller_restrictions;
+    //! true if a context or the restrictions were left out because they belong to the code that loads library code
+    //! whose initialization runs under the current module initialization barrier
+    bool under_barrier = false;
+};
+
+//! Returns what the current thread runs for below the start of the thread or of its work (qore#8256)
+DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts);
 
 //! The caller Program of the code that submits work that runs later on another thread (qore#6852)
 /** Captured where a thread is started (the \c background operator, q_start_thread()) or a task is submitted (a
