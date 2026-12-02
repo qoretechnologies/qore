@@ -13,7 +13,8 @@
 //                              initializes the library in a thread whose stack is <size> KB of storage that the
 //                              program provides, with <hole> KB that are not mapped right below it
 //   saturate                   checks that q_thread_stack_remaining() gives 0 for a position past the stack limit
-// prints "PAGE: <bytes>" (the page size), "REMAINING: <bytes>" (q_thread_stack_remaining() when the library has
+// prints "PAGE: <bytes>" (the page size), "DESCENT: <bytes>" (how far the native frames went down, for the cases that
+// descend), "REMAINING: <bytes>" (q_thread_stack_remaining() when the library has
 // initialized), "RESULT: <error> <depth>" (the error that stopped the recursion and the depth that it reached) or
 // "PARSE: <error>", then "STATUS: done"
 #include <qore/Qore.h>
@@ -101,22 +102,34 @@ void init_and_run() {
     qore_cleanup();
 }
 
-//! descends n frames of FRAME_SIZE bytes, each of them written, then calls cb, if any
-__attribute__((noinline)) int descend(size_t n, void (*cb)()) {
+//! descends n frames of FRAME_SIZE bytes, each of them written, then prints "DESCENT: <bytes>" (how far below the
+//! first frame the last one is) and calls cb, if any
+/** The buffer is passed to an empty asm statement after the recursive call, so that the whole frame exists and lives
+    across the call: otherwise a compiler can keep only the elements that are written (clang on macOS gives each frame
+    128 bytes), and the frames do not take the stack that the cases need
+*/
+__attribute__((noinline)) int descend(size_t n, void (*cb)(), size_t first = 0) {
     volatile char buf[FRAME_SIZE];
+    size_t frame = reinterpret_cast<size_t>(__builtin_frame_address(0));
+    if (!first) {
+        first = frame;
+    }
     // from the top of the frame down, as the stack grows
     for (size_t i = sizeof buf; i > 0; i -= 4096) {
         buf[i - 1] = static_cast<char>(n);
     }
     int rv;
     if (n) {
-        rv = descend(n - 1, cb);
+        rv = descend(n - 1, cb, first);
     } else {
+        std::printf("DESCENT: %zu\n", first - frame);
+        std::fflush(stdout);
         if (cb) {
             cb();
         }
         rv = 0;
     }
+    __asm__ __volatile__("" : : "r"(buf) : "memory");
     return rv + buf[0];
 }
 
