@@ -26580,8 +26580,9 @@ static QoreValue f_dbg_poll_step_hold(const QoreListNode* params, RuntimeConfig&
         xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid step hold point %lld", point);
         return QoreValue();
     }
+    // a native poll operation of any class (also a DelegatingPollOperation; qore#8311)
     ReferenceHolder<SocketPollOperationBase> op(static_cast<SocketPollOperationBase*>(
-        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATION, xsink)), xsink);
+        obj->getReferencedPrivateData(CID_SOCKETPOLLOPERATIONBASE, xsink)), xsink);
     if (!op) {
         if (!*xsink) {
             xsink->raiseException("DBG-ARGUMENT-ERROR", "the object is not a socket poll operation");

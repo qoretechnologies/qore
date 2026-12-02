@@ -500,8 +500,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         Socket server = listener.accept();
         AbstractPollOperation op = client.startPollRecvString(4);
-        DelegatingPollOperation d(op);
-        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+        # the delegate's completion delivers its result
+        Queue q();
+        DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { q.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
             "sock": client,
             "spop": d,
             "owner": "non-block-after-error",
@@ -535,8 +537,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + listener.getSocketInfo().port);
         Socket server = listener.accept();
         AbstractPollOperation op = client.startPollLingeringClose();
-        DelegatingPollOperation d(op);
-        checkRejectedSubmission(client, op, d);
+        # the delegate's completion delivers its result
+        Queue dq();
+        DelegatingPollOperation d(op, sub (hash<SocketPollResultInfo> r) { dq.push(r); });
+        checkRejectedSubmission(client, op, d, dq);
         assertTrue(client.isOpen(), "the socket stays open for the other thread's lingering close");
         server.close();
         assertEq(NOTHING, drive(op), "the lingering close that the other thread drives completes");
@@ -589,7 +593,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     #! Submits @p op to the controller while another thread runs its step, which returns a wait (a socket that is not
     #! ready); the controller's step, refused, holds until the other thread's step has ended, and its result reports
     #! the refusal
-    private checkRejectedSubmission(Socket s, AbstractPollOperation op, *AbstractPollOperation submitted) {
+    private checkRejectedSubmission(Socket s, AbstractPollOperation op, *AbstractPollOperation submitted,
+            *Queue result_queue) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("requires the debug step holds");
         }
@@ -624,7 +629,7 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
         # the controller's result is delivered after the other thread's step ended
         call_function("dbg_poll_step_release", 1);
-        hash<SocketPollResultInfo> r = q.get(30s);
+        hash<SocketPollResultInfo> r = (q ?? result_queue).get(30s);
         assertEq("SOCKET-POLL-OPERATION-ERROR", r.ex.err, "the controller's step was refused");
     }
 
