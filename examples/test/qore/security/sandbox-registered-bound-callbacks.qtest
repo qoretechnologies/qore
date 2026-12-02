@@ -913,7 +913,7 @@ string sub delete_object(object h) {
 
     #! returns the number of deletes through lvalue paths that the JIT runtime finished, or -1 if not known
     private static int jitDeleteCount() {
-        return existsFunction("dbg_jit_lv_path_delete_count") ? call_function("dbg_jit_lv_path_delete_count") : -1;
+        return exists_function("dbg_jit_lv_path_delete_count") ? call_function("dbg_jit_lv_path_delete_count") : -1;
     }
 
     #! stores an object of the tenant in a registered holder through a weak reference, as in refusedDeleteTest()
@@ -951,7 +951,8 @@ string sub delete_object(object h) {
         assertEq({}, t.h, "not deleted");
     }
 
-    #! the refused delete in a closure that was called often enough to be promoted, in IR and JIT mode
+    #! the refused delete in a closure that was called often enough to be promoted to the IR tier, in the IR, JIT and
+    #! tiered tenant modes (its delete does not reach the JIT runtime: jitTopLevelDeleteTest covers that path)
     hotClosureDeleteTest() {
         # the results of all the modes are compared at the end, so that a failure in one does not hide the others
         hash<string, string> results;
@@ -1151,7 +1152,7 @@ list<string> sub run(object h) {
         backquote(sprintf("mkfifo %s", fifo));
         if (is_pipe(fifo)) {
             out = backquote(sprintf("QORE_REGISTERED_MARK_TRACE=%s timeout 60 %s %s 2>&1", fifo, qore_bin, script));
-            assertRegex("the mark trace is off", out, "FIFO refused");
+            assertRegex("refused: .* is not a regular file: the mark trace is off", out, "FIFO refused");
         }
     }
 }

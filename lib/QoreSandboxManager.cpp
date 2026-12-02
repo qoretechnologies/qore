@@ -3723,6 +3723,10 @@ static FILE* qore_registered_mark_trace_open() {
         if (errno == ELOOP) {
             fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is a symbolic link: the mark trace is off\n",
                 v);
+        } else if (errno == ENXIO) {
+            // a FIFO with no reader: opened without waiting, it cannot be opened for writing
+            fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: refused: '%s' is not a regular file: the mark trace is "
+                "off\n", v);
         } else {
             fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot open '%s' (%s): the mark trace is off\n", v,
                 strerror(errno));
