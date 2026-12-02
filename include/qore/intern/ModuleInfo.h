@@ -1618,6 +1618,13 @@ protected:
     // set of user modules with no dependencies
     strset_t umset;
 
+    //! modules currently being deleted, already deleted, or reloaded once during process teardown (delUser()/cleanup());
+    //! protected by mutex. Refuses reloading a module while its deletion is still in progress and bounds reloads of
+    //! already-deleted module names to at most once per teardown (qore#5578).
+    strset_t teardown_deleting;
+    strset_t teardown_deleted;
+    strset_t teardown_reloaded;
+
     // list of module directories
     UniqueDirectoryList moduleDirList;
 
