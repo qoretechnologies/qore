@@ -5887,10 +5887,22 @@ ws.setEventQueue();
         *int deadline = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING;
         # the connection error of the last attempt that was retried, which a timeout of the connect then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientIo::HttpClientStreamHandle retried_stream;
         while (True) {
             # not after the destructor began, also not as a retry; the destructor shuts the manager down, which ends
             # the acquisition
             checkHandshakeCanceled(hcio_mgr);
+            # if a prior attempt was retried and the deadline has now passed before the next acquisition starts,
+            # report the same timeout as when the deadline expired right after that attempt failed (qore#8309)
+            if (retried_error && connectDeadlinePassed(deadline)) {
+                if (retried_stream && !retried_stream.isSubmitted()) {
+                    hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                    HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg, retried_error);
+                }
+                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to %s "
+                    "was acquired within the request's time: the time ran out when an attempt failed",
+                    getHcioTargetKey()), NOTHING, retried_error);
+            }
             # the manager stays registered for the destructor through the whole attempt: the TLS handshake of an
             # HTTP/2 or HTTP/3 connection can be waited for in startStreaming() (the stream waits for its connection to
             # be ready), after acquireStream() returned
@@ -5908,6 +5920,12 @@ ws.setEventQueue();
                 # the deadline ended the acquisition: final, with the error of an attempt retried before it
                 if (ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (retried_error) {
+                        if (retried_stream && !retried_stream.isSubmitted() && !exists ex.arg.stages
+                                && connectDeadlinePassed(deadline)) {
+                            hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
+                                retried_error);
+                        }
                         throwRetriedConnectTimeout(ex, retried_error);
                     }
                     rethrow;
@@ -5927,6 +5945,7 @@ ws.setEventQueue();
                     logInfo("WebSocket connection error (%s: %s); retrying on a fresh connection (%d/%d)",
                         ex.err, ex.desc, retries, getHcioMaxConnectRetries());
                     retried_error = ex;
+                    remove retried_stream;
                     continue;
                 }
                 rethrow;
@@ -5994,6 +6013,7 @@ ws.setEventQueue();
                     remove hcio_stream;
                     remove hcio_frame_queue;
                     retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 # The HTTP connection itself negotiated fine, but the RFC 8441/9220

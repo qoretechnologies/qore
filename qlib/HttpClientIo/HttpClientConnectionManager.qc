@@ -1102,7 +1102,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @throw HTTPCLIENT-TIMEOUT the deadline passed before a connection was acquired
     */
-    private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline) {
+    private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
+            *reference<bool> expired_before_wait) {
+        if (exists expired_before_wait) {
+            expired_before_wait = False;
+        }
         # test hook (a debug build of the library only): before the acquisition deadline is checked (qore#8309)
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_acquire_hook) {
             callBeforeAcquireHook(url, deadline);
@@ -1128,7 +1132,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # set if no stream of the connection was reserved: a new connection whose connect failed; its request raises
         # the connection's error, and no reservation is marked or released (#6193; see getConnection())
         bool unreserved;
-        HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved, deadline);
+        HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved, deadline,
+            \expired_before_wait);
 
         # Create protocol-appropriate stream handle; release the reservation
         # if the constructor throws to avoid leaking a pending slot
@@ -1308,14 +1313,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
         while (True) {
             HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = acquireStreamUntil(url, NOTHING, request_deadline);
+                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
             } catch (hash<ExceptionInfo> ex) {
                 # an acquisition that the request's deadline ended after a retried attempt gives its error; if the
-                # deadline passed before the next wait even started, report it the same way as when the deadline
+                # deadline passed before this acquisition started waiting, report it the same way as when the deadline
                 # expired right after the previous attempt failed (qore#8309)
                 if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
-                    if (isAcquireBeforeWaitTimeout(ex)) {
+                    if (expired_before_wait) {
                         throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
                     }
                     rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
@@ -1460,8 +1466,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             : NOTHING;
         while (True) {
             *HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = acquireStreamUntil(url, NOTHING, request_deadline);
+                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
                 stream.setRequestDeadline(request_deadline, opts.request_timeout);
                 stream.setDecodeText(decode_text);
                 hash<auto> result = stream.submitAsync(method, path, headers, body);
@@ -1492,7 +1499,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 if ((ex.err == "HTTPCLIENT-TIMEOUT" && (!stream || stream.requestDeadlineExpired()))
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
-                        if (!stream && isAcquireBeforeWaitTimeout(ex)) {
+                        if (!stream && expired_before_wait) {
                             throwExpiredAttemptTimeout(url, retried_stream, opts.request_timeout, retried_error);
                         }
                         rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
@@ -1528,12 +1535,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         evictDeadConnections(url);
                         # h2c failure on plain HTTP → fall back to h1 for this host
                         handleProtocolFallback(url, ex.err, ex.arg);
-                        retried_error = ex;
-                        retried_stream = stream;
                     } else {
                         log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)",
                             ex.err, retries, max_retries);
                     }
+                    retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 rethrow;
@@ -2329,10 +2336,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         *int request_deadline = request_limit > 0 ? clock_get_monotonic_us() + request_limit * 1000 : NOTHING;
         while (True) {
             *HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
                 # the acquisition of the connection is bounded by the request's deadline: the happy-eyeballs race,
                 # the wait for a connection that another request is creating
-                stream = acquireStreamUntil(url, NOTHING, request_deadline);
+                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
                 stream.setRequestDeadline(request_deadline, request_limit);
                 # every attempt, including a resend after a stale connection was detected, waits until the request's
                 # deadline (the stream ends its waits there); reused pooled connections are not given a shorter
@@ -2362,7 +2370,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if ((stream && stream.requestDeadlineExpired())
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
-                        if (!stream && isAcquireBeforeWaitTimeout(ex)) {
+                        if (!stream && expired_before_wait) {
                             throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
                         }
                         rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
@@ -2418,13 +2426,13 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     proxy_connect_retried = True;
                     log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s", url);
                     evictDeadConnections(url);
+                    retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 if (resendRequest(url, method, stream, ex, \resend)) {
-                    if (isConnectionError(ex.err)) {
-                        retried_error = ex;
-                        retried_stream = stream;
-                    }
+                    retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 rethrow;
@@ -3293,7 +3301,8 @@ printf("%d connection(s) migrated\n", migrated);
         connection is evicted by the next pool scan.
     */
     private HttpClientConnection getConnection(hash<auto> url_info, reference<bool> from_pool,
-            *bool non_blocking, *reference<bool> unreserved, *int deadline) {
+            *bool non_blocking, *reference<bool> unreserved, *int deadline,
+            *reference<bool> expired_before_wait) {
         string key = getPoolKey(url_info);
 
         # Persistent-session pin: if a leased connection is pinned for this manager's remote, use it
@@ -3314,6 +3323,8 @@ printf("%d connection(s) migrated\n", migrated);
             return pinned;
         }
 
+        # Tracks whether this acquisition has waited for a concurrent creator (qore#8309)
+        bool waited = False;
         while (True) {
             # Try to find an existing connection with capacity.
             # Dead connections discovered here are collected and evicted
@@ -3383,7 +3394,7 @@ printf("%d connection(s) migrated\n", migrated);
                     int wait_ms = opts.connect_timeout;
                     bool deadline_bound = False;
                     if (deadline) {
-                        int remaining = getAcquireWaitMs(deadline, key);
+                        int remaining = getAcquireWaitMs(deadline, key, waited, \expired_before_wait);
                         # a connect timeout of 0 waits without a limit
                         if (!wait_ms || remaining < wait_ms) {
                             wait_ms = remaining;
@@ -3392,6 +3403,7 @@ printf("%d connection(s) migrated\n", migrated);
                     }
                     log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
                         key);
+                    waited = True;
                     int rc = create_cond.wait(create_mutex, wait_ms);
                     if (rc == ETIMEDOUT && deadline_bound) {
                         throwAcquireTimeout(key, "another request is creating the connection");
@@ -3523,7 +3535,7 @@ printf("%d connection(s) migrated\n", migrated);
 
             # no connection is created for a request whose time has run out (#6429)
             if (deadline) {
-                getAcquireWaitMs(deadline, key);
+                getAcquireWaitMs(deadline, key, waited, \expired_before_wait);
             }
 
             # Create connection outside the write lock so constructor-side setup cannot
@@ -6165,28 +6177,24 @@ printf("%d connection(s) migrated\n", migrated);
         return True;
     }
 
-    #! Reason string used when getAcquireWaitMs() sees an already-expired deadline before starting a wait (qore#8309)
-    private:internal static string getAcquireBeforeWaitReason() {
-        return "the request's time ran out before the wait";
-    }
-
-    #! Returns @ref True if \a ex is an acquisition timeout raised because the deadline passed before waiting (qore#8309)
-    private static bool isAcquireBeforeWaitTimeout(hash<ExceptionInfo> ex) {
-        return ex.err == "HTTPCLIENT-TIMEOUT" && ex.desc.endsWith(": " + getAcquireBeforeWaitReason());
-    }
-
     #! Internal: returns the time left until the deadline of a connection acquisition, in milliseconds
     /** @param deadline the deadline on the monotonic clock in microseconds
         @param key the host:port pool key, for the error message
+        @param waited whether this acquisition has already waited for a concurrent creator (qore#8309)
+        @param expired_before_wait if given, set to @ref True when the deadline expired before any wait started
 
         @return the time left, rounded up, at least 1 ms
 
         @throw HTTPCLIENT-TIMEOUT the deadline has passed
     */
-    private static int getAcquireWaitMs(int deadline, string key) {
+    private static int getAcquireWaitMs(int deadline, string key, bool waited = False,
+            *reference<bool> expired_before_wait) {
         int remaining_us = deadline - clock_get_monotonic_us();
         if (remaining_us <= 0) {
-            throwAcquireTimeout(key, getAcquireBeforeWaitReason());
+            if (exists expired_before_wait) {
+                expired_before_wait = !waited;
+            }
+            throwAcquireTimeout(key, "the request's time ran out before the wait");
         }
         return ceilMs(remaining_us);
     }

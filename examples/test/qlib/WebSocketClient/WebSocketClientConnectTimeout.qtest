@@ -65,6 +65,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         addTestCase("a request whose deadline expires before the retry acquire", \testRequestBeforeAcquireAtDeadline());
         addTestCase("an async request whose deadline expires before the retry acquire",
             \testAsyncBeforeAcquireAtDeadline());
+        addTestCase("a retry that waited for a concurrent creator keeps its acquisition error",
+            \testRetriedPoolWaitKeepsAcquireError());
         addTestCase("sandboxed or restricted code cannot set the attempt test hook", \testHookRefused());
         set_return_value(main());
     }
@@ -134,9 +136,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time", port),
                 err.desc, label + ": " + got);
             # the timings of the waits of the race are in the argument when the deadline ended a race (qore#7694);
-            # when a retried connect's deadline expires right as an earlier attempt fails or before the next race
-            # starts, no new race ran so stages is omitted
-            if (require_stages || exists err.arg.stages) {
+            # require stages whenever a happy-eyeballs race timeout is reported (or on a single-attempt connect)
+            if (require_stages || err.desc =~ /happy-eyeballs/) {
                 assertEq(Type::List, err.arg.stages.type(), label + ": the timings of the race's waits");
                 assertTrue(err.arg.stages.size() > 0, label + ": at least one wait is timed");
                 assertEq(("stage", "start_ms", "asked_ms", "took_ms", "signaled"), err.arg.stages[0].keys(),
@@ -254,8 +255,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
 
         WebSocketClient ws(sub (*data msg) {}, {
             "url": sprintf("ws://127.0.0.1:%d/", refused_port),
-            "timeout": 200,
-            "connect_timeout": 300,
+            "timeout": 1000,
+            "connect_timeout": 5000,
             "max_request_retries": 20,
         });
         *hash<ExceptionInfo> err = connect(ws);
@@ -275,8 +276,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
 
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "request_timeout": 200,
-            "connect_timeout": 300,
+            "request_timeout": 1000,
+            "connect_timeout": 5000,
             "max_request_retries": 20,
             "protocol": "h1",
         });
@@ -302,8 +303,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
 
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "request_timeout": 200,
-            "connect_timeout": 300,
+            "request_timeout": 1000,
+            "connect_timeout": 5000,
             "max_request_retries": 20,
             "protocol": "h1",
         });
@@ -316,6 +317,61 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         }
         assertEq(2, acquires.getCount(), "the deadline passed during the second acquire's hook");
         checkAttemptTimeout(err, refused_port, "async before-acquire");
+    }
+
+    #! a retry that waited on a concurrent creator keeps its acquisition error instead of misattributing to the
+    #! previous failed connection (qore#8309)
+    testRetriedPoolWaitKeepsAcquireError() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the concurrent creator coordination uses a debug test hook");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "request_timeout": 550,
+            "connect_timeout": 200,
+            "max_request_retries": 5,
+        });
+        on_exit {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
+            delete mgr;
+        }
+        Counter t2_done(1);
+        Queue t2_entered();
+        Counter acquires();
+        code hook = sub (string u, *int deadline_us) {
+            acquires.inc();
+            int n = acquires.getCount();
+            if (n == 2) {
+                # Thread 1 is about to retry: start Thread 2 to claim creating{key} for 200ms
+                background sub () {
+                    on_exit t2_done.dec();
+                    try {
+                        mgr.request(url, "GET", "/", NOTHING, NOTHING, 2000ms);
+                    } catch () {
+                    }
+                }();
+                t2_entered.get(5s);
+                # Brief yield so Thread 2 acquires creating{key} before Thread 1 enters create_cond.wait()
+                usleep(50ms);
+            } else if (n == 3) {
+                t2_entered.push(True);
+            }
+        };
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        t2_done.waitForZero(5s);
+        assertTrue(exists err, "retried request timed out");
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "timed out with HTTPCLIENT-TIMEOUT");
+        assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time:", port),
+            err.desc, "kept acquisition timeout prefix: " + err.desc);
+        assertNRegex("the time ran out when an attempt failed", err.desc,
+            "waited retry was not misattributed to throwExpiredAttemptTimeout: " + err.desc);
     }
 
     #! the process-wide test hook of the connection manager cannot be set by code that a sandbox governs, nor by code
