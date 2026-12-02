@@ -92,8 +92,9 @@ DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op,
 DLLLOCAL void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink);
 
 //! Reports the refusal of a nested step to the caller of the outer step (qore_socket_poll_op_continue()), for a wrapper
-//! that makes the nested step with a refusal report of its own (qore#8311)
-DLLLOCAL void qore_socket_poll_step_report_rejected();
+//! that makes the nested step with a refusal report of its own; \a terminal tells whether the refusal is terminal (the
+//! operation ended) or another caller runs the step (qore#8311)
+DLLLOCAL void qore_socket_poll_step_report_rejected(bool terminal);
 
 //! the outcome of a request for an abort (requestAbort() of a socket poll operation; qore#8311)
 enum : int {

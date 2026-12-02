@@ -70,6 +70,8 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
             \pipelineRejectedDelegateTest());
         addTestCase("a pipeline and a delegate around an aborted operation settle with its error",
             \terminalDelegateTest());
+        addTestCase("nested wrappers around an aborted operation settle with its error", \nestedTerminalTest());
+        addTestCase("nested wrappers around an operation that another thread runs wait for it", \nestedBusyTest());
         addTestCase("a deferred abort keeps the claim against a descriptor end and a second abort",
             \deferredAbortOwnsClaimTest());
         set_return_value(main());
@@ -732,6 +734,108 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
         # nothing closed the socket: it still talks to its peer
         server.send("abcd");
         assertEq("abcd", client.recv(4, 30s), "the socket stays open");
+    }
+
+    #! a pipeline around a DelegatingPollOperation, and a pipeline around a pipeline, around an aborted operation: the
+    #! terminal refusal of the innermost operation reaches the outer pipeline, which settles with the error (qore#8311)
+    nestedTerminalTest() {
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+
+        AbstractPollOperation op = client.startPollRecvString(4);
+        op.abort();
+        DelegatingPollOperation d(op);
+        checkOuterSettles(client, d, "a pipeline around a delegate");
+
+        AbstractPollOperation op2 = client.startPollRecvString(4);
+        op2.abort();
+        PollPipeline inner(client);
+        inner.addDelegate(op2);
+        checkOuterSettles(client, inner, "a pipeline around a pipeline");
+
+        server.send("abcd");
+        assertEq("abcd", client.recv(4, 30s), "the socket stays open");
+    }
+
+    #! an outer pipeline around \a wrapped settles with SOCKET-POLL-OPERATION-ENDED
+    private checkOuterSettles(Socket client, AbstractPollOperation wrapped, string what) {
+        PollPipeline outer(client);
+        outer.addDelegate(wrapped);
+        Promise promise();
+        Future future = promise.getFuture();
+        outer.setResultPromise(promise);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertEq("SOCKET-POLL-OPERATION-ENDED", q.get(30s).ex.err,
+            what + ": the outer step reports the ended operation");
+        assertTrue(future.isDone(), what + ": the outer pipeline settled its result");
+        assertTrue(future.isError(), what + ": the outer pipeline's result is the error");
+    }
+
+    #! a pipeline around a DelegatingPollOperation around a receive that another thread runs: the busy refusal reaches
+    #! the outer pipeline, which keeps its result for its next step, and completes when submitted again (qore#8311)
+    nestedBusyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug step holds");
+        }
+        on_exit {
+            call_function("dbg_poll_step_release", 0);
+            call_function("dbg_poll_step_release", 1);
+        }
+        Socket listener = listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        Socket server = listener.accept();
+        AbstractPollOperation op = client.startPollRecvString(4);
+        DelegatingPollOperation d(op);
+        PollPipeline outer(client);
+        outer.addDelegate(d);
+        Promise promise();
+        Future future = promise.getFuture();
+        outer.setResultPromise(promise);
+
+        call_function("dbg_poll_step_hold", op, 0);
+        Queue direct();
+        background sub () {
+            try {
+                direct.push(op.continuePoll());
+            } catch (hash<ExceptionInfo> ex) {
+                direct.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_poll_step_wait_held", 0, 30s), "the other thread's step is admitted");
+        call_function("dbg_poll_step_hold", outer, 1);
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        assertTrue(call_function("dbg_poll_step_wait_held", 1, 30s), "the controller made the outer pipeline's step");
+        call_function("dbg_poll_step_release", 0);
+        auto rv = direct.get();
+        assertEq("hash", rv.type(), sprintf("the other thread's step waits: %y", rv));
+        call_function("dbg_poll_step_release", 1);
+        assertEq("SOCKET-POLL-OPERATION-ERROR", q.get(30s).ex.err, "the outer pipeline's step was refused");
+        assertFalse(future.isDone(), "the outer pipeline's result action was not consumed");
+
+        server.send("abcd");
+        assertEq(NOTHING, drive(op), "the receive that the other thread drives completes");
+        *Queue q2 = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": outer,
+            "owner": "non-block-after-error",
+            "to": 60s,
+        });
+        q2.get(30s);
+        assertTrue(future.isDone(), "the outer pipeline set its result");
+        assertFalse(future.isError(), "the outer pipeline's result is not an error");
     }
 
     #! an abort that waits for a step owns the claim until it has run: neither the controller's end of the operation for

@@ -17803,23 +17803,30 @@ QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, Exce
     return end.finish(op->continuePoll(xsink));
 }
 
-//! where a refused step reports, for a step nested in the step of a wrapper (a DelegatingPollOperation): the refusal
-//! of the inner operation's step is the refusal of the wrapper's (qore#8311)
-thread_local bool* qore_poll_step_rejected_out = nullptr;
+//! where a refused step reports, for a step nested in the step of a wrapper (a DelegatingPollOperation, a PollPipeline,
+//! also nested in each other): the refusal of the inner operation's step, and whether it is terminal, are those of the
+//! wrapper's (qore#8311)
+struct QorePollStepRefusalReport {
+    //! set to true if the step was refused
+    bool* rejected = nullptr;
+    //! set to true if the refusal is terminal (the operation ended), to false if another caller runs its step
+    bool* terminal = nullptr;
+};
+thread_local QorePollStepRefusalReport qore_poll_step_refusal_report;
 
 //! restores the outer step's report of a refusal
-class QorePollStepRejectedScope {
+class QorePollStepRefusalScope {
 public:
-    QorePollStepRejectedScope(bool* out) : prev(qore_poll_step_rejected_out) {
-        qore_poll_step_rejected_out = out;
+    QorePollStepRefusalScope(const QorePollStepRefusalReport& report) : prev(qore_poll_step_refusal_report) {
+        qore_poll_step_refusal_report = report;
     }
 
-    ~QorePollStepRejectedScope() {
-        qore_poll_step_rejected_out = prev;
+    ~QorePollStepRefusalScope() {
+        qore_poll_step_refusal_report = prev;
     }
 
 private:
-    bool* prev;
+    QorePollStepRefusalReport prev;
 };
 
 //! takes an abort for the shared abort entry, or leaves it to the step that runs; see qore_socket_poll_op_abort()
@@ -17834,29 +17841,36 @@ void qore_socket_poll_op_abort_intern(SocketPollOperationBase* op, T& ops, Excep
 }
 }
 
-void qore_socket_poll_step_report_rejected() {
-    if (qore_poll_step_rejected_out) {
-        *qore_poll_step_rejected_out = true;
+void qore_socket_poll_step_report_rejected(bool terminal) {
+    const QorePollStepRefusalReport& report = qore_poll_step_refusal_report;
+    if (report.rejected) {
+        *report.rejected = true;
+    }
+    if (report.terminal) {
+        *report.terminal = terminal;
     }
 }
 
 QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected,
         bool* terminal) {
-    if (terminal) {
-        *terminal = false;
-    }
-    // a step nested in a wrapper's step reports a refusal to the wrapper's caller
-    bool* out = rejected ? rejected : qore_poll_step_rejected_out;
+    // a step nested in a wrapper's step reports a refusal, and whether it is terminal, to the wrapper's caller, unless
+    // the wrapper asks for them itself
+    QorePollStepRefusalReport report = qore_poll_step_refusal_report;
     if (rejected) {
         *rejected = false;
+        report.rejected = rejected;
     }
-    QorePollStepRejectedScope scope(out);
+    if (terminal) {
+        *terminal = false;
+        report.terminal = terminal;
+    }
+    QorePollStepRefusalScope scope(report);
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        return qore_socket_poll_op_step(op, ops, xsink, out, terminal);
+        return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
     }
     if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_op_step(op, *accept_op, xsink, out, terminal);
+        return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
     }
     return op->continuePoll(xsink);
 }

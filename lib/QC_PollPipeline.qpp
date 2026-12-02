@@ -1446,7 +1446,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             // a refused delegate step is the refusal of this pipeline's step, reported to its caller (which closes
             // nothing for it; qore#8311)
             if (rejected) {
-                qore_socket_poll_step_report_rejected();
+                qore_socket_poll_step_report_rejected(terminal);
             }
             if (rejected && !terminal) {
                 // the delegate step's operation is driven by another caller: the pipeline's state and result action
