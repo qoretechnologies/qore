@@ -1094,6 +1094,43 @@ private:
     };
     //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
     std::vector<ExitCleanupCall> exit_cleanup_calls;
+
+    //! an inline release of a cleanup slot: the load of its value, the store of NOTHING into it and the release
+    //! (emitCleanupSlotRelease(), emitInvokeSlotRelease()); held weakly, as code emitted later can delete them (a
+    //! block removed), in which case the handle is null
+    struct InlineSlotRelease {
+        //! the slot (an alloca of the function)
+        llvm::WeakVH slot;
+        //! the load of its value
+        llvm::WeakVH load;
+        //! the store of NOTHING into it
+        llvm::WeakVH clear;
+        //! the release of the value loaded
+        llvm::WeakVH call;
+    };
+    //! the inline releases of cleanup slots of the function being lowered (removeEmptySlotReleases())
+    std::vector<InlineSlotRelease> inline_slot_releases;
+
+    //! Removes the inline releases of cleanup slots that cannot hold a value where they are made (qore#6392)
+    /** The exits of a function, an exception exit in particular, release the temporaries of every scope that they
+        leave, each with the release of every cleanup slot that it covers (the exception exit of a try block releases
+        the same slots up to four times in a row), and a release of a slot that an earlier one emptied releases
+        NOTHING.  LLVM keeps these: the address of a slot is given to the runtime helpers that convert a value into it
+        or take a value from it (qore_rt_coerce_value_aot(), qore_rt_take_store_value(), the calls that take their
+        arguments over), so a call made after it could write it, and the release of NOTHING is a call.
+
+        This decides with a forward data flow over the CFG, for each slot of inline_slot_releases, whether it may
+        hold a value: a store of a constant NOTHING into it empties it; a store of anything else into it, and a call
+        of one of the runtime helpers that write it only while they run (given the slot, or an array of the
+        function that holds its address and that only those helpers are given), can put a value in it; so can every
+        instruction that uses the cleanup frame other than the helpers that only release slots (the runtime helpers
+        that write slots by their indexes, as in gateExitCleanupCalls()).  A slot with any other use of its address
+        is left alone.  A release of a slot that no path can have put a value in since it was emptied is removed.
+
+        QORE_IR_OPT_STATS prints what it did (empty-slot-release).
+        @return the number of releases removed
+    */
+    size_t removeEmptySlotReleases(llvm::Function* llvm_func);
     //! the tables of the calls of exit_cleanup_calls that release only the entries of their run whose slots may hold a
     //! value (gateExitCleanupCalls()), made by finalizeCleanupFrame() with the other tables
     std::vector<CleanupFrameTable> exit_cleanup_subtables;
