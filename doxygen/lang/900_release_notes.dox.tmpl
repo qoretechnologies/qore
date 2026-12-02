@@ -472,8 +472,14 @@
 
     @par Sandboxed Code Cannot Disturb Other Callers Through Shared Runtime State
     Sandboxed code cannot move the process-wide fast clock, set the clock or waiter of a shared embedder rate limiter,
-    get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
-    (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+    get or place an EDIFACT release in the process-wide registry, see the locks of standard module classes, or see or
+    act on the threads and asynchronous I/O work of other tenants (see @ref sandbox_module_state,
+    @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+
+    @par Library Code Gives Code Restricted from Thread Information Only Its Own Threads
+    Library code that reports on the threads of the process for a %Program restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO" gives it only its own thread and the threads that run its code
+    (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
     The code of a class that code restricted from the file system, the network or external information declared, also

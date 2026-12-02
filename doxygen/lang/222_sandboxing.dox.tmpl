@@ -1618,6 +1618,47 @@ authenticate();
     @note Isolation domains decide which code runs where; they do not by themselves keep a tenant from obtaining
     another tenant's objects through state that the process shares (see @ref sandbox_module_state)
 
+    The runtime APIs that report on or act on the threads of the process give sandboxed code only the threads of its
+    own tenant: its isolation domain, or, for a sandbox without one, the sandbox itself (see
+    @ref sandbox_runtime_introspection).
+
+    @subsection sandbox_runtime_introspection Threads and Asynchronous I/O of Other Code
+
+    The threads of the process and the work of the process-wide
+    @ref Qore::AsyncIoController "AsyncIoController" belong to every caller; code with a restricted view of the
+    process sees and acts on only its own.  Such code is code that a sandbox governs (restricting or governed, with or
+    without an @ref sandbox_isolation_domains "isolation domain"), code that acts for it, code of a %Program restricted
+    without a sandbox, and library code that acts for code restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO".  It sees:
+    - its own thread;
+    - the threads that code of its own tenant started (with the \c background operator,
+      @ref Qore::call_async() "call_async()" and the other functions that start a thread for their caller), from the
+      time their TID is returned; a thread that serves every caller, such as a worker of a
+      @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
+    - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
+      for example), whose call stack it gets with the frames of that code only, without those of the code that
+      called it or that it calls.
+
+    A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
+    Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
+    to cancel a thread is honored only in the code of the requesting %Program (see
+    @ref Qore::cancel_thread() "cancel_thread()").
+
+    A thread that it does not see does not exist for it:
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()" and
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" leave it out,
+    @ref Qore::get_thread_name() "get_thread_name()" returns @ref nothing "NOTHING" for its TID,
+    @ref Qore::thread_join() "thread_join()" returns @ref True "True" at once, and
+    @ref Qore::cancel_thread() "cancel_thread()" returns @ref False "False" and delivers no request.
+
+    Of the async I/O controller it gets only the settings
+    (@ref Qore::AsyncIoController::getInfo() "AsyncIoController::getInfo()"; \c getCacheSize() raises
+    \c PERMISSION-DENIED), both of which require the \c THREAD_INFO functional domain as well, and
+    \c flushCallbacks(), \c flushCallbacksByOwner() and \c waitForProcessing() wait only for the callbacks and
+    submissions of its own application; it cancels and flushes only the operations and timers of its own application
+    (see
+    @ref sandbox_process_wide_registries).  Trusted code sees and acts on everything.
+
     @subsection sandbox_caller_domains Operations That Module Code Performs for Its Caller
 
     A module is a capability: once it is loaded, its code runs with its own %Program's options, whatever the

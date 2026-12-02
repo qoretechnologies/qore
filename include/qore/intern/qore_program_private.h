@@ -4459,6 +4459,15 @@ public:
         return derefs;
     }
 
+    //! Appends the TIDs of the threads in this Program to \a tids (qore#6750); takes plock
+    DLLLOCAL void getThreadTids(std::vector<int>& tids) {
+        AutoLocker al(plock);
+        tids.reserve(tids.size() + tidmap.size());
+        for (auto& i : tidmap) {
+            tids.push_back(i.first);
+        }
+    }
+
     // gets a list of all thread IDs using this Program
     DLLLOCAL void getThreadList(QoreListNode& l) {
         // the threads in the Program with a fast entry (see fastEnter()) are listed first: the order of their entries
