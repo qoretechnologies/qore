@@ -109,6 +109,12 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         return accept_counts{owner} ?? 0;
     }
 
+    #! the registration of the listener with the given hash, or 0 if it has no entry
+    int getRegistration(string owner) {
+        AutoReadLock al(m);
+        return listeners{owner}.registration ?? 0;
+    }
+
     #! True if the listener has stopped accepting connections
     bool isStoppedAccepting(string owner) {
         AutoReadLock al(m);
@@ -204,6 +210,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("a connection accepted while the listener has no entry is closed", \absentTest());
         addTestCase("a result of an earlier registration whose target was deleted neither decrements the count of nor "
             "stops the current registration", \staleDeletedTargetTest());
+        addTestCase("the stop for a deleted target does not reach the registration that replaced the one it was "
+            "decided for", \replacedStopTest());
         addTestCase("a connection whose listener was removed after the match is refused when it is published",
             \matchedThenRemovedTest());
         addTestCase("a result that names no registration still matches a present listener", \legacyPresentTest());
@@ -595,6 +603,44 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertFalse(pair2.server.isOpen(), "the connection of the current registration is refused");
         assertEq(0, ctrl.getAcceptCount(old.owner), "the count of the current registration is decremented");
         assertTrue(ctrl.isStoppedAccepting(old.owner), "the current registration stops accepting");
+        ctrl.removeListener(old.listener);
+    }
+
+    replacedStopTest() {
+        checkDebug();
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        int first = ctrl.getRegistration(old.owner);
+        assertTrue(first > 0, "the listener has a registration");
+
+        # the stop that the result asks for runs after the result was decided for the current registration: the hook
+        # (the hold point before the stop claims the listener) removes the listener and adds it again under the same
+        # hash, as another thread could, so that the stop is for a registration that has been replaced (qore#8199)
+        hash<auto> seen;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDeletedStopHook",
+            sub (HttpAsyncSocketIoController c, string owner, int registration) {
+                if (c != ctrl || owner != old.owner || seen) {
+                    return;
+                }
+                seen = {"registration": registration};
+                ctrl.removeListener(old.listener);
+                ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDeletedStopHook");
+
+        # a connection that an operation of the current registration accepted after its target was deleted
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            NOTHING, old.ssl, old.cert, old.key, old.http_version, old.owner, first);
+        assertEq(first, seen.registration, "the stop was decided for the registration of the result");
+        int second = ctrl.getRegistration(old.owner);
+        assertTrue(second > first, "the listener was added again with a new registration");
+        assertFalse(ctrl.isStoppedAccepting(old.owner), "the new registration keeps accepting");
+        assertFalse(pair.server.isOpen(), "the connection of the replaced registration is closed");
         ctrl.removeListener(old.listener);
     }
 

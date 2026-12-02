@@ -148,6 +148,10 @@ public class HttpAsyncSocketIoController {
         #! dbgSetAcceptHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_accept_hook;
 
+        #! the test hook that the stop of the accepts of a listener whose async target or listening socket was deleted
+        #! calls before it claims the listener (see dbgSetDeletedStopHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string, int)> dbg_deleted_stop_hook;
+
         #! the test hook that an HTTP/1.1 dispatch on the handler pool calls after its result was handled, before the
         #! dispatch ends (see dbgSetDispatchResultHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_dispatch_result_hook;
@@ -633,6 +637,34 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_conn_update_hook = hook;
+    }
+
+    #! Sets the test hook that the stop of the accepts of a listener whose async target or listening socket was deleted
+    #! calls before it claims the listener (debug builds of the library only)
+    /** For tests: the hook runs in the thread of the stop (stopAcceptingOfDeleted()), after the result that asks for it
+        was decided for a registration of the listener and before the stop claims the listener, so that a test can have
+        the listener removed and added again there (qore#8199).  It is process-wide (it is called by every controller in
+        the process), so only trusted code with process control can set it, and the method exists only in a debug build
+        of the library
+
+        @param hook the hook, called with the controller, the hash that the listener is registered with and the
+        registration that the stop is for (\c 0 for any), or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetDeletedStopHook(*code<nothing(HttpAsyncSocketIoController, string, int)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the deleted-object stop hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the deleted-object stop hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_deleted_stop_hook = hook;
     }
     #! @endcond
 %endif
@@ -2637,7 +2669,7 @@ public class HttpAsyncSocketIoController {
             }
             # a deleted listening socket accepts no connection (qore#8017)
             if (!listener) {
-                ctrl.stopAcceptingOfDeleted(owner, "listening socket");
+                ctrl.stopAcceptingOfDeleted(owner, "listening socket", registration);
                 return;
             }
             # the registration is checked once more by submitAcceptOp(), under the lock that serializes the submission
@@ -2647,7 +2679,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 # a socket deleted by then stops the listener's accepts; another error is logged without a logger that
                 # fails keeping the timer from ending (qore#8017, qore#8029)
-                ctrl.endFailedAcceptReplenish(ex, owner, listener);
+                ctrl.endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         }, owner);
         accept_timers{owner}{timer.id.toString()} = True;
@@ -2845,18 +2877,30 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Stops accepting new connections and sessions on the listener registered with the given hash (see stopAccepting())
-    /** @param lhash the hash that the listener is registered with in \c listeners
+    /** The stop claims the listener under the lock that serializes the submission of accept operations with the stop
+        and the removal of a listener (\c accept_submit_m), and keeps it until the listener's operations are canceled
+        and its listening socket is closed: a removal of the listener, and so its addition again under the same hash
+        (a new registration), waits for that lock, so that the cancellation and the close reach only the registration
+        that the stop claimed (qore#8199)
+
+        @param lhash the hash that the listener is registered with in \c listeners
+        @param registration the registration of the listener that the stop is for, as decided by the caller (the
+        result of an operation of that registration); \c 0 for the current registration: a stop for another
+        registration than the current one (the listener was removed and added again since the caller's decision)
+        stops nothing
 
         @return @ref True "True" if this call stopped the listener's accepts, @ref False "False" if the listener is not
-        registered or stopped accepting already
+        registered, is registered with another registration than the one given, or stopped accepting already
     */
-    private:internal bool stopAcceptingIntern(string lhash) {
+    private:internal bool stopAcceptingIntern(string lhash, int registration = 0) {
         *hash<HttpListenerInfo> linfo;
         list<int> retry_timers = ();
+        accept_submit_m.lock();
+        on_exit accept_submit_m.unlock();
         {
             AutoWriteLock al(m);
             linfo = listeners{lhash};
-            if (!linfo || stopped_accepting{lhash}) {
+            if (!linfo || stopped_accepting{lhash} || (registration && linfo.registration != registration)) {
                 return False;
             }
             stopped_accepting{lhash} = True;
@@ -2875,9 +2919,7 @@ public class HttpAsyncSocketIoController {
         cancelAcceptTimers(retry_timers);
         if (linfo.http_version != HttpVersionMode::H3) {
             # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
-            # above and is not submitted (see submitAcceptOp())
-            accept_submit_m.lock();
-            on_exit accept_submit_m.unlock();
+            # above and is not submitted (see submitAcceptOp()); accept_submit_m is held from the claim above
             try {
                 controller.cancelByOwner(lhash);
             } catch (hash<ExceptionInfo> ex) {
@@ -3967,10 +4009,11 @@ public class HttpAsyncSocketIoController {
         # a deleted listening socket accepts no connection (qore#8017); a socket whose deletion is in progress is no
         # value only once it has ended, and its accept fails with OBJECT-ALREADY-DELETED first; a deleted target was
         # handled above (qore#8011).  Decided after the registration match, the count and the cancellation above, as
-        # for a live listener: the result of an earlier registration (stale) does not stop the current one's accepts,
-        # and its connection is closed below
-        if (!stale && (!listener || (result.ex && result.ex.err == "OBJECT-ALREADY-DELETED"))) {
-            refuseAcceptOfDeletedObject(result, owner, "listening socket");
+        # for a live listener, and only for the registration that the result matched, which the stop claims again
+        # (qore#8199): the result of an earlier registration (stale), or of a listener that has no entry, does not stop
+        # the current one's accepts, and its connection is closed below
+        if (has_listener && (!listener || (result.ex && result.ex.err == "OBJECT-ALREADY-DELETED"))) {
+            refuseAcceptOfDeletedObject(result, owner, "listening socket", registration);
             return;
         }
 
@@ -3985,7 +4028,7 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 # a socket deleted by then stops the listener's accepts (qore#8017); another error is logged, and a logger
                 # that fails must not keep the accepted connection from being handled below (qore#8029)
-                endFailedAcceptReplenish(ex, owner, listener);
+                endFailedAcceptReplenish(ex, owner, listener, registration);
             }
         } else {
             logAcceptSafe(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
@@ -4053,10 +4096,12 @@ public class HttpAsyncSocketIoController {
         @param ex the error of the submission
         @param owner the hash that the listener is registered with
         @param listener the listening socket of the submission
+        @param registration the registration of the listener that the submission was for (see stopAcceptingOfDeleted())
     */
-    private:internal endFailedAcceptReplenish(hash<ExceptionInfo> ex, string owner, *Socket listener) {
+    private:internal endFailedAcceptReplenish(hash<ExceptionInfo> ex, string owner, *Socket listener,
+            int registration = 0) {
         if (!listener || ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
-            stopAcceptingOfDeleted(owner, "listening socket");
+            stopAcceptingOfDeleted(owner, "listening socket", registration);
         } else {
             logAcceptSafe(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
                 ex.desc);
@@ -4078,12 +4123,17 @@ public class HttpAsyncSocketIoController {
         current registration
     */
     private:internal endAcceptOfDeletedTarget(hash<SocketPollResultInfo> result, string owner, int registration) {
+        # True if the result is not the current registration's: of an earlier registration, or of a listener that has
+        # no entry (removed, and possibly added again later): such a result decrements no count and stops nothing
         bool stale = False;
+        # the registration that the result matched, which the stop claims again (qore#8199)
+        int matched;
         {
             AutoWriteLock al(m);
             *hash<HttpListenerInfo> li = listeners{owner};
-            stale = registration && li && li.registration != registration;
+            stale = !li || (registration && li.registration != registration);
             if (!stale) {
+                matched = li.registration;
                 int cnt = accept_counts{owner} ?? 0;
                 if (cnt > 0) {
                     accept_counts{owner} = cnt - 1;
@@ -4109,7 +4159,7 @@ public class HttpAsyncSocketIoController {
                 "%y, whose async target was deleted", owner);
             return;
         }
-        refuseAcceptOfDeletedObject(result, owner, "async target");
+        refuseAcceptOfDeletedObject(result, owner, "async target", matched);
     }
 
     #! Refuses a connection that a listener whose async target or listening socket was deleted has accepted
@@ -4122,8 +4172,11 @@ public class HttpAsyncSocketIoController {
         @param result the result of the accept operation, which was not canceled
         @param owner the hash that the listener is registered with
         @param what what was deleted, for the log message
+        @param registration the registration of the listener that the result was matched to (see
+        stopAcceptingOfDeleted())
     */
-    private:internal refuseAcceptOfDeletedObject(hash<SocketPollResultInfo> result, string owner, string what) {
+    private:internal refuseAcceptOfDeletedObject(hash<SocketPollResultInfo> result, string owner, string what,
+            int registration = 0) {
         # the accepted connection is closed last, also if the stop below raises an exception
         on_exit if (!result.ex) {
             try {
@@ -4137,7 +4190,7 @@ public class HttpAsyncSocketIoController {
         # the accept that stops the listener closes its listening socket before the accepted connection, so a client
         # that sees its connection closed by it cannot connect to the listener again; an accept that completes at the
         # same time closes its connection at once, while the listening socket may still be open
-        stopAcceptingOfDeleted(owner, what);
+        stopAcceptingOfDeleted(owner, what, registration);
     }
 
     #! Stops the accepts of a listener whose async target or listening socket was deleted, and logs it once
@@ -4148,10 +4201,20 @@ public class HttpAsyncSocketIoController {
 
         @param owner the hash that the listener is registered with
         @param what what was deleted, for the log message
+        @param registration the registration of the listener that the deleted object belongs to, as decided by the
+        caller; \c 0 for the current registration: a listener that was removed and added again since is not stopped
+        (qore#8199)
     */
-    private:internal stopAcceptingOfDeleted(string owner, string what) {
+    private:internal stopAcceptingOfDeleted(string owner, string what, int registration = 0) {
+        # test hook (a debug build of the library only): the listener can be removed and added again here (qore#8199)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_deleted_stop_hook) {
+            try {
+                dbg_deleted_stop_hook(self, owner, registration);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
         try {
-            if (stopAcceptingIntern(owner)) {
+            if (stopAcceptingIntern(owner, registration)) {
                 log(LoggerLevel::ERROR, "the %s of listener %y was deleted: the listener accepts no new connections",
                     what, owner);
             }
@@ -5431,7 +5494,7 @@ public class HttpAsyncSocketIoController {
             hash<HttpListenerInfo> linfo, string http_version, string owner) {
         # The listener can disappear during TLS setup. Stop it by the key saved by the accept operation.
         if (!linfo.listener) {
-            stopAcceptingOfDeleted(owner, "listening socket");
+            stopAcceptingOfDeleted(owner, "listening socket", linfo.registration);
         }
         {
             AutoWriteLock al(m);
