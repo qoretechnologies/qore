@@ -42472,6 +42472,36 @@ static QoreValue f_dbg_thread_origin_facts(const QoreListNode* params, RuntimeCo
     return h.release();
 }
 
+//! Returns the facts of the current thread's origin while it has the sandbox of a Program as the sandbox that it
+//! inherited from the code that started it, as a thread that the Program's code started has (qore#8257)
+/** The code of a thread that a tenant with a restricting sandbox started cannot call a debug hook (its sandbox refuses
+    uncontrolled APIs), so the inherited context is applied here instead
+*/
+static QoreValue f_dbg_thread_origin_facts_inherited(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* pobj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreThreadOriginFacts facts;
+    {
+        // a context that the host's code captures has no sandbox; it gets the Program's
+        QoreSandboxContext ctx(false);
+        ctx.manager = qore_program_private::get(**pgm)->getSandboxManagerRef();
+        QoreInheritedSandboxHelper helper(&ctx);
+        qore_get_thread_origin_facts(facts);
+        helper.reset();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("untrusted_context", facts.untrusted_context, xsink);
+    h->setKeyValue("restricted_context", facts.restricted_context, xsink);
+    h->setKeyValue("caller_restrictions", !!facts.caller_restrictions, xsink);
+    h->setKeyValue("under_barrier", facts.under_barrier, xsink);
+    return h.release();
+}
+
 //! Returns the result of qore_embedder_mark_thread_clean() called by Qore code: always refused (qore#8257)
 static QoreValue f_dbg_attest_mark_current_thread_clean(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -43461,6 +43491,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
+    qns.addBuiltinVariant("dbg_thread_origin_facts_inherited", f_dbg_thread_origin_facts_inherited, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_fail_next_call_site_records", f_dbg_fail_next_call_site_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
