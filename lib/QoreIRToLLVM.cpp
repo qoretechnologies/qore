@@ -4922,32 +4922,48 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
     }
 }
 
-size_t QoreIRToLLVM::getCleanupPhiBudget() {
-    static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
-        constexpr size_t default_budget = 4096;
+//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET, or -1 if it is not set or is no valid number
+static long long qore_jit_cleanup_phi_budget_setting() {
+    static constinit QoreLazyValue<long long> setting([]() -> long long {
         QoreEnvironmentValue env_holder("QORE_JIT_CLEANUP_PHI_BUDGET");
         const char* env = env_holder.c_str();
         if (!env || !*env) {
-            return default_budget;
+            return -1;
         }
         char* end = nullptr;
         unsigned long long value = strtoull(env, &end, 10);
         if (!end || end == env || *end
-                || value > static_cast<unsigned long long>(
-                    std::numeric_limits<size_t>::max())) {
-            return default_budget;
+                || value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())
+                || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+            return -1;
         }
-        return static_cast<size_t>(value);
+        return static_cast<long long>(value);
     });
-    const size_t budget = budget_setting.get();
-    return budget;
+    return setting.get();
+}
+
+size_t QoreIRToLLVM::getCleanupPhiBudget() {
+    constexpr size_t default_budget = 4096;
+    const long long setting = qore_jit_cleanup_phi_budget_setting();
+    return setting < 0 ? default_budget : static_cast<size_t>(setting);
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitPhiBudget() const {
+    // the PHI operands of the exits from which the JIT keeps the locals and iterators in the tables of the cleanup
+    // frame (qore#8186): the jitcost probe of qore#8142 with 48 statements has 8 locals and 122 exit edges,
+    // whose PHIs made its compile grow with the square of its size (78M host instructions per statement at level 3
+    // between 48 and 96 statements, 14M in the table form); the hot functions of the perf rows have at most 168
+    // operands (run_tc() of the tc row: 8 locals, 21 edges), and keep their locals in SSA form below this budget
+    constexpr size_t jit_default_budget = 192;
+    return aot_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget() : jit_default_budget;
 }
 
 bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
     iterator_cleanup_table.clear();
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
-    const size_t budget = getCleanupPhiBudget();
+    const size_t budget = getExitPhiBudget();
     if (!llvm_func || !budget || !count || !exits) {
         return false;
     }
@@ -5270,7 +5286,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     // exit that is no exception their values were released already, and they are released again as no value
     const std::vector<ExitReleaseEntry> slots = getExitReleaseSequence(true, true);
     const size_t count = slots.size();
-    const size_t budget = getCleanupPhiBudget();
+    const size_t budget = getExitPhiBudget();
     if (!llvm_func || !budget || !count || !exit_edges) {
         return false;
     }
@@ -5333,8 +5349,8 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     }
     boxed_exit_cleanup_table.active = true;
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu\n",
-            count, exit_edges);
+        fprintf(stderr, "IR-OPT-LLVM: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n",
+            count, exit_edges, llvm_func->getName().str().c_str());
     }
     return true;
 }
@@ -18704,13 +18720,31 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
     // contains the block, as the AST interpreter makes the event of a block before its statements; the location that
     // the code stored before is restored after it, so that the code without a debugger, which stores no location for
     // the event, continues in the same location as the code with one (qore#6646)
-    const QoreProgramLocation* event_loc = nullptr;
-    if (!folded_host) {
-        event_loc = synthetic ? inst->stmt_loc : inst->loc;
-        if (event_loc) {
-            emitRuntimeLocationStore(event_loc);
-        }
+    // the location stored before the event: a statement's or a block's own location, or for an operation's step event
+    // the statement's location, not the operation's, which the code of the operation stored before the hook (see
+    // emitRuntimeLocationUpdate())
+    const QoreProgramLocation* event_loc = folded_host ? (synthetic ? nullptr : inst->loc)
+        : (synthetic ? inst->stmt_loc : inst->loc);
+    // the location restored after the event: the operation then runs in its own runtime location if it differs, as
+    // after a DebugStatement instruction; otherwise the code's, as the event stores the statement's location
+    // (qore_rt_dbg_step())
+    const QoreProgramLocation* restore_loc = folded_host
+        ? ((folded_host->stmt_loc && inst->loc && folded_host->stmt_loc != inst->loc) ? folded_host->stmt_loc
+            : nullptr)
+        : last_runtime_loc;
+    // the locations are stored in the slots of the frame only, as emitRuntimeLocationStore() stores them
+    if (!loc_cache_ptr) {
+        event_loc = nullptr;
+        restore_loc = nullptr;
     }
+    // the statement, which lives as long as the parse tree that the function was lowered from, which outlives the
+    // native code; while a debugger is attached, it is the current statement of the frame, which the frames of its
+    // calls record (QoreThreadList::getCallStackHash())
+    const AbstractStatement* statement = synthetic ? nullptr
+        : static_cast<const QoreIRDebugStatementInstruction*>(inst)->statement;
+    const AbstractStatement* frame_statement = stmt_cache_ptr ? statement : nullptr;
+    llvm::Value* file_ptr = nullptr;
+    llvm::Value* line_val = nullptr;
     if (synthetic) {
         // the entered block, which the parse tree outlives the native code with; without it, the block is resolved
         // from the marker's file and line
@@ -18724,43 +18758,67 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
         }
         const int64_t abs_line = static_cast<int64_t>(inst->cached_start_line) + inst->loc->offset;
         // the file name is interned and stable; no file means that the block is given
-        llvm::Value* file_ptr = builder->CreateIntToPtr(
+        file_ptr = builder->CreateIntToPtr(
                 llvm::ConstantInt::get(i64_type, block ? 0 : reinterpret_cast<uint64_t>(inst->loc->getFile())),
                 ptr_type);
-        llvm::Value* line_val = llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line));
-        auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step",
-                llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type, ptr_type}, false));
-        builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, xsink_arg});
-    } else {
-        // the statement lives as long as the parse tree that the function was lowered from, which outlives the
-        // native code
-        const AbstractStatement* statement = static_cast<const QoreIRDebugStatementInstruction*>(inst)->statement;
-        llvm::Value* stmt_ptr = builder->CreateIntToPtr(
-                llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(statement)), ptr_type);
-        // while a debugger is attached, the statement is the current statement of the frame, which the frames of
-        // its calls record (QoreThreadList::getCallStackHash())
-        if (stmt_cache_ptr && statement) {
-            builder->CreateStore(stmt_ptr, stmt_cache_ptr);
-        }
-        auto fn = module.getOrInsertFunction("qore_rt_dbg_step",
-                llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type}, false));
-        // the event of an operation's step event is made in the statement's location, not in the operation's,
-        // which the code of the operation stored before the hook (see emitRuntimeLocationUpdate())
-        if (folded_host && inst->loc) {
-            emitRuntimeLocationStore(inst->loc);
-        }
-        builder->CreateCall(fn, {stmt_ptr, sb_ptr, xsink_arg});
+        line_val = llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line));
     }
-    // Honor a debugger-raised exception (the only flow-control signal honored
-    // mid-native-frame); routes to the instruction's exception target or the
-    // function-level error-return block.
-    emitExceptionCheck(module, llvm_func, inst);
-    // the operation then runs in its own runtime location if it differs, as after a DebugStatement instruction
-    if (folded_host && folded_host->stmt_loc && inst->loc && folded_host->stmt_loc != inst->loc) {
-        emitRuntimeLocationStore(folded_host->stmt_loc);
-    } else if (!folded_host && last_runtime_loc) {
-        // the event stores the statement's location (qore_rt_dbg_step()): the code's is restored
-        emitRuntimeLocationStore(last_runtime_loc);
+    auto make_ptr = [this](const void* p) -> llvm::Value* {
+        return p ? builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(p)), ptr_type)
+            : llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
+    };
+    // Honor a debugger-raised exception (the only flow-control signal honored mid-native-frame): it routes to the
+    // instruction's exception target or the function-level error-return block.  Where emitExceptionCheck() makes the
+    // check (not where the checks are deferred, nor right after an invoke whose normal edge has a clear sink), one
+    // runtime call makes the stores, the event and the test of the sink, so that the cold block is a call and a branch
+    // (qore#8186); the location is restored after the branch, on the path without an exception, as before.  A step
+    // instruction has no result, so the check of the value of a return statement in emitExceptionCheck() never applies
+    const bool checked = !(deferred_exception_checking && !inst->exception_target) && !skip_next_exception_check
+        && !inst->result.isValid();
+    if (checked) {
+        llvm::Value* pending;
+        if (synthetic) {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step_event",
+                llvm::FunctionType::get(llvm::Type::getInt1Ty(ctx),
+                    {ptr_type, i64_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::CallInst* call = builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, make_ptr(event_loc),
+                xsink_arg});
+            call->addRetAttr(llvm::Attribute::ZExt);
+            pending = call;
+        } else {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_step_event",
+                llvm::FunctionType::get(llvm::Type::getInt1Ty(ctx),
+                    {ptr_type, ptr_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::CallInst* call = builder->CreateCall(fn, {make_ptr(statement), sb_ptr, make_ptr(event_loc),
+                make_ptr(frame_statement), xsink_arg});
+            call->addRetAttr(llvm::Attribute::ZExt);
+            pending = call;
+        }
+        emitExceptionBranch(module, llvm_func, inst, false, pending);
+        if (restore_loc) {
+            emitRuntimeLocationStore(restore_loc);
+        }
+    } else {
+        if (event_loc) {
+            emitRuntimeLocationStore(event_loc);
+        }
+        if (synthetic) {
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_synthetic_block_step",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(fn, {file_ptr, line_val, sb_ptr, xsink_arg});
+        } else {
+            if (frame_statement) {
+                builder->CreateStore(make_ptr(frame_statement), stmt_cache_ptr);
+            }
+            auto fn = module.getOrInsertFunction("qore_rt_dbg_step",
+                    llvm::FunctionType::get(void_type, {ptr_type, ptr_type, ptr_type}, false));
+            builder->CreateCall(fn, {make_ptr(statement), sb_ptr, xsink_arg});
+        }
+        // consumes the deferral or the skip as before
+        emitExceptionCheck(module, llvm_func, inst);
+        if (restore_loc) {
+            emitRuntimeLocationStore(restore_loc);
+        }
     }
     builder->CreateBr(cont);
     builder->SetInsertPoint(cont);
@@ -18860,7 +18918,8 @@ void QoreIRToLLVM::removeRedundantRuntimeLocationStores(llvm::Function* llvm_fun
             return true;
         }
         llvm::StringRef name = callee->getName();
-        return name == "qore_rt_dbg_step" || name == "qore_rt_dbg_synthetic_block_step";
+        return name == "qore_rt_dbg_step" || name == "qore_rt_dbg_synthetic_block_step"
+            || name == "qore_rt_dbg_step_event" || name == "qore_rt_dbg_synthetic_block_step_event";
     };
     std::unordered_set<const llvm::BasicBlock*> unknown_exit;
     for (llvm::BasicBlock& bb : *llvm_func) {
