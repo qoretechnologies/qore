@@ -5797,6 +5797,20 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // a dependency of a library AOT module loaded before the module's initialization, outside a Program container:
     // required by the library module's compiled code, not by the code that loads the library module (qore#6874)
     const bool library_dependency = !trusted && !mpgm && qore_module_load_is_library_aot_dependency();
+    // such a dependency that is not library code (not in the module path) runs, as the library module does, with no
+    // restrictions and no sandbox of the code loading the library module, and is used by every caller: code that is
+    // not trusted cannot have code that it did not choose either run so for it, unless it can load native code, which
+    // no sandbox governs either, as the AOT image of such a dependency, which is refused to it otherwise (see
+    // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
+    // (qore#6874)
+    if (library_dependency && !qore_caller_may_load_native_code()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
+            "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
+            "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
+            "module loaded for a library module only where it can load native code", feature,
+            qore_msg_path(path).c_str());
+        return nullptr;
+    }
     QoreModuleInitSandboxBarrierHelper init_barrier(trusted, library_dependency);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
@@ -5880,16 +5894,17 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
             // those that that code added (qore#7908)
-            if (library_dependency) {
-                // a dependency of a library AOT module, which the library module's code requires, resolves its own
-                // dependencies in the directories that it was found with (those of the library module's path scope,
-                // and those of the Program given for the search, which is none for code that is not trusted): not in
-                // the directories that the code loading the library module added itself, which would bind the library
-                // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
-                qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
-            } else {
+            if (!library_dependency) {
                 qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
             }
+        }
+        if (library_dependency) {
+            // a dependency of a library AOT module, which the library module's code requires, resolves its own
+            // dependencies in the directories that it was found with (those of the library module's path scope, and
+            // those of the Program given for the search, which is none for code that is not trusted): not in the
+            // directories that the code loading the library module added itself, which would bind the library
+            // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
         }
     }
     // A source module has its own Program, so inherit the caller's sandbox manager explicitly.  This makes module
@@ -7221,6 +7236,20 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // a dependency of a library AOT module loaded before the module's initialization, outside a Program container:
     // required by the library module's compiled code, not by the code that loads the library module (qore#6874)
     const bool library_dependency = !trusted && !mpgm && qore_module_load_is_library_aot_dependency();
+    // such a dependency that is not library code (not in the module path) runs, as the library module does, with no
+    // restrictions and no sandbox of the code loading the library module, and is used by every caller: code that is
+    // not trusted cannot have code that it did not choose either run so for it, unless it can load native code, which
+    // no sandbox governs either, as the AOT image of such a dependency, which is refused to it otherwise (see
+    // loadBinaryModuleFromPathIntern()); the library module can be loaded once code that may do so has loaded it
+    // (qore#6874)
+    if (library_dependency && !qore_caller_may_load_native_code()) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
+            "path '%s', which a library AOT module requires: the module is not library code (it is not in the module "
+            "path), and code that a sandbox governs or whose functional domains are restricted can have such a "
+            "module loaded for a library module only where it can load native code", feature,
+            qore_msg_path(path).c_str());
+        return nullptr;
+    }
     QoreModuleInitSandboxBarrierHelper init_barrier(trusted, library_dependency);
     if (init_barrier.failed()) {
         xsink.outOfMemory();
@@ -7297,16 +7326,17 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
             // those that that code added (qore#7908)
-            if (library_dependency) {
-                // a dependency of a library AOT module, which the library module's code requires, resolves its own
-                // dependencies in the directories that it was found with (those of the library module's path scope,
-                // and those of the Program given for the search, which is none for code that is not trusted): not in
-                // the directories that the code loading the library module added itself, which would bind the library
-                // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
-                qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
-            } else {
+            if (!library_dependency) {
                 qore_program_private::inheritModulePathLists(*mpgm, *p, from_untrusted);
             }
+        }
+        if (library_dependency) {
+            // a dependency of a library AOT module, which the library module's code requires, resolves its own
+            // dependencies in the directories that it was found with (those of the library module's path scope, and
+            // those of the Program given for the search, which is none for code that is not trusted): not in the
+            // directories that the code loading the library module added itself, which would bind the library
+            // module, which every caller uses, to modules of that code's choice (qore#6874, qore#7908)
+            qore_program_private::inheritModulePathLists(*mpgm, path_pgm);
         }
     }
     // See loadSeparatedModule(): source-module constant initialization must inherit the caller's sandbox.
@@ -7578,6 +7608,14 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink, con
                     module_dir_set = true;
                 }
                 q_normalize_path(dep_path, module_dir.c_str());
+                // a directory that cannot be resolved leaves the path relative, which the load would resolve from the
+                // Program loading the module again (fails closed)
+                if (!q_absolute_path(dep_path.c_str())) {
+                    xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(dep.c_str()), "cannot load module "
+                        "'%s', which AOT module '%s' requires by a relative path: the directory of the module cannot be "
+                        "resolved", dep.c_str(), qore_msg_path(module_path).c_str());
+                    return -1;
+                }
             }
         }
         QoreAOTDependencyReliefHelper dependency_relief(path_pgm ? path_pgm : getProgram(), dep_feature.c_str(),
@@ -8230,7 +8268,10 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
         // scope, whose directories, and whether they are the choice of code that is not trusted, the search takes by
         // that Program (qore#7908)
         assert(!path_scope || path_scope->program() == path_pgm);
-        if (loadAOTBinaryModuleDependencies(xsink, path, aot_info.dependencies, path_pgm,
+        // a module found as a link into another build of its source tree is loaded from this build's module
+        // (qore#7030): its dependencies required by a relative path are found from where it was found, next to its
+        // source, as its source finds them
+        if (loadAOTBinaryModuleDependencies(xsink, found_path ? found_path : path, aot_info.dependencies, path_pgm,
                 &aot_info.dependency_restrictions, trusted ? aot_info.declared_domains : 0,
                 &aot_info.post_header_dependencies, aot_info.restricted_domains, failed_dep)) {
             return nullptr;

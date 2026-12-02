@@ -21,14 +21,15 @@
     and they take none of the restrictions of the code that loads it: so they must be the modules that the module's
     own code requires, not modules that that code chose:
     - a dependency that the module requires by a relative path is found from the module's own directory, as its
-      source finds it, not from the directory of the Program loading the module
+      source finds it, not from the directory of the Program loading the module, also when trusted code loads it first
     - a source module that the library module requires finds its own dependencies in the directories of the library
       module's path scope and those that the host added, not in those that restricted code loading the library module
       added to its module path
-    - a dependency that code with a sandbox loads first does not carry that sandbox to the other callers of the
-      library module, which use the same dependency: its code is governed by the sandbox of the code that calls it,
-      as the library module's code is; the AOT image of such a dependency, which is native code outside the module
-      path, is refused to code with a sandbox
+    - a dependency that is not library code runs with no restrictions and no sandbox of the code loading the library
+      module, and is used by every caller: code that cannot load native code cannot have it loaded (restricted from
+      uncontrolled APIs, or with a sandbox that refuses them); with a sandbox that allows them, its code is governed by
+      the sandbox of the code that calls it, as the library module's code is, not by that of the Program that loaded
+      it first (from source and from its AOT image)
     Each case runs in a child process of its own, in the AST, IR, JIT and tiered execution modes, with only the AOT
     image of the library module in the module path.
 */
@@ -80,13 +81,14 @@ class LibraryAotDependencyChoiceTest inherits QUnit::Test {
     }
 
     #! runs the child in every execution mode and checks its output
-    private check(string tcase, string dir, string exp, *string label) {
+    private check(string tcase, string dir, string exp, *string label, *string child_dir) {
         foreach string mode in (Modes) {
             string err_path = sprintf("%s/%s-%s.err", dir, tcase, mode);
             string out = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
                 "QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %s %s 2>%s",
                 shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(dir + "/lib"),
-                shellQuote(qore_bin), shellQuote(child), mode, tcase, shellQuote(dir), shellQuote(err_path)));
+                shellQuote(qore_bin), shellQuote(child), mode, tcase, shellQuote(child_dir ?? dir),
+                shellQuote(err_path)));
             string l = sprintf("%s: %s", label ?? tcase, mode);
             if (out != exp) {
                 l += "; stderr: " + (ReadOnlyFile::readTextFile(err_path) ?? "").substr(0, 4000);
@@ -103,16 +105,25 @@ class LibraryAotDependencyChoiceTest inherits QUnit::Test {
         string dir = tmp.path + "/relative-path";
         mkdir(dir);
         mkdir(dir + "/lib");
-        mkdir(dir + "/tenant");
-        # the module that the library module requires by a relative path, next to it
+        mkdir(dir + "/outside");
+        # the modules that the library module requires by relative paths: one next to it (library code) and one in a
+        # directory outside the module path (not library code)
         writeModule(dir + "/lib/RelHelper.qm", "RelHelper", "", "h", "\"library\"");
-        # a module of the same file name in the directory of the restricted Program's script: its code reads a file,
-        # which the restricted Program cannot
-        writeModule(dir + "/tenant/RelHelper.qm", "RelHelper", "", "h",
-            "\"tenant \" + ReadOnlyFile::readTextFile(\"" + dir + "/lib/RelHelper.qm\").size()");
-        writeModule(dir + "/lib/RelTop.qm", "RelTop", "%requires ./RelHelper.qm\n", "t", "RelHelper::h()");
+        writeModule(dir + "/outside/RelOther.qm", "RelOther", "", "o", "\"library\"");
+        writeModule(dir + "/lib/RelTop.qm", "RelTop", "%requires ./RelHelper.qm\n%requires ../outside/RelOther.qm\n",
+            "t", "RelHelper::h() + \" \" + RelOther::o()");
         compile(qcc_bin, dir + "/lib", "RelTop");
-        check("relative-path", dir, "restricted: library\nunrestricted: library\n");
+        # modules of the same file names where the relative paths lead from the directory of the restricted Program's
+        # script (tenant/t.q): their code reads a file, which the restricted Program cannot
+        string root = dir + "/tenant-root";
+        mkdir(root);
+        mkdir(root + "/tenant");
+        mkdir(root + "/outside");
+        string read = "ReadOnlyFile::readTextFile(\"" + dir + "/lib/RelTop.qmod\").size()";
+        writeModule(root + "/tenant/RelHelper.qm", "RelHelper", "", "h", "\"tenant \" + " + read);
+        writeModule(root + "/outside/RelOther.qm", "RelOther", "", "o", "\"tenant \" + " + read);
+        check("relative-path", dir, "restricted: library library\nunrestricted: library library\n", NOTHING, root);
+        check("relative-path-trusted-first", dir, "unrestricted: library library\n");
     }
 
     testTenantModulePath() {
@@ -135,6 +146,8 @@ class LibraryAotDependencyChoiceTest inherits QUnit::Test {
             "%requires PathMid\n", "t", "PathMid::m()");
         compile(qcc_bin, dir + "/lib", "PathTop");
         check("tenant-module-path", dir, "restricted: library\nunrestricted: library\n");
+        # code restricted from uncontrolled APIs as well cannot have the dependency loaded; trusted code then can
+        check("tenant-module-path-no-uncontrolled", dir, "restricted: LOAD-MODULE-ERROR\nunrestricted: library\n");
     }
 
     testSandboxedFirst() {
@@ -161,9 +174,14 @@ class LibraryAotDependencyChoiceTest inherits QUnit::Test {
             writeModule(dir + "/lib/SbTop.qm", "SbTop", "%prepend-module-path " + dir + "/outside\n"
                 "%requires SbMid\n", "t", "SbMid::m()");
             compile(qcc_bin, dir + "/lib", "SbTop");
-            check("sandboxed-first", dir, aot_dep ? "sandboxed: LOAD-MODULE-ERROR\nunrestricted: read data\n"
-                : "sandboxed: FILESYSTEM-ACCESS-DENIED\nunrestricted: read data\n",
-                aot_dep ? "aot dependency" : "source dependency");
+            string label = aot_dep ? "aot dependency" : "source dependency";
+            # a sandbox that refuses uncontrolled APIs: the dependency is not loaded for it, and trusted code then loads
+            # it
+            check("sandboxed-first", dir, "sandboxed: LOAD-MODULE-ERROR\nunrestricted: read data\n", label);
+            # a sandbox that allows them: the dependency is loaded, and its code is governed by the sandbox of its
+            # callers
+            check("sandboxed-first-uncontrolled", dir,
+                "sandboxed: FILESYSTEM-ACCESS-DENIED\nunrestricted: read data\n", label + " (uncontrolled APIs)");
         }
     }
 }

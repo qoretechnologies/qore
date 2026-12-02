@@ -5,7 +5,7 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# args: <exec mode of the Programs> <case: relative-path | tenant-module-path | sandboxed-first> <fixture directory>
+# args: <exec mode of the Programs> <case> <fixture directory>
 # prints one line per Program, the restricted one first
 
 %modern
@@ -34,27 +34,43 @@ string sub run(int po, *string script_path, string src) {
 
 switch (tcase) {
     case "relative-path": {
-        # restricted code whose script is in a directory of its own, which holds a module with the name of the file
-        # that the library module requires by a relative path
+        # restricted code whose script is in a directory of its own, which holds modules with the file names that the
+        # library module requires by relative paths
         printf("restricted: %s\n", run(PO_NO_FILESYSTEM, dir + "/tenant/t.q",
             "%requires RelTop\nstring sub f() { return RelTop::t(); }"));
         printf("unrestricted: %s\n", run(0, dir + "/t.q", "%requires RelTop\nstring sub f() { return RelTop::t(); }"));
         break;
     }
-    case "tenant-module-path": {
+    case "relative-path-trusted-first": {
+        # trusted code whose script is in another directory, which does not hold the modules, loads it first
+        printf("unrestricted: %s\n", run(0, dir + "/t.q", "%requires RelTop\nstring sub f() { return RelTop::t(); }"));
+        break;
+    }
+    case "tenant-module-path":
+    case "tenant-module-path-no-uncontrolled": {
         # restricted code that added a directory of its own to its module path, which holds a module with the name of
-        # a module that the library module's dependency requires
-        printf("restricted: %s\n", run(PO_NO_PROCESS_CONTROL, NOTHING, "%prepend-module-path " + dir
+        # a module that the library module's dependency requires; restricted from uncontrolled APIs too, it cannot have
+        # the dependency, which is not library code, loaded for the library module
+        int po = PO_NO_PROCESS_CONTROL;
+        if (tcase == "tenant-module-path-no-uncontrolled") {
+            po |= PO_NO_UNCONTROLLED_APIS;
+        }
+        printf("restricted: %s\n", run(po, NOTHING, "%prepend-module-path " + dir
             + "/tenant\n%requires PathTop\nstring sub f() { return PathTop::t(); }"));
         printf("unrestricted: %s\n", run(0, NOTHING, "%requires PathTop\nstring sub f() { return PathTop::t(); }"));
         break;
     }
-    case "sandboxed-first": {
-        # a Program with a sandbox that refuses the file system loads the library module first: the dependency's code,
-        # which reads a file, is governed by the sandbox of the code that calls it, not by that of the Program that
-        # loaded it first
+    case "sandboxed-first":
+    case "sandboxed-first-uncontrolled": {
+        # a Program with a sandbox that refuses the file system loads the library module first: a sandbox that refuses
+        # uncontrolled APIs cannot have the dependency, which is not library code, loaded for the library module; one
+        # that allows them can, and the dependency's code, which reads a file, is governed by the sandbox of the code
+        # that calls it, not by that of the Program that loaded it first
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
+        if (tcase == "sandboxed-first-uncontrolled") {
+            sm.setUncontrolledApiPolicy(True);
+        }
         Program p(PO_NEW_STYLE);
         p.setExecMode(Modes{mode});
         p.setSandboxManager(sm);
