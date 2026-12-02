@@ -216,11 +216,34 @@ DLLLOCAL bool qore_weak_local_container_store(const LocalVar* lv, const Abstract
 DLLLOCAL void qore_data_watch_note_write(const Var* var);
 
 //! notes that the current thread wrote a member of an object watched by a data breakpoint (qore#5565)
-/** Called after the write of a member of an object whose watched bit is set, when the value is stored (see
-    qore_object_private::checkSharedChange() and qore_object_private::setValueIntern()); as
-    qore_data_watch_note_write()
+/** As qore_data_watch_note_object_write_pre() followed by qore_data_watch_publish_object_write(): for a write that
+    is refused or already stored, and the deletion of the object
 */
 DLLLOCAL void qore_data_watch_note_object_write(const QoreObject* obj);
+
+//! the record of a write of a member of a watched object for the other Programs, made after the value is stored
+//! (qore#5565; see qore_data_watch_note_object_write_pre())
+struct DataWatchPendingNote {
+    //! the object written, compared by address only, never dereferenced; nullptr if there is no record to make
+    const QoreObject* obj = nullptr;
+    //! the Program at whose debugger events the writer compares the watches of the object, compared by address only,
+    //! or nullptr for a writer that cannot be stopped
+    const QoreProgram* pgm = nullptr;
+    //! true if the registry of \a pgm had a watch of a global variable or member when the write was noted
+    bool own_counted = false;
+};
+
+//! notes the write of a member of a watched object for the writing thread, before the value is stored (qore#5565)
+/** Called with the write gate's test before the object's lock (qore_object_private::checkSharedChange()): a thread at
+    the debugger events of a Program with watches compares the watches of the object at its next event, which comes
+    after the store, also when the release of the replaced value runs code with events.  The record for the other
+    Programs is returned, to be made with qore_data_watch_publish_object_write() once the value is stored, so that a
+    comparison that it starts finds the new value; never fails and never allocates
+*/
+DLLLOCAL DataWatchPendingNote qore_data_watch_note_object_write_pre(const QoreObject* obj);
+
+//! makes the record of qore_data_watch_note_object_write_pre() for the other Programs, after the value is stored
+DLLLOCAL void qore_data_watch_publish_object_write(const DataWatchPendingNote& note);
 
 // structure for global variables
 class QoreTypeDeclRefs;

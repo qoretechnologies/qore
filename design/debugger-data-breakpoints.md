@@ -42,7 +42,9 @@ The stop never happens inside a store, which holds the lvalue locks.
   runs, tests `WG_SHARED | WG_WATCHED` with one test, as it tested the flag; `setValueIntern()` tests
   `WG_PROCESS_CONSTANT | WG_WATCHED` with one test, as it tested `process_constant` (which stays the flag that is
   read elsewhere; `qore_object_mark_process_constant()` sets both).  Only when a bit is set do they continue in the
-  cold paths, which arrange the note of the write (`qore_data_watch_note_object_write()`) after the member is stored.
+  cold paths, which note the write (`qore_data_watch_note_object_write_pre()`) and arrange its record for the other
+  Programs after the member is stored.  `takeMember()` with the C++ API makes the same test before it continues in the
+  path that arranges the record.
   The callgrind rows and a micro benchmark of an unwatched member write check this.
 - A debugger with no watch: one relaxed load per event (`QoreDataWatchRegistry::active()`).
 - With watches: at each event of a thread that wrote a watched global variable, or that owns watches of local
@@ -144,14 +146,19 @@ was destroyed.
   `ThreadLocalProgramData::dbg_data_watches` counts its watches that are in scope, enabled or not, so that the other
   threads skip them without locking the registry, and so that a frame exit ends a disabled watch too.
 - **Members of objects.**  As global variables: a write of a member of an object with `WG_WATCHED` set notes the
-  object in the same set (`qore_data_watch_note_object_write()`), after the member is stored.  The check of the
-  write gate runs before the object's lock (`checkSharedChange()`, whose fast path is unchanged), so its cold path
-  only arranges the note: an lvalue's write registers the object in its `AutoVLock`, whose destructor notes it after
-  the lock is released (before the member notifications run code, which can have events); a merge does the same with
-  its lock; the removal of a member with the C++ API (`takeMember()`) notes it when the function returns, and
-  `setValueIntern()` after the store; a refused write and the deletion of the object note it at once.  So a record of
-  a member write is made only once the value is stored, and the comparison that the record starts finds the new
-  value, as the note of a global variable runs under the variable's lock, which `Var::eval()` waits for.
+  object in the same set.  The check of the write gate runs before the object's lock (`checkSharedChange()`, whose
+  fast path is unchanged), so its cold path notes the object in the set at once
+  (`qore_data_watch_note_object_write_pre()`): the thread's next event comes after the store, also when the release
+  of the replaced value runs a destructor with events, whose first event stops.  The record of the write for the other
+  Programs (`DataWatchPendingNote`, see below) is made only once the value is stored, so that the comparison that it
+  starts finds the new value, as the note of a global variable runs under the variable's lock, which `Var::eval()`
+  waits for: an lvalue's write registers it in its `AutoVLock`, whose destructor makes it after the lock is released
+  (`qore_data_watch_publish_object_write()`), after the release of the replaced values; a merge does the same with its
+  lock; the removal of a member with the C++ API (`takeMember()`) makes it when the function returns; and
+  `setValueIntern()`, a refused write and the deletion of the object note the write and make the record at once.  A
+  write whose gate test ran before the watch set the bit, and that stores the value after the snapshot was taken, is
+  not noted: its change is found at the next write of the object or with the next comparison of the watch for another
+  reason (the gate is not tested again under the object's lock, which would cost every member write).
 - **Writers that cannot be stopped** (decision 3): every write of a watched anchor is also recorded by `dw_note()`
   in a process-wide lock-free ring of 64 records (`dw_foreign_ring`: anchor, Program and TID, published by its
   sequence number, `dw_foreign_seq`).  A thread with no debugger event (a thread of a Program that is not debugged
@@ -159,9 +166,12 @@ was destroyed.
   or at the events of a Program with no watch (whose events compare nothing), records it with no Program; a thread at
   the events of a Program with watches records it with that Program when the anchor enters its set, and records it
   again at its next event (which compares the set), so that the other Programs also compare the value of the later
-  writes that the set did not record; it does so only while another registry has watches of global variables or
-  members (`dw_watching_registries`, counted with the watched flags), so that the writes of the Program that a debugger
-  debugs alone add no records, which could make the ring overflow.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
+  writes that the set did not record; it does so only while a registry other than its own has watches of global
+  variables or members (`dw_others_watch()`: the process-wide count `dw_watching_registries` and the registry's own
+  flag, `QoreDataWatchRegistry::anchor_watching`, counted with the watched flags; the count is raised before the flag
+  is set and lowered after it is cleared, and the flag is loaded first, so the count seen includes the registry whenever
+  its flag is seen set), so that the writes of the Program that a debugger debugs alone add no records, which could
+  make the ring overflow.  Each registry keeps the last sequence number it processed (`foreign_seen`); an event of
   any debugged thread of the Program compares the watches of the anchors recorded by other Programs' code or with no
   Program (all watches of global variables and members if more records than the ring keeps were missed), and reports
   their changes without stopping: `QoreDebugProgram::onDataBreakpointForeignChange()` with hits whose `foreign` is

@@ -84,6 +84,18 @@ public:
         return count.load(std::memory_order_relaxed) || shared_count.load(std::memory_order_relaxed);
     }
 
+    //! returns true if the registry has a watch of a global variable or a member, ended or not; loaded with acquire
+    //! ordering before the process-wide count of such registries (see the record of writes for other Programs in
+    //! design/debugger-data-breakpoints.md)
+    DLLLOCAL bool anchorWatching() const {
+        return anchor_watching.load(std::memory_order_acquire);
+    }
+
+    //! counts a watch of a global variable or member; the lock of the watched flags must be held
+    DLLLOCAL void refAnchorWatch();
+    //! uncounts a watch of a global variable or member; the lock of the watched flags must be held
+    DLLLOCAL void unrefAnchorWatch();
+
     //! adds and enables a watch of the Program
     /** @param pgm the Program
         @param target the target (\c var, \c path, \c frame, \c access, \c max_elements; see
@@ -162,6 +174,12 @@ private:
     //! the sequence number of the last record of a writer with no debugger event that the registry has processed
     //! (see qore_data_watch_note_write()); changed under \a m
     std::atomic<uint64_t> foreign_seen;
+    //! the number of watches of global variables and members, ended or not; changed under the lock of the watched
+    //! flags (see refAnchorWatch())
+    unsigned anchor_watch_count = 0;
+    //! true while \a anchor_watch_count is not 0; set after the registry is counted in the process-wide count of
+    //! registries with such watches, and cleared before it is uncounted
+    std::atomic<bool> anchor_watching{false};
 
     //! counts a watch that becomes enabled and in scope; \a m must be held
     DLLLOCAL void activate(Watch& w);

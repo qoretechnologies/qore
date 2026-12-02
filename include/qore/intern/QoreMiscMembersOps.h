@@ -53,6 +53,8 @@
 
 #include <utility>
 
+struct DataWatchPendingNote;
+
 /** The non-virtual DLLLOCAL member functions of several classes were declared in the public headers although no module can call them (they are
     not exported); they are members of the classes below, in the implementation of the library.  Each class is a friend
     of the class it serves; call an operation through a temporary object:
@@ -155,13 +157,11 @@ public:
         addMemberNotificationImpl(b, o, member);
     }
 
-    //! notes the write of a member of an object that a data breakpoint watches when the lock is released, after the
-    //! value is stored (qore_data_watch_note_object_write(), qore#5565)
-    /** @param o the object, compared by address only
-    */
-    DLLLOCAL static void addDataWatchNoteImpl(AutoVLock* b, const QoreObject* o);
-    DLLLOCAL void addDataWatchNote(const QoreObject* o) {
-        addDataWatchNoteImpl(b, o);
+    //! makes the record of the write of a member of an object that a data breakpoint watches for the other Programs
+    //! when the lock is released, after the value is stored (qore_data_watch_publish_object_write(), qore#5565)
+    DLLLOCAL static void addDataWatchNoteImpl(AutoVLock* b, const DataWatchPendingNote& note);
+    DLLLOCAL void addDataWatchNote(const DataWatchPendingNote& note) {
+        addDataWatchNoteImpl(b, note);
     }
 
     //! drops the member notifications added, for a store that is made again, which adds them again (qore#7391)

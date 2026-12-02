@@ -39,6 +39,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -55,21 +56,22 @@ struct qore_avl_private {
     qore_notify_list_t *notify_list;
     // A detached parent can disappear during a native callback. Only handoffs pin notification receivers.
     bool pinned = false;
-    //! the objects watched by data breakpoints whose members the lvalue wrote, noted for the data breakpoints when the
-    //! lock is released, after the values are stored (qore#5565); compared by address only, never dereferenced
-    std::vector<const QoreObject*>* data_watch_objs = nullptr;
+    //! the records of the writes of members of objects watched by data breakpoints that the lvalue made, for the other
+    //! Programs, made when the lock is released, after the values are stored (qore#5565); their objects are compared
+    //! by address only, never dereferenced
+    std::vector<DataWatchPendingNote>* data_watch_notes = nullptr;
 
-    DLLLOCAL void addDataWatchObject(const QoreObject* obj) {
-        if (!data_watch_objs) {
-            data_watch_objs = new std::vector<const QoreObject*>;
+    DLLLOCAL void addDataWatchNote(const DataWatchPendingNote& note) {
+        if (!data_watch_notes) {
+            data_watch_notes = new std::vector<DataWatchPendingNote>;
         } else {
-            for (const QoreObject* o : *data_watch_objs) {
-                if (o == obj) {
+            for (const DataWatchPendingNote& n : *data_watch_notes) {
+                if (n.obj == note.obj && n.pgm == note.pgm) {
                     return;
                 }
             }
         }
-        data_watch_objs->push_back(obj);
+        data_watch_notes->push_back(note);
     }
 
     DLLLOCAL void pin() {
@@ -88,7 +90,7 @@ struct qore_avl_private {
     DLLLOCAL ~qore_avl_private() {
         if (notify_list)
             delete notify_list;
-        delete data_watch_objs;
+        delete data_watch_notes;
     }
 
     DLLLOCAL void add(QoreObject* obj, const char* mem) {
@@ -147,11 +149,11 @@ AutoVLock::AutoVLock(ExceptionSink* n_xsink) : o(0), xsink(n_xsink), priv(0) {
 AutoVLock::~AutoVLock() {
     //printd(5, "AutoVLock::~AutoVLock() this=%p size=%d\n", this, size());
     del();
-    // the writes of the members of watched objects are noted after the lock is released, so after the values are
-    // stored, and before the member notifications run code, which can have debugger events (qore#5565)
-    if (priv && priv->data_watch_objs) {
-        for (const QoreObject* o : *priv->data_watch_objs) {
-            qore_data_watch_note_object_write(o);
+    // the records of the writes of the members of watched objects for the other Programs are made after the lock is
+    // released, so after the values are stored (qore#5565); the writing thread noted them before the store
+    if (priv && priv->data_watch_notes) {
+        for (const DataWatchPendingNote& n : *priv->data_watch_notes) {
+            qore_data_watch_publish_object_write(n);
         }
     }
     if (priv && priv->notify_list) {
@@ -227,11 +229,17 @@ void qore_auto_vlock_ops::addMemberNotificationImpl(AutoVLock* b, QoreObject* ob
     b->priv->add(obj, member);
 }
 
-void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const QoreObject* obj) {
-    if (!b->priv) {
-        b->priv = new qore_avl_private;
+void qore_auto_vlock_ops::addDataWatchNoteImpl(AutoVLock* b, const DataWatchPendingNote& note) {
+    // with no memory for the record, it is made now, before the value is stored: a comparison that it starts can then
+    // find the old value, and the change is then reported with a later record of the object
+    try {
+        if (!b->priv) {
+            b->priv = new qore_avl_private;
+        }
+        b->priv->addDataWatchNote(note);
+    } catch (std::bad_alloc&) {
+        qore_data_watch_publish_object_write(note);
     }
-    b->priv->addDataWatchObject(obj);
 }
 
 void qore_auto_vlock_ops::dropMemberNotificationsImpl(AutoVLock* b) {

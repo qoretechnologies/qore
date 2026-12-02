@@ -49,8 +49,25 @@ class Top {
     }
 }
 
+#! sets dtor_done in its destructor, after the destructor's first statement
+class Dtor {
+    destructor() {
+        int d = 1;
+        dtor_done = True;
+        d++;
+    }
+}
+
+class Box {
+    public {
+        auto a;
+    }
+}
+
 our Holder gc;
 our Top gt;
+our Box gbox;
+our bool dtor_done;
 our int gi = 0;
 our list<auto> gbig;
 our hash<auto> gsmall = {"a": 1, "b": 2, "c": 3};
@@ -63,6 +80,8 @@ class Recorder inherits DebugProgram {
         int main_pid = ProgramControl::getProgram().getProgramId();
         #! False to leave out the thread that reported a change, for a change that more than one can report first
         bool show_thread = True;
+        #! if set, its result is added to the text of each stop and report
+        *code extra;
         Mutex m();
     }
 
@@ -118,6 +137,9 @@ class Recorder inherits DebugProgram {
             }
             if (p.getProgramId() != main_pid) {
                 text += " [other program]";
+            }
+            if (extra) {
+                text += extra();
             }
             record(text);
         }
@@ -327,6 +349,42 @@ sub other_debugged_program() {
     dbg.removeDataBreakpoint(pgm, id1);
 }
 
+#! a write of a thread at the events of a Program whose only data breakpoint watches a local variable (here a
+#! closure-bound one, which AOT-compiled code keeps where it can be watched) is a foreign write for another Program that
+#! watches the variable
+sub local_watch_writer() {
+    Program p4(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+    p4.importGlobalVariable("gi");
+    p4.parse("sub step() { int n = 1; n++; }", "debugged");
+    dbg.addProgram(p4.getProgram());
+    on_exit dbg.removeProgram(p4.getProgram());
+    int id = dbg.addDataBreakpoint(p4.getProgram(), <DataBreakpointTarget>{"var": "gi"});
+    int lv = 1;
+    code f = sub () { lv++; };
+    int lid = watch_local("lv");
+    gi = 21;
+    p4.callFunction("step");
+    show("a program that watches only a local variable");
+    dbg.removeDataBreakpoint(pgm, lid);
+    remove f;
+    dbg.removeDataBreakpoint(p4.getProgram(), id);
+}
+
+#! the write of a watched member stops the thread at the first event of the destructor of the value that it replaced
+sub replaced_value_destructor() {
+    gbox = new Box();
+    gbox.a = new Dtor();
+    int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "gbox", "path": ("a",)});
+    dtor_done = False;
+    dbg.extra = string sub () { return dtor_done ? " after the destructor" : " in the destructor"; };
+    gbox.a = 1;
+    int n = 1;
+    n++;
+    remove dbg.extra;
+    show("the destructor of the replaced value");
+    dbg.removeDataBreakpoint(pgm, id);
+}
+
 #! a disabled data breakpoint of a member ends with the object
 sub disabled_member() {
     Holder c();
@@ -441,6 +499,8 @@ closure_outlives_frame();
 foreign_writers();
 objects_on_path();
 other_debugged_program();
+local_watch_writer();
+replaced_value_destructor();
 disabled_member();
 two_closure_watches();
 restricted_debugger();

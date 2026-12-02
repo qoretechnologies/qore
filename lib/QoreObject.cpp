@@ -1203,19 +1203,23 @@ bool qore_shared_object_trace() {
 }
 
 int qore_object_private::checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del, AutoVLock* vl,
-        bool* note_after) const {
+        DataWatchPendingNote* pending) const {
     uint8_t gate = write_gate.load(std::memory_order_relaxed);
-    // a member of an object that a data breakpoint watches (qore#5565): the write is noted after the value is stored,
-    // when the lvalue's lock is released or by the caller, so that a comparison that a record of the write starts
-    // finds the new value; a write that is refused below is noted too, which can only cause a comparison that finds
-    // no change
+    // a member of an object that a data breakpoint watches (qore#5565): the writing thread compares the watches of
+    // the object at its next debugger event, which comes after the store, also when the release of the replaced
+    // value runs code with events; the record for the other Programs is made after the value is stored, when the
+    // lvalue's lock is released or by the caller, so that a comparison that it starts finds the new value; a write
+    // that is refused below is noted too, which can only cause a comparison that finds no change
     if (gate & WG_WATCHED) {
-        if (vl) {
-            qore_auto_vlock_ops(vl).addDataWatchNote(obj);
-        } else if (note_after) {
-            *note_after = true;
-        } else {
-            qore_data_watch_note_object_write(obj);
+        DataWatchPendingNote note = qore_data_watch_note_object_write_pre(obj);
+        if (note.obj) {
+            if (vl) {
+                qore_auto_vlock_ops(vl).addDataWatchNote(note);
+            } else if (pending) {
+                *pending = note;
+            } else {
+                qore_data_watch_publish_object_write(note);
+            }
         }
     }
     if (!(gate & WG_SHARED)) {
@@ -2356,22 +2360,32 @@ QoreValue qore_object_private::takeMember(ExceptionSink* xsink, const char* key,
             check_access ? SW_CHECK : SW_SELF, &declared)) {
         return QoreValue();
     }
-    // the removal of a member of an object that a data breakpoint watches is noted when this function returns, after
-    // the member is removed and the object's lock is released (qore#5565)
-    struct DataWatchNoteAfter {
-        const QoreObject* obj;
-        bool note = false;
-        ~DataWatchNoteAfter() {
-            if (note) {
-                qore_data_watch_note_object_write(obj);
+    // one test for both bits, as in checkSharedChange(): the removal of a member of an object that is neither
+    // shared nor watched runs the instructions that it ran before data breakpoints watched objects
+    if (!(write_gate.load(std::memory_order_relaxed) & (WG_SHARED | WG_WATCHED))) [[likely]] {
+        return takeMemberStoreIntern(xsink, key, keep_system_object, for_delete, exists, cls, member_class_ctx,
+            declared);
+    }
+    // the record of the removal of a member of an object that a data breakpoint watches for the other Programs is
+    // made when this function returns, after the member is removed and the object's lock is released (qore#5565)
+    struct DataWatchPublishAfter {
+        DataWatchPendingNote note;
+        ~DataWatchPublishAfter() {
+            if (note.obj) {
+                qore_data_watch_publish_object_write(note);
             }
         }
-    } dw_note_after{obj};
+    } dw_publish_after;
     // a member of a shared object cannot be removed by sandboxed code (qore#6843)
-    if (checkSharedChange(key, xsink, false, nullptr, &dw_note_after.note)) {
+    if (checkSharedChangeIntern(key, xsink, false, nullptr, &dw_publish_after.note)) {
         return QoreValue();
     }
+    return takeMemberStoreIntern(xsink, key, keep_system_object, for_delete, exists, cls, member_class_ctx, declared);
+}
 
+QORE_INTERN_ALWAYS_INLINE QoreValue qore_object_private::takeMemberStoreIntern(ExceptionSink* xsink, const char* key,
+        bool keep_system_object, bool for_delete, bool* exists, const qore_class_private* cls,
+        const qore_class_private* member_class_ctx, bool declared) {
     // a declared member held in external storage is read and cleared with its accessors, without the object lock
     if (cls->findAccessorMember(key)) {
         QoreValue value = cls->evalExternalMemberWrite(obj, key, QoreValue(),
