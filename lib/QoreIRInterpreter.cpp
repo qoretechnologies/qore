@@ -14,6 +14,10 @@
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
 #include "QoreIRTypeProfile.h"
+// the bodies of QoreValue::getType(), isNothing() and isNull() for inlining: this file is compiled outside the single
+// compilation unit (qore#7936), where it would not see them, and QoreIRInterpreter::execute() would then call them out
+// of line, so that every value whose type it tests would need a stack slot of its own in its frame
+#include "qore/intern/QoreValueBound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1580,8 +1584,17 @@ public:
     DLLLOCAL void set(size_t i, QoreValue v) {
         slots[i] = v;
         if (isRealSlot(i) && v.getType() == NT_OBJECT) {
-            qore_object_private::get(*v.get<QoreObject>())->setRealReference();
+            setRealReference(v);
         }
+    }
+
+    //! Marks the object of an object local's slot with a real reference
+    /** Out of line: QoreValue::get<QoreObject>() follows an enum value to its value recursively, which GCC inlines
+        three levels deep at each of the copies of set() inlined in QoreIRInterpreter::execute(), each level with a
+        QoreValue in its own stack slot of the frame (qore#7936)
+    */
+    DLLLOCAL static QORE_INTERN_NOINLINE void setRealReference(QoreValue v) {
+        qore_object_private::get(*v.get<QoreObject>())->setRealReference();
     }
 
     //! Returns true if the slot is that of an object local, whose object has a real reference from the slot
