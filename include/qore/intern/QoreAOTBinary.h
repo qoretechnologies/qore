@@ -6052,6 +6052,25 @@ bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValu
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
 
+//! Scope owner for a QoreValue root that tracks in-place root replacement (e.g., by
+//! qore_aot_normalize_parse_ref_lvalue()) and discards the current root unless released (qore#8291)
+struct AOTQoreValueRootGuard {
+    QoreValue& root;
+
+    explicit AOTQoreValueRootGuard(QoreValue& r) : root(r) {}
+
+    ~AOTQoreValueRootGuard() {
+        root.discard(nullptr);
+    }
+
+    AOTQoreValueRootGuard(const AOTQoreValueRootGuard&) = delete;
+    AOTQoreValueRootGuard& operator=(const AOTQoreValueRootGuard&) = delete;
+
+    void release() {
+        root = QoreValue();
+    }
+};
+
 //! Normalize the inner lvalue expression read for a ParseReferenceNode: mark local VarRefNode roots thread-safe and
 //! reconstruct any ASSIGN(GLOBAL_VARREF, init_expr) root emitted by qore_aot_write_parse_ref_lvalue() into an
 //! AOTGlobalVarRefInitNode (qore#8291)

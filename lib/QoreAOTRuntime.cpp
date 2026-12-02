@@ -3782,7 +3782,8 @@ static QoreAOTContext* buildContextFromSlotMap(
         "body_locals=%d has_unsupported=%d uvb=%p\n", name, num_locals, num_globals, num_exprs, num_stmts,
         num_regex_cases, num_body_locals, has_unsupported, (void*)uvb);
 
-    auto* ctx = new QoreAOTContext();
+    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContext* ctx = ctx_owner.get();
     ctx->pgm = pgm;
     ctx->local_owner_pgm = local_owner_pgm;
     ctx->num_locals = num_locals;
@@ -4115,7 +4116,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         if (ptr >= end || (entry_end && ptr >= entry_end)) {
             setBuildError("slot map entry ends before expression slot " + std::to_string(i) + " of "
                 + std::to_string(num_exprs));
-            delete ctx;
+            ctx_owner.reset();
             return nullptr;
         }
         uint8_t kind_byte = QoreAOTBinaryReader::readU8(ptr);
@@ -4566,7 +4567,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 std::string error;
                 if (!qore_aot_read_dot_target(reader, ptr, end, pgm, true, target, error)) {
                     setBuildError(error);
-                    delete ctx;
+                    ctx_owner.reset();
                     return nullptr;
                 }
                 auto& call = ctx->call_targets[i];
@@ -4594,7 +4595,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     const UserSignature* signature = uvb ? uvb->getUserSignature() : nullptr;
                     if (!qore_aot_decode_call_type_args(pgm, target.type_args.c_str(), nullptr, signature, *inst)) {
                         setBuildError(std::string("cannot resolve type arguments of method ") + call.method_name);
-                        delete ctx;
+                        ctx_owner.reset();
                         return nullptr;
                     }
                     if (!inst->type_args.empty()) {
@@ -4834,7 +4835,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                             // A failed inline expression can leave ptr inside its payload.
                             setBuildError("cannot read argument " + std::to_string(j)
                                 + " of self method call '" + (ref2 ? ref2 : "") + "': " + arg_err);
-                            delete ctx;
+                            ctx_owner.reset();
                             return nullptr;
                         }
                         qore_list_private::pushCanonical(**self_args, arg, nullptr);
@@ -5239,6 +5240,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 std::string inner_err;
                 QoreValue inner = readOneExpr(reader, ptr, end, inner_err, pgm,
                     ctx->locals, num_locals, ctx->globals, num_globals, local_owner_pgm);
+                AOTQoreValueRootGuard inner_guard(inner);
                 if (!inner_err.empty()) {
                     printd(2, "AOT v2: PARSE_REF inner error for expr slot %d of '%s': %s\n",
                         i, name, inner_err.c_str());
@@ -5246,7 +5248,6 @@ static QoreAOTContext* buildContextFromSlotMap(
                         fprintf(stderr, "[aot-slot-reg] '%s': PARSE_REF expr[%d] inner error: %s\n",
                             name, i, inner_err.c_str());
                     }
-                    inner.discard(nullptr);
                     has_unsupported = true;
                 } else {
                     qore_aot_normalize_parse_ref_lvalue(inner);
@@ -5265,7 +5266,6 @@ static QoreAOTContext* buildContextFromSlotMap(
                                 fprintf(stderr, "[aot-slot-reg] '%s': PARSE_REF expr[%d] type resolve error: %s\n",
                                     name, i, type_error.c_str());
                             }
-                            inner.discard(nullptr);
                             has_unsupported = true;
                             continue;
                         }
@@ -5276,12 +5276,18 @@ static QoreAOTContext* buildContextFromSlotMap(
                                 fprintf(stderr, "[aot-slot-reg] '%s': PARSE_REF expr[%d] type is not a reference: %s\n",
                                     name, i, ref_type_path);
                             }
-                            inner.discard(nullptr);
                             has_unsupported = true;
                             continue;
                         }
                     }
-                    ctx->exprs[i] = toBitsNB(QoreValue(new ParseReferenceNode(&loc_builtin, inner, ref_ti)));
+#ifdef DEBUG
+                    if (qore_dbg_aot_parse_ref_alloc_fails()) {
+                        throw std::bad_alloc();
+                    }
+#endif
+                    ParseReferenceNode* prn = new ParseReferenceNode(&loc_builtin, inner, ref_ti);
+                    inner_guard.release();
+                    ctx->exprs[i] = toBitsNB(QoreValue(prn));
                 }
                 continue;
             }
@@ -6229,7 +6235,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                             }
                             setBuildError("closure expression slot " + std::to_string(i) + " parameter '"
                                 + param_names[p] + "' default: " + val_error);
-                            delete ctx;
+                            ctx_owner.reset();
                             return nullptr;
                         }
                     }
@@ -6627,7 +6633,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     // a malformed value: the read pointer is at the end of the data, and the rest of the entry
                     // cannot be read (qore#5848)
                     setBuildError("expression slot " + std::to_string(i) + ": " + value_error);
-                    delete ctx;
+                    ctx_owner.reset();
                     return nullptr;
                 }
                 if (!value_error.empty()) {
@@ -7029,7 +7035,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     if (!expr_error.empty()) {
                         printd(2, "AOT buildCtx: '%s' LValuePath delete expr deser failed: %s\n",
                             name, expr_error.c_str());
-                        delete ctx;
+                        ctx_owner.reset();
                         return nullptr;
                     }
                 }
@@ -7176,7 +7182,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     if (!step.cast_node) {
                         setBuildError("lvalue path cast step " + std::to_string(s) + " has no cast operator in "
                             "expression slot " + std::to_string(step.slot_id));
-                        delete ctx;
+                        ctx_owner.reset();
                         return nullptr;
                     }
                 }
@@ -7192,7 +7198,7 @@ static QoreAOTContext* buildContextFromSlotMap(
     if (num_stmts > 0) {
         setBuildError("the function has " + std::to_string(num_stmts) + " on_block_exit statement slot(s), which "
             "this version of Qore no longer supports; recompile the code");
-        delete ctx;
+        ctx_owner.reset();
         return nullptr;
     }
 
@@ -7240,7 +7246,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         constexpr size_t entry_size = 4 * sizeof(uint32_t) + 2 * sizeof(uint16_t) + sizeof(int64_t);
         if (num_stmt_locs > static_cast<size_t>(loc_boundary - ptr) / entry_size) {
             setBuildError("statement locations exceed the slot map entry");
-            delete ctx;
+            ctx_owner.reset();
             ptr = loc_boundary;
             return nullptr;
         }
@@ -7284,7 +7290,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         if (reader.getHeader().version >= QORE_AOT_SPLIT_DEBUG_IR_VERSION) {
             if (ptr + 8 > loc_boundary) {
                 setBuildError("missing split debug IR range");
-                delete ctx;
+                ctx_owner.reset();
                 ptr = loc_boundary;
                 return nullptr;
             }
@@ -7297,7 +7303,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                         || debug_ir_offset > debug_sec->size
                         || debug_ir_size > debug_sec->size - debug_ir_offset) {
                     setBuildError("split debug IR range exceeds DEBUG_IR section");
-                    delete ctx;
+                    ctx_owner.reset();
                     ptr = loc_boundary;
                     return nullptr;
                 }
@@ -7360,7 +7366,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     std::string msg = "malformed debug IR size " + std::to_string(debug_ir_size)
                         + " exceeds slot map entry boundary";
                     setBuildError(msg);
-                    delete ctx;
+                    ctx_owner.reset();
                     ptr = loc_boundary;
                     return nullptr;
                 }
@@ -7393,7 +7399,7 @@ static QoreAOTContext* buildContextFromSlotMap(
         }
         msg += "; source fallback is disabled";
         setBuildError(msg);
-        delete ctx;
+        ctx_owner.reset();
         return nullptr;
     }
 
@@ -7407,18 +7413,18 @@ static QoreAOTContext* buildContextFromSlotMap(
         }
         setBuildError((closure_ir_error.empty() ? std::string("closure IR missing") : closure_ir_error)
             + "; source fallback is disabled");
-        delete ctx;
+        ctx_owner.reset();
         return nullptr;
     }
 
     // a read past the end of the entry gave 0: the context is not used (qore#6265)
     if (bounds && bounds->overrun()) {
         setBuildError("truncated SLOT_MAPS entry");
-        delete ctx;
+        ctx_owner.reset();
         return nullptr;
     }
 
-    return ctx;
+    return ctx_owner.release();
 }
 
 // ---- IR Function Deserialization (Phase 5) ----

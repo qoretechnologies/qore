@@ -3467,6 +3467,11 @@ void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner) {
             if (lhs.hasNode() && lhs.getType() == NT_VARREF) {
                 VarRefNode* vr = lhs.get<VarRefNode>();
                 if ((vr->getType() == VT_GLOBAL || vr->getType() == VT_THREAD_LOCAL) && vr->ref.var) {
+#ifdef DEBUG
+                    if (qore_dbg_aot_parse_ref_alloc_fails()) {
+                        throw std::bad_alloc();
+                    }
+#endif
                     std::unique_ptr<char, decltype(&free)> name_copy(strdup(vr->ref.var->getName()), &free);
                     if (!name_copy) {
                         throw std::bad_alloc();
@@ -3514,6 +3519,7 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
     std::string inner_err;
     QoreValue inner = readOneExpr(ctx.reader, ctx.ptr, ctx.end, inner_err, ctx.pgm,
         ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals, ctx.local_owner_pgm);
+    AOTQoreValueRootGuard inner_guard(inner);
     if (!inner_err.empty()) {
         ctx.error = inner_err;
         return QoreValue();
@@ -3525,12 +3531,10 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
         // the type of a reference to a local of a generic function can name its type parameters (qore#5885)
         ref_ti = type_resolver.resolveForSignature(type_path, type_error, qore_aot_get_type_param_owner());
         if (!ref_ti) {
-            inner.discard(nullptr);
             ctx.error = "cannot resolve parse-reference type '" + std::string(type_path) + "': " + type_error;
             return QoreValue();
         }
         if (!QoreTypeInfo::isReference(ref_ti)) {
-            inner.discard(nullptr);
             ctx.error = "resolved parse-reference type '" + std::string(type_path)
                 + "' is not a reference type";
             return QoreValue();
@@ -3541,7 +3545,14 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
     // reference chain, and ASSIGN(GLOBAL_VARREF, init_expr) roots reconstruct
     // AOTGlobalVarRefInitNode (qore#8291).
     qore_aot_normalize_parse_ref_lvalue(inner);
-    return QoreValue(new ParseReferenceNode(&loc_builtin, inner, ref_ti));
+#ifdef DEBUG
+    if (qore_dbg_aot_parse_ref_alloc_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    ParseReferenceNode* prn = new ParseReferenceNode(&loc_builtin, inner, ref_ti);
+    inner_guard.release();
+    return QoreValue(prn);
 }
 
 // ============================================================================

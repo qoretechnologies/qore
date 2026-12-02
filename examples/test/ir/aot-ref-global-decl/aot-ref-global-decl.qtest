@@ -32,6 +32,7 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
         addTestCase("all execution modes match expected output", \testModes());
         addTestCase("qcc -O0 and -O3 executables match AST output", \testCompiled());
+        addTestCase("AOT PARSE_REF allocation failure unwinds cleanly", \testAllocFailure());
         set_return_value(main());
     }
 
@@ -93,6 +94,61 @@ class AotRefGlobalDeclTest inherits QUnit::Test {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
             assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
             assertEq(ast_out, r.stdout, "-O" + opt);
+        }
+    }
+
+    testAllocFailure() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-aot-ref-alloc-fail-");
+        string qm = tmp.path + "/AotRefAllocMod.qm";
+        string qmod = tmp.path + "/AotRefAllocMod.qmod";
+        File f();
+        f.open2(qm, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "module AotRefAllocMod {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "}\n"
+            "public namespace AotRefAllocMod {\n"
+            "    public class Foo { public { int v = 1; } constructor(int x = 1) { v = x; } }\n"
+            "    public sub touch(reference<auto> r) { auto x = r; }\n"
+            "    public sub f_slot() { touch(\\our Foo g_slot(5)); }\n"
+            "    public sub f_nested() { list<auto> l = (\\our Foo g_nested(6),); touch(l[0]); }\n"
+            "}\n");
+        f.close();
+
+        int rc;
+        string out = backquote(sprintf("%s %s --module -O0 -o %s %s 2>&1", env, qcc_bin, qmod, qm), \rc);
+        assertEq(0, rc, sprintf("qcc --module: %s", out));
+        assertTrue(is_file(qmod), "qcc --module produced no .qmod");
+
+        foreach string fn in (("f_slot", "f_nested")) {
+            foreach int n in ((1, 2)) {
+                string child = sprintf("%s/run_%s_%d.q", tmp.path, fn, n);
+                File cf();
+                cf.open2(child, O_CREAT | O_WRONLY | O_TRUNC);
+                cf.write(sprintf("%%modern\n%%no-child-restrictions\n"
+                    "if (!Option::HAVE_LIBRARY_DEBUGGING) { exit(0); }\n"
+                    "load_module(%y);\n"
+                    "try {\n"
+                    "    call_function(\"dbg_fail_allocation\", %d, -3);\n"
+                    "    on_exit call_function(\"dbg_fail_allocation\", 0, -3);\n"
+                    "    call_function(\"AotRefAllocMod::%s\");\n"
+                    "    printf(\"NO-ERR\\n\");\n"
+                    "} catch (hash<ExceptionInfo> ex) {\n"
+                    "    printf(\"%%s\\n\", ex.err);\n"
+                    "}\n", qmod, n, fn));
+                cf.close();
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                    sprintf("%s %s -b --enable-debug %s", env, qore_bin, child));
+                assertEq(0, r.rc, sprintf("%s n=%d: exit status (output: %y)", fn, n, r.out));
+                assertEq("MEMORY-ALLOCATION-ERROR\n", r.stdout, sprintf("%s n=%d", fn, n));
+            }
         }
     }
 }

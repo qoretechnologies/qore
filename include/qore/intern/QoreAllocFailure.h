@@ -68,6 +68,13 @@ DLLLOCAL void qore_dbg_fail_lvalue_temp_save(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_lvalue_temp_save() makes this save fail
 DLLLOCAL bool qore_dbg_lvalue_temp_save_fails();
+
+//! Makes the \a n th AOT PARSE_REF normalization or ParseReferenceNode allocation that follows in the current
+//! thread fail with std::bad_alloc (debug builds only; qore#8291); 0 disarms it
+DLLLOCAL void qore_dbg_fail_aot_parse_ref_alloc(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_aot_parse_ref_alloc() makes this allocation fail
+DLLLOCAL bool qore_dbg_aot_parse_ref_alloc_fails();
 #endif
 
 //! Throws std::bad_alloc; out of line, so that the allocation functions below add only a test to the code that calls
