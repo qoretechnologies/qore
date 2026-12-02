@@ -82,6 +82,9 @@ public hashdecl MemberTarget {
     bool eval_result = False;
     #! statements of the restricted code that run after its object \c o is created, before the call
     string init = "";
+    #! an expression of the restricted code, with \c $O for the object, whose value after the call is its outcome,
+    #! as \c "observed:<value>": for a member that does without what the caller may not use
+    string observe = "";
     #! the case whose refusals must give the same text (the same member with an existing file instead of a missing
     #! one, which must not be told apart)
     string twin = "";
@@ -160,6 +163,10 @@ const CmdLineBody = "printfImpl(string fmt, ...) {} *hash<auto> doCommandImpl(ha
 #! the member that a subclass of a command line that prints implements
 const DoCommandBody = "*hash<auto> doCommandImpl(hash<auto> data) { return {}; }";
 
+#! the members of a subclass of a command line that keeps the commands that it sends to the debugger
+const RecordingBody = "public { list<hash<auto>> cmds = (); } "
+    "*hash<auto> doCommandImpl(hash<auto> data) { push cmds, data; return {}; }";
+
 #! the members of a subclass of DebugProgramControl that counts the programs that it adds to the debugger
 const CountingDpcBody = "sendDataImpl(hash<auto> cx, auto data) {} broadcastDataImpl(auto data) {} "
     "public { int added; } "
@@ -231,6 +238,19 @@ public const Targets = (
         "kind": "method", "cls": "DebugLinenoiseCmdLine::DebugLinenoiseCommandLine", "member": "runCmdLine",
         "body": DoCommandBody, "make": "new HostLinenoise()",
         "domains": ("TERMINAL_IO",)},
+    # the debug adapter looks for and reads the files of sources through private members that declare the domain;
+    # without the domain it does without the file: the column of a breakpoint is then not converted with the line
+    <MemberTarget>{"id": "VscDebugAdapter::vsc_setBreakpoints", "part": 2, "module": "VscDebugAdapter",
+        "kind": "method", "cls": "VscDebugAdapter::VscDebugAdapter", "member": "vsc_setBreakpoints",
+        "args": ("{\"source\": {\"path\": h.vscfile}, \"breakpoints\": ({\"line\": 1, \"column\": 3},)}",),
+        "body": RecordingBody, "domains": ("FILESYSTEM",), "own": True, "routes": OwnRoutes,
+        "observe": "$O.cmds[0].value.column", "pos": "observed:6", "neg": {"FILESYSTEM": "observed:2"}},
+    <MemberTarget>{"id": "VscDebugAdapter::vsc_setBreakpoints for a missing file", "part": 2,
+        "module": "VscDebugAdapter", "kind": "method", "cls": "VscDebugAdapter::VscDebugAdapter",
+        "member": "vsc_setBreakpoints",
+        "args": ("{\"source\": {\"path\": h.missing}, \"breakpoints\": ({\"line\": 1, \"column\": 3},)}",),
+        "body": RecordingBody, "domains": ("FILESYSTEM",), "own": True, "routes": OwnRoutes,
+        "observe": "$O.cmds[0].value.column", "pos": "observed:2", "neg": {"FILESYSTEM": "observed:2"}},
     <MemberTarget>{"id": "VscDebugAdapter::run", "part": 2, "module": "VscDebugAdapter", "kind": "method",
         "cls": "VscDebugAdapter::VscDebugAdapter", "member": "run", "body": DoCommandBody, "make": "new HostVsc()",
         "domains": ("TERMINAL_IO",)},
@@ -299,6 +319,16 @@ public const Targets = (
         "refused": "readSourceFile", "own": True, "routes": OwnRoutes, "eval_result": True, "positives": False,
         "twin": "DebugProgramControl file source command",
         "init": "Program sp(PO_NEW_STYLE); sp.parse(\"sub f() {}\", h.missing); o.addProgram(sp.getProgram());"},
+    <MemberTarget>{"id": "DebugProgramControl file source command for a relative name", "part": 3,
+        "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
+        "member": "processCommand",
+        "args": ("{\"id\": 0}",
+            "{\"cmd\": sprintf(\"program/%d/file/source\", sp.getProgramId()), \"file\": h.qname}"),
+        "ctor_args": "\"refusal-test\"", "body": DpcBody, "domains": ("FILESYSTEM",), "debugger": True,
+        "refused": "readSourceFile", "own": True, "routes": OwnRoutes, "eval_result": True,
+        # the file is looked for in the source search path
+        "init": "o.processCommand({\"id\": 0}, {\"cmd\": \"options/sourcepath/set\", \"value\": h.dir}); "
+            "Program sp(PO_NEW_STYLE); sp.parse(\"sub f() {}\", h.qname); o.addProgram(sp.getProgram());"},
     <MemberTarget>{"id": "DebugProgramControl file source command for a program created from text", "part": 3,
         "module": "DebugProgramControl", "kind": "method", "cls": "DebugProgramControl::DebugProgramControl",
         "member": "processCommand",
@@ -705,6 +735,10 @@ public string sub route_code(hash<MemberTarget> t, string route) {
         throw "REFUSAL-TEST-ERROR", sprintf("%s: unknown route %y", t.id, route);
     }
     if (t.own) {
+        if (t.observe) {
+            body = sprintf("code f = auto sub () { %s }; f(); return \"observed:\" + %s;", body,
+                replace(t.observe, "$O", "o"));
+        }
         if (t.side) {
             # a refusal is an exception, the error text of a command or the error hash of the REPL
             string side = replace(t.side, "$O", "o");

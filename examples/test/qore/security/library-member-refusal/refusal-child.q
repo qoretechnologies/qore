@@ -79,6 +79,11 @@ string sessin = dir + "/session-in.yaml";
 f.open2(sessin, O_CREAT | O_WRONLY | O_TRUNC);
 f.write("settings:\n  displays:\n    - \"refusal-test\"\n");
 f.close();
+# a file whose first line has characters of more than one byte, which the column of a breakpoint is converted with
+string vscfile = dir + "/vsc-source.q";
+f.open2(vscfile, O_CREAT | O_WRONLY | O_TRUNC);
+f.write("€€€€x = 1;\n");
+f.close();
 string cmdfile = dir + "/commands.txt";
 f.open2(cmdfile, O_CREAT | O_WRONLY | O_TRUNC);
 f.write("# no commands\n");
@@ -94,6 +99,9 @@ hash<auto> sub make_h(hash<MemberTarget> t, string restriction, string route) {
         "sessfile": sprintf("%s/session-%s-%s-%s.yaml", dir, t.member, restriction, route),
         "noscript": dir + "/no-such-script.q",
         "sessin": sessin,
+        "vscfile": vscfile,
+        # the name of qfile in dir, which is in the source search path
+        "qname": basename(qfile),
         # a file and a directory that do not exist
         "missing": dir + "/missing",
         "pgmname": "refusal-test-program",
@@ -148,6 +156,9 @@ string sub check_intern(int i, hash<MemberTarget> t, string restriction, int po,
     auto o = host.callFunction("make_" + i, h);
     try {
         auto rv = p.callFunction("t", o, h);
+        if (t.observe) {
+            return rv;
+        }
         if (t.dispatch{route}) {
             text = rv;
             return normalize_text(t, route, rv);

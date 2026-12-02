@@ -344,7 +344,8 @@ A declaration must not turn the module's public API into a bypass, so for each m
   debugger gives the source of a program that it created from that text and reads the files of other programs, which
   the code that parses a program names, this way, for the commands of its clients and for the stops of its threads
   (so a debugger restricted from the file system gets no source of such a file, and the same refusal for a missing
-  one), and the
+  one; a trusted debugger reads them for its stops and sends the source to all its clients, which it trusts), the
+  debug adapter looks for and reads the files of sources this way, and the
   REPL's `/cd` command changes the process's working directory this way and reports the refusal as the error of the
   command (a REPL that restricted code creates has its restrictions, which refuse the command first for a caller
   restricted from the file system).

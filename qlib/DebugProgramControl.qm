@@ -580,6 +580,9 @@ public namespace DebugProgramControl {
             pgm.define('QoreDebugging', True);
             debug("add program");
             addProgram(pgm.getProgram());
+            # the source of the program is given from its text (see getSourceCodeFromFile()), from when it is debugged
+            string pgm_id = string(pgm.getProgramId());
+            DebugProgramControl::withLock(sourceLock, sub () { createdSources{pgm_id}{fileName} = script ?? ""; });
 
             pgm.setScriptPath(fileName);
             # the source is parsed as the interpreter would parse the file, in %modern mode unless it is a .q file
@@ -589,9 +592,6 @@ public namespace DebugProgramControl {
             if (wh) {
                 warn("warning: %Y", wh);
             }
-            # the source of the program is given from its text (see getSourceCodeFromFile())
-            string pgm_id = string(pgm.getProgramId());
-            DebugProgramControl::withLock(sourceLock, sub () { createdSources{pgm_id}{fileName} = script ?? ""; });
             return pgm;
         }
 
