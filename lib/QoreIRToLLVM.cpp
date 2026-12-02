@@ -4871,30 +4871,37 @@ void QoreIRToLLVM::emitLocalUninstantiationIntern(llvm::Module& module) {
     }
 }
 
-//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET, or -1 if it is not set or is no valid number
-static long long qore_jit_cleanup_phi_budget_setting() {
-    static constinit QoreLazyValue<long long> setting([]() -> long long {
+//! The value of QORE_JIT_CLEANUP_PHI_BUDGET (see qore_jit_cleanup_phi_budget_setting())
+struct QoreCleanupPhiBudgetSetting {
+    //! true if the variable is set to a valid number
+    bool set = false;
+    //! the number, any value of size_t
+    size_t value = 0;
+};
+
+//! Returns the value of QORE_JIT_CLEANUP_PHI_BUDGET; not set if the variable is not set or is no valid number
+static QoreCleanupPhiBudgetSetting qore_jit_cleanup_phi_budget_setting() {
+    static constinit QoreLazyValue<QoreCleanupPhiBudgetSetting> setting([]() -> QoreCleanupPhiBudgetSetting {
         QoreEnvironmentValue env_holder("QORE_JIT_CLEANUP_PHI_BUDGET");
         const char* env = env_holder.c_str();
         if (!env || !*env) {
-            return -1;
+            return {};
         }
         char* end = nullptr;
         unsigned long long value = strtoull(env, &end, 10);
         if (!end || end == env || *end
-                || value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())
                 || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
-            return -1;
+            return {};
         }
-        return static_cast<long long>(value);
+        return {true, static_cast<size_t>(value)};
     });
     return setting.get();
 }
 
 size_t QoreIRToLLVM::getCleanupPhiBudget() {
     constexpr size_t default_budget = 4096;
-    const long long setting = qore_jit_cleanup_phi_budget_setting();
-    return setting < 0 ? default_budget : static_cast<size_t>(setting);
+    const QoreCleanupPhiBudgetSetting setting = qore_jit_cleanup_phi_budget_setting();
+    return setting.set ? setting.value : default_budget;
 }
 
 // documented in QoreIRToLLVM.h
@@ -4906,7 +4913,7 @@ size_t QoreIRToLLVM::getExitPhiBudget() const {
     // operands (run_tc() of the tc row: 8 locals, 21 edges), and keep their locals in SSA form below this budget
     constexpr size_t jit_default_budget = 192;
     // the size reference mode lowers the form that the JIT's size budget is measured on (setSizeReferenceMode())
-    return aot_mode || size_reference_mode || qore_jit_cleanup_phi_budget_setting() >= 0 ? getCleanupPhiBudget()
+    return aot_mode || size_reference_mode || qore_jit_cleanup_phi_budget_setting().set ? getCleanupPhiBudget()
         : jit_default_budget;
 }
 
