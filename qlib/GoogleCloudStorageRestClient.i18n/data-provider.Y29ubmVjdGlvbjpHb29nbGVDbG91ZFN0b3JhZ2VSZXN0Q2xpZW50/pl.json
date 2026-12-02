@@ -16,7 +16,7 @@
           "message": "Token dostępu typu bearer GCP do użycia bez zmian zamiast uzyskiwania go z poświadczeń, dla wywołujących, którzy sami generują tokeny (federacja tożsamości, impersonacja konta usługi lub platforma, która już posiada token). Nie jest odświeżany, więc przestaje działać po wygaśnięciu; pozostaw go puste, aby GcpAuth uzyskał i odświeżył tokeny. Musi zawierać uprawnienia do wszystkiego, co ma być używane, w tym `cloud-platform` w przypadku generowania podpisanych URL."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.display_name": {
-          "source": "Bearer Access Token",
+          "source": "Bearer access token",
           "message": "Token dostępu typu bearer"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Kontener, którego metadane są pobierane w celu sprawdzenia połączenia. Gdy nie ustawiono, żądany jest listę kontenerów projektu, co wymaga uprawnienia `storage.buckets.list` na poziomie projektu; ustaw to na pojedynczy kontener, jeśli usługa ma dostęp tylko do tego kontenera."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.display_name": {
-          "source": "Ping Bucket",
+          "source": "Ping bucket",
           "message": "Kontener pingujący"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ID projektu GCP; wymagane do listowania lub tworzenia kontenerów oraz używane jako domyślny projekt rozliczeniowy dla kontenerów z opłatą za użytkowanie."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "ID projektu GCP"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Opcjonalny projekt GCP do rozliczeń/kwot; gdy ustawiony, wysyłany jest jako nagłówek `x-goog-user-project`, dzięki czemu kwoty i rozliczenia są przypisywane do tego projektu. Wymagane do odczytu kontenera z opłatą za użytkowanie należącego do innego projektu."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Quota Project ID",
+          "source": "GCP quota project ID",
           "message": "ID projektu do rozliczeń GCP"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Poziom dostępu do żądania; żądany jest tylko zakres nazwany tym poziomem, więc połączenie tylko do odczytu nie może zapisywać, nawet jeśli konto usługi ma w przeciwnym razie uprawnienia do zapisu."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.display_name": {
-          "source": "Storage Access Level",
+          "source": "Storage access level",
           "message": "Poziom dostępu do magazynu"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Lokalizacja pliku JSON konta usługi GCP do uwierzytelniania typu JWT-bearer; przetwarzany za pomocą `FileLocationHandler::getTextFileFromLocation()`, więc może to być ścieżka bez zmian lub dowolny zarejestrowany schemat (np. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Gdy pominięto, używane są domyślne poświadczenia aplikacji."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Service-Account JSON Location",
+          "source": "Service-account JSON location",
           "message": "Lokalizacja pliku JSON konta usługi"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

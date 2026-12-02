@@ -16,7 +16,7 @@
           "message": "Модель чату Ollama, яка використовується клієнтами LLM, коли це підключення вибрано для чату.\n\nМоделі чату — це окрема родина від моделей векторизації, і їх не можна використовувати взаємозамінно.\n\nOllama надає будь-які моделі, які були завантажені на цільовому хості, тому цей параметр не має значення за замовчуванням; встановіть його на модель, яку надає цей хост"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Необов’язковий токен Bearer. Локальні розгортання Ollama не вимагають автентифікації; вказуйте лише для розгортань Ollama Cloud або зворотного проксі."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

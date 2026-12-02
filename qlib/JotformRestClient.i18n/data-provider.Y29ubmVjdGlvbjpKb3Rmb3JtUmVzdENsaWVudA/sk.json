@@ -68,7 +68,7 @@
           "message": "Vyberte doménu JotForm API podľa polohy vášho účtu alebo požiadaviek na dodržiavanie predpisov:\n\n- **Štandardné**: Pre svetových používateľov (predvolené)\n- **EU**: Pre údaje umiestnené v Európskej únii (dodržiavanie GDPR)\n- **HIPAA**: Pre HIPAA kompatibilné zdravotné údaje"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "API Domain",
+          "source": "API domain",
           "message": "API doména"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -80,7 +80,7 @@
           "message": "Kľúč JotForm API na overenie.\n\n**Ak získate svoj kľúč:**\n1. Prihláste sa do svojho účtu JotForm na https://www.jotform.com\n2. Prejdite na Nastavenia (ikona kolesa) > API\n3. Kliknite na 'Vytvoriť nový kľúč' alebo skopírujte svoj existujúci kľúč\n\n**Poznámka:** Uchovávajte svoj kľúč bezpečne a nikdy ho nezdieľajte verejne."
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

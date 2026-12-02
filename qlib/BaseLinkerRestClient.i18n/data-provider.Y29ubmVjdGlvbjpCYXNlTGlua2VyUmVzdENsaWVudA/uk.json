@@ -24,7 +24,7 @@
           "message": "API-токен BaseLinker, що використовується для автентифікації. Він надсилається на кожен запит як заголовок `X-BLToken` (сировий токен, без префікса `Bearer`).\n\n**Щоб отримати свій API-токен:**\n1. Увійдіть у панель BaseLinker\n2. Відкрийте **Обліковий запис та інше** → **Мій обліковий запис**\n3. Відкрийте вкладку **API**\n4. Створіть новий токен і скопіюйте його значення"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-токен"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

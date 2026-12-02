@@ -36,7 +36,7 @@
           "message": "您的 Unleashed API 金鑰，用於計算 HMAC-SHA256 簽章。\n\n**取得您的 API 金鑰：**\n1. 以帳戶擁有者身分登入 Unleashed\n2. 前往設定 > 整合 > API 存取\n3. 複製您的 **API 金鑰**\n\n**注意：** 僅帳戶擁有者可存取 API 憑證。\n請妥善保管您的 API 金鑰——它將提供對您帳戶的完整 API 存取權限。"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

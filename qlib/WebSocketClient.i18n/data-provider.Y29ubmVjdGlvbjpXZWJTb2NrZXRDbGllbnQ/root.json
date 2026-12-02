@@ -40,8 +40,8 @@
           "message": "An optional cookie value (e.g., `name=value` or `n1=v1; n2=v2`) sent as a `Cookie` header with the initial HTTP WebSocket upgrade request"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
-          "message": "Data Serialization"
+          "source": "Data serialization",
+          "message": "Data serialization"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.short_desc": {
           "source": "Sets the data serialization option",
@@ -64,8 +64,8 @@
           "message": "use only YAML serialization"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.display_name": {
-          "source": "Raise Ping Events?",
-          "message": "Raise Ping Events?"
+          "source": "Raise ping events?",
+          "message": "Raise ping events?"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.short_desc": {
           "source": "Raise events for WebSocket pings?",
@@ -88,8 +88,8 @@
           "message": "Try to reconnect when the connection is closed or lost"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
-          "message": "Authorization Token"
+          "source": "Authorization token",
+          "message": "Authorization token"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.short_desc": {
           "source": "Set an authorization token",
@@ -100,8 +100,8 @@
           "message": "Any token to use for the initial HTTP request to authenticate with the server"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
-          "message": "Authorization Token Type"
+          "source": "Authorization token type",
+          "message": "Authorization token type"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.short_desc": {
           "source": "The type of authorization token",
@@ -112,8 +112,8 @@
           "message": "The type of `token` to use for the `Authorization` header; ignored if no `token` option is set"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.display_name": {
-          "source": "WebSocket Version",
-          "message": "WebSocket Version"
+          "source": "WebSocket version",
+          "message": "WebSocket version"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.short_desc": {
           "source": "Sets the WebSocket protocol version",

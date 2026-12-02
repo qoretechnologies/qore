@@ -20,7 +20,7 @@
           "message": "Версія API, яку потрібно використовувати."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Ключ API Jina AI, що використовується для автентифікації типу Bearer. Отримайте ключ на [панелі керування Jina AI](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Модель векторного представлення Jina AI, що використовується клієнтами векторних запитів, коли це з’єднання вибрано для створення векторів; надсилається як параметр `model` до endpoint `/embeddings`.\n\nПриклади значень: `jina-embeddings-v3` (багатомовна, з урахуванням завдання; за замовчуванням), `jina-embeddings-v2-base-en` (тільки англійська мова v2), `jina-embeddings-v2-base-code` (спеціалізована на коді)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Модель векторного представлення"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Модель перерейтингу Jina AI, що використовується клієнтами перерейтингу, коли це з’єднання вибрано для перерейтингу; надсилається як параметр `model` до endpoint `/rerank`.\n\nМоделі перерейтингу утворюють окрему родину порівняно з моделями векторного представлення і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `jina-reranker-v2-base-multilingual` (багатомовний крос-енкодер; за замовчуванням), `jina-colbert-v2` (з пізнім взаємодією, багатовекторний)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Модель переранжування"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

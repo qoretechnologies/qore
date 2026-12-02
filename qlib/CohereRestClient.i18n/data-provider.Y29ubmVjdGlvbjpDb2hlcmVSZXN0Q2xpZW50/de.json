@@ -16,7 +16,7 @@
           "message": "Das Cohere-Chatmodell, das von LLM-Clients verwendet wird, wenn diese Verbindung für Chat ausgewählt ist; wird als `model`-Parameter an den `/chat`-Endpunkt gesendet.\n\nChatmodelle bilden eine separate Familie von Embedding- und Reranking-Modellen und sind nicht austauschbar.\n\nBeispielwerte: `command-a-03-2025` (Cohere-Standard-Chatmodell; Standard hier), `command-a-plus-05-2026` (größter Kontext), `command-r-plus-08-2024` und `command-r-08-2024` (Vorgängergeneration), `command-r7b-12-2024` (kleinste, geringste Kosten)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatmodell"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Die API-Version für Inferenzanfragen. App-Aktionen verwenden `v2`."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API-Version"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -48,7 +48,7 @@
           "message": "Der Cohere-API-Schlüssel für die Bearer-Authentifizierung."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Das Cohere-Embedding-Modell, das von Embedding-Clients verwendet wird, wenn diese Verbindung für Embeddings ausgewählt ist; wird als der `model`-Parameter an den `/embed`-Endpunkt gesendet.\n\nBeispielwerte: `embed-multilingual-v3.0` (100+ Sprachen; der Standard), `embed-english-v3.0` (nur Englisch), `embed-multilingual-light-v3.0` (kleiner, geringere Kosten)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Embedding-Modell"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Das Cohere-Reranking-Modell, das von Reranking-Clients verwendet wird, wenn diese Verbindung für Reranking ausgewählt ist; wird als der `model`-Parameter an den `/rerank`-Endpunkt gesendet.\n\nReranking-Modelle bilden eine separate Familie ab und können nicht austauschbar verwendet werden.\n\nBeispielwerte: `rerank-v3.5` (aktuelles Cross-Encoder; der Standard), `rerank-multilingual-v3.0` (multilinguales v3)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Reranking-Modell"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {

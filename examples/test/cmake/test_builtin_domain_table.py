@@ -221,11 +221,11 @@ class BuiltinDomainTableTest(unittest.TestCase):
         empty = self.root / "empty.txt"
         empty.write_text("\n")
         self.assertRegex(self.run_cmake(f"-DINPUT_LIST={empty}", f"-DOUTPUT={self.root / 't'}", "-P", SCRIPT,
-                                        success=False), "names no sources")
+                                        success=False), r"names\s+no\s+sources")
         missing = self.root / "missing.txt"
         missing.write_text(f"{self.root / 'nonexistent.cpp'}\n")
         self.assertRegex(self.run_cmake(f"-DINPUT_LIST={missing}", f"-DOUTPUT={self.root / 't'}", "-P", SCRIPT,
-                                        success=False), "does not exist")
+                                        success=False), r"does\s+not\s+exist")
         self.assertRegex(self.run_cmake(f"-DOUTPUT={self.root / 't'}", "-P", SCRIPT, success=False),
                          "INPUT_LIST is required")
         self.assertRegex(self.run_cmake(f"-DINPUT_LIST={missing}", "-P", SCRIPT, success=False),

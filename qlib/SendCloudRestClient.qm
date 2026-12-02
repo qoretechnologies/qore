@@ -623,7 +623,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
                     "default_value": SendCloudRestClientBase::DefaultData,
                 }),
                 "public_key": <ConnectionOptionInfo>{
-                    "display_name": "Public Key",
+                    "display_name": "Public key",
                     "short_desc": "SendCloud public API key (Basic Auth username)",
                     "type": "string",
                     "desc": "The SendCloud **public API key** used as the username for HTTP "
@@ -639,7 +639,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
                     "sensitive": True,
                 },
                 "secret_key": <ConnectionOptionInfo>{
-                    "display_name": "Secret Key",
+                    "display_name": "Secret key",
                     "short_desc": "SendCloud secret API key (Basic Auth password)",
                     "type": "string",
                     "desc": "The SendCloud **secret API key** used as the password for HTTP "
@@ -655,7 +655,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
                     "sensitive": True,
                 },
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "SendCloud API version",
                     "type": "string",
                     "desc": "The SendCloud API version used in the base URL.\n\n"

@@ -24,7 +24,7 @@
           "message": "Ключ споживача REST API WooCommerce, що використовується як ім’я користувача для HTTP Basic Auth.\n\n**Як отримати облікові дані API:**\n1. Увійдіть у панель адміністратора WordPress\n2. Перейдіть до **WooCommerce > Налаштування > Додатково > REST API**\n3. Натисніть **Додати ключ**\n4. Введіть опис, виберіть користувача та встановіть дозволи **Читання/Запис**\n5. Натисніть **Згенерувати ключ API**\n6. Скопіюйте **Consumer key** (починається з `ck_`)"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "Ключ споживача"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Секрет споживача REST API WooCommerce, що використовується як пароль для HTTP Basic Auth.\n\n**Як отримати облікові дані API:**\n1. Дотримуйтесь тих самих кроків, що й для ключа споживача\n2. Скопіюйте **Consumer secret** (починається з `cs_`)\n\n**Зауваження:** секрет споживача відображається лише один раз під час генерації. Якщо його втрачено, необхідно згенерувати нові облікові дані."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "Секрет споживача"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

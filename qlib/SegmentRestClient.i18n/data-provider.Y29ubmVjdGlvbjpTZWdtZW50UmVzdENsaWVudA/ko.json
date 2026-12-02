@@ -32,7 +32,7 @@
           "message": "Bearer 토큰 인증에 사용되는 Segment 공개 API 토큰입니다.\n\n**API 토큰을 얻으려면:**\n1. [Segment](https://app.segment.com)에 로그인합니다\n2. **설정 > 작업공간 설정 > 액세스 관리 > 토큰**으로 이동합니다\n3. 새 공개 API 토큰을 생성합니다\n\n**참고:** 작업공간 소유자만 API 토큰을 생성할 수 있습니다."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

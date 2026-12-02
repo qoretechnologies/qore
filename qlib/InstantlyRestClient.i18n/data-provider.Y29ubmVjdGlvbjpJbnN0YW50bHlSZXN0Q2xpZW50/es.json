@@ -24,7 +24,7 @@
           "message": "La clave de API de Instantly utilizada para la autenticación con token portador.\n\n**Para obtener su clave de API:**\n1. Inicie sesión en su cuenta de Instantly en https://app.instantly.ai\n2. Vaya a Configuración > Integraciones > API\n3. Cree una nueva clave de API con los ámbitos requeridos\n\n**Nota:** El acceso a la API requiere un plan Growth o superior."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

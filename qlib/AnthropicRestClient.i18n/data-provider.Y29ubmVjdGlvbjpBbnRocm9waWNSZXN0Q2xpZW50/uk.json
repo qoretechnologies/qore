@@ -16,7 +16,7 @@
           "message": "Модель чату Anthropic, що використовується клієнтами LLM, коли це з’єднання вибрано для чату.\n\nМоделі чату є окремою родиною порівняно з моделями вбудовування і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `claude-opus-5` (за замовчуванням), `claude-sonnet-5`, `claude-haiku-4-5`"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Значення заголовка anthropic-version, що надсилається з усіма запитами до API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.display_name": {
-          "source": "Anthropic Version",
+          "source": "Anthropic version",
           "message": "Версія Anthropic"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Версія API, яку слід використовувати"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Ключ API Anthropic для автентифікації; надсилається як заголовок `x-api-key`.\n\nОтримайте свій ключ API у [Консолі Anthropic](https://console.anthropic.com/)"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

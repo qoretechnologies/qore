@@ -24,7 +24,7 @@
           "message": "用於驗證的 PDF.co API 金鑰。\n\n請從您的 [PDF.co 儀表板](https://app.pdf.co/) 取得您的 API 金鑰。"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

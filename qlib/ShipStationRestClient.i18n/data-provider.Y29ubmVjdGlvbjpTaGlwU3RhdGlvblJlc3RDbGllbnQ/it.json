@@ -24,7 +24,7 @@
           "message": "La chiave API **V1** di ShipStation utilizzata come nome utente per l'autenticazione HTTP Basic.\n\n**Per ottenere le credenziali API V1:**\n1. Accedi a ShipStation all'indirizzo https://app.shipstation.com\n2. Clicca l'icona a forma di ingranaggio (Impostazioni) in alto a destra\n3. Vai su **Account > Impostazioni API**\n4. Clicca su 'Genera chiavi API' se non ne hai già\n5. Copia la tua chiave API\n\n**Importante:** Deve essere una chiave API V1 (parte di una coppia chiave API + segreto API). Le chiavi API ShipStation V2 (token singolo) non sono compatibili con questo integrazione. Le chiavi API V1 sono disponibili nei piani ShipStation Gold, Scale o superiori."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Il segreto API **V1** di ShipStation utilizzato come password per l'autenticazione HTTP Basic.\n\n**Per ottenere le credenziali API V1:**\n1. Accedi a ShipStation all'indirizzo https://app.shipstation.com\n2. Clicca l'icona a forma di ingranaggio (Impostazioni) in alto a destra\n3. Vai su **Account > Impostazioni API**\n4. Il tuo segreto API è visualizzato accanto alla tua chiave API\n\n**Nota:** Il segreto API viene mostrato solo una volta al momento della generazione. Se lo perdi, dovrai generare nuove credenziali."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "Segreto API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

@@ -32,7 +32,7 @@
           "message": "認証に使用するShippo APIトークン。\n\n**APIトークンを取得するには：**\n1. https://apps.goshippo.com/ にログインする\n2. **設定 > API** に移動する\n3. 本番環境用に **ライブトークン** をコピーする\n4. 開発／テスト用に **テストトークン** を使用する\n\n**トークン形式：** `shippo_live_xxxxx` または `shippo_test_xxxxx`\n\n**注意：** APIトークンとOAuth2認証のどちらか一方を使用してください。両方を同時に使用しないでください。"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "APIトークン"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
