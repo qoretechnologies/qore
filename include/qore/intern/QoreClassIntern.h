@@ -6537,8 +6537,9 @@ public:
         if (explicit_pgm_ctx && explicit_pgm_ctx != cur) {
             return true;
         }
-        // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s store of
-        // released_spgm_id before clearing spgm, ensuring we never dereference ns on a released class.
+        // Acquire-load spgm so observing nullptr synchronizes with deleteClassData()'s release-store of
+        // released_spgm_id before clearing spgm: a released class (released_spgm_id != 0) must not dereference
+        // ns, whose owning Program may be tearing down concurrently.
         const QoreProgram* s = spgm.load(std::memory_order_acquire);
         if (s && s != cur) {
             return true;
@@ -6546,9 +6547,8 @@ public:
         if (obj_pgm && obj_pgm != cur) {
             return true;
         }
-        // Builtin/system or dynamically created classes have spgm == nullptr and may still run in their
-        // namespace's Program (qore_get_method_pgm_context()).  Only inspect ns when the class has not been
-        // released by a torn-down source Program (whose namespace may be destroyed concurrently).
+        // Only for classes with no spgm that have not been released (released_spgm_id == 0): check whether
+        // the class's namespace belongs to a different Program (matching qore_get_method_pgm_context()).
         return !s && !released_spgm_id.load(std::memory_order_acquire) && ns && nsProgramDiffers(cur);
     }
 

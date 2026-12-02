@@ -30067,6 +30067,16 @@ static QoreValue f_dbg_has_pending_program_entry(const QoreListNode* params, Run
     return qore_has_pending_program_entry();
 }
 
+extern std::atomic<bool> qore_dbg_keep_pending_entry;
+
+//! Debug-only: forces the next getMethodForEval() to keep its lookup Program entry as pending even when the
+//! method's Program context differs, so tests can exercise the unadopted pending entry release path (qore#8207)
+static QoreValue f_dbg_force_keep_next_pending_program_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_keep_pending_entry.store(get_param_value(params, 0).getAsBool(), std::memory_order_release);
+    return QoreValue();
+}
+
 //! Debug-only: creates a child process with fork() that runs the code given and exits with the value it returns
 /** As dbg_fork_child(), but the child exits with 98 at once if one of the stripe locks of the records of Programs is
     not free, and it is ended by SIGALRM if it does not exit within 120 seconds, so that a child that would wait
@@ -43457,6 +43467,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, QC_PROGRAMCONTROL->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_has_pending_program_entry", f_dbg_has_pending_program_entry, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_force_keep_next_pending_program_entry", f_dbg_force_keep_next_pending_program_entry,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
     qns.addBuiltinVariant("dbg_fork_child_bounded", f_dbg_fork_child_bounded, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_ref_set_unique_remove_key", f_dbg_ref_set_unique_remove_key, QCF_NO_FLAGS,

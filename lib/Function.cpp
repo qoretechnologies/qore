@@ -2207,6 +2207,9 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     if (qore_has_pending_program_entry()) [[unlikely]] {
         qore_release_pending_program_entry();
     }
+    if (*xsink) {
+        return;
+    }
 
     // the variant is searched for in the caller's context: an explicit type argument of the call can be a type
     // parameter of the caller's class (u.m<T>() in a method of a generic class C<T>), which is resolved with the
