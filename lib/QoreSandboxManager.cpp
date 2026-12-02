@@ -1456,7 +1456,7 @@ QoreSandboxManager::QoreSandboxManager()
     // a sandbox can govern code from now on: the checks of the calling code no longer answer at once for trusted code
     // (qore#7374); set before the constructor returns, so before the manager can be published anywhere
     qore_note_sandbox_seen();
-    QORE_ASSERT_SANDBOX_SEEN();
+    QORE_ASSERT_SANDBOX_SEEN("manager created");
 #ifdef DEBUG
     qore_dbg_sandbox_manager_counted();
 #endif
@@ -2166,12 +2166,15 @@ void qore_dbg_sandbox_fast_path_resume() {
     dbg_sandbox_fast_cond.notify_all();
 }
 
-void qore_dbg_sandbox_seen_clear() {
+void qore_dbg_sandbox_seen_clear(bool exempt) {
     // fails closed: the checks run in full from now on, so that the sandboxes that exist still govern their code
     // while the flag is clear; only dbg_sandbox_force_full_checks(False) lets the fast path answer again
     dbg_sandbox_force_full.store(true, std::memory_order_relaxed);
-    // before the flag is cleared (release), so that a thread that finds the flag cleared finds this set
-    dbg_sandbox_seen_cleared.store(true, std::memory_order_release);
+    // before the flag is cleared (release), so that a thread that finds the flag cleared finds this set; without the
+    // exemption, QORE_ASSERT_SANDBOX_SEEN() fails where the broken invariant is relied on
+    if (exempt) {
+        dbg_sandbox_seen_cleared.store(true, std::memory_order_release);
+    }
     qore_sandbox_seen_flag.store(false, std::memory_order_release);
 }
 #endif
@@ -3287,7 +3290,7 @@ static QoreProgram* qore_policy_governed_program() {
     }
     // the Program has a manager: the trusted-only fast paths, which answer while the flag is not set, never answer for
     // the code that the caller refuses (qore#7374)
-    QORE_ASSERT_SANDBOX_SEEN();
+    QORE_ASSERT_SANDBOX_SEEN("governed Program");
     return pgm;
 }
 

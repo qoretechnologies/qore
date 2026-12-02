@@ -42486,6 +42486,13 @@ static QoreValue f_dbg_sandbox_seen_clear(const QoreListNode* params, RuntimeCon
     qore_dbg_sandbox_seen_clear();
     return QoreValue();
 }
+//! Clears the flag as dbg_sandbox_seen_clear(); with \c exempt False, the process is not made exempt from the debug
+//! assertions of the flag's invariant, so that a test can check that they catch the broken invariant (qore#7374;
+//! tests only)
+static QoreValue f_dbg_sandbox_seen_clear_bool(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_seen_clear(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
 //! Returns the number of sandbox managers created (\c managers) and of Programs marked sandboxed (\c marks, the
 //! calls of qore_program_private::setSandboxedFlag()) (qore#7374)
 static QoreValue f_dbg_sandbox_setter_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -43334,6 +43341,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_seen", f_dbg_sandbox_seen, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_seen_clear", f_dbg_sandbox_seen_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen_clear", f_dbg_sandbox_seen_clear_bool, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "exempt");
     qns.addBuiltinVariant("dbg_sandbox_setter_counts", f_dbg_sandbox_setter_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_force_full_checks", f_dbg_sandbox_force_full_checks, QCF_NO_FLAGS,
