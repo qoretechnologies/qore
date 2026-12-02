@@ -291,9 +291,12 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
+        # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
+        #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
+                                 "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
