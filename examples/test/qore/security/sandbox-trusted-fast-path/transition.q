@@ -54,6 +54,11 @@ hash<auto> sub run(object shared, object fld, code make_type, code trusted_check
 }
 ";
 
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    printf("skip: the hooks of the fast path exist in a debug build of the library only\n");
+    exit(0);
+}
+
 string mode = ARGV[0] ?? "transition";
 
 # a type that trusted code creates: shared by every Program of the process

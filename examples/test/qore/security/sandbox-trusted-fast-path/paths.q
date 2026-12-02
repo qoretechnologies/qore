@@ -86,6 +86,11 @@ string sub setters(code c) {
         after.marks > before.marks ? "yes" : "no");
 }
 
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    printf("skip: the hooks of the fast path exist in a debug build of the library only\n");
+    exit(0);
+}
+
 list<string> ways = way == "cleared" ? keys after_clear : (way,);
 foreach string w in (ways) {
     if (fresh{w}) {
