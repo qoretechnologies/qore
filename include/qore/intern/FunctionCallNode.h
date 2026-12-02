@@ -156,7 +156,7 @@ protected:
     DLLLOCAL void copyExplicitParseTypeArgs(const ptype_vec_t& src);
 
 #ifdef DEBUG
-    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3); debug builds only) in a
+    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -4); debug builds only) in a
     //! copy of the call: fails the copy with std::bad_alloc as a failed allocation of the storage of a member that the
     //! copy copied would (qore#8071)
     DLLLOCAL void dbgFailCopy() const;

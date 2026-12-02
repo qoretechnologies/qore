@@ -60,7 +60,7 @@
 
 static QoreListNode* do_args(const QoreValue& e1, const QoreValue& e2) {
 #ifdef DEBUG
-    // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3)): fails as the
+    // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -4)): fails as the
     // allocation of the list's storage would
     if (qore_dbg_call_setup_fails()) {
         throw std::bad_alloc();

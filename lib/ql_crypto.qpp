@@ -750,6 +750,7 @@ const CipherMap = qore(init_cipher_map_hash());
         - @ref digest_functions
         - @ref hmac_functions
         - @ref cryptographic_constants
+        - @ref openssl_legacy_provider "the OpenSSL legacy provider"
 
     Some functions require fixed-length keys, and some allow the use of variable-length keys. For functions requiring fixed-length keys any excess bytes are ignored. The same applies to initialization vector arguments.
 
@@ -1851,6 +1852,14 @@ string rc5_decrypt_cbc_to_string(binary[doc] data, data[doc] key, data[doc] iv =
     hash value is sometimes called the message digest or simply digest.
 
     For more info: <a href="http://en.wikipedia.org/wiki/Cryptographic_hash_function">Wikipedia's Cryptographic hash function article</a>.
+
+    @anchor openssl_legacy_provider
+    With OpenSSL 3 or later, the older algorithms (digests such as MD4 and MDC2, ciphers such as Blowfish, CAST5,
+    single DES, RC2 and RC4) are implemented by OpenSSL's \c legacy provider, which %Qore loads at startup.  It is
+    a module that OpenSSL loads from its modules directory (\c OPENSSL_MODULES), which an OpenSSL built without it
+    does not have and which some distributions package separately.  When it cannot be loaded, %Qore runs without
+    it: the other algorithms work, and these raise their documented exceptions where they are used (ex:
+    \c MD4-DIGEST-ERROR from @ref Qore::MD4() "MD4()", \c DIGEST-ERROR from @ref Qore::MD4_hmac() "MD4_hmac()").
 
     See also:
         - @ref cryptographic_functions

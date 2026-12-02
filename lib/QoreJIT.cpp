@@ -2536,6 +2536,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     for (const auto& callee : callees) {
         BatchCalleeInfo info;
         info.name = callee.ir_func->name;
+        info.pgm = callee.pgm;
         info.approach_b_eligible = callee.approach_b_eligible;
         info.num_params = callee.num_params;
         auto summary = effect_summaries.find(callee.variant);
@@ -2613,8 +2614,30 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     }
     if (rewrite_root
             && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_AGGREGATE_RETURN_PROJECTION")) {
+        // Only fuse aggregate-return projections for callees in the root function's own Program (qore#8246):
+        // a cross-Program callee that has approach_b_eligible for its own same-Program callers must still
+        // enter its Program when called from root_func.
+        const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>* root_proj_callees
+            = &batch_callee_map;
+        std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> filtered_root_callees;
+        bool has_cross_pgm_fast = false;
+        for (const auto& kv : batch_callee_map) {
+            if (kv.second.approach_b_eligible && (!root_func.pgm || kv.second.pgm != root_func.pgm)) {
+                has_cross_pgm_fast = true;
+                break;
+            }
+        }
+        if (has_cross_pgm_fast) {
+            filtered_root_callees = batch_callee_map;
+            for (auto& kv : filtered_root_callees) {
+                if (!root_func.pgm || kv.second.pgm != root_func.pgm) {
+                    kv.second.approach_b_eligible = false;
+                }
+            }
+            root_proj_callees = &filtered_root_callees;
+        }
         size_t projections = qore_ir_fuse_batch_aggregate_return_projections(
-            *rewrite_root, batch_callee_map);
+            *rewrite_root, *root_proj_callees);
         // the projected values can show that a local that a store was taken to give a reference is given none
         if (projections) {
             rewrite_root->refineReferenceLocalsFromFacts();

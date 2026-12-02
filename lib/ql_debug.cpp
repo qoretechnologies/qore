@@ -42,6 +42,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_AbstractSmartLock.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/ql_file.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/HttpClientDrainDebug.h"
@@ -30876,6 +30877,17 @@ static QoreValue f_dbg_get_missing_return_coercion_error_count(const QoreListNod
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_cleanup_run_frame_count();
+
+//! Debug-only: returns the number of calls of qore_rt_cleanup_run_frame() in the current thread (qore#8197)
+/** A test uses it to check that native code does not release the temporaries of a function with the cleanup table
+    at an exit that no temporary may hold a value at (an early return), and does at the other exits
+*/
+static QoreValue f_dbg_get_cleanup_run_frame_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_cleanup_run_frame_count();
+}
+
 DLLLOCAL int64 qore_rt_dbg_static_method_runtime_call_count();
 
 //! Debug-only: returns the number of static method calls that the current thread made through the runtime call
@@ -37945,6 +37957,34 @@ static QoreValue f_dbg_hold_file_read_ready(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+#ifndef _Q_WINDOWS
+//! makes the next rename_no_replace() take the hard-link fallback, and optionally fail and replace its target
+/** The next call of rename_no_replace() (in any thread) takes the hard-link fallback as if the system had no atomic
+    no-replace rename; if \a unlink_errno is not 0, the removal of the source after the link fails with that error
+    without removing it, and if \a replacement is given, the file at that path is then renamed to the target name,
+    replacing the link made, as another process could do, before the fallback undoes the link (qore#8210).  The hook
+    is armed for one call; a hook armed before is replaced.
+
+    @param unlink_errno the error of the removal of the source, or 0 to remove it
+    @param replacement the path of a file that replaces the link at the target name after the removal of the source
+    failed, or nothing for none
+*/
+static QoreValue f_dbg_rename_no_replace_fallback(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int unlink_errno = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    QoreValue rv = get_param_value(params, 1);
+    if (rv.getType() != NT_STRING) {
+        qore_dbg_rename_no_replace_fallback(unlink_errno, nullptr);
+        return QoreValue();
+    }
+    // the string can be an inline short string
+    QoreStringDataHelper replacement(rv);
+    std::string path(replacement.c_str(), replacement.size());
+    qore_dbg_rename_no_replace_fallback(unlink_errno, path.c_str());
+    return QoreValue();
+}
+#endif
+
 namespace {
 //! the armed hold of dbg_hold_closure_var_deref(); one at a time
 struct ClosureVarDerefHold {
@@ -41796,9 +41836,14 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
-    // -3 makes an allocation of the setup of a call fail instead (qore#8071)
-    if (min_size == -3) {
+    // -4 makes an allocation of the setup of a call fail instead (qore#8071)
+    if (min_size == -4) {
         qore_dbg_fail_call_setup(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
+    // -3 makes the allocation of a block of the thread's local or closure variable stack fail instead (qore#8106)
+    if (min_size == -3) {
+        qore_dbg_fail_stack_block(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
@@ -41844,6 +41889,18 @@ static QoreValue f_dbg_fail_call_context_apply(const QoreListNode* params, Runti
 static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)(qore_dbg_live_lists.load(std::memory_order_relaxed)
         - qore_dbg_spare_lists.load(std::memory_order_relaxed));
+}
+
+//! Returns the stack block allocations that dbg_fail_allocation(n, -3) failed in the current thread since the last
+//! call, and the frame boundaries whose push they failed, and resets the counts (qore#8106)
+static QoreValue f_dbg_stack_block_failures(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 all, local_frame_boundary, closure_frame_boundary;
+    qore_dbg_take_stack_block_failures(all, local_frame_boundary, closure_frame_boundary);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("all", all, xsink);
+    h->setKeyValue("local_frame_boundary", local_frame_boundary, xsink);
+    h->setKeyValue("closure_frame_boundary", closure_frame_boundary, xsink);
+    return h.release();
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -42792,6 +42849,8 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_static_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_cleanup_run_frame_count", f_dbg_get_cleanup_run_frame_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
@@ -42853,6 +42912,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_stack_block_failures", f_dbg_stack_block_failures, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
@@ -43658,6 +43719,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_hold_file_read_ready", f_dbg_hold_file_read_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");
+#ifndef _Q_WINDOWS
+    qns.addBuiltinVariant("dbg_rename_no_replace_fallback", f_dbg_rename_no_replace_fallback, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "unlink_errno",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "replacement");
+#endif
     qns.addBuiltinVariant("dbg_hold_closure_var_deref", f_dbg_hold_closure_var_deref,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,

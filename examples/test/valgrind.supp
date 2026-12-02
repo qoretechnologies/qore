@@ -3,7 +3,7 @@
 # run_tests.sh passes this file to every valgrind that a test starts (VALGRIND_OPTS); give it to a manual run with
 # --suppressions=examples/test/valgrind.supp.  An entry suppresses a report in a library that Qore uses, which is not
 # an error of Qore, and names the exact frames of the report, never a whole library: a report of Qore's own code is
-# never suppressed (see examples/test/qore/misc/valgrind-suppressions.qtest, which checks that a read of a value that
+# never suppressed (see examples/test/qore/misc/ValgrindSuppressions.qc, which checks that a read of a value that
 # was never written and a use-after-free in Qore's code, and a value that was never written that Qore's code passes to
 # an LLVM call, are still reported).
 # examples/test/cmake/test_valgrind_suppression_symbols.py checks the libqore fun: frames against the debug build.
@@ -45,7 +45,7 @@
 # way, but memcheck makes its result undefined when its condition is.  The JIT on amd64 has no such report.  Qore's
 # JIT emits this shape when emitWeakSharedTest() (lib/QoreIRToLLVM.cpp) masks the pointer of a value that
 # emitHelperRef() selected (the weak share check of a store, qore#7342), ex: "int s; for (...) { s += i * 2; }"
-# (examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit.qr; valgrind-suppressions.qtest compiles such code).
+# (examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit.qr; ValgrindSuppressions.qc compiles such code).
 # examples/test/valgrind-repro/llvm21-instcombine-csel/ reproduces it with no Qore code and the same libLLVM frames:
 # run.sh runs LLVM's own opt on f.ll (a select feeding an "and") and instcombine_select_and.cpp, a program that makes
 # only the calls of optimizeModule() (lib/QoreJIT.cpp) on the same function.  Remove the entry when LLVM is fixed

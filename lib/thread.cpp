@@ -5155,7 +5155,17 @@ ClosureParseEnvironment* thread_get_closure_parse_env() {
 void thread_push_frame_boundary() {
     ThreadData* td = thread_data.get();
     td->tlpd->lvstack.pushFrameBoundary();
-    td->tlpd->cvstack.pushFrameBoundary();
+    // a frame boundary is pushed on both stacks or on neither: when the closure variable stack cannot allocate its
+    // marker, the marker of the local variable stack is popped again (qore#8106)
+    try {
+        td->tlpd->cvstack.pushFrameBoundary();
+    } catch (...) {
+        td->tlpd->lvstack.popFrameBoundary();
+#ifdef DEBUG
+        qore_dbg_note_stack_block_failure(QDSBF_CLOSURE_FRAME_BOUNDARY);
+#endif
+        throw;
+    }
 }
 
 void thread_pop_frame_boundary() {

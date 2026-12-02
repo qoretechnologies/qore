@@ -82,6 +82,10 @@ compiled with qcc -g that runs while a debugger is attached.  The native code de
 entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
 runtime-identity source, so such images require the matching runtime identity.
 
+`qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
+`_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
+existing declaration or layout changes.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

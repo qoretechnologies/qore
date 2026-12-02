@@ -5594,6 +5594,9 @@
       @ref Qore::MD2_bin() "MD2_bin()" can use their digest when it is available, and
       @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" reports whether OpenSSL was built with MDC2 support
       (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
+    - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
+      that of the failed load (see @ref openssl_legacy_provider)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

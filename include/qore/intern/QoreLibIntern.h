@@ -34,6 +34,7 @@
 #define _QORE_QORELIBINTERN_H
 
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <type_traits>
@@ -2646,16 +2647,60 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
+//! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
+DLLLOCAL bool qore_dbg_stack_block_fails();
+
+//! the frame boundaries whose push failed for a stack block that the debug hook failed (dbg_stack_block_failures())
+enum qore_dbg_stack_block_failure_site {
+    //! the frame boundary of the local variable stack
+    QDSBF_LOCAL_FRAME_BOUNDARY = 0,
+    //! the frame boundary of the closure variable stack, after the one of the local variable stack was pushed
+    QDSBF_CLOSURE_FRAME_BOUNDARY = 1,
+};
+
+//! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
+DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+#endif
+
+//! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
+/** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
+    the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
+    whose frame fills more than one block then allocates nothing once the thread has made one of its size, as the
+    arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
+    the others when the call returned and allocated them again in the next call.
+
+    The bound is small, as the blocks kept are never trimmed while the thread runs (the stack of a thread's outermost
+    frame never empties) and a thread has a stack of each kind for each Program that it runs code of: a thread pool
+    that runs the code of many Programs keeps them for each thread and Program.  16 spare blocks (about 58 KB of
+    local variable stack, 25 KB of closure variable stack) cover the locals of calls of up to about 1000 parameters
+    and locals beyond the caller's block; a deeper recursion allocates and frees the blocks beyond them as before.
+    IRCallScratch (qore#5728) keeps up to 1 MB, but only one per thread, and trims it to that when its stack empties.
+    The bound holds at all times, so trimming the stack again when it empties would free nothing more; all blocks are
+    freed when the stack is destroyed, at the end of the thread or of the Program.
+
+    The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
+    the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
+    is as small as it was.
+*/
 template <typename T, int S1 = QORE_THREAD_STACK_BLOCK>
 class ThreadLocalData {
 public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
+    //! the number of spare blocks after the current one that the stack keeps at most (qore#8106)
+    /** 16 blocks of 64 entries cover the locals of a call of up to about 1000 parameters and locals beyond the block
+        of its caller, for about 58 KB (local variable stack) or 25 KB (closure variable stack) kept for each thread
+        and Program; see the class description
+    */
+    static constexpr int MaxSpareBlocks = 16;
+
+    //! the block of the top of the stack
     Block* curr;
 
-    DLLLOCAL ThreadLocalData() {
-        curr = new Block;
+    DLLLOCAL ThreadLocalData() : curr(new Block), tail(curr) {
         //printf("this=%p: first curr=%p\n", this, curr);
     }
 
@@ -2666,10 +2711,15 @@ public:
 #endif
         assert(!curr->prev);
         assert(!curr->pos);
-        if (curr->next)
-            delete curr->next;
-        delete curr;
+        // frees the first block and the spare blocks after it
+        Block* b = curr;
+        while (b) {
+            Block* n = b->next;
+            delete b;
+            b = n;
+        }
     }
+
 #ifdef DEBUG
     DLLLOCAL bool empty() const {
         return (!curr->pos && !curr->prev);
@@ -2683,7 +2733,58 @@ public:
 protected:
     int frame_count = -1;
 
+    //! makes the next block the current one when the current block is full: a spare block, or a new one
+    /** @return the new current block
+
+        @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlock() {
+        assert(curr->pos == S1);
+        if (curr->next) {
+            assert(spare_blocks > 0);
+            assert(!curr->next->pos);
+            --spare_blocks;
+        } else {
+            assert(!spare_blocks);
+            assert(curr == tail);
+#ifdef DEBUG
+            if (qore_dbg_stack_block_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            curr->next = new Block(curr);
+            tail = curr->next;
+        }
+        curr = curr->next;
+        return curr;
+    }
+
+    //! makes the previous block the current one when the current block is empty
+    /** The block left is kept as a spare block; the farthest spare block is freed if there are more than
+        MaxSpareBlocks then
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void prevBlock() {
+        assert(!curr->pos);
+        assert(curr->prev);
+        curr = curr->prev;
+        if (++spare_blocks > MaxSpareBlocks) {
+            Block* b = tail;
+            assert(b != curr);
+            assert(!b->pos);
+            tail = b->prev;
+            tail->next = nullptr;
+            delete b;
+            --spare_blocks;
+        }
+    }
+
 private:
+    //! the last block: the current one or the farthest spare block
+    Block* tail;
+    //! the number of spare blocks after the current one; at most MaxSpareBlocks
+    int spare_blocks = 0;
+
     DLLLOCAL ThreadLocalData(const ThreadLocalData&);
 };
 
