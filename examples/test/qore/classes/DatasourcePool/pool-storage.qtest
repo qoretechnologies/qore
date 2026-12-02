@@ -145,7 +145,7 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
         }
         int got;
         for (int i = 0; i < count; ++i) {
-            if (ready.get()) {
+            if (ready.get(60000)) {
                 ++got;
             }
         }

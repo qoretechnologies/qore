@@ -279,8 +279,9 @@ void DatasourcePool::reserveStorage(unsigned n) {
         throw std::bad_alloc();
     }
 #endif
-    std::unique_ptr<Datasource*[]> new_pool(new Datasource*[n]);
-    std::unique_ptr<int[]> new_tid_list(new int[n]);
+    // zero-filled, as the arrays allocated for the maximum were, so that an entry is never read uninitialized
+    std::unique_ptr<Datasource*[]> new_pool(new Datasource*[n]());
+    std::unique_ptr<int[]> new_tid_list(new int[n]());
     std::copy(pool.get(), pool.get() + cmax, new_pool.get());
     std::copy(tid_list.get(), tid_list.get() + cmax, new_tid_list.get());
     // a child process created with fork() while this thread replaces the arrays reads them in forkCheckUnlocked()
@@ -289,6 +290,8 @@ void DatasourcePool::reserveStorage(unsigned n) {
     std::atomic_signal_fence(std::memory_order_seq_cst);
     pool.swap(new_pool);
     tid_list.swap(new_tid_list);
+    // the capacity is stored after both arrays, so that a child never grows past the end of an old array
+    std::atomic_signal_fence(std::memory_order_seq_cst);
     capacity = n;
 }
 
