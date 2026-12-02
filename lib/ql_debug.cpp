@@ -19230,6 +19230,212 @@ public:
             action->deref(&xsink);
         }
 
+        // #8220 fix-up Case A: stream A's execute() raises while stream B receives a non-final part in the
+        // same handleReading() drain pass (shared xsink): neither stream is silently dropped from stream_actions
+        {
+            const char* what = "H3 #8220 fix-up: stream A callback exception does not drop stream B";
+            op->beginSubmit();
+            op->endSubmitOk(60);
+            TaggedSequenceAction* actA = new TaggedSequenceAction;
+            actA->streaming = true;
+            actA->ref();
+            actA->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("STREAM-A-ERR", "stream A callback failed");
+            };
+            bool need_cancel = false;
+            UT_ASSERT(c, !op->registerStream(60, actA, need_cancel, &xsink) && !need_cancel,
+                (std::string(what) + ": stream A registered").c_str());
+
+            op->beginSubmit();
+            op->endSubmitOk(61);
+            TaggedSequenceAction* actB = new TaggedSequenceAction;
+            actB->streaming = true;
+            actB->ref();
+            UT_ASSERT(c, !op->registerStream(61, actB, need_cancel, &xsink) && !need_cancel,
+                (std::string(what) + ": stream B registered").c_str());
+
+            // Simulate handleReading() drain pass: stream A raises on partial chunk, then stream B gets a partial chunk
+            ExceptionSink shared_xsink;
+            {
+                ReferenceHolder<QoreHashNode> outA(makeTaggedOutput(60, false, "a1", &shared_xsink), &shared_xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenA = op->takeResponseAction("60", *outA, buffered, &shared_xsink);
+                UT_ASSERT(c, takenA == actA && !buffered, (std::string(what) + ": A claimed part").c_str());
+                if (takenA) {
+                    ExceptionSink dxs;
+                    takenA->execute(outA.release(), &dxs);
+                    op->endIoPartialDispatch(60, takenA, &dxs);
+                    ExceptionSink cxs;
+                    takenA->deref(&cxs);
+                    cxs.clear();
+                    shared_xsink.assimilate(dxs);
+                }
+            }
+            UT_ASSERT(c, (bool)shared_xsink, (std::string(what) + ": shared_xsink carries A's exception").c_str());
+            {
+                ReferenceHolder<QoreHashNode> outB(makeTaggedOutput(61, false, "b1", &shared_xsink), &shared_xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenB = op->takeResponseAction("61", *outB, buffered, &shared_xsink);
+                UT_ASSERT(c, takenB == actB && !buffered, (std::string(what) + ": B claimed part").c_str());
+                if (takenB) {
+                    // Even if caller passed dirty shared_xsink directly, endIoPartialDispatch must NOT drop B
+                    takenB->execute(outB.release(), &shared_xsink);
+                    op->endIoPartialDispatch(61, takenB, &shared_xsink);
+                    ExceptionSink cxs;
+                    takenB->deref(&cxs);
+                    cxs.clear();
+                }
+            }
+            shared_xsink.clear();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("60"),
+                    (std::string(what) + ": stream A stays registered after partial execute exception").c_str());
+                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("61"),
+                    (std::string(what) + ": stream B stays registered after A's exception").c_str());
+            }
+            // Deliver stream B's final chunk and clean up stream A via cancel
+            {
+                ReferenceHolder<QoreHashNode> outB2(makeTaggedOutput(61, true, "b2", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenB2 = op->takeResponseAction("61", *outB2, buffered, &xsink);
+                UT_ASSERT(c, takenB2 == actB && !buffered, (std::string(what) + ": B receives final chunk").c_str());
+                if (takenB2) {
+                    takenB2->execute(outB2.release(), &xsink);
+                    takenB2->complete(&xsink);
+                    takenB2->deref(&xsink);
+                }
+            }
+            assertEvents(c, "b1,b2,complete", actB->getEvents(),
+                (std::string(what) + ": stream B completed normally").c_str());
+            UT_ASSERT(c, op->cancelStream(60, &xsink), (std::string(what) + ": stream A cancelled cleanly").c_str());
+            UT_ASSERT_EQ(c, 1, actA->reference_count(), (std::string(what) + ": actA released").c_str());
+            UT_ASSERT_EQ(c, 1, actB->reference_count(), (std::string(what) + ": actB released").c_str());
+            actA->deref(&xsink);
+            actB->deref(&xsink);
+        }
+
+        // #8220 fix-up Case B: streaming execute() raises on buffered end_stream -> complete() still runs,
+        // and cleanupDispatchOnException() wakes registered notify_streams listeners
+        {
+            const char* what = "H3 #8220 fix-up: complete() runs on end_stream exception and notify listener wakes";
+            op->beginSubmit();
+            op->endSubmitOk(62);
+            {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(62, true, "end_err", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("62", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            act->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("END-EXEC-ERR", "execute raised on end_stream");
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(62, act, need_cancel, &xsink);
+            op->dispatchBufferedResponses(62, disp, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": exception preserved").c_str());
+            xsink.clear();
+            assertEvents(c, "end_err,complete", act->getEvents(),
+                (std::string(what) + ": complete() ran unconditionally despite execute() raising").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+
+            // Listener wake on non-final execute() exception in buffered dispatch
+            op->beginSubmit();
+            op->endSubmitOk(65);
+            {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(65, false, "p1", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("65", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* actW = new TaggedSequenceAction;
+            actW->streaming = true;
+            actW->ref();
+            actW->on_execute = [](const std::string&, ExceptionSink* exs) {
+                exs->raiseException("PART-EXEC-ERR", "execute raised on part");
+            };
+            AbstractAsyncAction* dispW = op->registerStream(65, actW, need_cancel, &xsink);
+            op->registerStreamNotify(65);
+            op->dispatchBufferedResponses(65, dispW, &xsink);
+            UT_ASSERT(c, (bool)xsink, (std::string(what) + ": part exception preserved").c_str());
+            xsink.clear();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->notify_streams.count(65),
+                    (std::string(what) + ": removed from notify_streams").c_str());
+                UT_ASSERT_EQ(c, 1, (int)std::count(op->data_ready_streams.begin(), op->data_ready_streams.end(),
+                    (int64_t)65), (std::string(what) + ": queued in data_ready_streams to wake listener").c_str());
+                op->data_ready_streams.clear();
+            }
+            UT_ASSERT_EQ(c, 1, actW->reference_count(), (std::string(what) + ": actW released").c_str());
+            actW->deref(&xsink);
+        }
+
+        // #8220 fix-up Case C: connection close during buffered dispatch that also has I/O-queued responses
+        {
+            const char* what = "H3 #8220 fix-up: connection close during dispatch with I/O-queued responses";
+            op->beginSubmit();
+            op->endSubmitOk(63);
+            {
+                ReferenceHolder<QoreHashNode> c1(makeTaggedOutput(63, false, "c1", &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("63", *c1, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(63, act, need_cancel, &xsink);
+            // I/O thread queues c2 behind c1 while dispatch is pending, then connection closes
+            {
+                ReferenceHolder<QoreHashNode> c2(makeTaggedOutput(63, false, "c2", &xsink), &xsink);
+                bool buffered = false;
+                AbstractAsyncAction* taken = op->takeResponseAction("63", *c2, buffered, &xsink);
+                UT_ASSERT(c, !taken && buffered, (std::string(what) + ": c2 queued behind c1").c_str());
+            }
+            op->setError("HTTP3-PEER-CLOSE", "closed during buffered dispatch", &xsink);
+            op->cleanupPendingState();
+            op->dispatchBufferedResponses(63, disp, &xsink);
+            assertEvents(c, "c1,c2,error:HTTP3-PEER-CLOSE", act->getEvents(),
+                (std::string(what) + ": c1, c2, then close error once").c_str());
+            UT_ASSERT_EQ(c, 0, act->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        }
+
+        // #8220 fix-up Case D: abort() re-entered from inside execute() during buffered dispatch
+        {
+            const char* what = "H3 #8220 fix-up: re-entrant abort() from inside execute()";
+            op->beginSubmit();
+            op->endSubmitOk(64);
+            for (const char* tag : {"r1", "r2"}) {
+                ReferenceHolder<QoreHashNode> out(makeTaggedOutput(64, false, tag, &xsink), &xsink);
+                bool buffered = false;
+                op->takeResponseAction("64", *out, buffered, &xsink);
+            }
+            TaggedSequenceAction* act = new TaggedSequenceAction;
+            act->streaming = true;
+            act->ref();
+            act->on_execute = [op](const std::string& tag, ExceptionSink*) {
+                if (tag == "r1") {
+                    ExceptionSink axs;
+                    op->abort(&axs);
+                    axs.clear();
+                }
+            };
+            bool need_cancel = false;
+            AbstractAsyncAction* disp = op->registerStream(64, act, need_cancel, &xsink);
+            op->dispatchBufferedResponses(64, disp, &xsink);
+            assertEvents(c, "r1,r2,error:HTTP3-PEER-CLOSE", act->getEvents(),
+                (std::string(what) + ": r1, r2, then stored close error once without deadlock").c_str());
+            UT_ASSERT_EQ(c, 0, act->overlaps.load(), (std::string(what) + ": zero overlaps").c_str());
+            UT_ASSERT_EQ(c, 1, act->reference_count(), (std::string(what) + ": action released").c_str());
+            act->deref(&xsink);
+        }
+
         {
             AutoLocker al(op->stream_lock);
             UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(),
