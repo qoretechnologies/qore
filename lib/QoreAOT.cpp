@@ -26518,16 +26518,26 @@ static bool quoteAOTLinkArgument(const std::string& value, std::string& quoted, 
     return false;
 }
 
-//! Appends the options that make an executable linked for the host depend only on its object on macOS
-/** The object an executable is linked from is deleted when it has been linked, so the debug map, in which the Mach-O
-    linker records the path and modification time of the object for a debugger, only made the executable depend on
-    where and when it was compiled; it is left out, as for a module (see appendAOTModuleLinkOptions()).
+//! Appends the platform options of an executable linked for the host
+/** On macOS, the object an executable is linked from is deleted when it has been linked, so the debug map, in which
+    the Mach-O linker records the path and modification time of the object for a debugger, only made the executable
+    depend on where and when it was compiled; it is left out, as for a module (see appendAOTModuleLinkOptions()).
+
+    On Linux, the linkers (bfd, gold and lld) check by default that the undefined symbols of the shared libraries an
+    executable needs are defined, which makes GNU ld load every library that libqore depends on (LLVM, OpenSSL and
+    the others): most of the time of the link (0.23 s of 0.27 s for a small script against a debug libqore on
+    x86_64).  libqore was linked
+    against those libraries, and the dynamic loader resolves its symbols when the executable starts, so the check is
+    skipped; an undefined symbol of the executable's own objects is still an error.  The Mach-O linker makes no such
+    check (and has no such option).
 
     @param cmd the link command to append the options to
 */
 static void appendAOTExecutableLinkOptions(std::string& cmd) {
 #ifdef __APPLE__
     cmd += " -Xlinker -S";
+#elif defined(__linux__)
+    cmd += " -Wl,--allow-shlib-undefined";
 #endif
 }
 
