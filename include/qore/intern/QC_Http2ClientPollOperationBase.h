@@ -327,6 +327,13 @@ public:
         }
     }
 
+    //! Returns a description of the state of a stream, for the error of a request whose wait timed out (qore#7826)
+    /** Application threads; see Http2Session::describeStream(); empty without a socket or an HTTP/2 session
+    */
+    DLLLOCAL std::string describeStream(int32_t stream_id) const {
+        return sock_obj ? qore_socket_object_private(sock_obj).describeHttp2Stream(stream_id) : std::string();
+    }
+
     //! Returns the time in microseconds since data was last received on the connection, or -1 if none was received
     /** Can be called from any thread
     */

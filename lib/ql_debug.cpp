@@ -38691,6 +38691,17 @@ static QoreValue f_dbg_http2_fail_next_submit(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+// defined in Http2Session.cpp
+DLLLOCAL QoreListNode* qore_dbg_http2_session_states();
+
+//! Debug-only: returns a description of every live HTTP/2 session of the process and of each of its streams
+/** One string for each session (client and server), with a line for each stream (see Http2Session::describeState());
+    a test prints it when an HTTP/2 request fails, so that the state of the server's stream is known (qore#7826)
+*/
+static QoreValue f_dbg_http2_session_states(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http2_session_states();
+}
+
 //! the bytes that bounded CONNECT stream Queues have no room for, and the most since dbg_quic_connect_queue_watch()
 //! (issue #5877)
 static std::atomic<int64_t> qore_dbg_quic_connect_queue_pending{0};
@@ -42732,6 +42743,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http2_session_states", f_dbg_http2_session_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     qns.addBuiltinVariant("dbg_quic_connect_queue_watch", f_dbg_quic_connect_queue_watch, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threshold", QC_QUEUE->getOrNothingTypeInfo(),
         QORE_PARAM_NO_ARG, "queue");
