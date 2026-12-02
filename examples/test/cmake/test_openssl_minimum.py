@@ -155,16 +155,21 @@ def logical_lines(text):
 
 _REMOVED = re.compile(r"\b(" + "|".join(REMOVED_MACROS) + r")\b")
 _DEAD_CONDITION = re.compile(_CONDITION.pattern + r".*\b(" + "|".join(DEAD_CONDITION_MACROS) + r")\b")
+# the digests of OpenSSL's legacy provider that a library can declare in its headers but not export (ex: the system
+# OpenSSL of Fedora does not export EVP_mdc2()): they are fetched by name at run time, never referenced at link time
+_LEGACY_DIGEST_CALL = re.compile(r"\bEVP_(md2|md4|mdc2|ripemd160)\s*\(")
 
 
 def scan_source(text):
     """Returns the line number and text of the logical lines that use a removed macro, depend on a macro that
-    OpenSSL 3.5 always or never defines, or check the OpenSSL version with a fixed result"""
+    OpenSSL 3.5 always or never defines, check the OpenSSL version with a fixed result, or reference a legacy digest
+    at link time"""
     found = []
     for number, line in logical_lines(text):
         # comments are no code: a macro named in one is no use, and one between tokens must not hide a use
         code = _strip_comments(line)
-        if _REMOVED.search(code) or _DEAD_CONDITION.search(code) or dead_version_checks(code):
+        if _REMOVED.search(code) or _DEAD_CONDITION.search(code) or dead_version_checks(code) \
+                or _LEGACY_DIGEST_CALL.search(code):
             found.append((number, line))
     return found
 
@@ -333,8 +338,15 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
             "#/**/if defined(LIBRESSL_VERSION_NUMBER)",           # 20: flagged: the comment is no token
             "int x; // HAVE_OPENSSL_INIT_CRYPTO was removed",     # 21: a removed macro named in a comment
             "#endif",                                             # 22
+            "md = EVP_mdc2();",                                   # 23: flagged: referenced at link time
+            "dh.doDigest(err, EVP_md2 (), xsink);",               # 24: flagged: referenced at link time
+            "md = q_lookup_digest(\"MDC2\");",                    # 25: fetched by name at run time
+            "// EVP_mdc2() is not exported by every OpenSSL",     # 26: a comment
+            "md = EVP_md5();",                                    # 27: a default digest
+            "md = EVP_ripemd160();",                              # 28: flagged: referenced at link time
+            "md = EVP_md4();",                                    # 29: flagged: referenced at link time
         ))
-        self.assertEqual([2, 3, 5, 7, 12, 14, 15, 20], [number for number, _ in scan_source(source)])
+        self.assertEqual([2, 3, 5, 7, 12, 14, 15, 20, 23, 24, 28, 29], [number for number, _ in scan_source(source)])
 
 
 if __name__ == "__main__":
