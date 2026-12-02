@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - threads and thread pool tasks that sandboxed code starts, and JIT and AOT code generation of the calls into module Programs and closures
+# test-platform: macos - threads, pool tasks and async I/O callbacks of sandboxed code; JIT and AOT calls into modules
 
 %modern
 %no-child-restrictions
@@ -13,7 +13,7 @@
 %requires ../../ExecModeHarness.qm
 %exec-class ImmediateCallerInheritedTest
 
-#! The immediate caller asked by host code that runs for restricted code (SandboxManager::getImmediateCaller(), qore#8256)
+#! The immediate caller asked by code that runs for restricted code (SandboxManager::getImmediateCaller(), qore#8256)
 /** Code of a thread that restricted or sandboxed code started, or of a task that such code submitted, runs for that
     code: its immediate caller is restricted, also when it is the code of the host's own closure that the restricted
     code had the thread run (through library code that asks), as the code that started the thread or submitted the
@@ -23,7 +23,10 @@
     sandbox governs, started it.  The host's own code, also on a thread that it starts itself, and the code of an
     unrestricted tenant are not restricted; a
     closure of the host that restricted code calls on its own thread is the immediate caller of the library code that
-    it calls, as host code, and ends the run of trusted code.  The checks are in
+    it calls, as host code, and ends the run of trusted code.  A sandbox that trusts its code with uncontrolled APIs
+    makes the tenant's threads and tasks restricted as its direct calls are.  Library code whose immediate caller is
+    library code is the same on the tenant's threads, tasks and asynchronous I/O callbacks as in its calls: a grant of
+    HttpClientCreatorProof that library code makes is taken by the library code that it calls in its window there too.  The checks are in
     immediate-caller/immediate-caller-inherited-worker.q, which asks from the host Program's code, directly and
     through library code (immediate-caller/lib, a trusted module directory), and is run in each execution mode, on the
     IR tier and as a program compiled with qcc.
@@ -35,6 +38,7 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "host-module=host restricted=False trusted_frame=yes",
             "host-direct=unknown",
             "host-thread-module=host restricted=False trusted_frame=yes",
+            "host-window=True",
             "sandboxed-call-module=host restricted=False trusted_frame=yes",
             "sandboxed-call-direct=other restricted=True trusted_frame=no",
             "sandboxed-thread-module=host restricted=True trusted_frame=no",
@@ -45,6 +49,32 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "sandboxed-svc-thread-direct=unknown",
             "sandboxed-svc-task-module=host restricted=True trusted_frame=no",
             "sandboxed-svc-task-direct=unknown",
+            "sandboxed-call-library=other restricted=False trusted_frame=yes",
+            "sandboxed-thread-library=other restricted=False trusted_frame=yes",
+            "sandboxed-task-library=other restricted=False trusted_frame=yes",
+            "sandboxed-call-window=True",
+            "sandboxed-thread-window=True",
+            "sandboxed-task-window=True",
+            "sandboxed-timer-window=True",
+            "sandboxed-timer-module=host restricted=True trusted_frame=no",
+            "trusting-call-module=host restricted=False trusted_frame=yes",
+            "trusting-call-direct=other restricted=True trusted_frame=no",
+            "trusting-thread-module=host restricted=True trusted_frame=no",
+            "trusting-thread-direct=other restricted=True trusted_frame=no",
+            "trusting-task-module=host restricted=True trusted_frame=no",
+            "trusting-task-direct=other restricted=True trusted_frame=no",
+            "trusting-svc-thread-module=host restricted=True trusted_frame=no",
+            "trusting-svc-thread-direct=unknown",
+            "trusting-svc-task-module=host restricted=True trusted_frame=no",
+            "trusting-svc-task-direct=unknown",
+            "trusting-call-library=other restricted=False trusted_frame=yes",
+            "trusting-thread-library=other restricted=False trusted_frame=yes",
+            "trusting-task-library=other restricted=False trusted_frame=yes",
+            "trusting-call-window=True",
+            "trusting-thread-window=True",
+            "trusting-task-window=True",
+            "trusting-timer-window=True",
+            "trusting-timer-module=host restricted=True trusted_frame=no",
             "restricted-call-module=host restricted=False trusted_frame=yes",
             "restricted-call-direct=other restricted=True trusted_frame=no",
             "restricted-thread-module=host restricted=True trusted_frame=no",
@@ -55,6 +85,12 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "restricted-svc-thread-direct=unknown",
             "restricted-svc-task-module=host restricted=False trusted_frame=yes",
             "restricted-svc-task-direct=unknown",
+            "restricted-call-library=other restricted=False trusted_frame=yes",
+            "restricted-thread-library=other restricted=False trusted_frame=yes",
+            "restricted-task-library=other restricted=False trusted_frame=yes",
+            "restricted-call-window=True",
+            "restricted-thread-window=True",
+            "restricted-task-window=True",
             "unrestricted-call-module=host restricted=False trusted_frame=yes",
             "unrestricted-call-direct=other restricted=False trusted_frame=yes",
             "unrestricted-thread-module=host restricted=False trusted_frame=yes",
@@ -65,6 +101,14 @@ class ImmediateCallerInheritedTest inherits QUnit::Test {
             "unrestricted-svc-thread-direct=unknown",
             "unrestricted-svc-task-module=host restricted=False trusted_frame=yes",
             "unrestricted-svc-task-direct=unknown",
+            "unrestricted-call-library=other restricted=False trusted_frame=yes",
+            "unrestricted-thread-library=other restricted=False trusted_frame=yes",
+            "unrestricted-task-library=other restricted=False trusted_frame=yes",
+            "unrestricted-call-window=True",
+            "unrestricted-thread-window=True",
+            "unrestricted-task-window=True",
+            "unrestricted-timer-window=True",
+            "unrestricted-timer-module=host restricted=False trusted_frame=yes",
         );
     }
 
