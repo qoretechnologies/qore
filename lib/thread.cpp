@@ -6314,6 +6314,206 @@ ObjectSubstitutionHelper::~ObjectSubstitutionHelper() {
     rc.cls = old_rc_class;
 }
 
+namespace {
+//! Consolidated context for owning native AOT method calls (qore#7043, #6860).
+/** Establishes the exact same method execution context as the separate RAII guards (local-variable frame boundary,
+    cleared closure environment, receiver/class/call-Program substitution, optional implicit arguments, runtime parse
+    options override, receiver type info, and body parse options), while consolidating thread-local lookups, skipping
+    no-op override saves when the override state is already cleared, and taking the inline same-Program fast path when
+    the method's declaring class belongs to the thread's current Program.
+*/
+struct QoreNativeMethodContext {
+    ThreadData* td;
+    const QoreClosureBase* old_closure_env;
+    QoreObject* old_obj;
+    const qore_class_private* old_class;
+    QoreObject* old_rc_obj;
+    const qore_class_private* old_rc_class;
+    QoreProgram* old_call_pgm = nullptr;
+    QoreProgram* referenced_class_pgm = nullptr;
+    ExceptionSink* call_pgm_xsink;
+    std::optional<ArgvContextHelper> implicit_args;
+    RuntimeParseOptionsOverrideHelper options;
+    const QoreTypeInfo* old_receiver_ti = nullptr;
+    const AbstractStatement* old_stmt = nullptr;
+    const QoreProgramLocation* old_loc = nullptr;
+    QoreParseOptions old_po;
+    bool call_pgm_switched = false;
+    bool restore_receiver_ti = false;
+    bool unsafe_receiver_ti = false;
+    bool restore_body_options = false;
+
+    QoreNativeMethodContext(ThreadData* td, QoreObject* obj, const qore_class_private* cls_priv,
+            const UserVariantBase* uvb, QoreProgram* pgm, const QoreTypeInfo* receiver_ti, ExceptionSink* xsink)
+        : td(td), call_pgm_xsink(xsink) {
+        // 1. Local-variable frame boundary (reflective code sees a distinct frame).
+        td->tlpd->lvstack.pushFrameBoundary();
+        td->tlpd->cvstack.pushFrameBoundary();
+
+        // 2. Clear closure runtime environment.
+        old_closure_env = td->closure_rt_env;
+        td->closure_rt_env = nullptr;
+
+        // 3. Receiver, class, update-scope class frame, and call Program context (issue #7079).
+        old_obj = td->current_obj;
+        old_class = td->current_class;
+        td->current_obj = obj;
+        td->current_class = cls_priv;
+        qore_scope_class_enter(td, this, cls_priv);
+        RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+        old_rc_obj = rc.obj;
+        old_rc_class = rc.cls;
+        rc.obj = obj;
+        rc.cls = cls_priv;
+        call_pgm_switched = qore_set_method_call_program_context(td, cls_priv, obj, old_call_pgm,
+            referenced_class_pgm);
+
+        // 4. Implicit arguments (only for a body that reads argv, qore#7043).
+        if (__builtin_expect(uvb->usesArgv(), 0)) {
+            implicit_args.emplace(nullptr, xsink);
+        }
+
+        // 5. Runtime parse options override: since exec_pgm == pgm == uvb->pgm, non-module code clears any
+        // caller override; when the thread's override state is already cleared, nothing needs to be saved or restored.
+        if (__builtin_expect(!qore_program_is_module_inline(uvb->pgm), 1)) {
+            if (__builtin_expect(!td->runtime_po_state.isCleared(), 0)) {
+                options.setCleared(td);
+            }
+        } else {
+            qore_set_user_call_runtime_po_override_slow(options, pgm, uvb, nullptr, pgm);
+        }
+
+        // 6. Receiver type info guard.
+        if (__builtin_expect(receiver_ti != nullptr, 0)) {
+            old_receiver_ti = td->current_receiver_type_info;
+            td->current_receiver_type_info = receiver_ti;
+            restore_receiver_ti = true;
+            if (__builtin_expect(QoreParameterizedClassTypeInfo::isUnsafeReceiver(receiver_ti), 0)) {
+                unsafe_receiver_ti = true;
+                qore_type_unsafe_frame_add(1);
+            }
+        }
+
+        // 7. Body parse options (matching QoreProgramLocationHelper(nullptr, po)).
+        if (__builtin_expect(uvb->getUserSignature()->getParseLocation() != nullptr, 1)) {
+            old_stmt = td->runtime_statement;
+            old_loc = td->runtime_loc;
+            old_po = td->runtime_po_state.po;
+            QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*pgm));
+            td->runtime_po_state.po = apply_runtime_po_override(td, po);
+            restore_body_options = true;
+        }
+    }
+
+    ~QoreNativeMethodContext() {
+        assert(td == thread_data.get());
+        // 7. Restore body parse options, statement, and location.
+        if (__builtin_expect(restore_body_options, 1)) {
+            td->runtime_statement = old_stmt;
+            td->runtime_loc = old_loc;
+            td->runtime_po_state.po = apply_runtime_po_override(td, old_po);
+        }
+
+        // 6. Restore receiver type info.
+        if (__builtin_expect(restore_receiver_ti, 0)) {
+            td->current_receiver_type_info = old_receiver_ti;
+            if (__builtin_expect(unsafe_receiver_ti, 0)) {
+                qore_type_unsafe_frame_add(-1);
+            }
+        }
+
+        // 5. Restore runtime parse options override (explicitly before implicit_args and receiver).
+        options.reset();
+
+        // 4. Restore implicit arguments.
+        if (__builtin_expect(implicit_args.has_value(), 0)) {
+            implicit_args.reset();
+        }
+
+        // 3. Restore call Program context, update-scope class frame, receiver, and class.
+        if (__builtin_expect(call_pgm_switched || referenced_class_pgm != nullptr, 0)) {
+            qore_restore_method_call_program_context(td, call_pgm_switched, old_call_pgm, referenced_class_pgm,
+                call_pgm_xsink);
+        }
+        qore_scope_class_leave(td, this);
+        td->current_obj = old_obj;
+        td->current_class = old_class;
+        // Fetch the active RuntimeConfig separately on exit in case the method assigned a saved RuntimeConfig (#6860).
+        RuntimeConfig::Impl& rc = RuntimeConfigObjectHelper::currentThreadImpl();
+        rc.obj = old_rc_obj;
+        rc.cls = old_rc_class;
+
+        // 2. Restore closure runtime environment.
+        td->closure_rt_env = old_closure_env;
+
+        // 1. Pop local-variable frame boundary.
+        td->tlpd->lvstack.popFrameBoundary();
+        td->tlpd->cvstack.popFrameBoundary();
+    }
+};
+static_assert(sizeof(QoreNativeMethodContext) <= QORE_RT_NATIVE_METHOD_STATE_SIZE);
+static_assert(alignof(QoreNativeMethodContext) <= QORE_RT_NATIVE_METHOD_STATE_ALIGN);
+}
+
+QORE_INTERN_NOINLINE int qore_native_method_context_enter(void* storage, QoreProgram* ctx_pgm,
+        const QoreMethod* qmethod, const QoreClass* target_qc, const MethodVariantBase* method,
+        const UserVariantBase* uvb, const QoreTypeInfo* receiver_ti, bool is_self_method,
+        QoreObject* explicit_obj, ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    QoreProgram* pgm = td->current_pgm;
+    if (__builtin_expect(!pgm || pgm != uvb->pgm || pgm != ctx_pgm || qore_program_private::isSandboxed(pgm)
+            || (qore_program_private::hasThreadEntryHandlers(*pgm) && thread_entry_pending(pgm)), 0)) {
+        return 0;
+    }
+    const QoreClass* method_cls = qmethod->getClass();
+    const qore_class_private* method_cls_priv = qore_class_private::get(*method_cls);
+    // Fast path: when the declaring class's source Program is this thread's active Program, it cannot be deleted
+    // while this thread runs in it, so qore_get_method_pgm_context() would return pgm with !sourceDeleted().
+    if (__builtin_expect(!method_cls_priv || !method_cls_priv->isSourceProgram(pgm), 0)) {
+        QoreSourceProgramHolder holder(nullptr);
+        QoreProgram* owner = qore_get_method_pgm_context(*method_cls, holder);
+        if ((owner && owner != pgm) || holder.sourceDeleted()) {
+            return 0;
+        }
+    }
+    QoreObject* obj = explicit_obj;
+    const bool is_static = qmethod->isStatic();
+    if (obj) {
+        if (__builtin_expect(is_static, 0)) {
+            return 0;
+        }
+    } else if (!is_static) {
+        if (__builtin_expect(!is_self_method, 0)) {
+            return 0;
+        }
+        RuntimeConfig::Impl& rc_cur = RuntimeConfigObjectHelper::currentThreadImpl();
+        obj = rc_cur.obj ? rc_cur.obj : td->current_obj;
+        if (!obj) {
+            return 0;
+        }
+    }
+    if (obj) {
+        // an object that another thread destroys is entered on the generic path, which refuses the call while the
+        // destructor runs (qore_object_private::startCall(), qore#7509), as is one that has been deleted, which raises
+        // the error
+        if (qore_object_private::checkFastCallEntry(obj) || obj->getClass() != target_qc
+                || qore_object_private::get(*obj)->sandbox_provenance
+                || qmethod->getNameStr() == "copy") {
+            return 0;
+        }
+        receiver_ti = qore_get_object_receiver_type_info(obj);
+        if (QoreTypeInfo::getParameterizedClassType(receiver_ti)) {
+            return 0;
+        }
+    }
+    new (storage) QoreNativeMethodContext(td, obj, method->getClassPriv(), uvb, pgm, receiver_ti, xsink);
+    return 1;
+}
+
+QORE_INTERN_NOINLINE void qore_native_method_context_leave(void* storage) {
+    static_cast<QoreNativeMethodContext*>(storage)->~QoreNativeMethodContext();
+}
+
 class qore_object_context_helper : public ObjectSubstitutionHelper {
 public:
     DLLLOCAL qore_object_context_helper(QoreObject* obj, QoreClass* cls)
@@ -15596,8 +15796,12 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
 }
 
 void RuntimeParseOptionsOverrideHelper::setCleared() {
+    setCleared(thread_data.get());
+}
+
+void RuntimeParseOptionsOverrideHelper::setCleared(ThreadData* td) {
     assert(!state);
-    state = &thread_data.get()->runtime_po_state;
+    state = &td->runtime_po_state;
     old = *state;
     // an empty override leaves the runtime parse options as they are (see apply_runtime_po_override())
     QoreParseOptions po = state->po;

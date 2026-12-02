@@ -16090,107 +16090,41 @@ static bool qore_rt_method_fast_call_eligible(const AbstractQoreFunctionVariant*
         : qore_rt_user_fast_call_eligible(variant);
 }
 
-// Keep the context for owning native calls in JITRuntimeTakeOver.cpp. Adding its location guard to the
-// single compilation unit makes GCC outline the location restore on ordinary interpreter calls (#6860).
+// Keep the AOT entry points for owning native calls in JITRuntimeTakeOver.cpp; the consolidated context setup/teardown
+// lives in thread.cpp as QORE_INTERN_NOINLINE helpers that touch ThreadData directly without adding callers to
+// update_runtime_statement_location() (#6860, #7043).
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
-namespace {
-struct QoreNativeMethodContext {
-    // Reflective code called by the method sees a distinct local-variable frame, just as in the ordinary binder.
-    struct LocalFrame {
-        LocalFrame() { thread_push_frame_boundary(); }
-        ~LocalFrame() { thread_pop_frame_boundary(); }
-    };
-    [[no_unique_address]] LocalFrame local_frame;
-    ThreadSafeLocalVarRuntimeEnvironmentHelper closure_env{nullptr};
-    // the method runs in the call Program context of its class, as on the other fast method call paths (issue #7079)
-    ObjectSubstitutionHelper receiver;
-    // only for a body that reads its implicit arguments, as the ordinary call of a compiled body does
-    // (UserVariantBase::evalTiered()): a body that does not leaves the caller's, which it cannot observe (#7043)
-    std::optional<ArgvContextHelper> implicit_args;
-    QoreRtUserCallOverrideHelper options;
-    QoreRtReceiverTypeInfoGuard receiver_type;
-    std::optional<QoreProgramLocationHelper> body_options;
-
-    QoreNativeMethodContext(QoreObject* obj, const MethodVariantBase* method, const UserVariantBase* uvb,
-            QoreProgram* pgm, const QoreTypeInfo* receiver_ti, ExceptionSink* xsink)
-        : receiver(obj, method->getClassPriv(), QoreSetCallProgramContext(), xsink),
-          options(pgm, uvb, pgm),
-          receiver_type(receiver_ti) {
-        if (uvb->usesArgv()) {
-            implicit_args.emplace(nullptr, xsink);
-        }
-        if (uvb->getUserSignature()->getParseLocation()) {
-            body_options.emplace(nullptr, uvb->getParseOptions(qore_program_private::getParseOptions(*pgm)));
-        }
-    }
-};
-static_assert(sizeof(QoreNativeMethodContext) <= QORE_RT_NATIVE_METHOD_STATE_SIZE);
-static_assert(alignof(QoreNativeMethodContext) <= QORE_RT_NATIVE_METHOD_STATE_ALIGN);
-}
-
 extern "C" DLLEXPORT int qore_rt_try_enter_native_method_v1(void* storage, QoreAOTContext* ctx, int32_t slot,
         const void* expected_entry, uint64_t receiver, ExceptionSink* xsink) {
-    if (!ctx || !ctx->call_targets || slot < 0 || slot >= ctx->num_exprs) {
+    if (__builtin_expect(!ctx || !ctx->call_targets || slot < 0 || slot >= ctx->num_exprs, 0)) {
         return 0;
     }
     const QoreAOTCallTarget& target = ctx->call_targets[slot];
     const auto* variant = target.variant;
-    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const UserVariantBase* uvb = target.uvb ? target.uvb : (variant ? variant->getUserVariantBase() : nullptr);
     const MethodVariantBase* method = variant ? variant->getMethodVariantBase() : nullptr;
-    if (!method || !uvb || !target.method || !expected_entry || target.is_pseudo
-            || target.explicit_type_param_instantiation || QoreTypeInfo::getParameterizedClassType(target.receiver_type_info)
+    if (__builtin_expect(!method || !uvb || !target.method || !expected_entry || target.is_pseudo
+            || target.explicit_type_param_instantiation
+            || (target.receiver_type_info && QoreTypeInfo::getParameterizedClassType(target.receiver_type_info))
             || reinterpret_cast<const void*>(uvb->getCachedAOTFunction()) != expected_entry
-            || !method->isStaticallyFastMethodCallEligible() || qore_rt_debugger_attached(uvb)) {
+            || method->isMethodSynchronized() || !uvb->isStaticallyFastCallEligible()
+            || qore_rt_debugger_attached(uvb), 0)) {
         return 0;
     }
-    QoreProgram* pgm = getProgram();
-    if (!pgm || pgm != uvb->pgm || pgm != ctx->pgm || qore_program_private::isSandboxed(pgm)
-            || (qore_program_private::hasThreadEntryHandlers(*pgm) && thread_entry_pending(pgm))) {
-        return 0;
-    }
-    QoreSourceProgramHolder holder(nullptr);
-    QoreProgram* owner = qore_get_method_pgm_context(*target.method->getClass(), holder);
-    if ((owner && owner != pgm) || holder.sourceDeleted()) {
-        return 0;
-    }
-    QoreObject* obj = nullptr;
-    const QoreTypeInfo* receiver_ti = target.receiver_type_info;
+    QoreObject* explicit_obj = nullptr;
     if (receiver) {
         QoreValue value = fromBits(receiver);
-        if (value.getType() != NT_OBJECT || target.method->isStatic()) {
+        if (value.getType() != NT_OBJECT) {
             return 0;
         }
-        obj = value.get<QoreObject>();
-    } else if (!target.method->isStatic()) {
-        if (!target.is_self_method) {
-            return 0;
-        }
-        RuntimeConfig& rc = rc_get_current_ref();
-        obj = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
-        if (!obj) {
-            return 0;
-        }
+        explicit_obj = value.get<QoreObject>();
     }
-    if (obj) {
-        // an object that another thread destroys is entered on the generic path, which refuses the call while the
-        // destructor runs (qore_object_private::startCall(), qore#7509), as is one that has been deleted, which raises
-        // the error
-        if (qore_object_private::checkFastCallEntry(obj) || obj->getClass() != target.qc
-                || qore_object_private::get(*obj)->sandbox_provenance
-                || target.method->getNameStr() == "copy") {
-            return 0;
-        }
-        receiver_ti = qore_get_object_receiver_type_info(obj);
-        if (QoreTypeInfo::getParameterizedClassType(receiver_ti)) {
-            return 0;
-        }
-    }
-    new (storage) QoreNativeMethodContext(obj, method, uvb, pgm, receiver_ti, xsink);
-    return 1;
+    return qore_native_method_context_enter(storage, ctx->pgm, target.method, target.qc, method, uvb,
+        target.receiver_type_info, target.is_self_method, explicit_obj, xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_leave_native_method_v1(void* storage) {
-    static_cast<QoreNativeMethodContext*>(storage)->~QoreNativeMethodContext();
+    qore_native_method_context_leave(storage);
 }
 #endif
 

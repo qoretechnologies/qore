@@ -2675,6 +2675,12 @@ struct QoreRuntimePoState {
         (QoreThreadRuntimeParseOptions::refPrograms())
     */
     const QoreProgram* code_pgm;
+
+    //! returns true if no runtime parse options override or foreign-code state is active
+    DLLLOCAL bool isCleared() const {
+        return !override_mask && !override_value && !caller_restrictions && !caller_restrictions_gen
+            && !module_pgm && !app_pgm_id && !sandboxed && !override_replace && !override_pgm && !code_pgm;
+    }
 };
 
 class RuntimeParseOptionsOverrideHelper {
@@ -2710,6 +2716,9 @@ public:
 
     //! clears the override of the caller for a call, as set() with an empty override does; may be called once
     DLLLOCAL void setCleared();
+
+    //! clears the override of the caller on \a td, the current thread; may be called once
+    DLLLOCAL void setCleared(ThreadData* td);
 
     //! returns true if the override has been set
     DLLLOCAL bool isSet() const {
@@ -4935,6 +4944,13 @@ DLLLOCAL void runtime_get_program_and_class(QoreProgram*& pgm, const qore_class_
 DLLLOCAL const QoreTypeInfo* runtime_get_receiver_type_info();
 DLLLOCAL const QoreTypeInfo* runtime_set_receiver_type_info(const QoreTypeInfo* ti);
 DLLLOCAL const QoreTypeInfo* runtime_set_receiver_type_info(void* thread_data_ptr, const QoreTypeInfo* ti);
+class MethodVariantBase;
+class UserVariantBase;
+//! Consolidated enter/leave for owning native AOT method calls (qore_rt_try_enter_native_method_v1 / leave)
+DLLLOCAL int qore_native_method_context_enter(void* storage, QoreProgram* ctx_pgm, const QoreMethod* qmethod,
+        const QoreClass* target_qc, const MethodVariantBase* method, const UserVariantBase* uvb,
+        const QoreTypeInfo* receiver_ti, bool is_self_method, QoreObject* explicit_obj, ExceptionSink* xsink);
+DLLLOCAL void qore_native_method_context_leave(void* storage);
 // for methods that behave differently when called within the method itself (methodGate(), memberGate(), etc)
 DLLLOCAL bool runtime_in_object_method(const char* name, const QoreObject* o);
 

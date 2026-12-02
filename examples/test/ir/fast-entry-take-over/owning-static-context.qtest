@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class OwningStaticContextTest
+
+#! Context correctness and context-elision verification for final static owning calls (qore#7043)
+class OwningStaticContextTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        string src = dir + "/owning-static-context.q";
+        string libdir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("OwningStaticContextTest", "1.0", \ARGV) {
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
+        addTestCase("all execution modes match AST output", \testModes());
+        addTestCase("qcc -O0 and -O3 executables match AST output", \testCompiled());
+        addTestCase("qcc omits method context only for proven scalar-arg final static owning calls", \testIrElision());
+        set_return_value(main());
+    }
+
+    private string runMode(string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+            "--exec-mode=%s %s", qore_bin, mode, src));
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        return r.stdout;
+    }
+
+    private string qcc() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        return qcc_bin;
+    }
+
+    private string expectedOutput() {
+        return "scalar=inv1:14\n"
+            + "dtor obj-normal\n"
+            + "obj=inv1:15\n"
+            + "dtor obj-throw\n"
+            + "obj-throw=inv1:caught:DTOR-ERR:obj-throw\n"
+            + "dtor body-throw\n"
+            + "sf_throw released\n"
+            + "body-throw=inv1:caught:SF-THROW:boom\n"
+            + "div-ok=inv1:20\n"
+            + "div-zero=inv1:caught:DIVISION-BY-ZERO\n"
+            + "dtor extra-arg\n"
+            + "extra=inv1:7\n"
+            + "po=inv1:po=0\n"
+            + "restricted-po=1\n"
+            + "restricted-fs=INVALID-FUNCTION-ACCESS\n"
+            + "before-del=42\n"
+            + "after-del=PROGRAM-ERROR\n";
+    }
+
+    testModes() {
+        string ast_out = runMode("ast");
+        assertEq(expectedOutput(), ast_out, "ast");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast_out, runMode(mode), mode);
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = qcc();
+        string ast_out = runMode("ast");
+        TmpDir tmp("qore-owning-static-context-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/owning-static-context-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src), \rc);
+            assertEq(0, rc, sprintf("qcc -O%s: %s", opt, out));
+            assertTrue(is_file(exe), sprintf("qcc -O%s made no executable", opt));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(ast_out, r.stdout, "-O" + opt);
+        }
+    }
+
+    testIrElision() {
+        string qcc_bin = qcc();
+        TmpDir tmp("qore-owning-static-context-ir-");
+        string exe = tmp.path + "/owning-static-context";
+        string ir_path = tmp.path + "/ir.ll";
+        int rc;
+        string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -O3 -o %s %s 2>%s", env, qcc_bin, exe, src,
+            ir_path), \rc);
+        assertEq(0, rc, "qcc -O3: " + out);
+        string ir = ReadOnlyFile::readTextFile(ir_path);
+
+        # 1. Scalar-arg call to FinalStatic::sf() omits qore_rt_try_enter_native_method_v1 while using .own.10
+        list<string> scalar_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testScalarCall_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(scalar_bodies.size() > 0, "found Invoker::testScalarCall in IR");
+        foreach string body in (scalar_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
+                "testScalarCall calls owning entry FinalStatic::sf.own.10");
+            assertFalse(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testScalarCall omits qore_rt_try_enter_native_method_v1");
+            assertFalse(body =~ /qore_rt_leave_native_method_v1/,
+                "testScalarCall omits qore_rt_leave_native_method_v1");
+        }
+
+        # 2. Object-arg call to the SAME FinalStatic::sf() keeps qore_rt_try_enter_native_method_v1
+        list<string> obj_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testObjectCall_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(obj_bodies.size() > 0, "found Invoker::testObjectCall in IR");
+        foreach string body in (obj_bodies) {
+            assertTrue(body =~ /call [^@\n]*@"?FinalStatic___static_sf_[^ ("]*\.own\.10"?\(/,
+                "testObjectCall calls owning entry FinalStatic::sf.own.10");
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testObjectCall keeps qore_rt_try_enter_native_method_v1 for non-scalar temporary");
+        }
+
+        # 3. Throwing division body FinalStatic::sf_div() keeps qore_rt_try_enter_native_method_v1
+        list<string> div_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testDivThrow_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(div_bodies.size() > 0, "found Invoker::testDivThrow in IR");
+        foreach string body in (div_bodies) {
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testDivThrow keeps qore_rt_try_enter_native_method_v1 for throwing body");
+        }
+
+        # 4. Context-observing body FinalStatic::sf_po() keeps qore_rt_try_enter_native_method_v1
+        list<string> po_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testParseOptions_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(po_bodies.size() > 0, "found Invoker::testParseOptions in IR");
+        foreach string body in (po_bodies) {
+            assertTrue(body =~ /qore_rt_try_enter_native_method_v1/,
+                "testParseOptions keeps qore_rt_try_enter_native_method_v1 for context-observing body");
+        }
+
+        # 5. Extra-arg call FinalStatic::sf1((1, 2), new Tracer(...)) keeps qore_rt_try_enter_native_method_v1
+        list<string> extra_bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*Invoker__testExtraArg_[^\n]*\n([\s\S]*?)^\}/gm;
+        assertTrue(extra_bodies.size() > 0, "found Invoker::testExtraArg in IR");
+        foreach string body in (extra_bodies) {
+            assertFalse(body =~ /call [^@\n]*@"?FinalStatic___static_sf1_[^ ("]*\.own\.1"?\(/ && !(body =~ /qore_rt_try_enter_native_method_v1/),
+                "testExtraArg never calls owning entry without qore_rt_try_enter_native_method_v1");
+        }
+    }
+}
