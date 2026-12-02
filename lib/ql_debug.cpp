@@ -30060,6 +30060,13 @@ static QoreValue f_dbg_get_program_entry_stats(const QoreListNode* params, Runti
     return h.release();
 }
 
+//! Debug-only: returns true if the current thread has a pending Program entry of a dynamic method lookup that the
+//! following call can adopt (qore#8207); a lookup that is refused or fails leaves none (qore#8174)
+static QoreValue f_dbg_has_pending_program_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_has_pending_program_entry();
+}
+
 //! Debug-only: creates a child process with fork() that runs the code given and exits with the value it returns
 /** As dbg_fork_child(), but the child exits with 98 at once if one of the stripe locks of the records of Programs is
     not free, and it is ended by SIGALRM if it does not exit within 120 seconds, so that a child that would wait
@@ -43448,6 +43455,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_get_program_entry_stats", f_dbg_get_program_entry_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, QC_PROGRAMCONTROL->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_has_pending_program_entry", f_dbg_has_pending_program_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_fork_child_bounded", f_dbg_fork_child_bounded, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_ref_set_unique_remove_key", f_dbg_ref_set_unique_remove_key, QCF_NO_FLAGS,

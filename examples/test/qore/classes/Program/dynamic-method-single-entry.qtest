@@ -19,6 +19,7 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         addTestCase("dynamic cross-Program call respects parse-locked, deleted, and throwing args", \parseLockedDeletedAndExceptionsTest());
         addTestCase("dynamic cross-Program call preserves sandbox and lent-object capabilities", \sandboxCapabilityTest());
         addTestCase("inaccessible method error uses caller Program context", \inaccessibleMethodContextTest());
+        addTestCase("isolation-refused lookup in a trusted build leaves no Program entry", \isolationRefusedLookupTest());
         set_return_value(main());
     }
 
@@ -761,5 +762,97 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
             p_caller.callFunction("call_hidden", dup_obj);
         });
         assertStatsDelta(p_target, before, 1, 1, 0, "inaccessible cross-Program method does not switch context");
+    }
+
+    #! a Program of a tenant of the given isolation domain
+    private static Program isolationTenant(string domain) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p(PO_MODERN);
+        p.setSandboxManager(m);
+        p.parse("
+            class Maker {
+                string make() { return \"made\"; }
+                static string smake() { return \"smade\"; }
+            }
+            class Gated {
+                auto methodGate(string m) { return \"gate \" + m; }
+            }
+            class Holder {
+                public { code size = int sub () { return 42; }; }
+            }
+            object sub mk_maker() { return new Maker(); }
+            object sub mk_gated() { return new Gated(); }
+            object sub mk_holder() { return new Holder(); }
+            auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+        ", "tenant-" + domain);
+        return p;
+    }
+
+    isolationRefusedLookupTest() {
+%ifdef QoreDebug
+        # qore#8174 + qore#8207: in a trusted build that sandboxed code of isolation domain "a" called, a call by
+        # name on an object of a Program of domain "b" enters b only for the lookup, without context; a refused
+        # lookup and a pseudo-method call both leave b with as many exits as entries, no context switch, and no
+        # pending lookup entry on the thread, on the first (uncached) call of each call site and on the warm ones
+        Program a = isolationTenant("a");
+        Program b = isolationTenant("b");
+        hash<string, object> objs = {
+            "maker": b.callFunction("mk_maker"),
+            "gated": b.callFunction("mk_gated"),
+            "holder": b.callFunction("mk_holder"),
+        };
+        # runs the call site in the build; returns the result or the error, and whether a lookup entry is pending
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code f, object o) {
+            hash<auto> rv;
+            try {
+                rv.value = f(o);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            rv.pending = dbg_has_pending_program_entry();
+            return rv;
+        });
+
+        # case: (call site, object, expected error or value)
+        list<list<auto>> cases = (
+            ("method", auto sub (object o) { return o.make(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("static method", auto sub (object o) { return o.smake(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("call_object_method", auto sub (object o) { return call_object_method(o, "make"); }, "maker",
+                "SANDBOX-ISOLATION-ERROR"),
+            ("methodGate", auto sub (object o) { return o.nosuch(); }, "gated", "SANDBOX-ISOLATION-ERROR"),
+            ("missing method", auto sub (object o) { return o.nosuch(); }, "maker", "SANDBOX-ISOLATION-ERROR"),
+            ("member with code", auto sub (object o) { return o.size(); }, "holder", "SANDBOX-ISOLATION-ERROR"),
+            ("pseudo-method", auto sub (object o) { return o.className(); }, "maker", NOTHING, "Maker"),
+            ("pseudo-method on methodGate class", auto sub (object o) { return o.className(); }, "gated", NOTHING,
+                "Gated"),
+        );
+        foreach list<auto> c in (cases) {
+            for (int i = 0; i < 3; ++i) {
+                string msg = sprintf("%s (call %d)", c[0], i + 1);
+                hash<auto> before = getEntryStats(b);
+                hash<auto> rv = a.callFunction("call", build, (c[1], objs{c[2]}));
+                if (c[3]) {
+                    assertEq(c[3], rv.err, msg + ": refused");
+                } else {
+                    assertEq(NOTHING, rv.err, msg + ": no error");
+                    assertEq(c[4], rv.value, msg + ": value");
+                }
+                assertFalse(rv.pending, msg + ": no pending lookup entry in the build");
+                assertFalse(dbg_has_pending_program_entry(), msg + ": no pending lookup entry after the build");
+                hash<auto> after = getEntryStats(b);
+                int entries = after.entries - before.entries;
+                assertEq(entries, after.exits - before.exits, msg + ": entries == exits");
+                assertEq(0, after.context_switches - before.context_switches, msg + ": no context switch");
+                # the lookup entered the Program of the object's class once (a compiled call site may check the
+                # target before the lookup)
+                assertTrue(entries >= 1, msg + ": the lookup entered the Program (" + entries + ")");
+            }
+        }
+        assertBalancedEntries(b, "b after all isolation cases");
+%else
+        testSkip("requires a debug build");
+%endif
     }
 }

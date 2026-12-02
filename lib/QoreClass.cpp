@@ -10146,25 +10146,31 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // A Program that refuses runtime entry while code is parsed in it is entered without runtime context
         // (qore#6752), and is not handed off to the call; so is a Program that the isolation of the thread's trusted
         // build refuses, whose refusal is raised below unless the call goes to a pseudo-method (qore#8174)
+        QoreProgram* entry_pgm = lookup_pgm ? lookup_pgm : getProgram();
         bool isolation_refused = false;
-        if (entry.pgm_entry.enter(lookup_pgm ? lookup_pgm : getProgram(), source_pgm, &isolation_refused)) {
+        if (entry.pgm_entry.enter(entry_pgm, source_pgm, &isolation_refused)) {
             entry.release();
             return nullptr;
         }
+        // a lookup that fails or is refused releases the entry when it returns, after the namespace read lock below:
+        // the error is raised while the entry and the source Program reference are held, as it reads the Program and
+        // the class, and the reference released with the entry can be the last one, whose release clears the Program
+        // (qore#8174, qore#8207)
+        QoreMethodDispatchEntryReleaser failed_lookup_release;
         qore_root_ns_private::RuntimeNamespaceReadLocker rnl(ns ? ns->getRoot() : nullptr);
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
             && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
-            entry.release();
+            failed_lookup_release.set(entry);
             if (isolation_refused) {
-                return raiseIsolatedMethodLookup(nme, lookup_pgm, class_ctx, false, xsink);
+                return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, false, xsink);
             }
             return nullptr;
         }
         if (isolation_refused) {
-            // the refused entry has no context and is never handed off; it is released before the refusal
-            entry.release();
-            return raiseIsolatedMethodLookup(nme, lookup_pgm, class_ctx, true, xsink);
+            // the refused entry has no context and is never handed off
+            failed_lookup_release.set(entry);
+            return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, true, xsink);
         }
         // the access of the method found includes its own: a private method has it as well (it is private when all
         // its variants are, see QoreMethod::isPrivate())

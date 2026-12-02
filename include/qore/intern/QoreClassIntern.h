@@ -8126,6 +8126,32 @@ struct QoreMethodDispatchEntry {
     }
 };
 
+//! Releases a QoreMethodDispatchEntry when it goes out of scope, if set()
+/** Declared before a lock that the code holds while it looks up a method, so that the entry, and with it a reference
+    to the source Program that can be the last one, is released after the lock is released
+*/
+class QoreMethodDispatchEntryReleaser {
+public:
+    DLLLOCAL QoreMethodDispatchEntryReleaser() = default;
+
+    DLLLOCAL ~QoreMethodDispatchEntryReleaser() {
+        if (entry) {
+            entry->release();
+        }
+    }
+
+    QoreMethodDispatchEntryReleaser(const QoreMethodDispatchEntryReleaser&) = delete;
+    QoreMethodDispatchEntryReleaser& operator=(const QoreMethodDispatchEntryReleaser&) = delete;
+
+    //! releases \a e when this object goes out of scope
+    DLLLOCAL void set(QoreMethodDispatchEntry& e) {
+        entry = &e;
+    }
+
+private:
+    QoreMethodDispatchEntry* entry = nullptr;
+};
+
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
 /** Returns nullptr if the method runs in the caller's Program; the holder must be declared before the helper that
     enters the Program returned
