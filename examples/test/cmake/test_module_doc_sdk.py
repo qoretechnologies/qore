@@ -305,6 +305,53 @@ qore_binary_module_intern2(fixture 1.0 "" "2")
             self.assertNotIn("absent.tag", config)
             self.assertIn("IMAGE_PATH = \n", config)
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("dot"), "Graphviz and sh are required")
+    def test_dot_wrapper_preserves_graph_and_output_paths(self):
+        with tempfile.TemporaryDirectory(prefix="qore doc graphs ") as directory:
+            root = Path(directory)
+            graph = root / "input graph.dot"
+            svg = root / "output graph.svg"
+            graph.write_text('digraph G { n [label="Qore::zzz8stringzzz9"]; }\n')
+            self.run_command([str(ROOT / "doxygen/dot"), str(graph), "-Tsvg", "-o", str(svg)], root)
+            self.assertIn("<string>", list(ET.parse(svg).getroot().itertext()))
+
+    def test_native_docs_target_reads_default_directory_and_explicit_files(self):
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory(prefix="qore native docs ") as directory:
+                root = Path(directory)
+                source = root / "module source"
+                build = root / "module build"
+                source.mkdir()
+                build.mkdir()
+                (source / "cmake").mkdir()
+                (source / "cmake/cmake_uninstall.cmake.in").write_text("# fixture\n")
+                (source / "fixture.c").write_text("void fixture(void) {}\n")
+                (source / "Doxyfile.in").write_text(
+                    'QUIET = YES\nINPUT = @_dox_input@\nFILE_PATTERNS = *.dox\n'
+                    'OUTPUT_DIRECTORY = "@_dox_output@"\nGENERATE_LATEX = NO\nWARN_AS_ERROR = YES\n')
+                (build / "first page.dox").write_text("/** @page first First */\n")
+                (source / "second page.dox").write_text("/** @page second Second */\n")
+                inputs = ""
+                if explicit:
+                    inputs = ('set(MODULE_DOX_INPUT "${CMAKE_BINARY_DIR}/first page.dox" '
+                              '"${CMAKE_SOURCE_DIR}/second page.dox")')
+                (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(NativeDocInputs C)
+include("{ROOT}/cmake/QoreMacros.cmake")
+set(QORE_USERMODULE_DOXYGEN_TEMPLATE "${{CMAKE_SOURCE_DIR}}/Doxyfile.in")
+set(QORE_MODULES_DIR lib/qore-modules)
+set(QORE_API_VERSION 2.3)
+set(QORE_GENERATE_JAVA_BINDINGS OFF)
+set(QORE_QDX_COMMAND "${{CMAKE_COMMAND}}" -E true)
+{inputs}
+add_library(fixture MODULE fixture.c)
+qore_binary_module(fixture 1.0)
+''')
+                self.run_command([CMAKE, "-S", str(source), "-B", str(build)], root)
+                self.run_command([CMAKE, "--build", str(build), "--target", "docs"], root)
+                self.assertTrue((build / "html/first.html").is_file())
+                self.assertEqual(explicit, (build / "html/second.html").is_file())
+
     def test_external_user_modules_only_reference_registered_indexes(self):
         for separated, native in ((False, False), (True, False), (True, True)):
             with self.subTest(separated=separated, native=native), tempfile.TemporaryDirectory(
@@ -316,12 +363,15 @@ qore_binary_module_intern2(fixture 1.0 "" "2")
                 module = source / ("qlib/Fixture/Fixture.qm" if separated else "qlib/Fixture.qm")
                 module.parent.mkdir(parents=True)
                 module.write_text("%modern\nmodule Fixture { version = \"1.0\"; }\n")
+                if separated:
+                    (module.parent / "Child.qc").write_text("# child class\n")
                 self.make_tag(build, "dependency")
                 if native:
                     self.make_tag(build, "native")
                 template = source / "Doxyfile.in"
-                template.write_text('''QUIET = YES
-INPUT = "@_dox_input@"
+                input_setting = '"@_dox_input@"' if native else "@_dox_input@"
+                template.write_text(f'''QUIET = YES
+INPUT = {input_setting}
 OUTPUT_DIRECTORY = "@CMAKE_BINARY_DIR@/output"
 GENERATE_LATEX = NO
 WARN_AS_ERROR = YES
@@ -347,8 +397,12 @@ qore_external_user_module("{'qlib/Fixture' if separated else 'qlib/Fixture.qm'}"
                 header = build / "doxygen/qlib/Fixture/Fixture.qm.dox.h"
                 header.write_text("/** @page fixture Fixture\nSee @ref dependency.\n"
                                   + ("See @ref native.\n" if native else "") + "*/\n")
+                if separated:
+                    (header.parent / "Child.qc.dox.h").write_text("/** @page child Child */\n")
                 config = build / "doxygen/Doxyfile.Fixture"
-                self.run_command(["doxygen", str(config)], build)
+                self.run_command([CMAKE, "--build", str(build), "--target", "docs-Fixture"], root)
+                if separated:
+                    self.assertTrue((build / "output/html/child.html").is_file())
                 html = (build / "output/html/fixture.html").read_text()
                 self.assertIn("../../dependency/html/dependency.html", html)
                 if native:

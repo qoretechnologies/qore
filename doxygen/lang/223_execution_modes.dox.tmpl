@@ -105,14 +105,17 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
 
     @subsection jit_debugging Debugging JIT-Compiled Code
 
-    JIT-compiled code registers symbols through the GDB JIT interface. Debuggers
-    can see JIT function symbols after code is compiled and registered.  The code
+    With \c QORE_JIT_DEBUG_INFO set (see @ref environment_variables), the JIT emits
+    DWARF debug information and registers its code with the GDB JIT interface, and
+    debuggers can see the JIT functions and their source lines after the code is
+    compiled and registered; without it (the default, which saves compile time and
+    memory), debuggers do not see the JIT functions.  The code
     of a deleted Program is removed from the JIT and unregistered from the
     interface (LLVM itself does not unregister it; see
     <a href="https://github.com/llvm/llvm-project/issues/242224">llvm-project#242224</a>).
 
     @code{.sh}
-$ gdb --args qore --exec-mode=jit script.qr
+$ QORE_JIT_DEBUG_INFO=1 gdb --args qore --exec-mode=jit script.qr
 (gdb) set breakpoint pending on
 (gdb) break __jit_debug_register_code
 (gdb) run
@@ -132,17 +135,17 @@ $ gdb --args qore --exec-mode=jit script.qr
     @subsection jit_optimization_level JIT Optimization Level
 
     Native code generation applies LLVM optimization passes at a configurable
-    level before emitting machine code.
+    level before emitting machine code, and generates the machine code at a matching level.
 
     <b>JIT Optimization Levels</b>
     |!Level|!Description
-    |\c 0|No LLVM optimization; the fastest to compile and the slowest to run
-    |\c 1|Basic optimization
+    |\c 0|No LLVM optimization, and machine code generated without optimization (fast instruction selection and register allocation); the fastest to compile and the slowest to run
+    |\c 1|Basic optimization; machine code generated with less optimization
     |\c 2|A middle setting, retained for callers that want it
     |\c 3|Default; most aggressive optimization, matching the \c qcc AOT compiler
 
-    The level applies only to the LLVM passes; %Qore's own IR optimizer runs
-    beforehand in every case, so the difference between levels \c 1, \c 2 and
+    The level applies to the LLVM passes and to the generation of the machine code;
+    %Qore's own IR optimizer runs beforehand in every case, so the difference between levels \c 1, \c 2 and
     \c 3 is normally small, while turning optimization off entirely (\c 0) has a
     measurable cost in generated-code speed.  The default matches the \c qcc AOT
     compiler so that a function generates the same code whether it is compiled by
@@ -486,7 +489,11 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     - a closure keeps its IR, which runs while a debugger is attached also
       when native code created the closure, and native code calls closures
       through the runtime instead of their native bodies directly;
-    - at \c -O0, the calls that a debugger can step into are kept as calls.
+    - at \c -O0, the calls that a debugger can step into are kept as calls;
+    - at every optimization level, the calls of functions and methods that a debugger can step into stay calls: the
+      optimizer does not fold them into the expression that uses their result, replace them with projections of the
+      value that they return, or inline the summary of an object method in their place (as it does in code compiled
+      without \c -g), so that a debugger attached while their caller runs gets their events.
 
     Code compiled without \c -g has none of these costs.  Its functions still
     have the IR that the IR interpreter runs while a debugger is attached
@@ -639,6 +646,21 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     string, an invalid or repeated key, or a missing \c version, \c desc or \c author) is refused with the
     loader's diagnostic, in every module mode (a module file, a separated module, its per-file objects with \c -c and
     \c --context, a module built from them with \c --from-objects, and an archive with \c -a).
+
+    @subsection qcc_optional_module_variants Optional-Module Variants
+    A module compiled with a module that it requests with @ref try-module "%try-module" references that module's
+    symbols and cannot be loaded without it: the module loader loads its source instead.  <tt>qcc --without-module=</tt>
+    <em>name</em> (repeatable) compiles the module as if the named modules were not installed: its \c %%try-module
+    requests for them fail, and it takes the branch without them.  Compiled to
+    <em>module</em><tt>.without-</tt><em>name</em><tt>[-</tt><em>name</em><tt>...].qmod</tt> beside the module's
+    \c .qmod (the names sorted), it is the module's optional-module variant: when the module cannot be loaded because
+    exactly those modules are missing, the loader loads the variant instead of parsing the module's source.  A variant
+    that was not compiled without exactly the missing modules is not used, and a variant is never used when the
+    optional modules are available.  The build of %Qore compiles and installs the variants of the modules of its user
+    module library that request \c xml or \c msgpack (the CMake options \c QORE_QMOD_OPTIONAL_VARIANTS, on by
+    default, and \c QORE_QMOD_OPTIONAL_VARIANT_MODULES).
+
+    @since %Qore 3.0
 
     @subsection qcc_parallel_codegen Parallel Backend Codegen and the GNU make Jobserver
 

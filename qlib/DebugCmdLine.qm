@@ -2699,7 +2699,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             @throw DEBUG-COMMAND-FILE a command failed; its error and the line of the file are shown
             @throw DEBUG-COMMAND the file cannot be read; the files run one another more than MaxCommandFileDepth times
         */
-        public bool runCommandFile(string fn) {
+        public bool runCommandFile(string fn) [dom=FILESYSTEM] {
             if (commandFileDepth >= MaxCommandFileDepth) {
                 throw "DEBUG-COMMAND", sprintf("%s: more than %d files of commands run one another", fn,
                     MaxCommandFileDepth);
@@ -2757,7 +2757,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         #! Saves the breakpoints of the debugged programs and the settings of the debugger to a file
         /** @see loadSession()
         */
-        public saveSession(string fn) {
+        public saveSession(string fn) [dom=FILESYSTEM] {
             hash<auto> sh.session.programs = doCommand({"cmd": "session/get"}, False).result ?? {};
             sh.settings = getSessionSettings();
             File f();

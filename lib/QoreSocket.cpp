@@ -6189,10 +6189,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         SSL_set_fd(ssl, sd);
     }
 
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
     // treat EOF as a normal shutdown
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
-#endif
 
     // set verification mode
     if (qs.ssl_verify_mode != SSL_VERIFY_NONE
@@ -6203,7 +6201,6 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         return -1;
     }
 
-#if defined(HAVE_SSL_SET_MAX_PROTO_VERSION) && defined(TLS1_3_VERSION)
     if (qore_library_options & QLO_MINIMUM_TLS_13) {
         if (!SSL_set_min_proto_version(ssl, TLS1_3_VERSION)) {
             sslError(xsink, mname, "SSL_set_min_proto_version", true, SslCall::Setup);
@@ -6217,18 +6214,13 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
             return -1;
         }
     }
-#endif
 
     return 0;
 }
 
 int SSLSocketHelper::setClient(ExceptionSink* xsink, const char* mname, const char* sni_target_host, int sd,
         QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) {
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_client_method();
-#else
-    meth = SSLv23_client_method();
-#endif
     int rc = setIntern(xsink, mname, sd, cert, pkey);
     if (!rc && sni_target_host) {
         // issue #3053 set TLS server name for servers that require SNI
@@ -6250,16 +6242,7 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
     assert(outer_conn && outer_conn->ssl);
     // the reference is released by the destructor in any case
     outer = outer_conn;
-#ifndef HAVE_BIO_METH_NEW
-    xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): TLS connections through another TLS "
-        "connection are not supported by the OpenSSL library that Qore was built with", mname);
-    return -1;
-#else
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_client_method();
-#else
-    meth = SSLv23_client_method();
-#endif
     if (setIntern(xsink, mname, QORE_INVALID_SOCKET, cert, pkey)) {
         return -1;
     }
@@ -6285,16 +6268,12 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
         }
     }
     return 0;
-#endif
 }
 
 void SSLSocketHelper::initLibrary() {
-#ifdef HAVE_BIO_METH_NEW
     getLayeredBioMethod();
-#endif
 }
 
-#ifdef HAVE_BIO_METH_NEW
 BIO_METHOD* SSLSocketHelper::getLayeredBioMethod() {
     // created once and kept for the lifetime of the process
     static BIO_METHOD* bio_meth = []() -> BIO_METHOD* {
@@ -6374,15 +6353,10 @@ int SSLSocketHelper::layeredBioCreate(BIO* bio) {
     BIO_set_init(bio, 1);
     return 1;
 }
-#endif
 
 int SSLSocketHelper::setServer(ExceptionSink* xsink, const char* mname, int sd, QoreSSLCertificate* cert,
         QoreSSLPrivateKey* pkey) {
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_server_method();
-#else
-    meth = SSLv23_server_method();
-#endif
     return setIntern(xsink, mname, sd, cert, pkey);
 }
 
@@ -7016,7 +6990,6 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             SSL_CTX_set_default_verify_paths(ctx);
         }
 
-#if defined(HAVE_SSL_SET_HOSTFLAGS) && defined(HAVE_SSL_SET1_HOST)
         // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates are
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
@@ -7025,7 +6998,6 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
             printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
         }
-#endif
     }
 
     SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
@@ -12995,44 +12967,6 @@ void qore_socket_ops::doException(int rc, const char* meth, int timeout_ms, Exce
     }
 }
 
-#ifndef HAVE_SSL_READ_EX
-DLLLOCAL int SSL_read_ex(SSL* ssl, void* buf, size_t num, size_t* readbytes) {
-    (*readbytes) = 0;
-    int rc = SSL_read(ssl, buf, num);
-    if (rc > 0) {
-        (*readbytes) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-
-DLLLOCAL int SSL_peek_ex(SSL* ssl, void* buf, size_t num, size_t* readbytes) {
-    (*readbytes) = 0;
-    int rc = SSL_peek(ssl, buf, num);
-    if (rc > 0) {
-        (*readbytes) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-
-DLLLOCAL int SSL_write_ex(SSL* ssl, const void* buf, size_t num, size_t* written) {
-    (*written) = 0;
-    int rc = SSL_write(ssl, buf, num);
-    if (rc > 0) {
-        (*written) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-#endif
-
 /**
     we assume the socket has already been put in a nonblock state
 
@@ -13306,11 +13240,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // queued TLS-library error runs; errno holds a stale peer-close error, which must not be taken for the
             // cause
             err = SSL_ERROR_SSL;
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
             ERR_raise(ERR_LIB_SSL, SSL_R_DECRYPTION_FAILED_OR_BAD_RECORD_MAC);
-#else
-            SSLerr(SSL_F_SSL_WRITE, SSL_R_DECRYPTION_FAILED_OR_BAD_RECORD_MAC);
-#endif
             errno = EPIPE;
         }
 #endif

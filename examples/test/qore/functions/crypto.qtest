@@ -270,6 +270,21 @@ public class CryptoTest inherits QUnit::Test {
         assertThrows("PBKDF2-ERROR", \pbkdf2(), ("sha256", "pass", "salt", (1 << 40), 32),
             "PBKDF2 iterations overflow");
 
+        # error cases: the cap of 100,000,000 iterations (issue #2259); the cap itself is not run (it takes
+        # about half a minute)
+        assertThrows("PBKDF2-ERROR", "exceeds maximum 100000000", \pbkdf2(), ("sha256", "pass", "salt",
+            100000001, 32), "PBKDF2 iterations above the cap");
+        assertThrows("PBKDF2-ERROR", "exceeds maximum 100000000", \pbkdf2(), ("sha256", "pass", "salt",
+            0x7fffffff, 32), "PBKDF2 INT_MAX iterations");
+
+        # PBKDF2-HMAC-SHA256 with 80000 iterations (RFC 7914 section 11)
+        assertEq(
+            parse_hex_string("4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
+                "a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d"),
+            pbkdf2("sha256", "Password", "NaCl", 80000, 64),
+            "PBKDF2-SHA256 vector: 80000 iter, 64 bytes",
+        );
+
         # error cases: key_len overflow
         assertThrows("PBKDF2-ERROR", \pbkdf2(), ("sha256", "pass", "salt", 1000, (1 << 40)),
             "PBKDF2 key_len overflow");

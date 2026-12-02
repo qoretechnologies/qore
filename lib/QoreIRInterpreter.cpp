@@ -2202,7 +2202,9 @@ struct IRCallFrame {
     // allocation after the first call at each recursion depth.
     // IMPORTANT: QoreValue has no destructor that calls discard(), so we must
     // explicitly discard all reference-counted values before clearing vectors.
-    void releaseReferences(ExceptionSink* xsink) {
+    // Inlined explicitly into its only caller, the frame guard of QoreIRInterpreter::execute(), which runs it at the
+    // end of each call: GCC's decision to inline it depended on the size of the libqore unit (qore#8024)
+    QORE_INTERN_ALWAYS_INLINE void releaseReferences(ExceptionSink* xsink) {
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) {
             uint32_t id = *it;
             if (id < values.size()) {
@@ -2910,12 +2912,11 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         // held until the call node takes it: an allocation that fails releases it (qore#7466)
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
+        // the call node is held while do_op_background() copies it, which can fail (qore#8071)
+        ReferenceHolder<SetSelfFunctionCallNode> call_node(new SetSelfFunctionCallNode(*sfcn, arg_list.release()),
+            xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background foo(args) — free function call
     if (auto* fcn = qore_get_function_call_node(inner)) {
@@ -2923,10 +2924,9 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        // copyWithArgs() takes the argument list over, also when it fails
+        ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background Class::staticMethod(args)
     if (auto* smcn = qore_get_static_method_call_node(inner)) {
@@ -2934,10 +2934,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background obj.method(args) — receiver pre-evaluated in operand 0
     if (auto* devn = dynamic_cast<const QoreDotEvalOperatorNode*>(inner)) {
@@ -2949,23 +2947,19 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
         ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
-        CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
+        ReferenceHolder<CallReferenceCallNode> call_node(
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     return {false, QoreValue()};
 }
@@ -2980,17 +2974,16 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
         // the receiver's reference, the arguments and the method call are held until the call node takes them: an
-        // allocation that fails releases them (qore#7466)
+        // allocation that fails releases them (qore#7466); the call node is held while do_op_background() copies
+        // it, which can fail (qore#8071)
         ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(
             buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
             arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::StaticMethod) {
@@ -8340,13 +8333,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     }
 
     bool needs_class_ctx = inherited_receiver;
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
-        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
+        dispatch_entry.emplace(xsink);
+        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
+            &*dispatch_entry);
         if (xsink && *xsink) {
             result = QoreValue();
             return true;

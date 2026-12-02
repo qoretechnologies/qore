@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6874DepByPath.qm - test module: a library module that requires a module by its path, which is not library code
+# (qore#6874)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ../Q6874ByPath.qm
+
+module Q6874DepByPath {
+    version = "1.0";
+    desc = "test module requiring a module by its path";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace Q6874DepByPath {
+    #! calls the module that it requires
+    public string sub wait() {
+        return "dep " + Q6874ByPath::wait();
+    }
+}

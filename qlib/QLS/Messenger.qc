@@ -30,7 +30,7 @@ public class Messenger {
     }
 
     #! Receive JSON-RPC request from stdin.
-    public static hash<auto> receive() {
+    public static hash<auto> receive() [dom=TERMINAL_IO] {
         int contentLength = -1;
         string contentType;
         *string txt = "";
@@ -67,7 +67,7 @@ public class Messenger {
     }
 
     #! Send JSON-RPC response to stdout.
-    public static send(string response) {
+    public static send(string response) [dom=TERMINAL_IO] {
         stdout.printf("Content-Length: %d%s", response.size(), LSP_PART_DELIMITER);
         stdout.write(LSP_PART_DELIMITER + response);
     }

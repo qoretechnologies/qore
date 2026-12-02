@@ -2958,7 +2958,7 @@ queue.push({"ctx": get_call_context(), "work": work});
     @since %Qore 3.0
 */
 CallContext get_call_context() {
-    return new QoreObject(QC_CALLCONTEXT, getProgram(), new QoreCallContext);
+    return new QoreObject(QC_CALLCONTEXT, getProgram(), new qore_call_context_private);
 }
 
 //! Runs code on the current thread in a captured call context and returns its value
@@ -2998,9 +2998,9 @@ with_call_context(h.ctx, h.work);
 
     @since %Qore 3.0
 */
-auto with_call_context(CallContext[QoreCallContext] ctx, code c, ...) [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
+auto with_call_context(CallContext[qore_call_context_private] ctx, code c, ...) [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
     ReferenceHolder<QoreListNode> vargs(num_args(args) > 2 ? args->copyListFrom(2) : nullptr, xsink);
-    return ctx->run(c, *vargs, xsink);
+    return ctx->run(c, *vargs, QoreCallContextScope::SameProgram, "with_call_context()", xsink);
 }
 
 ///@}

@@ -27,6 +27,30 @@ class ProgramTeardownEntryTest inherits QUnit::Test {
     public {
         #! milliseconds to wait for each step of the child
         const StepTimeout = 60000;
+
+        #! the closures of callWhileClosureProgramDeleted(): the function of the Program that returns the closure, and
+        #! the sum of the closure's values for the arguments 0, 1 and 2
+        #! the module of callModuleClosureDuringCleanup(), which returns a closure of its Program
+        const ClosureModuleCode = "%modern
+module ClosureModule {
+    version = \"1.0\";
+    desc = \"returns a closure of the module's Program\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace ClosureModule {
+    public code sub get_scalar() {
+        return int sub (int a) { return a + 1; };
+    }
+}
+";
+
+        const ClosureKinds = {
+            "computing from its arguments only": ("get_scalar", 6),
+            "reading a global variable of its Program": ("get_global", 33),
+        };
     }
 
     private {
@@ -46,6 +70,12 @@ class ProgramTeardownEntryTest inherits QUnit::Test {
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             addTestCase(sprintf("%s: a call of a function from another Program while the function's Program is "
                 "deleted", mode), \callWhileFunctionProgramDeleted(), ("--exec-mode=" + mode,));
+            addTestCase(sprintf("%s: a call of a closure of a module from another Program while the module "
+                "cleanup runs", mode), \callModuleClosureDuringCleanup(), ("--exec-mode=" + mode,));
+            foreach string kind in (keys ClosureKinds) {
+                addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
+                    "is deleted", mode, kind), \callWhileClosureProgramDeleted(), ("--exec-mode=" + mode, kind));
+            }
         }
         set_return_value(main());
     }
@@ -324,6 +354,171 @@ printf(\"before=%y held=%y referenced=%y continued=%y rv=%y err=%y\\n\", before,
             "deleted Program: %s", r.output));
     }
 
+    #! a call of a closure from another Program holds the closure's Program while the Program is deleted
+    /** A closure created by the code of a Program runs that Program's code, whichever Program calls it: the call holds
+        the Program, so that it is counted in the Program before any of the closure's code runs, in every execution
+        mode, and a deletion of the Program waits for the call.  The debug build holds the call once it holds the
+        Program (dbg_hold_program_entry()) while another thread deletes the Program, until the deletion waits for the
+        threads in the Program (dbg_wait_program_teardown_waiting()); the call gives the same value as before, the
+        deletion completes once it has returned, and a call after the deletion fails as a call into a deleted Program
+        does, and nothing of the closure's code was read before the call held the Program
+        (dbg_program_entry_read_early()).  Repeated calls before the hold compile the calling function in the JIT mode
+        (QORE_JIT_SYNC_COMPILE), give the closure's code its IR after its first call (QORE_IR_THRESHOLD=1), so that
+        its calls from native code and from the IR interpreter take their fast paths, and run it on every tier with
+        tiered execution.
+    */
+    callWhileClosureProgramDeleted(string opts, string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        string getter = ClosureKinds{kind}[0];
+        int expected = ClosureKinds{kind}[1];
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+
+Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+p.parse(\"%modern
+our int base = 10;
+code sub get_scalar() { return int sub (int a) { return a + 1; }; }
+code sub get_global() { return int sub (int a) { return a + base; }; }\", \"p\");
+# initializes the global variable
+p.run();
+code c = p.callFunction(\"" + getter + "\");
+int sub run(code c, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += c(i);
+    }
+    return t;
+}
+int before;
+for (int i = 0; i < 5; ++i) {
+    before = run(c, 3);
+}
+call_function(\"dbg_hold_program_entry\", p);
+*int rv;
+*string err;
+int tid;
+Counter done(1);
+background sub () {
+    tid = gettid();
+    try {
+        rv = run(c, 3);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    done.dec();
+}();
+bool held = call_function(\"dbg_wait_program_entry_held\", " + StepTimeout + ");
+bool counted = held && inlist(tid, p.getThreadList());
+# nothing of the closure's code was read before the call held its Program
+bool early = call_function(\"dbg_program_entry_read_early\");
+Counter deleted(1);
+*bool waiting;
+if (held) {
+    # the deletion waits for the held call to leave the Program
+    call_function(\"dbg_hold_program_teardown\", p);
+    background sub () {
+        delete p;
+        deleted.dec();
+    }();
+    waiting = call_function(\"dbg_wait_program_teardown_waiting\", " + StepTimeout + ");
+}
+int pending = deleted.getCount();
+bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
+done.waitForZero();
+if (held) {
+    # the call has left the Program: the deletion continues past its cleanup callback, where it is held
+    call_function(\"dbg_wait_program_teardown_held\", " + StepTimeout + ");
+    call_function(\"dbg_continue_program_teardown\", " + StepTimeout + ");
+} else {
+    delete p;
+    deleted.dec();
+}
+deleted.waitForZero();
+string after;
+try {
+    after = sprintf(\"%y\", run(c, 1));
+} catch (hash<ExceptionInfo> ex) {
+    after = ex.err;
+}
+printf(\"before=%y held=%y counted=%y early=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s\\n\", before,
+    held, counted, early, waiting, pending, continued, rv, err, after);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1");
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex(sprintf("before=%d held=True counted=True early=False waiting=True pending=1 continued=True rv=%d "
+            "err=null after=PROGRAM-ERROR", expected, expected), r.output, sprintf("the call held the closure's "
+            "Program before it read anything of the closure's code, the deletion waited for it, and a call after the "
+            "deletion failed: %s", r.output));
+    }
+
+    #! a call of a closure of a module from another Program holds the module's Program while the module cleanup runs
+    /** The Programs of the modules are deleted by the module cleanup at the end of the process, while other threads
+        can still run Qore code; the cleanup stops the entries into them without the thread count and waits for them
+        (qore_stop_module_uncounted_entries()) before it deletes their data.  A call of a closure of a module from
+        another Program holds the module's Program, as the generic call path enters it, in every execution mode: the
+        debug build holds the call once it holds the Program (dbg_hold_program_entry()) while another thread runs
+        that step of the cleanup (dbg_stop_module_uncounted_entries_async()), which must wait for the call; the call
+        then gives the same value as before, and nothing of the closure's code was read before the call held the
+        module's Program.  The module's code runs on the IR tier after its first call (QORE_IR_THRESHOLD=1), so that
+        the calls of its closure from native code and from the IR interpreter take their fast paths.
+    */
+    callModuleClosureDuringCleanup(string opts) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+%prepend-module-path \"${SCRIPT_DIR}\"
+%requires ClosureModule
+
+code c = ClosureModule::get_scalar();
+int sub run(code c, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += c(i);
+    }
+    return t;
+}
+int before;
+for (int i = 0; i < 5; ++i) {
+    before = run(c, 3);
+}
+call_function(\"dbg_hold_program_entry\", c);
+*int rv;
+*string err;
+Counter done(1);
+background sub () {
+    try {
+        rv = run(c, 3);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    done.dec();
+}();
+bool held = call_function(\"dbg_wait_program_entry_held\", " + StepTimeout + ");
+bool early = call_function(\"dbg_program_entry_read_early\");
+*bool waiting;
+if (held) {
+    # the module cleanup's step waits for the held call
+    call_function(\"dbg_stop_module_uncounted_entries_async\");
+    waiting = call_function(\"dbg_wait_module_uncounted_stop_waiting\", " + StepTimeout + ");
+}
+bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
+done.waitForZero();
+*bool stopped;
+if (held) {
+    stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + StepTimeout + ");
+}
+printf(\"before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=%y stopped=%y\\n\", before, held, early,
+    waiting, continued, rv, err, stopped);
+", opts, "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1", {"ClosureModule.qm": ClosureModuleCode});
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex("before=6 held=True early=False waiting=True continued=True rv=6 err=null stopped=True",
+            r.output, sprintf("the call held the module's Program before it read anything of the closure's code, "
+            "and the module cleanup waited for it: %s", r.output));
+    }
+
     #! a Program is found by the background compiler only with its own ID
     programId() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -335,8 +530,15 @@ printf(\"before=%y held=%y referenced=%y continued=%y rv=%y err=%y\\n\", before,
             "the Program is not found with another ID");
     }
 
-    private hash<auto> runChild(string code, string opts = "", string env = "") {
+    private hash<auto> runChild(string code, string opts = "", string env = "", *hash<string, string> files) {
         TmpDir tmp("qore-program-teardown-entry-");
+        # other files of the child, beside its script (modules)
+        foreach hash<auto> i in (files.pairIterator()) {
+            File mf();
+            mf.open2(tmp.path + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY);
+            mf.write(i.value);
+            mf.close();
+        }
         string script = tmp.path + "/child.q";
         File f();
         f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);

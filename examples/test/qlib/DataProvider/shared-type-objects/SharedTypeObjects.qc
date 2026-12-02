@@ -1,18 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
-%requires ../../../TestInterpreter.qm
-%requires FsUtil
-%requires ../../../ExecModeHarness.qm
-
-%exec-class SharedTypeObjectsTest
 
 #! Regression test for qore#6843: sandboxed code cannot change a data type, data field or REST schema that code no
 #! sandbox governs created, which every Program of the process can share
@@ -23,31 +10,38 @@
     SharedTypeObjects.q checks these changes; its output must be the one in SharedTypeObjects.expected in every
     execution mode, and in programs compiled with qcc -O0 and -O3.
 */
-class SharedTypeObjectsTest inherits QUnit::Test {
+class SharedTypeObjectsBase inherits QUnit::Test {
     private {
+        int part;
         string qore_bin = TestInterpreter::qore_interpreter();
         string fixture = get_script_dir() + "/SharedTypeObjects.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/SharedTypeObjects.expected");
     }
 
-    constructor() : QUnit::Test("shared type objects", "1.0", \ARGV) {
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            string execution_mode = mode;
-            addTestCase("execution mode " + mode, sub () {
-                # the checks run in child Programs and in the library modules, whose code (the catalog worker that
-                # builds the lazy values) chooses its own execution, so the native compilation is not checked
-                assertEq(expected, ExecModeHarness::run_stdout(command(execution_mode), ExecModeHarness::NativeCheck::None));
-            });
-        }
-        # no IR tier case: the library modules' own code (the catalog worker) is compiled to native code there too
-        addTestCase("qcc -O0", sub () { checkQcc(0); });
-        addTestCase("qcc -O3", sub () { checkQcc(3); });
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        # JIT and tiered each compile the provider modules in the child. Give each its own runner budget.
+        addPartCase(1, "execution mode ast", \checkMode(), "ast");
+        addPartCase(1, "execution mode ir", \checkMode(), "ir");
+        addPartCase(2, "execution mode jit", \checkMode(), "jit");
+        addPartCase(3, "execution mode tiered", \checkMode(), "tiered");
+        addPartCase(1, "qcc -O0", \checkQcc(), 0);
+        addPartCase(1, "qcc -O3", \checkQcc(), 3);
 
         set_return_value(main());
     }
 
-    private string command(string mode) {
-        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    private checkMode(string mode) {
+        # The library's catalog worker chooses its own execution mode, so a native compilation count is not
+        # evidence that the fixture itself was compiled.
+        string command = sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+        assertEq(expected, ExecModeHarness::run_stdout(command, ExecModeHarness::NativeCheck::None));
     }
 
     #! compiles the fixture with qcc and compares the output of the program

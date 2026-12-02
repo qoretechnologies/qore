@@ -102,6 +102,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @throw HTTP2-ERROR no HTTP/2 session is active on the socket; the callback is not called
     */
     bool watchResponseSend(int stream_id, code<nothing(bool)> callback) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         {
             AutoLock al(stream_listener_mutex);
             if (response_send_closed) {
@@ -124,6 +126,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param sent @ref True "True" if the response has been written to the socket, @ref False "False" if not
     */
     nothing onStreamSendResult(string stream_key, bool sent) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         *code callback;
         {
             AutoLock al(stream_listener_mutex);
@@ -138,6 +142,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     /** Responses cannot be watched afterwards.  Idempotent.
     */
     failResponseSendWatches() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         *hash<string, code> callbacks;
         {
             AutoLock al(stream_listener_mutex);
@@ -161,6 +167,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param listener an object with a notifyIo() method (e.g., WebSocketConnection)
     */
     registerStreamListener(int stream_id, object listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         *bool has_pending;
         {
             AutoLock al(stream_listener_mutex);
@@ -198,6 +206,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param stream_id the HTTP/2 stream ID
     */
     deregisterStreamListener(int stream_id) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         AutoLock al(stream_listener_mutex);
         remove stream_listeners{stream_id};
         remove pending_stream_data{stream_id};
@@ -214,6 +224,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param stream_key stream identifier (string representation of stream_id)
     */
     nothing onStreamData(string stream_key) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         int stream_id = stream_key.toInt();
         *object listener;
         {
@@ -248,6 +260,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         a listener may deregister itself from inside the callback.
     */
     notifyStreamListenersClosed() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
         failResponseSendWatches();
         list<object> listeners;
         {

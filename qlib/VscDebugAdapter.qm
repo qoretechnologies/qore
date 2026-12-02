@@ -367,7 +367,7 @@ public class VscDebugAdapter inherits DebugCommandLine {
         no event is handled while a request is handled.  The loop ends when a request such as \c disconnect ends
         the session or when the IDE closes the input.
     */
-    public run() {
+    public run() [dom=TERMINAL_IO] {
         Counter events_done(1);
         background processEvents(events_done);
         try {
@@ -410,7 +410,7 @@ vda.run();
 
         @see stopProgramOutputCapture()
     */
-    public bool captureProgramOutput() {
+    public bool captureProgramOutput() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (m_outputCapture) {
             return False;
         }
@@ -445,7 +445,7 @@ vda.run();
     /** Waits until the output that was written before has been queued for the IDE, also if a process that a program
         started still has the pipes open.
     */
-    public stopProgramOutputCapture() {
+    public stopProgramOutputCapture() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (!m_outputCapture) {
             return;
         }

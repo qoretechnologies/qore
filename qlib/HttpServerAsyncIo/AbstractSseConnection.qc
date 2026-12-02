@@ -89,6 +89,8 @@ public class AbstractSseConnection {
         the transport reports, or the thread that queued the event for a client dropped for exceeding its bound
     */
     setPeerCloseCallback(*code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         {
             AutoLock al(peer_close_mutex);
             if (!peer_close_fired) {
@@ -108,6 +110,8 @@ public class AbstractSseConnection {
         the callback only the first time.
     */
     notifyPeerClosed() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         *code<nothing()> cb;
         {
             AutoLock al(peer_close_mutex);
@@ -146,6 +150,8 @@ public class AbstractSseConnection {
         thread held; it must not run user code there
     */
     setEndCallback(*code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         {
             AutoLock al(peer_close_mutex);
             if (!end_fired) {
@@ -166,6 +172,8 @@ public class AbstractSseConnection {
         stream that the server ends is reported only when its peer's close is detected or the object is destroyed.
     */
     private notifyEnded() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         *code<nothing()> cb;
         {
             AutoLock al(peer_close_mutex);
@@ -198,6 +206,8 @@ public class AbstractSseConnection {
         @see @ref HttpServerAsyncIo::DefaultSseMaxBufferSize "DefaultSseMaxBufferSize"
     */
     setMaxBufferSize(int size) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         if (size <= 0) {
             throw "SSE-OPTION-ERROR", sprintf("the SSE buffer bound must be > 0; got %d", size);
         }
@@ -211,12 +221,16 @@ public class AbstractSseConnection {
         @ref HttpServerAsyncIo::DefaultSseMaxBufferSize "DefaultSseMaxBufferSize" if none was set
     */
     int getMaxBufferSize() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         AutoLock al(peer_close_mutex);
         return max_buffer_size ?? DefaultSseMaxBufferSize;
     }
 
     #! Returns @ref True if a bound was set with @ref setMaxBufferSize()
     bool hasMaxBufferSize() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         AutoLock al(peer_close_mutex);
         return exists max_buffer_size;
     }
@@ -225,12 +239,16 @@ public class AbstractSseConnection {
     /** @param cb the callback, called with the message; exceptions that it raises are ignored
     */
     setWarningCallback(*code<nothing(string)> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         AutoLock al(peer_close_mutex);
         warning_callback = cb;
     }
 
     #! Returns @ref True if a warning callback was set with @ref setWarningCallback()
     bool hasWarningCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         AutoLock al(peer_close_mutex);
         return exists warning_callback;
     }
@@ -314,6 +332,8 @@ public class AbstractSseConnection {
         @throw SSE-CLIENT-OVERFLOW always
     */
     private dropOverflowingClient(int len) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         string msg = sprintf("%s SSE stream: queueing %d bytes would take the data held for the client over its "
             "bound of %d bytes; dropping the client", getProtocol(), len, getMaxBufferSize());
         bool first;
@@ -356,6 +376,8 @@ public class AbstractSseConnection {
 
     #! Logs a warning through the warning callback, if any
     private warn(string msg) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
         *code<nothing(string)> cb;
         {
             AutoLock al(peer_close_mutex);

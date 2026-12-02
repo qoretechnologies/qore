@@ -2023,10 +2023,21 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
     if (!apply) {
         return QDOM_DEFAULT;
     }
-    module_trusted_dom |= n_dom;
-    // the Program's own options: the module header's restrictions are scoped options of the parsing thread, which
-    // the module's code does not have (issue #6207)
-    int64 removed = n_dom & pwo.parse_options.loadShared().getLo();
+    // the trust and the change of the options are one step with the lock of restrictions for restricted code
+    // (checkCallerParseRestrictions()), which takes the same write lock first (qore#7916)
+    std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+    int64 removed;
+    {
+        std::lock_guard<std::mutex> po_guard(po_mutex);
+        // the restrictions locked for restricted code (the code parsed here for restricted callers, the restrictions
+        // of the Program's creator) are kept: the library's trust does not cover them, or the code parsed here before
+        // would run with it (qore#7916)
+        const int64 trusted = n_dom & ~locked_restrictions.getLo();
+        module_trusted_dom.fetch_or(trusted, std::memory_order_release);
+        // the Program's own options: the module header's restrictions are scoped options of the parsing thread,
+        // which the module's code does not have (issue #6207)
+        removed = trusted & pwo.parse_options.loadShared().getLo();
+    }
     if (!removed) {
         return QDOM_DEFAULT;
     }
