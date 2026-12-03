@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module PendingScopedTestUtil {
+    version = "1.0";
+    desc = "the Programs of the tests of the pending classes scoped to a Program (qore#7703)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the Programs of the tests of the pending classes scoped to a Program (qore#7703)
+/** The code of a Program calls the functions of the pendingprobe module that set up the scenario in its namespace
+    PendingLocal (the class Holder, whose static methods use the types of the pending class of
+    ::PendingLocal::Target, and Target), and reaches its classes by name at run time, as they are added after the
+    Program's code is parsed
+*/
+public namespace PendingScopedTestUtil {
+public class PendingScopedTestUtil {
+    #! the code of a scenario's Program
+    # debug-builtin-guard: wildcards() is called only by PendingClassScopedTest::wildcardTest(), which skips without
+    # library debugging
+    const Code = "hash<auto> sub setup(bool publish) { return PendingProbe::localSetup(publish); }
+*int sub bind() { return PendingProbe::localBind(); }
+*bool sub bound() { return PendingProbe::localBound(); }
+*hash<auto> sub checks() { return PendingProbe::localChecks(); }
+*int sub unions(int n) { return PendingProbe::localMakeUnions(n); }
+*int sub bindForeign(int id, bool check) { return PendingProbe::localBindForeign(id, check); }
+*int sub bindGlobal(bool check) { return PendingProbe::localBindGlobal(check); }
+*int sub globalBindLocal(bool check) { return PendingProbe::globalBindLocal(check); }
+object sub make() { return create_object(\"PendingLocal::Target\"); }
+auto sub call(string method, auto arg) { return call_static_method(\"PendingLocal::Holder\", method, arg); }
+*hash<auto> sub wildcards() { return call_function(\"dbg_pending_class_wildcards\"); }
+sub keep() { PendingProbe::localKeep(); }
+*hash<auto> sub bindUnpublished() { return PendingProbe::localBindUnpublished(); }
+sub exportTo(Program b) { b.importClass(\"PendingLocal::Holder\"); }
+";
+
+    #! returns a new Program with the code of a scenario
+    static Program newProgram() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("pendingprobe");
+        p.parse(Code, "pending-scoped");
+        return p;
+    }
+}
+}
