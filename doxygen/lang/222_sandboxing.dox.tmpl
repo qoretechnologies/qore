@@ -1511,6 +1511,111 @@ authenticate();
 
     @since %Qore 3.0
 
+    @subsection sandbox_registered_objects Registered Objects
+
+    The value check of a process-wide registration (see @ref sandbox_process_wide_registries) runs when the value is
+    registered.  So that code that kept a reference to what it, or other code, registered cannot change it afterwards,
+    every registration marks every object of its value's graph as \b registered: a logger with its appenders,
+    filters, layouts and queues, a data provider type with the types and fields that it holds, a queue, or an object
+    of a Qore class with the objects in its members.  A registration of code that a trusted (governed) sandbox governs
+    marks the objects that its check walked and then checks the value again, so that a change made in between is
+    seen; a registration of code that no sandbox governs marks its graph with no check, each object before what it
+    holds is read.  A registration whose graph cannot be read in full at the time of the call is refused (fails
+    closed).  A reference, or a weak reference to a list or a hash, that code that no sandbox governs registers is not
+    followed: what it designates is not part of the registered value.  Likewise, a weak list or hash reference that
+    code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
+    reach it, gives the code that reads it a path to change the target container in place, which no check of the
+    registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
+    reference: as with a reference, storing or handing one out is the host's responsibility (qore#8185).  Code that a
+    sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
+    reference, also into an object that the target holds, which the strong path to that object leaves to the object's
+    own rule.  The mark is never cleared
+    (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
+    @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
+    registered queue are its data, not part of the registered value: they are not marked.
+
+    The value of a registration that is a callback (a method reference, or a closure created in a method) is its
+    code; the object that a host callback is bound to is its context, which holds the host's own state.  A
+    registration of code that no sandbox governs, and a store of such code in a registered object, therefore does not
+    mark the object that a callback of the value is bound to, nor what that object holds, if the callback records no
+    sandbox provenance and no restrictions of its creator and its code is not a sandboxed %Program's, and the object
+    records no sandbox provenance, no restrictions of its creator, has no class of a sandboxed %Program, is owned by no
+    sandbox and was not created in a detached call
+    (@ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()"): for example the object of a signal
+    handler that a server registers for itself.  The other values that a closure captured are still marked, as is the
+    object of a callback that does not meet all of these conditions, and every object of a value that code that a
+    sandbox governs registers.  A host that hands the object of such a callback to code that a sandbox governs is
+    responsible for it, as for references (qore#8185); a registry that the object holds stays protected if the host
+    registers it itself.  A callback created in a detached call, and a copy that code that a sandbox governs makes,
+    count as created by that code: the object of such a callback, and such a copy, are marked.  A registered value
+    that code that a sandbox governs reads marks the objects of the callbacks that it holds.
+
+    A change of a registered object depends on the code that makes it:
+    - code that no sandbox governs changes it as before; what it adds to it (a member value, an appender, a filter,
+      a layout, a parent logger or a queue) is marked as registered, with what that holds
+    - code that a sandbox governs, trusted (governed) or restricted, changes its data with plain data only (scalars, and lists and
+      hashes of them) or with objects that are registered too and pass the registration check themselves, such as
+      @ref Qore::Logger::Logger::setLevel() "Logger::setLevel()" with a level,
+      @ref Qore::Thread::Queue::push() "Queue::push()" with plain data, or a member write of plain data; it cannot add
+      or replace an object, code or a callback that the object uses (such as
+      @ref Qore::Logger::Logger::addAppender() "Logger::addAppender()",
+      @ref Qore::Logger::LoggerAppender::addFilter() "LoggerAppender::addFilter()" or
+      @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()") unless what it
+      adds is registered too, nor drop an object, code or a reference that the object holds (by overwriting it, also
+      with plain data or NOTHING, or by removing it: a removal of plain data, such as a \c delete of a key of a
+      member's hash that holds a scalar, \c remove of a member that holds plain data, or \c pop of a list of scalars,
+      is allowed; a removal of several members of an object whose class has a member write gate or accessors is
+      made member by member, so the plain-data members removed before a refused one stay removed, while an object
+      or code is never dropped), remove a member of the object that its accessors hold, delete the object, nor write
+      or remove through a reference or a weak list or hash reference that the object holds; to change those, it
+      registers a new value, which the registration checks in full.  A weak reference that the object holds counts as
+      no reference to its target: a change that drops one is allowed, and its target, which it does not hold, stays
+      as it is
+    - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
+      object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
+      its use, which stays allowed
+
+    A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
+    closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
+    scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
+    object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
+    sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
+    that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
+    of its objects itself, the data of an object cannot be read now, such as a logger that another thread uses, memory
+    runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
+    says why; the objects marked before stay marked, and code that a sandbox governs cannot use them as registered
+    objects, and changes one only once its contents are read (its builtin methods and member writes read them on
+    demand, refusing the change if the object holds an object or code that a registration by governed code would
+    refuse; a store of host code that reaches the object marks it then, such as assigning the same value to the
+    member that holds it again; an object whose graph holds the private data of an I/O object other than a file,
+    which no walk can read, cannot be marked in full, so the governed changes of it stay refused).  A host should not store into a registered
+    graph an object that a tenant can lock, such as a logger that it uses: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
+    budget and the memory limit of the governed code that called the host code do not stop it, while a cancellation
+    or an interrupt of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.
+    It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  To find out which
+    registration made an object registered, the environment variable \c QORE_REGISTERED_MARK_TRACE, set when the
+    process starts, logs every object that a marking walk marks, with its class, the registration or change that the
+    walk was made for and the path from the value to the object (\c 1 or \c stderr: to the standard error output,
+    another value: appended to the file of that name, which is created readable and writable by its owner only;
+    an existing file keeps its owner and permissions, with a warning if another user owns it or its group or others
+    can read or write it; a symbolic link, such as \c /dev/stderr or \c /dev/fd/N, and anything but a regular file,
+    such as a FIFO, are refused; child processes that inherit the variable log to it too); it is set by the host
+    only, and no Qore API reads what it logs, which names the classes and members of the host, so the host must
+    protect the file.  Two refusals come
+    from writers of the same member that race, which the code must serialize: while the marking of a member write
+    waits for the lock of an object of the new value, the registered object is unlocked, and a write computed from
+    the member's value (\c +=, \c push, a write of an element of the member's value, ...) is refused if another
+    thread changed the member meanwhile ("changed meanwhile"; a plain assignment of the member is made in any case),
+    and a write whose lvalue holds another lock that it cannot release is refused ("busy").  Using a
+    registered object (writing to a registered file, logging, reading from a
+    registered queue) is not a change.  The rule applies to member writes, merges, removals and deletions in every
+    execution mode, also with the
+    reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
+    registered; a binary module whose objects can be registered calls \c qore_check_registered_object_change() first in
+    each method that changes an object (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_REGISTERED_OBJECT_CHECK).
+
+    @since %Qore 3.0
+
     @subsection sandbox_lazy_shared_values Process-Wide Values Built on First Use
 
     Library code that builds process-wide state lazily, the first time that a caller needs it (a registry filled on

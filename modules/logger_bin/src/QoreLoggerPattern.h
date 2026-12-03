@@ -100,6 +100,17 @@ protected:
     //! Atomicity lock
     mutable QoreThreadLock m;
 
+#ifdef DEBUG
+public:
+    //! Runs \a code with the lock that the visitor of the registration walks try-locks held (tests, qore#7882)
+    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        AutoLocker al(m);
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+protected:
+#endif
+
+
     //! The QoreObject this private data is associated with
     QoreObject* self;
 

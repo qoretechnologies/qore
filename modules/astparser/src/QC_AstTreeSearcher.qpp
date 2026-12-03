@@ -70,7 +70,7 @@ hashdecl AstExpressionLink {
 
     @since %Qore 0.8.13
  */
-qclass AstTreeSearcher [arg=AbstractPrivateData* apd; ns=astparser; flags=final];
+qclass AstTreeSearcher [arg=AbstractPrivateData* apd; ns=astparser; flags=final,noQoreValues];
 
 //! Creates the AstTreeSearcher.
 /**

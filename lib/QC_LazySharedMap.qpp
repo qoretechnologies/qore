@@ -106,7 +106,13 @@ LazySharedMap::copy() {
     @throw SHARED-INIT-TIMEOUT the timeout ran out while another thread built the value
 */
 auto LazySharedMap::get(string key, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
-    return m->get(key, timeout_ms, xsink);
+    ValueHolder rv(m->get(key, timeout_ms, xsink), xsink);
+    // a value built after a process-wide registration accepted the object is marked as registered when it is handed
+    // out, as the graph of the registration would have been (qore#7882)
+    if (!*xsink && qore_registered_object_hand_out(self, *rv, xsink)) {
+        return QoreValue();
+    }
+    return *xsink ? QoreValue() : rv.release();
 }
 
 //! Returns @ref True if the value of the key has been built
