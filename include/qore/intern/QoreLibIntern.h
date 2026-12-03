@@ -749,21 +749,28 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
 //! Returns the sum of two integers
-/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
-    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the compiler builtin gives the wrapped
+    result where a signed overflow is undefined in C++ (qore#8330); with GCC it compiles as cheaply as the signed
+    operation, which the operation computed as unsigned did not in the IR interpreter
 */
 static inline int64 qore_int_add(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_add_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
 static inline int64 qore_int_sub(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_sub_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
 static inline int64 qore_int_mul(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_mul_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
