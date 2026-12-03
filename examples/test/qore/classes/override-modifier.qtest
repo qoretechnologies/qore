@@ -157,6 +157,18 @@ class IBox inherits Box<int> {
 class SubBox<T> inherits Box<T> {
     @override T set(T x) { return Box::set(x); }
 }
+class LegacySubBox<T> [legacy_raw] inherits Box<T> {
+    @override T set(T x) { return Box::set(x); }
+}
+class GenContainers<T> {
+    int f(list<T> l, hash<string, T> h, *T opt) { return l.size() + h.size() + (exists opt ? 1 : 0); }
+}
+class GenContainersSub<T> inherits GenContainers<T> {
+    @override int f(list<T> l, hash<string, T> h, *T opt) { return GenContainers::f(l, h, opt) + 10; }
+}
+class GenOfConcrete<T> inherits Box<int> {
+    @override int set(int x) { return Box::set(x) + 3; }
+}
 class GenA<T> {
     T f(T x) { return x; }
 }
@@ -168,7 +180,17 @@ class GenMethodBase {
     auto m<U>(U x) { return x; }
 }
 class GenMethodSub inherits GenMethodBase {
-    @override auto m<U>(U x) { return GenMethodBase::m<U>(x); }
+    @override auto m<V>(V x) { return GenMethodBase::m<V>(x); }
+}
+class GenClassAndMethod<T> {
+    int combine<U>(T a, U b) { return int(a) + int(b); }
+}
+class GenClassAndMethodSub<T> inherits GenClassAndMethod<T> {
+    @override int combine<V>(T a, V b) { return GenClassAndMethod::combine<V>(a, b) + 1; }
+}
+class GenMI inherits Box<int>, GenA<string> {
+    @override int set(int x) { return Box::set(x) + 4; }
+    @override string f(string x) { return GenA::f(x) + \"!\"; }
 }
 typedef MyInt = int;
 class TypedefBase {
@@ -190,8 +212,13 @@ hash<auto> sub runAll() {
     OverrideTestBaseMod::ModBase mb = ums;
     IBox ib();
     SubBox<string> sbs();
+    LegacySubBox<int> lsb();
+    GenContainersSub<int> gcs();
+    GenOfConcrete<string> goc();
     GenC gc();
     GenMethodSub gms();
+    GenClassAndMethodSub<int> gcms();
+    GenMI gmi();
     TypedefSub tds();
     return {
         \"gp\": c.gp(5),
@@ -214,8 +241,14 @@ hash<auto> sub runAll() {
         \"user_mod\": mb.compute(4, 3),
         \"ibox\": ib.set(9),
         \"sub_box\": sbs.set(\"ok\"),
+        \"legacy_sub_box\": lsb.set(7),
+        \"gen_containers\": gcs.f((1, 2), {\"a\": 3}, 4),
+        \"gen_of_concrete\": goc.set(5),
         \"gen_chain\": gc.f(8),
         \"gen_method\": gms.m<int>(42),
+        \"gen_class_method\": gcms.combine<int>(10, 20),
+        \"gen_mi_int\": gmi.set(6),
+        \"gen_mi_str\": gmi.f(\"hi\"),
         \"typedef_match\": tds.f(6),
     };
 }
@@ -242,8 +275,14 @@ hash<auto> sub runAll() {
         assertEq(17, r.user_mod, "user module parent @override via base ref " + mode);
         assertEq(10, r.ibox, "generic concrete instantiation Box<int> " + mode);
         assertEq("ok", r.sub_box, "generic subclass SubBox<T> " + mode);
+        assertEq(7, r.legacy_sub_box, "legacy_raw generic subclass LegacySubBox<T> " + mode);
+        assertEq(14, r.gen_containers, "nested list<T>/hash<string,T>/*T " + mode);
+        assertEq(8, r.gen_of_concrete, "generic child of concrete parent " + mode);
         assertEq(10, r.gen_chain, "two-level generic chain " + mode);
-        assertEq(42, r.gen_method, "generic method @override " + mode);
+        assertEq(42, r.gen_method, "generic method @override with renamed type param " + mode);
+        assertEq(31, r.gen_class_method, "generic class + generic method " + mode);
+        assertEq(10, r.gen_mi_int, "multiple inheritance with generics (int) " + mode);
+        assertEq("hi!", r.gen_mi_str, "multiple inheritance with generics (string) " + mode);
         assertEq(10, r.typedef_match, "typedef resolving to same type " + mode);
 
         # out-of-line @override definition (requires non-PO_STRONG_ENCAPSULATION Program, AST mode only)
@@ -299,6 +338,42 @@ class Sub inherits Base { @override int m(x) { return int(x); } }
 class Box<T> { set(T x) {} }
 class BadBox inherits Box<int> { @override set(string x) {} }
 ", "does not match any inherited variant of 'set\\(\\)'", "Box<int> with @override set(string) rejected");
+
+        # legacy_raw generic subclass must not match auto against T
+        assertParseError("%modern
+class Box<T> { T set(T x) { return x; } }
+class BadLegacySub<T> [legacy_raw] inherits Box<T> { @override auto set(auto x) { return x; } }
+", "does not match any inherited variant of 'set\\(\\)'", "legacy_raw Sub<T> with @override set(auto) rejected");
+
+        # Generic subclass must not match concrete int against T, nor a different type param U against T
+        assertParseError("%modern
+class Box<T> { T set(T x) { return x; } }
+class BadSubInt<T> inherits Box<T> { @override int set(int x) { return x; } }
+", "does not match any inherited variant of 'set\\(\\)'", "Sub<T> with @override set(int) rejected");
+
+        assertParseError("%modern
+class Box<T> { T set(T x) { return x; } }
+class BadTwoParams<T, U> inherits Box<T> { @override U set(U x) { return x; } }
+", "does not match any inherited variant of 'set\\(\\)'", "TwoParams<T,U> inherits Box<T> with @override set(U) rejected");
+
+        # *T vs T mismatch in generic subclass must be rejected
+        assertParseError("%modern
+class Box<T> { int f(*T x) { return 0; } }
+class BadOpt<T> inherits Box<T> { @override int f(T x) { return 1; } }
+", "does not match any inherited variant of 'f\\(\\)'", "Sub<T> *T vs T rejected");
+
+        # Generic method: different type-parameter arity and different bounds must be rejected
+        assertParseError("%modern
+class Base { auto m<U>(U x) { return x; } }
+class Sub inherits Base { @override auto m<U, V>(U x) { return x; } }
+", "does not match any inherited variant of 'm\\(\\)'", "generic method type-param arity mismatch rejected");
+
+        assertParseError("%modern
+class B1 {}
+class B2 {}
+class Base { auto m<U: B1>(U x) { return x; } }
+class Sub inherits Base { @override auto m<U: B2>(U x) { return x; } }
+", "does not match any inherited variant of 'm\\(\\)'", "generic method type-param bound mismatch rejected");
 
         # Exact type-mismatch cases: int vs *int, list<int> vs list<string>, hash<A> vs hash<B>,
         # different class types, and typedef resolving to a different type

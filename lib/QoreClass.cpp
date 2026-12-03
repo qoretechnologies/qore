@@ -13246,6 +13246,7 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
         const UserSignature* cusig = csig->declaresTypeParameters() ? usig : nullptr;
         const qore_class_private& cls = *qore_class_private::get(*qc);
         for (const MethodFunctionBase* am : ancestors) {
+            const QoreTypeInfo* receiver = cls.findParameterizedBaseTypeInfo(nullptr, am->getClass(), false);
             for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
                 MethodVariantBase* bv = const_cast<MethodVariantBase*>(METHVB_const(*avi));
                 if (bv->getAccess() == Internal && !bv->isAbstract()) {
@@ -13258,7 +13259,6 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
                 }
                 const UserSignature* busig = bsig->declaresTypeParameters()
                     ? dynamic_cast<const UserSignature*>(bsig) : nullptr;
-                const QoreTypeInfo* receiver = cls.getConcreteParameterizedBaseTypeInfo(bv->getClass(), false);
                 QoreTypeParamInstantiation b_inst;
                 if (cusig || busig) {
                     if (!cusig || !busig || cusig->getTypeParameterCount() != busig->getTypeParameterCount()) {
@@ -13284,11 +13284,27 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
                 }
                 bool sig_match = true;
                 for (unsigned pi = 0; pi < csig_np; ++pi) {
-                    const QoreTypeInfo* bti = bsig->getParamTypeInfo(pi);
-                    if (receiver || busig) {
-                        bti = qore_substitute_type_params_if_needed(bti, receiver, busig ? &b_inst : nullptr);
-                    }
-                    if (!QoreTypeInfo::isInputIdentical(csig->getParamTypeInfo(pi), bti)) {
+                    const QoreTypeInfo* cti = csig->getParamTypeInfo(pi);
+                    const QoreTypeInfo* raw_bti = bsig->getParamTypeInfo(pi);
+                    const QoreTypeInfo* bti = (receiver || busig)
+                        ? qore_substitute_type_params_if_needed(raw_bti, receiver, busig ? &b_inst : nullptr)
+                        : raw_bti;
+                    const QoreTypeParameterTypeInfo* ctp = qore_get_type_parameter_type_info(cti);
+                    const QoreTypeParameterTypeInfo* btp = qore_get_type_parameter_type_info(bti);
+                    if (ctp && btp) {
+                        // get_or_nothing_type_check() leaves a symbolic type parameter T unchanged (since bare T
+                        // already accepts NOTHING), so preserve *T nullability from the pre-substitution base type
+                        const QoreTypeParameterTypeInfo* raw_btp = qore_get_type_parameter_type_info(raw_bti);
+                        bool b_or_nothing = btp->isOrNothing() || (raw_btp && raw_btp->isOrNothing());
+                        if (ctp->getOwnerClass() != btp->getOwnerClass()
+                                || ctp->getOwnerHashDecl() != btp->getOwnerHashDecl()
+                                || ctp->getOwnerSignature() != btp->getOwnerSignature()
+                                || ctp->getIndex() != btp->getIndex()
+                                || ctp->isOrNothing() != b_or_nothing) {
+                            sig_match = false;
+                            break;
+                        }
+                    } else if (!QoreTypeInfo::isInputIdentical(cti, bti)) {
                         sig_match = false;
                         break;
                     }

@@ -783,7 +783,8 @@ class Derived inherits Base {
     \c destructor, \c copy, \c methodGate, \c memberGate, \c memberNotification) instance methods and may be combined
     with \c public, \c private / \c private:hierarchy, \c synchronized, \c deprecated, \c final, and \c const
     modifiers.  The match is exact on parameter count, varargs (\c ...), and resolved parameter types (\c auto and
-    untyped parameters count as the same type).  For generic parent classes, the subclass's inherited type arguments
+    untyped parameters count as the same type); default argument values do not affect matching (for example,
+    \c int \c x \c = \c 0 matches \c int \c x).  For generic parent classes, the subclass's inherited type arguments
     are substituted into the parent's parameter types before comparing; for generic methods, method-level type
     parameters are matched by position with equal bounds.  Verification is performed at parse/compile time (an
     AOT-compiled binary is not re-checked at load or run time).
