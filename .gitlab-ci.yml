@@ -338,11 +338,13 @@ build-ubuntu-amd64:
       - build/
     expire_in: 1 day
 
-# The one Linux build with clang (the clang of the image's LLVM; see ci-compiler.sh): without one, a clang-only failure
-# on Linux was not seen (qore#8406).  This pair was chosen because no other job uses its build: build-ubuntu-amd64 feeds
-# the execution-mode and cmake jobs, build-alpine-amd64 the alpine cmake job.  gcc keeps the debug builds of
-# ubuntu-amd64 (and its ast, ir, jit and tiered jobs: AOT and JIT with gcc), alpine-amd64 and alpine-arm64 (arm64
-# with gcc), the release builds of build-perf and of the other platforms' test jobs, and check-build-separate-units.
+# The one Linux build with clang (the clang of the LLVM that the build uses; see ci-compiler.sh): without one, clang's
+# errors and warnings on Linux were not seen before a batch was merged (qore#8406; the link failure of qore#8406 itself
+# needs x86-64 clang with GNU ld, which this pair does not catch).  This pair was chosen because no other job uses its
+# build: build-ubuntu-amd64 feeds the execution-mode and cmake jobs, build-alpine-amd64 the alpine cmake job.  gcc keeps
+# the debug builds of ubuntu-amd64 (and its ast, ir, jit and tiered jobs: AOT and JIT with gcc), alpine-amd64 and
+# alpine-arm64 (arm64 with gcc), the release builds of build-perf and of the other platforms' test jobs, and
+# check-build-separate-units.
 build-ubuntu-arm64:
   extends: .qmod-cache
   stage: build

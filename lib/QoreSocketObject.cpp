@@ -1139,33 +1139,44 @@ public:
         Count,
     };
 
-    //! the names of the actions, by action, for the tests of the actions; an action without a name fails to compile
-    //! in every build
-    static constexpr const char* ActionNames[] = {
-        "FirstSessionClosed",
-        "FirstSessionId",
-        "GoawayState",
-        "GoawayReceived",
-        "PeerCertificate",
-        "CipherName",
-        "CipherVersion",
-        "StreamComplete",
-        "StreamTrailers",
-        "MaxDatagramSize",
-        "DatagramSupported",
-        "FirstSessionStreamAcked",
-        "StreamAcked",
-        "SetInputStreamSendBound",
-        "CheckStreamSendRate",
-    };
-    static_assert(sizeof(ActionNames) / sizeof(ActionNames[0]) == static_cast<size_t>(Action::Count),
-        "every QUIC query action has a name");
+    //! returns the name of an action, for the tests of the actions; nullptr for Action::Count, which is not an action
+    static constexpr const char* actionNameOf(Action action) {
+        switch (action) {
+            case Action::FirstSessionClosed: return "FirstSessionClosed";
+            case Action::FirstSessionId: return "FirstSessionId";
+            case Action::GoawayState: return "GoawayState";
+            case Action::GoawayReceived: return "GoawayReceived";
+            case Action::PeerCertificate: return "PeerCertificate";
+            case Action::CipherName: return "CipherName";
+            case Action::CipherVersion: return "CipherVersion";
+            case Action::StreamComplete: return "StreamComplete";
+            case Action::StreamTrailers: return "StreamTrailers";
+            case Action::MaxDatagramSize: return "MaxDatagramSize";
+            case Action::DatagramSupported: return "DatagramSupported";
+            case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
+            case Action::StreamAcked: return "StreamAcked";
+            case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
+            case Action::CheckStreamSendRate: return "CheckStreamSendRate";
+            case Action::Count: break;
+        }
+        return nullptr;
+    }
+
+    //! true if every action has a name
+    static constexpr bool everyActionNamed() {
+        for (size_t i = 0; i < static_cast<size_t>(Action::Count); ++i) {
+            if (!actionNameOf(static_cast<Action>(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
 
 #ifdef DEBUG
     //! returns the name of the action, for the tests of the actions
     DLLLOCAL static const char* actionName(Action action) {
         assert(action < Action::Count);
-        return ActionNames[static_cast<size_t>(action)];
+        return actionNameOf(action);
     }
 #endif
 
@@ -1479,6 +1490,9 @@ private:
     int64_t stream_id;
     bool done = false;
 };
+
+// an action without a name fails to compile in every build: actionNameOf() names each action explicitly
+static_assert(QoreSocketObjectQuicQueryPollOperation::everyActionNamed(), "every QUIC query action has a name");
 
 static QoreObject* qore_socket_object_make_pollable_wrapper(QoreSocketObject* s) {
     s->ref();
