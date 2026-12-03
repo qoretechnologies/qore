@@ -14,15 +14,17 @@ its descriptor shares the open file description of a standard stream.
 ## What is checked where
 
 |!Methods|!Check (include/qore/intern/QC_File.h)|!Refused for restricted code when the File
-|ReadOnlyFile::setPos(), File::lock(), lockBlocking(), chown(), setTerminalAttributes(); the target of File::redirect()|`check_standard_stream_change()` (redirect: see below)|refers to a standard stream
-|ReadOnlyFile::open(), File::open(), open2(), ReadOnlyFile::close(), the object of File::redirect(), ReadOnlyFile::startPollRead(), the FilePollOperation constructor|`check_standard_descriptor_change()` (redirect: see below)|is a standard I/O object or has a standard descriptor
+|ReadOnlyFile::setPos(), File::lock(), lockBlocking(), chown(), chmod(), linkUnnamed(), setTerminalAttributes(); the target of File::redirect()|`check_standard_stream_change()` (redirect: see below)|refers to a standard stream
+|ReadOnlyFile::open(), File::open(), open2(), openUnnamed(), ReadOnlyFile::close(), the object of File::redirect(), ReadOnlyFile::startPollRead(), the FilePollOperation constructor|`check_standard_descriptor_change()` (redirect: see below)|is a standard I/O object or has a standard descriptor
 |setCharset(), setEncoding(), setEncodingErrors(), setEventQueue()|`check_system_object_change()`|is a standard I/O object
 
 For File::redirect(), the standard I/O objects are checked by the method (`check_system_object_change()` for the
 object and the target), and the descriptor checks (an object with a standard descriptor, a target that refers to a
 standard stream) are made by `qore_file_redirect_guarded()` in `qore_qf_private::redirect()` with both Files locked:
 the answer then holds for the `dup2()`, and the two locks are taken only in address order (qore#6567), which a check
-that locked each File before the redirect would bypass.
+that locked each File before the redirect would bypass.  A redirect of a File onto itself changes nothing, but it is
+refused like a redirect onto any target that refers to a standard stream, so that the answer does not depend on the
+target.
 
 The first group acts on what the descriptor refers to (the shared offset, the process's record locks on the file, the
 file's owner, the terminal).  The second closes or replaces the object's own descriptor: for a descriptor numbered 0-2
@@ -46,8 +48,10 @@ measures cover that case:
 
 - *At open*: a descriptor that restricted code creates through a File never takes a standard number.
   `qore_qf_private::openFd()` (every policy-checked open: File::open(), open2(), the reopening methods, the file
-  streams, `q_open_policy_checked()`) and `File::getPipe()` call `qore_qf_private::moveFromStandardDescriptor()`, which
-  duplicates a descriptor numbered 0-2 above 2 (close-on-exec) and closes the original when the caller is restricted.
+  streams, `q_open_policy_checked()`), `qore_qf_private::openUnnamed()` (File::openUnnamed()) and `File::getPipe()`
+  call `qore_qf_private::moveFromStandardDescriptor()`, which duplicates a descriptor numbered 0-2 above 2
+  (close-on-exec) and closes the original when the caller is restricted.  The duplicate shares the open file
+  description, so an unnamed file stays unnamed and File::linkUnnamed() links it through the moved descriptor.
   Without it the File would be the process's standard stream for every Program from the moment it is opened (the
   standard I/O objects read and write that number), which no check of later method calls could undo.  Code that the
   rule allows keeps the lowest free descriptor, as before.

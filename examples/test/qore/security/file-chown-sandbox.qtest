@@ -66,7 +66,7 @@ class FileChownSandboxTest inherits QUnit::Test {
         addTestCase("named file chown under filesystem policy", \testNamedFile());
         addTestCase("pipe file chown under filesystem policy", \testPipeFile());
         addTestCase("redirected standard stream chown in child process", \testRedirectedStdinChild());
-        addTestCase("PO_NO_FILESYSTEM refuses File class", \testPoNoFilesystem());
+        addTestCase("PO_NO_FILESYSTEM refuses the File and FilePollOperation classes", \testPoNoFilesystem());
         set_return_value(main());
     }
 
@@ -336,5 +336,10 @@ foreach string kind in ((\"stdin\", \"pipe\")) {
         assertThrows("ILLEGAL-CLASS-INSTANTIATION", "FILESYSTEM", sub () {
             p.parse("sub run() { File f(); f.chown(-1, -1); }", "po-no-fs");
         }, NOTHING, "PO_NO_FILESYSTEM refuses File::chown()");
+        # the FilePollOperation class has the FILESYSTEM domain, as File does (qore#8347)
+        p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        assertThrows("ILLEGAL-CLASS-INSTANTIATION", "FILESYSTEM", sub () {
+            p.parse("sub run(File f) { new FilePollOperation(f, \"/dev/null\", True); }", "po-no-fs-poll");
+        }, NOTHING, "PO_NO_FILESYSTEM refuses FilePollOperation");
     }
 }
