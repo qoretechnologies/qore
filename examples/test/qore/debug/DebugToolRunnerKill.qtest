@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - children of a killed process end by a FIFO watchdog, as macOS has no parent-death signal
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A child of DebugToolRunner ends when the process that started it is killed (SIGKILL), with the processes that the
+# child started: its watchdog kills its process group, which a signal to the process group of the test does not reach,
+# and which the kill_on_parent_exit option of the process module (Linux only) would not end, as it ends only the child
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires Util
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+%ifndef NoProcess
+%requires ./DebugToolRunner.qm
+%endif
+
+%exec-class DebugToolRunnerKillTest
+
+public class DebugToolRunnerKillTest inherits QUnit::Test {
+    private {
+        string qore_exe = DebugToolRunnerKillTest::getQoreExecutable();
+        string helper = normalize_dir(get_script_dir() + "/DebugToolRunnerKillHelper.q");
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+    }
+
+    constructor() : Test("DebugToolRunnerKill", "1.0", \ARGV) {
+        addTestCase("the children of a killed process end", \killedParentTest());
+        addTestCase("the children are ended after an error and by stopAll()", \endTest());
+        addTestCase("stopAll() ends every child when ending one fails", \stopAllErrorTest());
+        set_return_value(main());
+    }
+
+    #! returns the qore executable to run the helper with; a relative path is made absolute
+    static string getQoreExecutable() {
+        string exe = TestInterpreter::qore_interpreter();
+        if (exe =~ /\// && !absolute_path(exe)) {
+            exe = normalize_dir(getcwd() + DirSep + exe);
+        }
+        return exe;
+    }
+
+%ifdef NoProcess
+    killedParentTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    endTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    stopAllErrorTest() {
+        testSkip("no process module 2.2 or later");
+    }
+%else
+    # the helper starts a child whose command starts a process that holds a FIFO open; the helper is killed, and the
+    # watchdog of the child kills the child's process group: the FIFO and the FIFO of the watchdog reach their ends
+    killedParentTest() {
+        TmpDir tmp("qore-dtr-kill-");
+        string probe = tmp.path + "/probe";
+        assertEq(0, mkfifo(probe), strerror());
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        # the FIFOs of the helper's child are in the test's folder, which the test removes, as the helper cannot
+        Process helper_proc(qore_exe, (helper, probe), {
+            "cwd": tmp.path,
+            "env": Process::getEnvironment() + {
+                "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+                "TMPDIR": tmp.path,
+            },
+        });
+        on_exit if (helper_proc.running()) {
+            helper_proc.terminate();
+            helper_proc.wait();
+        }
+        # the process group of the child and the FIFO of its watchdog; no time limit: a helper that ends without
+        # them fails the case
+        string line = "";
+        while (line !~ /\n/) {
+            *string s = helper_proc.readStdout(4096, 1h);
+            if (!exists s) {
+                helper_proc.wait();
+                fail(sprintf("the helper ended with code %d: %s%s", helper_proc.exitCode(), line,
+                    helper_proc.readStderr(65536, 0) ?? ""));
+            }
+            line += s;
+        }
+        (*string pgid, *string watchdog_path) = (line =~ x/^([0-9]+) (.*)\n/);
+        assertTrue(exists watchdog_path, line);
+        string group = sprintf("process group %s", pgid);
+        # the process of the child's command opens the probe for writing when the test opens it for reading; the
+        # watchdog has its FIFO open for writing, so the opens return at once
+        File probe_file();
+        probe_file.open2(probe, O_RDONLY);
+        File watchdog_file();
+        watchdog_file.open2(watchdog_path, O_RDONLY);
+
+        # the hard end of the process that started the child
+        helper_proc.terminate();
+        helper_proc.wait();
+        assertFalse(helper_proc.running());
+
+        # the end of each FIFO: no process holds it open for writing any more, so the process in the background, which
+        # neither the end of the helper nor kill_on_parent_exit ends, and the watchdog have ended; a child that
+        # outlived the helper would leave the reads waiting until the time limit of the test's run
+        assertNothing(probe_file.read(1), "the process of the child's command ended: " + group);
+        assertNothing(watchdog_file.read(1), "the watchdog of the child ended: " + group);
+    }
+
+    # an error ending a child does not keep stopAll() from ending the other children; the child that was not ended is
+    # kept, the error is raised after all children were tried, and a later call ends the child
+    stopAllErrorTest() {
+        TmpDir tmp("qore-dtr-error-");
+        FailingRunner runner();
+        on_exit runner.stopAll();
+        DebugToolChild failing = runner.start("sleep", ("1000000",), tmp.path, {});
+        DebugToolChild other = runner.start("sleep", ("1000000",), tmp.path, {});
+        assertThrows("END-ERROR", \runner.stopAll());
+        assertTrue(failing.p.running(), "the child whose end failed still runs");
+        assertFalse(other.p.running(), "the other child was ended");
+        runner.stopAll();
+        assertFalse(failing.p.running(), "a later call ended the child");
+    }
+
+    # a child of run() and of start() ends when it is ended, and stopAll() ends the children that remain, also after
+    # an error, and keeps none of them
+    endTest() {
+        TmpDir tmp("qore-dtr-end-");
+        DebugToolRunner runner();
+        on_exit runner.stopAll();
+
+        # run(): the output and the exit code; the child and its watchdog end
+        hash<auto> res = runner.run(tmp.path, {"DTR_VALUE": "it's"}, ("/bin/sh", "-c",
+            "echo \"$DTR_VALUE\"; echo err >&2; exit 3"));
+        assertEq({"out": "it's\nerr\n", "rc": 3}, res);
+
+        # start(): the children end with end() and stopAll(), also those that do not end themselves
+        string probe = tmp.path + "/probe";
+        assertEq(0, mkfifo(probe), strerror());
+        DebugToolChild first = runner.start("/bin/sh", ("-c", sprintf("sleep 1000000 8> %s & wait",
+            DebugToolRunner::quote(probe))), tmp.path, {});
+        DebugToolChild second = runner.start("sleep", ("1000000",), tmp.path, {});
+        File probe_file();
+        probe_file.open2(probe, O_RDONLY);
+        second.end();
+        assertFalse(second.p.running());
+        # ending a child again does nothing
+        second.end();
+        runner.stopAll();
+        assertFalse(first.p.running());
+        # the end of the watchdog is what end() waits for, by the end of its FIFO, which only end() reads here: on macOS
+        # a second reader of a FIFO does not see the end that another one has read
+        assertNothing(probe_file.read(1), "the process that the child's command started ended");
+        # nothing is left to end
+        runner.stopAll();
+
+        # negative: a command that cannot be run ends with an error of the shell (127, or 126 for exec on macOS)
+        res = runner.run(tmp.path, {}, (tmp.path + "/no-such-command",));
+        assertNeq(0, res.rc);
+        assertRegex("no-such-command", res.out);
+    }
+%endif
+}
+
+%ifndef NoProcess
+#! A child whose first end() fails
+class FailingChild inherits DebugToolChild {
+    private {
+        bool failed;
+    }
+
+    constructor(string command, list<string> args, string dir, hash<string, string> env, *string redirections)
+            : DebugToolChild(command, args, dir, env, redirections) {
+    }
+
+    end() {
+        if (!failed) {
+            failed = True;
+            throw "END-ERROR", "the first end fails";
+        }
+        DebugToolChild::end();
+    }
+}
+
+#! A runner whose first child fails to end the first time
+class FailingRunner inherits DebugToolRunner {
+    private {
+        bool made;
+    }
+
+    private DebugToolChild newChild(string command, list<string> args, string dir, hash<string, string> env,
+            *string redirections) {
+        if (made) {
+            return DebugToolRunner::newChild(command, args, dir, env, redirections);
+        }
+        made = True;
+        return new FailingChild(command, args, dir, env, redirections);
+    }
+}
+%endif

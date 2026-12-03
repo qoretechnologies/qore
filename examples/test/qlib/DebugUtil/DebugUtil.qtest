@@ -470,31 +470,33 @@ public class DebugUtilTest inherits QUnit::Test {
                 sync.blocked.waitForZero();
                 sync.close();
             }();
-            date start = now_us();
+            # the time of the wait, by the monotonic clock
+            int start = clock_getmicros_monotonic();
             *auto result = sync.waitForResponse(to);
-            date elapsed = now_us() - start;
+            int elapsed = clock_getmicros_monotonic() - start;
             assertNothing(result);
             assertTrue(sync.isClosed());
             assertFalse(sync.isPending());
             assertEq(0, sync.blocked.getCount(), "the wait blocked before the close");
             # a wait with a timeout that ended because the time passed took about the time
-            assertLt(ResponseWaitBound, elapsed, "the close, not the time, ended the wait");
+            assertLt(ResponseWaitBound.durationMicroseconds(), elapsed, "the close, not the time, ended the wait");
         }
 
-        # after close(), a later wait returns NOTHING at once, without blocking, also without a timeout
+        # after close(), a later wait returns NOTHING at once, without blocking, with a timeout and without one: the
+        # wait with a timeout is first, so that a wait that blocks fails the case when the time passes
         {
             BlockedResponseSync sync();
             assertFalse(sync.isClosed());
             sync.close();
-            sync.prepare();
-            assertNothing(sync.waitForResponse());
-            assertFalse(sync.isPending());
             # a response that arrives after the close is not waited for
             sync.prepare();
-            date start = now_us();
             assertNothing(sync.waitForResponse(ResponseWaitLimit));
-            assertLt(ResponseWaitBound, now_us() - start, "the wait returned before the time passed");
+            assertEq(1, sync.blocked.getCount(), "no wait with a timeout blocked");
+            assertFalse(sync.isPending());
+            sync.prepare();
+            assertNothing(sync.waitForResponse());
             assertEq(1, sync.blocked.getCount(), "no wait blocked");
+            assertFalse(sync.isPending());
         }
 
         # a response delivered before close() is still returned

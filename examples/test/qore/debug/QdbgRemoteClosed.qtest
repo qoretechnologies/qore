@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a WebSocket end ends a wait of qdbg-remote in a child process
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
@@ -13,10 +14,27 @@
 %requires ../../TestInterpreter.qm
 %requires Util
 %requires ./ClosingDebugServer.qm
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+%ifndef NoProcess
 %requires ./DebugToolRunner.qm
+%endif
 
 %exec-class QdbgRemoteClosedTest
 
+%ifdef NoProcess
+#! the cases need the process module, which runs the debugger tool (see DebugToolRunner)
+public class QdbgRemoteClosedTest inherits QUnit::Test {
+    constructor() : Test("QdbgRemoteClosed", "1.0", \ARGV) {
+        addTestCase("the cases of the test", sub () {
+            testSkip("no process module 2.2 or later");
+        });
+        set_return_value(main());
+    }
+}
+%else
 public class QdbgRemoteClosedTest inherits QUnit::Test {
     private {
         string qore_exe = QdbgRemoteClosedTest::getQoreExecutable();
@@ -88,3 +106,4 @@ public class QdbgRemoteClosedTest inherits QUnit::Test {
         return res + {"client": server.finish()};
     }
 }
+%endif
