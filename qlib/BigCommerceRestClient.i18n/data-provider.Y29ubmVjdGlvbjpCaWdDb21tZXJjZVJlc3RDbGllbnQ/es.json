@@ -8,7 +8,7 @@
           "message": "Una conexión a la API REST de BigCommerce para la gestión de comercio electrónico, incluidos clientes, productos, pedidos, carritos, envíos y entradas de blog"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "Conexión REST de BigCommerce"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

@@ -236,6 +236,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
 
     connectionTests() {
         hash<auto> scheme = ConnectionSchemeCache::getScheme("baselinkerrest");
+        assertEq("BaseLinker REST connection", scheme.display_name);
         assertEq(True, scheme.val(), "baselinkerrest scheme registered");
     }
 

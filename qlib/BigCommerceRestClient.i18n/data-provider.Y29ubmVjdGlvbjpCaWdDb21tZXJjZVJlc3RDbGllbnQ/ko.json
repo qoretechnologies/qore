@@ -8,7 +8,7 @@
           "message": "전자상거래 관리(고객, 제품, 주문, 장바구니, 배송, 블로그 게시물 포함)를 위한 BigCommerce REST API 연결"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "BigCommerce REST 연결"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
