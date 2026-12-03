@@ -3024,6 +3024,7 @@ private:
         MemberIndex* idx = const_cast<MemberIndex*>(index.load(std::memory_order_relaxed));
         if (idx && name && idx->size() + 1 == l.size()) {
             try {
+                QORE_MEMBER_INDEX_FAULT_POINT();
                 idx->emplace(std::string_view(name), info);
             } catch (...) {
                 delete index.exchange(nullptr, std::memory_order_acq_rel);
@@ -3039,6 +3040,7 @@ private:
         }
         // an index that cannot be built is dropped: find() searches the list then (basic guarantee)
         try {
+            QORE_MEMBER_INDEX_FAULT_POINT();
             idx->reserve(l.size() * 2);
             for (auto& i : l) {
                 idx->emplace(std::string_view(i.first, i.len), i.second);
