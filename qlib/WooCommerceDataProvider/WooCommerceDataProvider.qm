@@ -135,7 +135,7 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*string",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -157,7 +157,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -170,19 +170,19 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "modified_after": <ActionOptionInfo>{
-                        "display_name": "Modified After",
+                        "display_name": "Modified after",
                         "short_desc": "Filter by modification date (after)",
                         "desc": "Limit response to orders modified after the given date",
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "modified_before": <ActionOptionInfo>{
-                        "display_name": "Modified Before",
+                        "display_name": "Modified before",
                         "short_desc": "Filter by modification date (before)",
                         "desc": "Limit response to orders modified before the given date",
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "dates_are_gmt": <ActionOptionInfo>{
-                        "display_name": "Dates Are GMT",
+                        "display_name": "Dates are GMT",
                         "short_desc": "Interpret date filters as GMT",
                         "desc": "If `True`, the date filters are interpreted as GMT timestamps",
                         "type": AbstractDataProviderTypeMap."*bool",
@@ -209,7 +209,7 @@ module WooCommerceDataProvider {
                         "ref_data": "orders",
                     },
                     "parent_exclude": <ActionOptionInfo>{
-                        "display_name": "Parent Exclude",
+                        "display_name": "Parent exclude",
                         "short_desc": "Exclude orders with these parent IDs",
                         "desc": "Exclude orders whose `parent_id` is in this list",
                         "type": new ListDataType("OrderParentExcludeIds", SoftIntType, True),
@@ -445,19 +445,19 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*string",
                     },
                     "min_price": <ActionOptionInfo>{
-                        "display_name": "Min Price",
+                        "display_name": "Min price",
                         "short_desc": "Minimum price filter",
                         "desc": "Filter products with a price greater than or equal to this value",
                         "type": AbstractDataProviderTypeMap."*string",
                     },
                     "max_price": <ActionOptionInfo>{
-                        "display_name": "Max Price",
+                        "display_name": "Max price",
                         "short_desc": "Maximum price filter",
                         "desc": "Filter products with a price less than or equal to this value",
                         "type": AbstractDataProviderTypeMap."*string",
                     },
                     "stock_status": <ActionOptionInfo>{
-                        "display_name": "Stock Status",
+                        "display_name": "Stock status",
                         "short_desc": "Filter by stock status",
                         "desc": "Filter products by stock status",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -477,7 +477,7 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*bool",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -499,7 +499,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -527,25 +527,25 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "modified_after": <ActionOptionInfo>{
-                        "display_name": "Modified After",
+                        "display_name": "Modified after",
                         "short_desc": "Filter by modification date (after)",
                         "desc": "Limit response to products modified after the given date",
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "modified_before": <ActionOptionInfo>{
-                        "display_name": "Modified Before",
+                        "display_name": "Modified before",
                         "short_desc": "Filter by modification date (before)",
                         "desc": "Limit response to products modified before the given date",
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "dates_are_gmt": <ActionOptionInfo>{
-                        "display_name": "Dates Are GMT",
+                        "display_name": "Dates are GMT",
                         "short_desc": "Interpret date filters as GMT",
                         "desc": "If `True`, the date filters are interpreted as GMT timestamps",
                         "type": AbstractDataProviderTypeMap."*bool",
                     },
                     "on_sale": <ActionOptionInfo>{
-                        "display_name": "On Sale",
+                        "display_name": "On sale",
                         "short_desc": "Filter on-sale products",
                         "desc": "If `True`, return only products currently on sale",
                         "type": AbstractDataProviderTypeMap."*bool",
@@ -578,7 +578,7 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                     "parent_exclude": <ActionOptionInfo>{
-                        "display_name": "Parent Exclude",
+                        "display_name": "Parent exclude",
                         "short_desc": "Exclude products with these parent IDs",
                         "desc": "Exclude products whose `parent_id` is in this list",
                         "type": new ListDataType("ProductParentExcludeIds", SoftIntType, True),
@@ -906,13 +906,13 @@ module WooCommerceDataProvider {
                         "preselected": True,
                     },
                     "hide_empty": <ActionOptionInfo>{
-                        "display_name": "Hide Empty",
+                        "display_name": "Hide empty",
                         "short_desc": "Hide empty categories",
                         "desc": "If `True`, hide categories with no products",
                         "type": AbstractDataProviderTypeMap."*bool",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -934,7 +934,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -1020,13 +1020,13 @@ module WooCommerceDataProvider {
                         "preselected": True,
                     },
                     "hide_empty": <ActionOptionInfo>{
-                        "display_name": "Hide Empty",
+                        "display_name": "Hide empty",
                         "short_desc": "Hide empty tags",
                         "desc": "If `True`, hide tags with no products",
                         "type": AbstractDataProviderTypeMap."*bool",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -1048,7 +1048,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -1105,7 +1105,7 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*string",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -1127,7 +1127,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -1257,7 +1257,7 @@ module WooCommerceDataProvider {
                         "type": AbstractDataProviderTypeMap."*date",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -1279,7 +1279,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -1424,7 +1424,7 @@ module WooCommerceDataProvider {
                         "ref_data": "webhooks",
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -1446,7 +1446,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -1698,14 +1698,14 @@ module WooCommerceDataProvider {
                 },
                 "options": {
                     "class": <ActionOptionInfo>{
-                        "display_name": "Tax Class",
+                        "display_name": "Tax class",
                         "short_desc": "Filter by tax class",
                         "desc": "Filter tax rates by tax class",
                         "type": AbstractDataProviderTypeMap."*string",
                         "preselected": True,
                     },
                     "per_page": <ActionOptionInfo>{
-                        "display_name": "Per Page",
+                        "display_name": "Per page",
                         "short_desc": "Results per page",
                         "desc": "Maximum number of items to return per page (max 100)",
                         "type": AbstractDataProviderTypeMap."*int",
@@ -1727,7 +1727,7 @@ module WooCommerceDataProvider {
                         ),
                     },
                     "orderby": <ActionOptionInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort by field",
                         "desc": "Sort collection by the given attribute",
                         "type": AbstractDataProviderTypeMap."*string",

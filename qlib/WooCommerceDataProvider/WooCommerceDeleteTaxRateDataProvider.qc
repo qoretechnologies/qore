@@ -30,7 +30,7 @@ public class WooCommerceDeleteTaxRateRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "id": {
-                "display_name": "Tax Rate ID",
+                "display_name": "Tax rate ID",
                 "type": IntType,
                 "desc": "The unique identifier for the tax rate to delete",
                 "required": True,
