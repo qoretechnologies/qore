@@ -1260,8 +1260,10 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         there; no name is ever removed, and if the file cannot be written or linked, the unnamed file disappears, so
         nothing is left behind (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
         Unnamed files are supported only on Linux, on file systems that support them; elsewhere the function raises
-        \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.  Without a policy, or where the
-        policy also allows deleting and reading in the directory, the temporary file is used.
+        \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written; a policy that does not allow
+        creating and writing the file at \a path refuses the call before that, on every system
+        (\c FILESYSTEM-ACCESS-DENIED).  Without a policy, or where the policy also allows deleting and reading in the
+        directory, the temporary file is used.
 
         @param path the path of the file to create, which must not exist
         @param write the code that writes the data of the file to the open file that it is given; it must not close
@@ -1283,6 +1285,8 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         an unnamed file has been linked to \a path already)
         @throw RENAME-UNSUPPORTED the system cannot rename the file without replacing the target atomically (see
         @ref Qore::rename_no_replace() "rename_no_replace()")
+        @throw FILESYSTEM-ACCESS-DENIED the file-system policy does not allow creating the file (or, for an unnamed
+        file, creating and writing it, which is checked before the file is created) at \a path; nothing is left
         @throw UNNAMED-FILE-UNSUPPORTED the file-system policy allows creating but not deleting files in the directory
         of \a path, and the system or its file system cannot create unnamed files there (see
         @ref Qore::File::openUnnamed() "File::openUnnamed()"); nothing was written or created
@@ -1385,6 +1389,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
     */
     sub create_file_no_replace_unnamed(string path, string dir, code<nothing(File)> write, int mode,
             bool exact_mode) {
+        # the link of the file to the path needs the access to create and write a file there
+        # (File::linkUnnamed()): a policy that refuses it refuses the call before the file is created, so that the
+        # refusal does not depend on the support of unnamed files, which is checked when the file is created and is
+        # missing on every system but Linux
+        if (!SandboxManager::isFilesystemAccessAllowed(path, QSEC_CREATE | QSEC_WRITE)) {
+            throw "FILESYSTEM-ACCESS-DENIED", sprintf("Access to %y denied: the file-system policy does not allow "
+                "creating and writing the file", path);
+        }
         File f();
         try {
             f.openUnnamed(dir, exact_mode ? 0600 : mode);

@@ -419,6 +419,12 @@ string sub fdp_create_locked(string root, string name, string data) {
         writeFile(src, "x");
         assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("copy_file_nr", src, path));
         assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("fdp_create", path, "x"));
+        # a target that the policy refuses is refused as where unnamed files are supported: the refusal of the policy
+        # does not depend on their support
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", denied, "x"));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create_failing", denied));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy_file_nr", src, denied));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("fdp_create", denied, "x"));
         assertEq((), listNames(create_only), "nothing is created");
         # where deleting is allowed, and without a policy, the temporary file is used
         assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "f", "allowed"));
