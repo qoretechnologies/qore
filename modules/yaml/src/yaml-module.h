@@ -315,7 +315,10 @@ public:
                     return -1;
                 }
             }
-            if (emitScalar(hi.getKey(), YAML_STR_TAG)) {
+            const char* key = hi.getKey();
+            bool quote = yaml_core_key_needs_quotes(key, strlen(key), xsink);
+            if (*xsink || emitScalar(key, YAML_STR_TAG, nullptr, true, true,
+                    quote ? YAML_DOUBLE_QUOTED_SCALAR_STYLE : YAML_ANY_SCALAR_STYLE)) {
                 return -1;
             }
             if (emit(hi.get())) {

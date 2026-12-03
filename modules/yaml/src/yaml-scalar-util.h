@@ -79,6 +79,9 @@ DLLLOCAL void yaml_format_finite_float(QoreString& out, double f);
 DLLLOCAL QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
                                                  ExceptionSink* xsink);
 
+//! Returns true when another YAML 1.2 core-schema reader would resolve a plain mapping key as a non-string.
+DLLLOCAL bool yaml_core_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink);
+
 //! Check if a value looks like an ISO 8601 absolute date/time
 /** @param len the length of the value
     @param val the value string
