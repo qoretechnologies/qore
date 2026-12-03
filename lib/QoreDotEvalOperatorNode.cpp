@@ -166,10 +166,13 @@ QoreValue QoreDotEvalOperatorNode::evalWithBase(QoreValue base, ExceptionSink* x
 
 //! the check of a call reference or closure in a hash member called as a method of the hash: as
 //! ResolvedCallReferenceNode::invoke(), which raises the error of a method call reference whose object has been
-//! deleted before it evaluates the arguments (issue #6225); a closure is always callable
+//! deleted before it evaluates the arguments (issue #6225), and that of the lookup of the method of a reference to a
+//! method of an object by name, which the call makes before the arguments as well (qore#8371): that of a call with
+//! positional arguments, as the parser accepts no named arguments for a call of a hash member; a closure is always
+//! callable
 static int qore_check_hash_call_ref(const AbstractQoreNode* ref, ExceptionSink* xsink) {
     return ref->getType() == NT_FUNCREF
-        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink)
+        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink, true)
         : 0;
 }
 

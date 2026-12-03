@@ -2610,8 +2610,9 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         // the method of a reference to a method of an object is looked up before the arguments are evaluated, as the
         // AST interpreter looks it up (CallReferenceCallNode::evalImpl() -> invokeResolved(): dispatchValue() for
         // positional arguments, dispatchNamed() for named arguments; qore#8371)
+        const CallReferenceCallNode* call = static_cast<const CallReferenceCallNode*>(node);
         return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink,
-            true, static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames() != nullptr);
+            true, call->getRuntimeArgNames() != nullptr, &call->check_cache);
     }
     if (node && node->getType() == NT_SELF_CALL) {
         // an unqualified call to a method: its object is self (issue #5823)
