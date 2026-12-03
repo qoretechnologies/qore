@@ -352,7 +352,7 @@
           "message": "Crea un nuovo iscritto in Kit (comportamento upsert: aggiorna se l'email esiste già)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Il nome dell'iscritto"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Un elenco di iscritti da creare, ciascuno contenente almeno un campo `email_address`"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -780,7 +780,7 @@
           "message": "L'identificatore univoco del tag da applicare all'iscritto"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -972,7 +972,7 @@
           "message": "Aggiorna l'etichetta di un campo personalizzato esistente in Kit"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID campo personalizzato"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "Elimina un campo personalizzato da Kit"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
+          "source": "Custom field ID",
           "message": "ID campo personalizzato"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Una descrizione del broadcast per riferimento interno"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1100,7 +1100,7 @@
           "message": "L'indirizzo email utilizzato come mittente per il broadcast"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "ID modello email"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1124,7 +1124,7 @@
           "message": "Indica se il broadcast è accessibile pubblicamente"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Pubblicato il"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1244,7 +1244,7 @@
           "message": "Una descrizione del broadcast per riferimento interno"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "L'indirizzo email utilizzato come mittente per il broadcast"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
+          "source": "Email template ID",
           "message": "ID modello email"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
@@ -1280,7 +1280,7 @@
           "message": "Indica se il broadcast è accessibile pubblicamente"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Pubblicato il"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1460,7 +1460,7 @@
           "message": "L'identificatore univoco del modulo a cui aggiungere l'iscritto"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1580,7 +1580,7 @@
           "message": "L'identificatore univoco della sequenza a cui aggiungere l'iscritto"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1668,7 +1668,7 @@
           "message": "Crea un nuovo record di acquisto in Kit per il tracciamento e-commerce"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1788,7 +1788,7 @@
           "message": "Il codice valuta ISO 4217 per l'acquisto (il valore predefinito è `USD`)"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
-          "source": "Transaction Time",
+          "source": "Transaction time",
           "message": "Ora della transazione"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.short_desc": {

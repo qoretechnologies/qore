@@ -400,7 +400,7 @@
           "message": "Solo devolver mensajes con etiquetas que coincidan con todos los ID de etiqueta especificados. Los mensajes en un hilo pueden tener etiquetas que otros mensajes en el mismo hilo no tienen"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token de página"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "¿Eliminar de forma permanente cada mensaje coincidente tras generar su evento?\n\n**El mensaje se elimina tan pronto como se genera su evento, independientemente de lo que haga después el consumidor del evento con él.** Un consumidor que falla, agota el tiempo de espera o se reinicia a mitad del procesamiento ya habrá perdido la única copia del mensaje, y una eliminación en Gmail no se puede deshacer.\n\nPara cualquier carga de trabajo en la que no se deba perder el mensaje de origen, deje esta opción sin configurar y utilice la acción `delete-message` o `trash-message` desde el consumidor una vez que el procesamiento haya finalizado correctamente, con el `message_id` que contiene el evento"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalo de sondeo"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "¿Recuperar datos adjuntos automáticamente?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Fecha de inicio"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Ignorar mayúsculas y minúsculas en globs; se ignora si `attachment_glob` no está configurado"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalo de sondeo"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Con qué frecuencia comprobar si hay correos electrónicos coincidentes, en segundos; límite inferior 30; los números más bajos establecerán el período de sondeo mínimo"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Fecha de inicio"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Solo devolver mensajes con etiquetas que coincidan con todos los ID de etiqueta especificados. Los mensajes en un hilo pueden tener etiquetas que otros mensajes en el mismo hilo no tienen"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token de página"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "¿Incluir las carpetas de spam y papelera en la búsqueda?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token de página"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

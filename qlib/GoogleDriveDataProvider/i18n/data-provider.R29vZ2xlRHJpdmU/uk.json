@@ -376,7 +376,7 @@
           "message": "Шукати файли, назва яких містить цей текст"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Включати файли, які знаходяться в кошику; за замовчуванням виключено"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Користувацький запит"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Необроблений вираз запиту Drive, який використовується замість інших параметрів відповідності, якщо його вказано; синтаксис див. у документації Drive API `files.list`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Включати в результати файли, розташовані на спільних дисках (раніше «Диски команди»).\n\nБез цього перелік охоплює лише власний `My Drive` користувача, тому вміст спільних дисків буде невидимим навіть для облікового запису, який має до нього доступ"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Максимальна кількість файлів для повернення на сторінку; Drive API обмежує це значення до `1000`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Ідентифікатор папки на Drive; якщо не вказано, використовується корінь `My Drive` користувача"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Будь-хто за посиланням, без входу в систему; **це робить файл загальнодоступним**"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Адреса електронної пошти"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Отримує список спільних дисків (раніше «Диски команди»), учасником яких є обліковий запис.\n\nКорпоративний обліковий запис зберігає більшість свого вмісту на спільних дисках, а не у `My Drive` окремої особи, тому саме так визначається диск для роботи. Передайте `id` диска як `drive_id` до `list-files`, щоб працювати в ньому."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Максимальна кількість спільних дисків для повернення на сторінку; Drive API обмежує це значення до `100`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Шукати файли, назва яких містить цей текст"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Включати файли, які знаходяться в кошику; за замовчуванням виключено"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Користувацький запит"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Необроблений вираз запиту Drive, який використовується замість інших параметрів відповідності, якщо його вказано; синтаксис див. у документації Drive API `files.list`"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Включати в результати файли, розташовані на спільних дисках"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Спрацьовує, коли файл створюється на диску, за яким ведеться спостереження.\n\nВикористовує власну стрічку змін Drive, тому вартість опитування не зростає зі збільшенням розміру диска.\n\nФайл, який вже існував і був лише відредагований, **не** враховується, як і папка; використовуйте `new-folder` для них. Встановіть `folder_id`, щоб отримувати звіт лише про файли, створені безпосередньо в одній папці, або `drive_id`, щоб спостерігати за спільним диском замість `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Спрацьовує, коли папка створюється на диску, за яким ведеться спостереження.\n\nВикористовує власну стрічку змін Drive, тому вартість опитування не зростає зі збільшенням розміру диска.\n\nПапка, яка вже існувала і була лише перейменована або переміщена, **не** враховується. Встановіть `folder_id`, щоб отримувати звіт лише про папки, створені безпосередньо всередині однієї папки, або `drive_id`, щоб спостерігати за спільним диском замість `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -436,7 +436,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOloyVnVaWEpoZEdVdFkyOXVkR1Z1ZEE6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Le nombre maximal de jetons à générer dans la réponse"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.display_name": {
-          "source": "Response MIME Type",
+          "source": "Response MIME type",
           "message": "Type MIME de la réponse"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Sortie d'énumération (l'une des valeurs prédéfinies)"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VTY2hlbWE.display_name": {
-          "source": "Response Schema",
+          "source": "Response schema",
           "message": "Schéma de réponse"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VTY2hlbWE.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOmMzUnlaV0Z0TFdOdmJuUmxiblE6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Le nombre maximal de jetons à générer dans la réponse"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.display_name": {
-          "source": "Response MIME Type",
+          "source": "Response MIME type",
           "message": "Type MIME de la réponse"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VNaW1lVHlwZQ.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Sortie d'énumération (l'une des valeurs prédéfinies)"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VTY2hlbWE.display_name": {
-          "source": "Response Schema",
+          "source": "Response schema",
           "message": "Schéma de réponse"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.Z2VuZXJhdGlvbkNvbmZpZw.field.cmVzcG9uc2VTY2hlbWE.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlJbmxpbmVEYXRhRGF0YVR5cGU6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlIzY0ODIzYmQxNjQyMWFlZDZiNzBhMWZmMWY0NjIyYjFmOTc4ZGNmZjE4MjYyMTYyYmM5YzFmNWU4YmQ3YjNhZDE.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlpXMWlaV1F0WTI5dWRHVnVkQTpHZW1pbmlJbmxpbmVEYXRhRGF0YVR5cGU6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlIzY0ODIzYmQxNjQyMWFlZDZiNzBhMWZmMWY0NjIyYjFmOTc4ZGNmZjE4MjYyMTYyYmM5YzFmNWU4YmQ3YjNhZDE.field.bWltZV90eXBl.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlJbmxpbmVEYXRhRGF0YVR5cGU6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlIzY0ODIzYmQxNjQyMWFlZDZiNzBhMWZmMWY0NjIyYjFmOTc4ZGNmZjE4MjYyMTYyYmM5YzFmNWU4YmQ3YjNhZDE.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlltRjBZMmd0WlcxaVpXUTpHZW1pbmlJbmxpbmVEYXRhRGF0YVR5cGU6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlIzY0ODIzYmQxNjQyMWFlZDZiNzBhMWZmMWY0NjIyYjFmOTc4ZGNmZjE4MjYyMTYyYmM5YzFmNWU4YmQ3YjNhZDE.field.bWltZV90eXBl.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkyOTFiblF0ZEc5clpXNXo6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Le nom du fichier"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Nom d'affichage"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -2252,7 +2252,7 @@
           "message": "Une simple chaîne de texte à mettre en cache pour une réutilisation sur plusieurs requêtes. Le fournisseur l'encapsule automatiquement dans le format de message `contents`. Utilisez plutôt `contents` pour le contenu multi-tours ou multimodal"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZGlzcGxheU5hbWU.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Nom d'affichage"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.ZGlzcGxheU5hbWU.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "Données binaires encodées en Base64 (ex. image, audio, vidéo)"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R2VtaW5p.type.YWN0aW9uOlkzSmxZWFJsTFdOaFkyaGxaQzFqYjI1MFpXNTA6R2VtaW5pSW5saW5lRGF0YURhdGFUeXBlOkdlbWluaUlubGluZURhdGFEYXRhVHlwZSM2NDgyM2JkMTY0MjFhZWQ2YjcwYTFmZjFmNDYyMmIxZjk3OGRjZmYxODI2MjE2MmJjOWMxZjVlOGJkN2IzYWQx.field.bWltZV90eXBl.short_desc": {
@@ -2484,7 +2484,7 @@
           "message": "Créer un magasin de recherche de fichiers vide pour organiser et rechercher des fichiers"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZGlzcGxheU5hbWU.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Nom d'affichage"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZGlzcGxheU5hbWU.short_desc": {

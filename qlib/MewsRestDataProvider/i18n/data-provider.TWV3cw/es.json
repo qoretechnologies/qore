@@ -508,7 +508,7 @@
           "message": "El ID o los ID de empresa para la búsqueda"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.display_name": {
-          "source": "Order Item ID",
+          "source": "Order item ID",
           "message": "ID de elemento de pedido"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Busca clientes con las direcciones de correo indicadas"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Nombre"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Buscar clientes con el o los nombres indicados"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Apellido"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.short_desc": {

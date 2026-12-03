@@ -99,7 +99,7 @@ public class FreshBooksPaymentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "The creation timestamp",
                 "desc": "The timestamp when the payment was created",
             },

@@ -2228,7 +2228,7 @@
           "message": "解析ジョブを新しい順に一覧表示します。状態、ジョブ ID、作成日時で絞り込めます。\n\n結果はページ単位です。あるレスポンスの `next_page_token` を次のリクエストの `page_token` として渡してください。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "1 ページあたりの項目数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "このプロジェクトにアップロードされたファイルを一覧表示します。ファイルは一度アップロードすれば、再送信することなく解析・抽出・分類・分割ができます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "返す項目の最大数。既定は 50、最大は 1000 です。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "特定のファイル ID で絞り込みます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "ファイル名"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "ファイル名で絞り込みます（完全一致）。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "外部ファイル ID"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": "外部ファイル ID で絞り込みます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -3452,7 +3452,7 @@
           "message": "キャンセル済み"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.short_desc": {
@@ -3464,7 +3464,7 @@
           "message": "1 ページあたりの項目数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "分類ジョブを一覧表示します。状態、構成、作成日時で絞り込めます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "1 ページあたりの項目数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -4660,7 +4660,7 @@
           "message": "作業対象の組織。未設定の場合は API キーが属する組織が使われます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4668,7 +4668,7 @@
           "message": "1 ページあたりに返すジョブの件数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "作業対象の組織。未設定の場合は API キーが属する組織が使われます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "1 ページあたりに返すバッチの件数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -7736,7 +7736,7 @@
           "message": "構成名で絞り込みます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.short_desc": {
@@ -7748,7 +7748,7 @@
           "message": "1 ページあたりの項目数。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10496,7 +10496,7 @@
           "message": "1 つ以上のディレクトリ種別で絞り込みます。複数の値を指定するにはパラメーターを繰り返します。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "削除済みを含める"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10532,7 +10532,7 @@
           "message": "作業対象の組織。未設定の場合は API キーが属する組織が使われます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.short_desc": {
@@ -10540,7 +10540,7 @@
           "message": "1 ページあたりに返すディレクトリの件数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10736,7 +10736,7 @@
           "message": "保存場所のファイル ID（必須）。"
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10864,7 +10864,7 @@
           "message": "作業対象の組織。未設定の場合は API キーが属する組織が使われます。"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10892,7 +10892,7 @@
           "message": "このアップロード済みファイルのエントリのみを返します"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "削除済みを含める"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10900,7 +10900,7 @@
           "message": "ディレクトリから削除されたファイルも含めます"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.short_desc": {
@@ -10908,7 +10908,7 @@
           "message": "1 ページあたりに返すファイルの件数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.short_desc": {
@@ -11044,7 +11044,7 @@
           "message": "更新後の一意な識別子。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -11240,7 +11240,7 @@
           "message": "名前"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.short_desc": {
@@ -11248,7 +11248,7 @@
           "message": "1 ページあたりに返すプロジェクトの件数"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.short_desc": {
@@ -11348,7 +11348,7 @@
           "message": "アップロードするドキュメントをバイナリデータとして直接指定します。これか `file_path` のいずれかを指定し、両方は指定しないでください。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "ファイルパス"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.short_desc": {
@@ -11360,7 +11360,7 @@
           "message": "アップロードするローカルドキュメントのパス。これか `file_data` のいずれかを指定し、両方は指定しないでください。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "ファイル名"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.short_desc": {
@@ -11412,7 +11412,7 @@
           "message": "ユーザーデータ"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "コンテンツタイプ"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.short_desc": {
@@ -11424,7 +11424,7 @@
           "message": "ドキュメントの MIME タイプ。既定は `application/octet-stream` で、この場合 LlamaParse がファイル名から種別を判断します。"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "外部ファイル ID"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -11472,7 +11472,7 @@
           "message": "解析対象のドキュメントを指すパブリック URL。LlamaParse はこの URL からドキュメントを取得します（クライアント側のアップロードなし）。"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.display_name": {
-          "source": "Result Type",
+          "source": "Result type",
           "message": "結果タイプ"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.short_desc": {

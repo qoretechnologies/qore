@@ -64,7 +64,7 @@
           "message": "Le flux d'entrée pour les données à longueur fixe ; mutuellement exclusif avec « path »"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Si `true`, les lignes vides sont ignorées ; si `false` (par défaut), une ligne vide est lue comme un enregistrement et échoue sauf si la spécification contient un type d'enregistrement correspondant"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.display_name": {
-          "source": "Number Format",
+          "source": "Number format",
           "message": "Format de nombre"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.bnVtYmVyX2Zvcm1hdA.short_desc": {
@@ -220,7 +220,7 @@
           "message": "un flux de sortie pour les données à longueur fixe ; mutuellement exclusif avec « path »"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Format de date"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.short_desc": {

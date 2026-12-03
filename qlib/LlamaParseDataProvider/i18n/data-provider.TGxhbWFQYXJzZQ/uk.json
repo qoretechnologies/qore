@@ -2228,7 +2228,7 @@
           "message": "Перелічує завдання розбору, найновіші першими, з необов'язковим фільтруванням за станом, ідентифікатором завдання та датою створення.\n\nРезультати посторінкові: `next_page_token` з однієї відповіді передайте як `page_token` наступної."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Кількість елементів на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Перелічує файли, завантажені до цього проєкту. Файл завантажується один раз, після чого його можна розбирати, використовувати для витягування, класифікувати та ділити без повторного надсилання."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Максимальна кількість елементів, які повертаються. Типово 50, максимум 1000."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Фільтрувати за конкретними ідентифікаторами файлів."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Ім'я файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Фільтрувати за іменем файлу (точний збіг)."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "Зовнішній ідентифікатор файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": "Фільтрувати за зовнішнім ідентифікатором файлу."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -3452,7 +3452,7 @@
           "message": "Скасовано"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.short_desc": {
@@ -3464,7 +3464,7 @@
           "message": "Кількість елементів на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "Перелічує завдання класифікації з необов'язковим фільтруванням за станом, конфігурацією та датою створення."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "Кількість елементів на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -4660,7 +4660,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4668,7 +4668,7 @@
           "message": "Скільки завдань повертати на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "Скільки пакетів повертати на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -7736,7 +7736,7 @@
           "message": "Фільтрувати за назвою конфігурації."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.short_desc": {
@@ -7748,7 +7748,7 @@
           "message": "Кількість елементів на сторінку."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10496,7 +10496,7 @@
           "message": "Фільтрувати за одним або кількома типами каталогів. Щоб задати кілька значень, повторіть параметр."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Включати видалені"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10532,7 +10532,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.short_desc": {
@@ -10540,7 +10540,7 @@
           "message": "Скільки каталогів повертати на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10736,7 +10736,7 @@
           "message": "Ідентифікатор файлу для місця зберігання (обов'язковий)."
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Відображуване ім'я"
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10864,7 +10864,7 @@
           "message": "Організація, у якій виконується робота. Залиште незаданою, щоб використати організацію, до якої належить ключ API."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Відображуване ім'я"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10892,7 +10892,7 @@
           "message": "Повертати лише запис для цього завантаженого файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Включати видалені"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10900,7 +10900,7 @@
           "message": "Включати файли, які було вилучено з каталогу"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.short_desc": {
@@ -10908,7 +10908,7 @@
           "message": "Скільки файлів повертати на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.short_desc": {
@@ -11044,7 +11044,7 @@
           "message": "Оновлений унікальний ідентифікатор."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Відображуване ім'я"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -11240,7 +11240,7 @@
           "message": "Назва"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.short_desc": {
@@ -11248,7 +11248,7 @@
           "message": "Скільки проєктів повертати на сторінку"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.short_desc": {
@@ -11348,7 +11348,7 @@
           "message": "Документ, який слід завантажити, заданий безпосередньо як двійкові дані. Укажіть це або `file_path`, але не обидва."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Шлях до файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.short_desc": {
@@ -11360,7 +11360,7 @@
           "message": "Шлях до локального документа, який слід завантажити. Укажіть це або `file_data`, але не обидва."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Ім'я файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.short_desc": {
@@ -11412,7 +11412,7 @@
           "message": "Дані користувача"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.short_desc": {
@@ -11424,7 +11424,7 @@
           "message": "Тип MIME документа. Типово `application/octet-stream`, що дає змогу LlamaParse визначити тип за іменем файлу."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "Зовнішній ідентифікатор файлу"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -11472,7 +11472,7 @@
           "message": "Публічна URL-адреса, що вказує на документ для розбору. LlamaParse завантажує документ за цією URL-адресою (без завантаження на стороні клієнта)."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.display_name": {
-          "source": "Result Type",
+          "source": "Result type",
           "message": "Тип результату"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.short_desc": {

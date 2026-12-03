@@ -1248,7 +1248,7 @@
           "message": "Mostra solo i repository aggiornati prima dell'orario specificato. È un timestamp in formato [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "desc"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "desc"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Imposta su `1` o `true` per includere collaboratori anonimi nei risultati."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "amministratore"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "desc"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "Pull request"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "Il solo nome del repository, **non** `owner/name`.\n\nPer `qoretechnologies/qorus` questo è `qorus`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.short_desc": {
@@ -4236,7 +4236,7 @@
           "message": "desc"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "L'impostazione su `true` restituisce solo i rami protetti da protezioni dei rami o set di regole. Se impostato su `false`, vengono restituiti solo i rami non protetti. L'omissione di questo parametro restituisce tutti i rami."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "Verranno restituiti solo i commit precedenti a questa data. Questo è un timestamp in formato [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`. A causa delle limitazioni di Git, i timestamp devono essere compresi tra 1970-01-01 e 2099-12-31 (inclusi), altrimenti potrebbero essere restituiti risultati imprevisti."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "Il solo nome del repository, **non** `owner/name`.\n\nPer `qoretechnologies/qorus` questo è `qorus`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "Elenca le organizzazioni di cui l'utente autenticato è membro.\n\nQuesto alimenta il menu a discesa **Organizzazione**; l'applicazione sostituita da questo modulo offriva tale menu a discesa senza esporre l'endpoint che lo popola.\n\nUna credenziale OAuth vede solo le organizzazioni che hanno approvato l'app OAuth, mentre un token classico richiede l'ambito `read:org` per visualizzarle tutte."
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.short_desc": {
@@ -5384,7 +5384,7 @@
           "message": "membro"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "asc"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "asc"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -5696,7 +5696,7 @@
           "message": "Il solo nome del repository, **non** `owner/name`.\n\nPer `qoretechnologies/qorus` questo è `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.short_desc": {

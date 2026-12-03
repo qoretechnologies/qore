@@ -1480,7 +1480,7 @@
           "message": "어시스턴트"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "최대 토큰 수"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.bWF4X3Rva2Vucw.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "텍스트에 지금까지 나타났는지 여부를 기반으로 새 토큰에 페널티를 부여합니다. 값의 범위는 `-2.0`과 `2.0` 사이입니다. 양수 값은 새로운 주제가 나올 가능성을 높입니다."
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "응답 형식"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y2hhdC1jb21wbGV0aW9ucw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {

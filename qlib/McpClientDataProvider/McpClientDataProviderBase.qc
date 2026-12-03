@@ -48,13 +48,13 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
                 "desc": "The URL to the MCP server (`mcp://` or `mcps://`)",
             },
             "client_name": <DataProviderOptionInfo>{
-                "display_name": "Client Name",
+                "display_name": "Client name",
                 "short_desc": "Client name for MCP initialization",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The client name to report to the MCP server when using the URL option",
             },
             "client_version": <DataProviderOptionInfo>{
-                "display_name": "Client Version",
+                "display_name": "Client version",
                 "short_desc": "Client version for MCP initialization",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The client version to report to the MCP server when using the URL option",

@@ -188,7 +188,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "OrderItemId": <ActionOptionInfo>{
-                    "display_name": "Order Item ID",
+                    "display_name": "Order item ID",
                     "short_desc": "The order item ID(s) for the search",
                     "desc": "The order item ID(s) for the search",
                     "type": AbstractDataProviderTypeMap."list",
@@ -448,7 +448,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "FirstName": <ActionOptionInfo>{
-                    "display_name": "First Name",
+                    "display_name": "First name",
                     "short_desc": "Search for customers with the given first name(s)",
                     "desc": "Search for customers with the given first name(s)",
                     "type": AbstractDataProviderTypeMap."list",
@@ -456,7 +456,7 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
                 "LastName": <ActionOptionInfo>{
-                    "display_name": "Last Name",
+                    "display_name": "Last name",
                     "short_desc": "Search for customers with the given last name(s)",
                     "desc": "Search for customers with the given last name(s)",
                     "type": AbstractDataProviderTypeMap."list",

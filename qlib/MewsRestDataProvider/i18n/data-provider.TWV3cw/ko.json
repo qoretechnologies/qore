@@ -508,7 +508,7 @@
           "message": "검색할 엔터프라이즈 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.display_name": {
-          "source": "Order Item ID",
+          "source": "Order item ID",
           "message": "주문 항목 ID"
         },
         "app.TWV3cw.action.Z2V0LW9yZGVyLWl0ZW1z.option.T3JkZXJJdGVtSWQ.short_desc": {
@@ -880,7 +880,7 @@
           "message": "지정된 이메일 주소의 고객 검색"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "이름"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.Rmlyc3ROYW1l.short_desc": {
@@ -892,7 +892,7 @@
           "message": "지정된 이름(First Name)의 고객 검색"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "성"
         },
         "app.TWV3cw.action.Z2V0LWN1c3RvbWVycw.option.TGFzdE5hbWU.short_desc": {

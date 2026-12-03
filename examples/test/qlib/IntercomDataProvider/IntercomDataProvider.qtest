@@ -355,6 +355,8 @@ public class IntercomDataProviderTest inherits QUnit::Test {
     }
 
     private pagingTest() {
+        assertEq("Created at",
+            (new IntercomReplyConversationRequestDataType()).getFields(){"created_at"}.getDisplayName());
         # Intercom answers a "cursor_pages" envelope on these three and declares no paging arguments for
         # them, so an action generated from the unrepaired description could never ask for page two.  The
         # repair is applied at import time with a reason recorded in the artifact; this asserts it landed,

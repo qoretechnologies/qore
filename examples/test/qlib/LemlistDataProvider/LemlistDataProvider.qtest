@@ -338,6 +338,8 @@ public class LemlistDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Due date",
+            (new LemlistTaskDataType()).getFields(){"dueDate"}.getDisplayName());
         checkJson();
 
         # Test campaign data type

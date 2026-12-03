@@ -424,8 +424,8 @@
           "message": "The email address to add as an account"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.display_name": {
-          "source": "Provider Code",
-          "message": "Provider Code"
+          "source": "Provider code",
+          "message": "Provider code"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.short_desc": {
           "source": "Email provider code",
@@ -820,8 +820,8 @@
           "message": "The name of the campaign to create"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.display_name": {
-          "source": "Email List",
-          "message": "Email List"
+          "source": "Email list",
+          "message": "Email list"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.short_desc": {
           "source": "Account emails for sending",
@@ -1648,8 +1648,8 @@
           "message": "The email address of the lead"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "First name",
@@ -1660,8 +1660,8 @@
           "message": "The first name of the lead"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.short_desc": {
           "source": "Last name",
@@ -1672,8 +1672,8 @@
           "message": "The last name of the lead"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
-          "message": "Company Name"
+          "source": "Company name",
+          "message": "Company name"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.short_desc": {
           "source": "Company name",
@@ -1780,8 +1780,8 @@
           "message": "The unique identifier (UUID) of the lead to update"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "First name",
@@ -1792,8 +1792,8 @@
           "message": "The first name of the lead"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.short_desc": {
           "source": "Last name",
@@ -1804,8 +1804,8 @@
           "message": "The last name of the lead"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
-          "message": "Company Name"
+          "source": "Company name",
+          "message": "Company name"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.short_desc": {
           "source": "Company name",
@@ -1936,8 +1936,8 @@
           "message": "The UUID of the campaign to move leads to"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.display_name": {
-          "source": "To List ID",
-          "message": "To List ID"
+          "source": "To list ID",
+          "message": "To list ID"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.short_desc": {
           "source": "Target lead list UUID",
@@ -2764,8 +2764,8 @@
           "message": "The body content of the reply"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.display_name": {
-          "source": "From Address",
-          "message": "From Address"
+          "source": "From address",
+          "message": "From address"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.short_desc": {
           "source": "Sender email address",
@@ -2956,8 +2956,8 @@
           "message": "Retrieve a list of custom tags from Instantly with optional filtering by resource type."
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "Filter by resource type",
@@ -3004,8 +3004,8 @@
           "message": "The label (name) of the custom tag to create"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "Resource type",
@@ -3076,8 +3076,8 @@
           "message": "The updated label (name) for the custom tag"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "Updated resource type",
@@ -3148,8 +3148,8 @@
           "message": "The unique resource UUID to assign the tag to"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "The resource type",
@@ -3400,8 +3400,8 @@
           "message": "Retrieve inbox placement analytics statistics grouped by date."
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.short_desc": {
           "source": "Start date for the date range",
@@ -3412,8 +3412,8 @@
           "message": "The start date for the analytics date range filter"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.short_desc": {
           "source": "End date for the date range",
@@ -3736,8 +3736,8 @@
           "message": "The role to assign to the workspace member"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "Member first name",
@@ -3748,8 +3748,8 @@
           "message": "The first name of the workspace member"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.short_desc": {
           "source": "Member last name",
@@ -3820,8 +3820,8 @@
           "message": "The new role for the workspace member"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
-          "message": "First Name"
+          "source": "First name",
+          "message": "First name"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
           "source": "Member first name",
@@ -3832,8 +3832,8 @@
           "message": "The new first name for the workspace member"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
-          "message": "Last Name"
+          "source": "Last name",
+          "message": "Last name"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.short_desc": {
           "source": "Member last name",
@@ -4024,8 +4024,8 @@
           "message": "Filter audit logs by the action that was performed"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "Filter by resource type",
@@ -4036,8 +4036,8 @@
           "message": "Filter audit logs by the type of resource affected"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.short_desc": {
           "source": "Filter from date",
@@ -4048,8 +4048,8 @@
           "message": "Filter audit logs from this date (inclusive)"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
-          "message": "End Date"
+          "source": "End date",
+          "message": "End date"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.short_desc": {
           "source": "Filter to date",

@@ -452,8 +452,8 @@
           "message": "Controls randomness of the output.  Range `0.0` to `2.0`."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
-          "message": "Max Tokens"
+          "source": "Max tokens",
+          "message": "Max tokens"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
           "source": "Maximum tokens to emit",
@@ -512,8 +512,8 @@
           "message": "List of tool definitions the model may invoke."
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
-          "message": "Response Format"
+          "source": "Response format",
+          "message": "Response format"
         },
         "app.T2xsYW1h.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
           "source": "Force structured output (e.g. JSON)",

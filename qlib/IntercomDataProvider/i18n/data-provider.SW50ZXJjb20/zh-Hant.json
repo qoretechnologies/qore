@@ -556,7 +556,7 @@
           "message": "您想要搜尋的值。"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cGVyX3BhZ2U.short_desc": {
@@ -648,7 +648,7 @@
           "message": "列出聯絡人，最新的排在最前面。\n\n匯出此項是為了讓聯絡人下拉式選單有可呼叫的操作；當需要取得特定子集的聯絡人時，請使用 **Search Contacts**。\n\n儘管 Intercom 的回應為分頁封裝格式，但其描述並未宣告此操作的分頁引數；`per_page` 與 `starting_after` 是在匯入結構描述時新增的。請參閱 `IntercomSchema`。"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.TGlzdENvbnRhY3Rz.option.cGVyX3BhZ2U.short_desc": {
@@ -948,7 +948,7 @@
           "message": "包含您希望 Intercom 儲存之公司其他資料的鍵值組雜湊。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "建立時間"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlT3JVcGRhdGVDb21wYW55.option.cmVtb3RlX2NyZWF0ZWRfYXQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "要擷取的結果頁面。預設為第 1 頁"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbXBhbmllcw.option.cGVyX3BhZ2U.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "由 Intercom 提供的聯絡人識別碼。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.display_name": {
-          "source": "Contact Type",
+          "source": "Contact type",
           "message": "聯絡人類型"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.short_desc": {
@@ -1352,7 +1352,7 @@
           "message": "您想要搜尋的值。"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cGVyX3BhZ2U.short_desc": {
@@ -1756,7 +1756,7 @@
           "message": "為聯絡人記錄資料事件——註冊、購買、使用功能。\n\n聯絡人必須剛好透過以下三種方式之一指定：`id` 是 Intercom 對其的識別碼，`user_id` 是您系統賦予的外部識別碼，`email` 是其地址。請提供其中之一。\n\n`metadata` 最多可攜帶五個描述事件本身的值。"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.display_name": {
-          "source": "Event Name",
+          "source": "Event name",
           "message": "事件名稱"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.option.ZXZlbnRfbmFtZQ.short_desc": {
@@ -1904,7 +1904,7 @@
           "message": "列出工作區的說明中心文章。\n\n即使 Intercom 回應分頁封裝，其描述也未宣告此操作的分頁引數；`per_page` 與 `starting_after` 是在匯入結構描述時加入的。請參閱 `IntercomSchema`。"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.bGlzdEFydGljbGVz.option.cGVyX3BhZ2U.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "列出文章可歸類的說明中心集合。\n\n匯出此項目是為了讓 **Create Article** 的父代下拉式選單有動作可呼叫。\n\n集合支援巢狀結構：帶有 `parent_id` 的集合位於另一個集合內部。早期 API 版本稱為 *section* 的項目在此處以巢狀集合傳回——Intercom 已在 2.10 版移除了 section。"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.SW50ZXJjb20.action.bGlzdEFsbENvbGxlY3Rpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "草稿"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.display_name": {
-          "source": "Parent Type",
+          "source": "Parent type",
           "message": "父容器類型"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQXJ0aWNsZQ.option.cGFyZW50X3R5cGU.short_desc": {
@@ -4440,7 +4440,7 @@
           "message": "要回覆的對話"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.display_name": {
-          "source": "Message Type",
+          "source": "Message type",
           "message": "訊息類型"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.bWVzc2FnZV90eXBl.short_desc": {
@@ -4500,7 +4500,7 @@
           "message": "要附加至回覆的檔案 URL；Intercom 最多接受 5 個"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.display_name": {
-          "source": "Created At",
+          "source": "Created at",
           "message": "建立時間"
         },
         "app.SW50ZXJjb20.action.cmVwbHlDb252ZXJzYXRpb24.option.Y3JlYXRlZF9hdA.short_desc": {

@@ -688,7 +688,7 @@
           "message": "Vysoké úsilie uvažovania"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -748,7 +748,7 @@
           "message": "Konfigurácia pre integráciu vyhľadávania na webe s rozsahmi dátumov, zdrojmi a možnosťami citácií"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "Od dátumu"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -844,7 +844,7 @@
           "message": "Konkrétne zdroje na dotaz pre vyhľadávanie na webe"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "Do dátumu"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Vysoké úsilie uvažovania"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovede"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Konfigurácia pre integráciu vyhľadávania na webe s rozsahmi dátumov, zdrojmi a možnosťami citácií"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "Od dátumu"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "Konkrétne zdroje na dotaz pre vyhľadávanie na webe"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "Do dátumu"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "Maximálny počet tokenov, ktoré možno vygenerovať v odpovedi, vrátane výstupných tokenov aj tokenov uvažovania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID predchádzajúcej odpovede"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Konfigurácia pre integráciu webového vyhľadávania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "Od dátumu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "Konkrétne zdroje na dotaz pre vyhľadávanie na webe"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "Do dátumu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -2836,7 +2836,7 @@
           "message": "Maximálny počet tokenov, ktoré možno vygenerovať v odpovedi, vrátane výstupných tokenov aj tokenov uvažovania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID predchádzajúcej odpovede"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -3220,7 +3220,7 @@
           "message": "Konfigurácia pre integráciu webového vyhľadávania"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "Od dátumu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "Konkrétne zdroje na dotaz pre vyhľadávanie na webe"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "Do dátumu"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Maximálny počet tokenov, ktoré možno vygenerovať v odpovedi, vrátane výstupných tokenov aj tokenov uvažovania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID predchádzajúcej odpovede"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -4144,7 +4144,7 @@
           "message": "Konfigurácia pre integráciu webového vyhľadávania"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "Od dátumu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Konkrétne zdroje na dotaz pre vyhľadávanie na webe"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "Do dátumu"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {

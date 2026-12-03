@@ -65,7 +65,7 @@ public class KeapOrdersDataProvider inherits KeapDataProviderBase {
                 "desc": "Filter orders by paid status (`True` for paid, `False` for unpaid)",
             },
             "order_by": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Field to order results by",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Field to order results by",

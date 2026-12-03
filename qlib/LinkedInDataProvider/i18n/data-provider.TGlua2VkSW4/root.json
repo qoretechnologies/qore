@@ -772,8 +772,8 @@
           "message": "The filename"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.display_name": {
-          "source": "Alt Text",
-          "message": "Alt Text"
+          "source": "Alt text",
+          "message": "Alt text"
         },
         "app.TGlua2VkSW4.action.Y3JlYXRlLWltYWdlLXBvc3Q.option.YWx0X3RleHQ.short_desc": {
           "source": "The alternative text describing the image",

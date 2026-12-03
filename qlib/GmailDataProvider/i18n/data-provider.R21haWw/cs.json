@@ -400,7 +400,7 @@
           "message": "Vrátit pouze zprávy se štítky, které odpovídají všem zadaným ID štítků. Zprávy ve vlákně mohou mít štítky, které jiné zprávy ve stejném vlákně nemají"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Trvale smazat každou odpovídající zprávu po vyvolání její události?\n\n**Zpráva je smazána okamžitě po vyvolání její události, bez ohledu na to, co s ní příjemce události následně udělá.** Příjemce, který selže, vyprší mu časový limit nebo je restartován uprostřed zpracování, již ztratil jedinou kopii zprávy a smazání v Gmailu nelze vrátit zpět.\n\nPro jakékoli úlohy, u kterých nesmí dojít ke ztrátě zdrojové zprávy, nechte tuto možnost nenastavenou a po úspěšném zpracování použijte z příjemce akci `delete-message` nebo `trash-message` s hodnotou `message_id`, kterou událost nese."
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledování"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Načítat data příloh automaticky?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Datum zahájení"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Ignorovat velikost písmen ve vzorech glob; ignorováno, pokud není nastaveno `attachment_glob`"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledování"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Jak často kontrolovat odpovídající e-maily v sekundách; dolní mez je 30; nižší hodnoty nastaví minimální interval dotazování"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Datum zahájení"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Vrátit pouze zprávy se štítky, které odpovídají všem zadaným ID štítků. Zprávy ve vlákně mohou mít štítky, které jiné zprávy ve stejném vlákně nemají"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Zahrnout do vyhledávání složky spam a koš?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

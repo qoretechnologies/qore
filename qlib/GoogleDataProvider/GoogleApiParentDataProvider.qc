@@ -30,20 +30,20 @@ public class GoogleApiParentDataProvider inherits GoogleDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The Google REST client to use",
                 "type": AbstractDataProviderType::get(new Type("GoogleRestClientIo")),
                 "desc": "The `GoogleRestClientIo` object to use",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Google REST client options to use when creating a new client",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `GoogleRestClientIo` constructor; only used if a `GoogleRestClientIo` object "
                     "is created for a call",
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
-                "display_name": "OAuth2 Client ID",
+                "display_name": "OAuth2 client ID",
                 "short_desc": "Sets the OAuth2 client ID",
                 "type": AbstractDataProviderTypeMap."*string",
                 "desc": "Sets the OAuth2 client ID",

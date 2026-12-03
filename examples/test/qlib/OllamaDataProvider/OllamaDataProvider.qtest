@@ -95,6 +95,9 @@ public class OllamaDataProviderTest inherits QUnit::Test {
     }
 
     private registrationTest() {
+        assertEq("Max tokens",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Ollama", "chat-completion")
+                .options{"max_tokens"}.display_name);
         DataProvider::AbstractDataProviderFactory f =
             DataProvider::DataProvider::getFactory("ollama");
         assertEq("ollama", f.getInfo().name);

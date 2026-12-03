@@ -424,7 +424,7 @@
           "message": "要新增為帳戶的電子郵件地址"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.display_name": {
-          "source": "Provider Code",
+          "source": "Provider code",
           "message": "提供者代碼"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWFjY291bnQ.option.cHJvdmlkZXJfY29kZQ.short_desc": {
@@ -820,7 +820,7 @@
           "message": "要建立的行銷活動名稱"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.display_name": {
-          "source": "Email List",
+          "source": "Email list",
           "message": "電子郵件清單"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWNhbXBhaWdu.option.ZW1haWxfbGlzdA.short_desc": {
@@ -1648,7 +1648,7 @@
           "message": "潛在客戶的電子郵件地址"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "潛在客戶的名"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.bGFzdF9uYW1l.short_desc": {
@@ -1672,7 +1672,7 @@
           "message": "潛在客戶的姓氏"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "公司名稱"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1780,7 +1780,7 @@
           "message": "要更新的潛在客戶唯一識別碼 (UUID)"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "潛在客戶的名"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.bGFzdF9uYW1l.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "潛在客戶的姓氏"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "公司名稱"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtbGVhZA.option.Y29tcGFueV9uYW1l.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "要將潛在客戶移至之行銷活動的 UUID"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.display_name": {
-          "source": "To List ID",
+          "source": "To list ID",
           "message": "目標清單 ID"
         },
         "app.SW5zdGFudGx5.action.bW92ZS1sZWFkcw.option.dG9fbGlzdF9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "回覆的正文內容"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "寄件人地址"
         },
         "app.SW5zdGFudGx5.action.cmVwbHktdG8tZW1haWw.option.ZnJvbV9hZGRyZXNzX2VtYWls.short_desc": {
@@ -2956,7 +2956,7 @@
           "message": "從 Instantly 擷取自訂標籤清單，可選擇依資源類型篩選。"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1jdXN0b20tdGFncw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "要建立之自訂標籤的標籤（名稱）"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3076,7 +3076,7 @@
           "message": "自訂標籤的更新標籤（名稱）"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtY3VzdG9tLXRhZw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3148,7 +3148,7 @@
           "message": "要指派標籤的資源唯一 UUID"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.SW5zdGFudGx5.action.YXNzaWduLWN1c3RvbS10YWc.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "檢索按日期分組的收件匣投放分析統計資料。"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "分析日期範圍篩選條件的開始日期"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zdGFudGx5.action.Z2V0LWlwLWFuYWx5dGljcy1zdGF0cy1ieS1kYXRl.option.ZW5kX2RhdGU.short_desc": {
@@ -3736,7 +3736,7 @@
           "message": "要指派給工作區成員的角色"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "工作區成員的名字"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zdGFudGx5.action.Y3JlYXRlLXdvcmtzcGFjZS1tZW1iZXI.option.bGFzdF9uYW1l.short_desc": {
@@ -3820,7 +3820,7 @@
           "message": "工作區成員的新角色"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -3832,7 +3832,7 @@
           "message": "工作區成員的新名字"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.SW5zdGFudGx5.action.cGF0Y2gtd29ya3NwYWNlLW1lbWJlcg.option.bGFzdF9uYW1l.short_desc": {
@@ -4024,7 +4024,7 @@
           "message": "依執行的操作篩選稽核日誌"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -4036,7 +4036,7 @@
           "message": "依受影響的資源類型篩選稽核日誌"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -4048,7 +4048,7 @@
           "message": "篩選此日期之後的稽核日誌（含）"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "結束日期"
         },
         "app.SW5zdGFudGx5.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kX2RhdGU.short_desc": {

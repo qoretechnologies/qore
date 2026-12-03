@@ -196,6 +196,8 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Tag name",
+            (new InsightlyTagDataType()).getFields(){"TAG_NAME"}.getDisplayName());
         InsightlyDataProvider::InsightlyContactDataType contact_type();
         hash<auto> fields = contact_type.getFields();
         assertEq(True, fields.hasKey("CONTACT_ID"), "contact type has CONTACT_ID field");

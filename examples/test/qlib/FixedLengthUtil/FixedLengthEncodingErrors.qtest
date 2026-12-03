@@ -103,6 +103,8 @@ public class FixedLengthEncodingErrorsTest inherits QUnit::Test {
     }
 
     private metadataTest() {
+        assertEq("Date format",
+            FixedLengthUtil::FixedLengthReadDataProvider::ConstructorOptions{"date_format"}.display_name);
         hash<DataProviderOptionInfo> info = FixedLengthReadDataProvider::ConstructorOptions.encoding_errors;
         assertEq("raise", info.default_value);
         assertEq(("raise", "latin1", "keep"), map $1.value, info.allowed_values);

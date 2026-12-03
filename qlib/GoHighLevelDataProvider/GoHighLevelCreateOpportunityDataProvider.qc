@@ -72,7 +72,7 @@ public class GoHighLevelCreateOpportunityRequestDataType inherits HashDataType {
             },
             "assignedTo": {
                 "type": StringOrNothingType,
-                "display_name": "Assigned To",
+                "display_name": "Assigned to",
                 "short_desc": "User ID to assign to",
                 "desc": "User ID to assign to",
             },

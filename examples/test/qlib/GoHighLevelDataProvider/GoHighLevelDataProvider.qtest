@@ -449,6 +449,9 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Due date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("GoHighLevel", "create-task")
+                .options{"dueDate"}.display_name);
         checkJson();
         # Test contact data type
         GoHighLevelDataProvider::GoHighLevelContactDataType contactType();

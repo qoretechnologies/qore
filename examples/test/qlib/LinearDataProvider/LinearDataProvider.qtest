@@ -504,6 +504,9 @@ public class LinearDataProviderTest inherits QUnit::Test {
 
     #! Action catalog tests - verify action registrations have proper options
     actionCatalogTests() {
+        assertEq("Start date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Linear", "create-project")
+                .options{"startDate"}.display_name);
         checkJson();
         # Verify Linear app is registered
         *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp("Linear");

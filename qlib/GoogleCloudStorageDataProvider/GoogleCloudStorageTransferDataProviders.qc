@@ -55,7 +55,7 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "example_value": "reports/2026/q1.csv",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "The MIME type to store",
                 "desc": "The MIME type to store the object with.  When omitted the file's MIME type is "
                     "used; if that is unset or `auto`, it is derived from the object name, falling "
@@ -108,7 +108,7 @@ public class GoogleCloudStorageUploadObjectRequestDataType inherits HashDataType
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "custom_time": {
-                "display_name": "Custom Time",
+                "display_name": "Custom time",
                 "short_desc": "The user-specified timestamp to store",
                 "desc": "A user-specified date and time on the object, usable in lifecycle rules",
                 "type": DateOrNothingType,

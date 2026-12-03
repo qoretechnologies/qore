@@ -688,7 +688,7 @@
           "message": "高等推理工作量"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -748,7 +748,7 @@
           "message": "具有日期範圍、來源和引用選項的網路搜尋整合設定"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "起始日期"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -844,7 +844,7 @@
           "message": "用於網路搜尋的特定來源"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "至日期"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "高等推理工作量"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "具有日期範圍、來源和引用選項的網路搜尋整合設定"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "起始日期"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "用於網路搜尋的特定來源"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "至日期"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -1912,7 +1912,7 @@
           "message": "回應中可產生的最大權杖數，包含輸出與推理權杖"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "先前回應 ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "網路搜尋整合的設定"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "起始日期"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -2392,7 +2392,7 @@
           "message": "用於網路搜尋的特定來源"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "至日期"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -2836,7 +2836,7 @@
           "message": "回應中可產生的最大權杖數，包含輸出與推理權杖"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "先前回應 ID"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -3220,7 +3220,7 @@
           "message": "網路搜尋整合的設定"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "起始日期"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -3316,7 +3316,7 @@
           "message": "用於網路搜尋的特定來源"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "至日期"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "回應中可產生的最大權杖數，包含輸出與推理權杖"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "先前回應 ID"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -4144,7 +4144,7 @@
           "message": "網路搜尋整合的設定"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.display_name": {
-          "source": "From Date",
+          "source": "From date",
           "message": "起始日期"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.ZnJvbV9kYXRl.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "用於網路搜尋的特定來源"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.display_name": {
-          "source": "To Date",
+          "source": "To date",
           "message": "至日期"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.c2VhcmNoX3BhcmFtZXRlcnM.field.dG9fZGF0ZQ.short_desc": {

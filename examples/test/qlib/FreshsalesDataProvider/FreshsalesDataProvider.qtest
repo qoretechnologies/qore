@@ -187,6 +187,8 @@ public class FreshsalesDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Due date",
+            (new FreshsalesTaskDataType()).getFields(){"due_date"}.getDisplayName());
         FreshsalesDataProvider::FreshsalesContactDataType contact_type();
         hash<auto> fields = contact_type.getFields();
         assertEq(True, fields.hasKey("id"), "contact type has id field");

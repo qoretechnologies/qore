@@ -1939,7 +1939,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "The poll interval in seconds",
                 "type": AbstractDataProviderTypeMap."int",
                 "desc": "The interval in seconds between polling for files",
@@ -2023,7 +2023,7 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             },
 
             "sort_type": <DataProviderOptionInfo>{
-                "display_name": "Sort Type",
+                "display_name": "Sort type",
                 "short_desc": "Field to sort files on",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Either `name` or `date` for the data to use for sorting",

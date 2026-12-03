@@ -293,6 +293,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Created at",
+            (new MailgunRouteDataType()).getFields(){"created_at"}.getDisplayName());
         checkJson();
         # Test domain data type
         MailgunDataProvider::MailgunDomainDataType domainType();

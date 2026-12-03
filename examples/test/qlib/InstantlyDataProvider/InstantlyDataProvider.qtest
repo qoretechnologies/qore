@@ -508,6 +508,9 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions with field types and required flags
     dataTypeTests() {
+        assertEq("End date",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Instantly", "list-audit-logs")
+                .options{"end_date"}.display_name);
         checkJson();
 
         # Test account data type

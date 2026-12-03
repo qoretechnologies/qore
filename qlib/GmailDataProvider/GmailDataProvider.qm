@@ -113,7 +113,7 @@ module GmailDataProvider {
                     "example_value": "my-label1,my-label2",
                 },
                 "pageToken": <ActionOptionInfo>{
-                    "display_name": "Page Token",
+                    "display_name": "Page token",
                     "short_desc": "Page token to retrieve a specific page of results in the list",
                     "desc": "Page token to retrieve a specific page of results in the list",
                     "type": AbstractDataProviderTypeMap."string",
@@ -228,7 +228,7 @@ module GmailDataProvider {
                     "type": AbstractDataProviderTypeMap."bool",
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for matching emails in seconds",
                     "desc": "How often to check for matching emails in seconds; lower bound 30; lower numbers will "
                         "set the minimum polling period",
@@ -242,7 +242,7 @@ module GmailDataProvider {
                     "type": AbstractDataProviderTypeMap."bool",
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Sets the start date and time for matching messages",
                     "desc": "Sets the start date and time for matching messages",
                     "type": AbstractDataProviderTypeMap."date",
@@ -310,7 +310,7 @@ module GmailDataProvider {
                     "default_value": True,
                 },
                 "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll Interval",
+                    "display_name": "Poll interval",
                     "short_desc": "How often to check for matching emails in seconds",
                     "desc": "How often to check for matching emails in seconds; lower bound 30; lower numbers will "
                         "set the minimum polling period",
@@ -318,7 +318,7 @@ module GmailDataProvider {
                     "default_value": 120,
                 },
                 "start_date": <ActionOptionInfo>{
-                    "display_name": "Start Date",
+                    "display_name": "Start date",
                     "short_desc": "Sets the start date and time for matching messages",
                     "desc": "Sets the start date and time for matching messages",
                     "type": AbstractDataProviderTypeMap."date",
@@ -608,7 +608,7 @@ module GmailDataProvider {
                     "example_value": False,
                 },
                 "pageToken": <ActionOptionInfo>{
-                    "display_name": "Page Token",
+                    "display_name": "Page token",
                     "short_desc": "Page token to retrieve a specific page of results in the list",
                     "desc": "Page token to retrieve a specific page of results in the list",
                     "type": AbstractDataProviderTypeMap."string",

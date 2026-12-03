@@ -48,7 +48,7 @@ public class InstantlyEmailDataType inherits HashDataType {
                 "desc": "The body content of the email",
             },
             "from_address_email": {
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Sender email",
                 "type": StringOrNothingType,
                 "desc": "The sender email address",
@@ -96,7 +96,7 @@ public class InstantlyEmailDataType inherits HashDataType {
                 "desc": "Whether the email has been read",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the email was created",

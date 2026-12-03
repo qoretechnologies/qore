@@ -376,7 +376,7 @@
           "message": "Dateien abgleichen, deren Name diesen Text enthält"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Dateien im Papierkorb einbeziehen; standardmäßig ausgeschlossen"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Benutzerdefinierte Abfrage"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Ein unverarbeiteter Drive-Abfrageausdruck, der anstelle der anderen Matching-Optionen verwendet wird, falls festgelegt; siehe die Drive-API-Dokumentation `files.list` zur Syntax"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Dateien auf geteilten Ablagen (ehemals „Team Drives“) in die Ergebnisse einbeziehen.\n\nOhne dies deckt eine Auflistung nur das benutzereigene `My Drive` ab, sodass Inhalte von geteilten Ablagen selbst für ein Konto mit Zugriff unsichtbar sind"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Die maximale Anzahl an Dateien, die pro Seite zurückgegeben werden sollen; die Drive-API begrenzt dies auf maximal `1000`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "Die Drive-Kennung des Ordners; falls nicht festgelegt, wird das `My Drive`-Stammverzeichnis des Benutzers verwendet"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Jeder mit dem Link, ohne Anmeldung; **dadurch wird die Datei öffentlich zugänglich**"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "E-Mail-Adresse"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Listet die geteilten Ablagen (ehemals „Team Drives“) auf, bei denen das Konto Mitglied ist.\n\nEin Unternehmenskonto speichert die meisten Inhalte auf geteilten Ablagen statt im `My Drive` einer einzelnen Person; so wird die Ablage ermittelt, in der gearbeitet werden soll. Übergeben Sie die `id` einer Ablage als `drive_id` an `list-files`, um darin zu arbeiten."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Die maximale Anzahl an geteilten Ablagen, die pro Seite zurückgegeben werden sollen; die Drive-API begrenzt dies auf maximal `100`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Dateien abgleichen, deren Name diesen Text enthält"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-Typ"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Dateien im Papierkorb einbeziehen; standardmäßig ausgeschlossen"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Benutzerdefinierte Abfrage"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Ein unverarbeiteter Drive-Abfrageausdruck, der anstelle der anderen Matching-Optionen verwendet wird, falls festgelegt; siehe die Drive-API-Dokumentation `files.list` zur Syntax"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Dateien auf geteilten Ablagen in die Ergebnisse einbeziehen"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Wird ausgelöst, wenn eine Datei in der überwachten Ablage erstellt wird.\n\nVerwendet den eigenen Änderungs-Feed von Drive, sodass der Abfrageaufwand nicht mit der Größe der Ablage wächst.\n\nEine Datei, die bereits existierte und lediglich bearbeitet wurde, wird **nicht** gemeldet, ebenso wenig wie ein Ordner; verwenden Sie dafür `new-folder`. Legen Sie `folder_id` fest, um nur Dateien zu melden, die direkt in einem Ordner erstellt wurden, oder `drive_id`, um eine geteilte Ablage anstelle von `My Drive` zu überwachen."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Wird ausgelöst, wenn ein Ordner in der überwachten Ablage erstellt wird.\n\nVerwendet den eigenen Änderungs-Feed von Drive, sodass der Abfrageaufwand nicht mit der Größe der Ablage wächst.\n\nEin Ordner, der bereits existierte und lediglich umbenannt oder verschoben wurde, wird **nicht** gemeldet. Legen Sie `folder_id` fest, um nur Ordner zu melden, die direkt in einem Ordner erstellt wurden, oder `drive_id`, um eine geteilte Ablage anstelle von `My Drive` zu überwachen."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {

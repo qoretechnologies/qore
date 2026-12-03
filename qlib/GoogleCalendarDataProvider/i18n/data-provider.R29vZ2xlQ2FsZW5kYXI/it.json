@@ -496,7 +496,7 @@
           "message": "Il calendario di cui elencare gli eventi"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Ora di inizio"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Limite inferiore (esclusivo) per l'ora di fine di un evento; vengono restituiti solo gli eventi che terminano dopo questo orario. Per impostazione predefinita non viene applicato alcun filtro sull'ora di fine"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Ora di fine"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Se `True`, gli eventi ricorrenti vengono espansi nelle singole istanze e vengono restituiti solo gli eventi singoli e le istanze degli eventi ricorrenti, ma non gli eventi ricorrenti sottostanti. Se `False`, ogni evento ricorrente viene restituito una sola volta con la sua regola di ricorrenza anziché con le sue istanze. Deve essere `True` per ordinare il risultato per ora di inizio"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordina per"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Termini di ricerca a testo libero per trovare gli eventi che corrispondono a questi termini nei campi `summary`, `description` e `location`, nei nomi visualizzati e negli indirizzi e-mail di partecipanti e organizzatori e nelle proprietà della sede di lavoro"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token di pagina"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Token che specifica quale pagina di risultati restituire; usare il valore `nextPageToken` della risposta precedente per recuperare la pagina successiva"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Mostra eliminati"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Il numero massimo di voci dell'elenco dei calendari da restituire in una pagina di risultati; le pagine incomplete si riconoscono da un campo `nextPageToken` non vuoto nella risposta. Il valore predefinito è `100`; la dimensione della pagina non può mai essere superiore a `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token di pagina"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {
