@@ -34924,6 +34924,89 @@ static QoreValue f_dbg_ir_local_assignment(const QoreListNode* params, RuntimeCo
     return rv.release();
 }
 
+//! lowers a user function to IR and returns the dataflow of the locals proven assigned with which the optimizer
+//! refined the facts of the loads of its local ints, floats and bools (qore_ir_refine_local_value_facts()), for the
+//! tests of the dataflow and of its scaling (qore#8353)
+/** @param code a call reference to a user function, method or closure with one variant, which is lowered to a new IR
+    function that is not cached or published (the variant's own IR, if any, is left as it is)
+
+    @return a hash with the keys:
+    - \c loads: a list with a hash for each load of a native scalar local (an int, float or bool local that is not a
+      reference or closure-bound) in the order of the blocks and their instructions, with the keys \c name (the name
+      of the local, \c "?" if it has none) and \c assigned (True if the dataflow proves the local assigned at the load; a load that the
+      fixed-aggregate scalar replacement forwarded keeps native facts even where it does not)
+    - \c complete: False if the dataflow was cancelled
+    - \c work_units: the steps of the dataflow (QoreIRLocalValueFactsAnalysis::work_units)
+    - \c locals: the number of native scalar locals of the dataflow
+    - \c blocks: the number of blocks of the IR when the dataflow ran
+    - \c instructions: the number of instructions of the IR when the dataflow ran
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR; the optimizer did not refine the facts of its loads (in a build
+    without DEBUG, or with \c QORE_DISABLE_IR_LOCAL_VALUE_FACTS set)
+*/
+static QoreValue f_dbg_ir_local_value_facts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb || !uvb->getStatementBlock()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_value_facts() requires a call reference to a user "
+            "function, method or closure with one variant");
+        return QoreValue();
+    }
+    // the dataflows of the functions that the lowering optimizes on this thread
+    std::vector<QoreIRLocalValueFactsAnalysis> captured;
+    std::unique_ptr<QoreIRFunction> ir;
+    // a name that no other IR function has
+    static std::atomic<uint64_t> lowering_count{0};
+    std::string unique_name = std::string(qf->getName()) + "@dbg_ir_local_value_facts_"
+        + std::to_string(lowering_count.fetch_add(1));
+    {
+        struct CaptureHelper {
+            CaptureHelper(std::vector<QoreIRLocalValueFactsAnalysis>& captured) {
+                qore_ir_capture_local_value_facts(&captured);
+            }
+            ~CaptureHelper() {
+                qore_ir_capture_local_value_facts(nullptr);
+            }
+        } capture_helper(captured);
+        // a new lowering, which the variant's IR, if any, does not depend on
+        ir.reset(uvb->dbgLowerUncachedIR(qf->getName(), unique_name));
+    }
+    // the dataflow of the new IR function: an IR function that the lowering created and freed before it may have had
+    // the same address, but not the same name
+    const QoreIRLocalValueFactsAnalysis* analysis = nullptr;
+    for (const QoreIRLocalValueFactsAnalysis& entry : captured) {
+        if (ir && entry.func == ir.get() && entry.name == unique_name) {
+            analysis = &entry;
+        }
+    }
+    if (!analysis) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_value_facts(): the function could not be lowered "
+            "to IR, or the optimizer did not refine the facts of its loads (a build without DEBUG, or "
+            "QORE_DISABLE_IR_LOCAL_VALUE_FACTS set)");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreListNode> loads(new QoreListNode(autoHashTypeInfo), xsink);
+    for (const auto& [local, assigned] : analysis->loads) {
+        ReferenceHolder<QoreHashNode> load(new QoreHashNode(autoTypeInfo), xsink);
+        const char* name = local ? local->getName() : nullptr;
+        load->setKeyValue("name", new QoreStringNode(name ? name : "?"), xsink);
+        load->setKeyValue("assigned", assigned, xsink);
+        loads->push(load.release(), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("loads", loads.release(), xsink);
+    rv->setKeyValue("complete", analysis->complete, xsink);
+    rv->setKeyValue("work_units", static_cast<int64>(analysis->work_units), xsink);
+    rv->setKeyValue("locals", static_cast<int64>(analysis->locals), xsink);
+    rv->setKeyValue("blocks", static_cast<int64>(analysis->blocks), xsink);
+    rv->setKeyValue("instructions", static_cast<int64>(analysis->instructions), xsink);
+    return rv.release();
+}
+
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
 //! runs, so that a test can call the function while it has none (qore#6317)
 /** @param code a call reference to a user function with one variant
@@ -42970,6 +43053,8 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_ir_returns_pass_through_without_thread_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_ir_local_assignment", f_dbg_ir_local_assignment, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_ir_local_value_facts", f_dbg_ir_local_value_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");

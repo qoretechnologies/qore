@@ -552,6 +552,35 @@ struct QoreIRLocalAssignment {
 DLLLOCAL QoreIRLocalAssignment qore_ir_analyze_local_assignment(
     const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned);
 
+//! The dataflow of the locals proven assigned with which qore_ir_optimize() refines the facts of the loads of a
+//! function's local ints, floats and bools (see qore_ir_capture_local_value_facts())
+struct QoreIRLocalValueFactsAnalysis {
+    //! the function of the dataflow
+    const QoreIRFunction* func = nullptr;
+    //! the (unique) name of the function of the dataflow
+    std::string name;
+    //! the loads (LoadLocal) of the native scalar locals (int, float and bool locals that are not references or
+    //! closure-bound), in the order of the blocks and their instructions: the local of each with whether it is proven
+    //! assigned there
+    std::vector<std::pair<const LocalVar*, bool>> loads;
+    //! the number of native scalar locals of the dataflow
+    size_t locals = 0;
+    //! the number of blocks of the function when the dataflow ran
+    size_t blocks = 0;
+    //! the number of instructions of the function when the dataflow ran
+    size_t instructions = 0;
+    //! false if the dataflow was cancelled: \a loads holds only the loads before the point of cancellation
+    bool complete = false;
+    //! the steps of the dataflow: the instructions that it visited and the words of the sets of locals that it
+    //! processed, for the tests of its scaling (qore#8353)
+    size_t work_units = 0;
+};
+
+//! While \a capture is not null, qore_ir_optimize() appends the dataflow of the locals proven assigned of each
+//! function that it optimizes on the calling thread to it; a debug-build hook for the tests of the dataflow and of
+//! its scaling (does nothing without DEBUG)
+DLLLOCAL void qore_ir_capture_local_value_facts(std::vector<QoreIRLocalValueFactsAnalysis>* capture);
+
 //! Run conservative, semantics-preserving optimizations on a lowered function.
 //! @param func function to optimize in place
 //! @param stats optional output statistics
