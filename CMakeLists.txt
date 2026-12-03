@@ -3533,6 +3533,11 @@ if (QORE_QCC_TEST_HOOKS)
     target_compile_definitions(qcc PRIVATE QORE_QCC_TEST_HOOKS=1)
 endif()
 add_dependencies(qcc qore-aot-link-config)
+# position-independent as the objects of the qore executable (see above), so that qcc, which loads binary modules
+# too, has no copy relocations of the data of the libraries, and modules are isolated in it (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qcc PRIVATE -fPIC)
+endif()
 target_include_directories(qcc PRIVATE ${ZSTD_INCLUDE_DIRS} ${ZSTD_INCLUDE_DIR})
 target_link_libraries(qcc libqore ${ZLIB_LIBRARIES} ${QORE_ZSTD_LIBS} ${CMAKE_DL_LIBS})
 target_compile_definitions(qcc PRIVATE
