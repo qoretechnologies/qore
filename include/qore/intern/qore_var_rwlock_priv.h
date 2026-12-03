@@ -51,7 +51,7 @@
     still holds the lvalue locks that it held in the parent, which are not initialized again; the QoreRWLock locks that
     the fork handlers hold and initialize again in the child are not counted.
 */
-DLLLOCAL extern thread_local int qore_lvalue_write_locks_held;
+DLLLOCAL extern thread_local constinit int qore_lvalue_write_locks_held;
 #endif
 
 //! Read-write lock with a read path that takes no lock at all

@@ -16873,7 +16873,7 @@ void MethodVariantBase::parseResolveAbstractSignature() {
     asig_remade = true;
 }
 
-thread_local const QoreLexicalMethodRegistrationHelper* QoreLexicalMethodRegistrationHelper::active = nullptr;
+thread_local constinit const QoreLexicalMethodRegistrationHelper* QoreLexicalMethodRegistrationHelper::active = nullptr;
 
 QoreLexicalMethodRegistrationHelper::QoreLexicalMethodRegistrationHelper(const Entry* entries, size_t count)
         : entries(entries), count(count), previous(active) {

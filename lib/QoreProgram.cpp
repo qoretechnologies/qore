@@ -1148,7 +1148,8 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
     return cr;
 }
 
-thread_local const qore_program_private::CallerCreationRestrictions* qore_program_private::precomputed_cr = nullptr;
+thread_local constinit const qore_program_private::CallerCreationRestrictions*
+    qore_program_private::precomputed_cr = nullptr;
 
 int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     QoreParseOptions restrictions;
@@ -1327,7 +1328,7 @@ std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
 std::atomic<qore_program_private_base::dbg_record_hook_t> qore_program_private_base::dbg_record_hook{nullptr};
 #endif
 
-thread_local QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
+thread_local constinit QoreForkCountedHold* QoreForkCountedHold::top = nullptr;
 
 namespace {
 class QoreProgramTeardownScope;
@@ -2875,7 +2876,7 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
 }
 
 // see InheritAllUserCodeHelper
-thread_local bool q_inherit_all_user_code = false;
+thread_local constinit bool q_inherit_all_user_code = false;
 
 namespace {
 //! a copy of the external data of a Program made by the current thread in copyExternalData()

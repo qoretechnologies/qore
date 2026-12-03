@@ -862,7 +862,7 @@ class RuntimeConfig;
     variant committed at parse time is known to match the types of its arguments.  It reads and clears the flag, so
     that the calls that the variant makes are checked.
 */
-DLLLOCAL extern thread_local bool qore_dbg_runtime_chosen_variant;
+DLLLOCAL extern thread_local constinit bool qore_dbg_runtime_chosen_variant;
 
 class QoreDbgRuntimeChosenVariantHelper {
 public:

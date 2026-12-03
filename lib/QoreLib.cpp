@@ -615,7 +615,7 @@ bool qore_has_thread_stack_error(const ExceptionSink& xsink) {
 }
 
 #ifndef NDEBUG
-thread_local const AbstractQoreNode* qore_parse_init_entry = nullptr;
+thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 #endif
 
 namespace {
@@ -1174,7 +1174,7 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
     return qore_sprintf_intern(xsink, *fmt, arg_list, arg_offset, field, last_arg, ignore_broken_sprintf);
 }
 
-thread_local QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+thread_local constinit QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
 
 QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
     if (entered) {

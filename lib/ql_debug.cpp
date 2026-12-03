@@ -43338,7 +43338,7 @@ static QoreValue f_dbg_http_concurrent_closes(const QoreListNode* params, Runtim
     return dbg_http_concurrent_closes.load(std::memory_order_relaxed);
 }
 
-thread_local int qore_dbg_async_action_locks_held = 0;
+thread_local constinit int qore_dbg_async_action_locks_held = 0;
 
 //! returns the number of locks of completion actions of the asynchronous I/O API that the calling thread holds
 /** Called by user code that a completion action can run (the destructor of a user EventNotifier class that it

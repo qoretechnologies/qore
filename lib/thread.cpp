@@ -280,8 +280,8 @@ QoreCounter tp_thread_counter;
 
 // the counts that the current thread adds to thread_counter and tp_thread_counter: a child process created with fork()
 // by this thread keeps only these, since the other threads do not exist in the child
-thread_local int qore_thread_counter_share = 0;
-thread_local int qore_tp_thread_counter_share = 0;
+thread_local constinit int qore_thread_counter_share = 0;
+thread_local constinit int qore_tp_thread_counter_share = 0;
 
 ThreadCleanupList tclist;
 
@@ -8742,9 +8742,9 @@ std::atomic<bool> module_cleanup_abandoned{false};
 
 //! the work of the module cleanup that the current thread runs and that the cleanup counts: the owner of the
 //! dispatcher item, if any (see QoreModuleCleanupCountedWorkScope)
-thread_local const std::string* qore_module_cleanup_counted_owner = nullptr;
+thread_local constinit const std::string* qore_module_cleanup_counted_owner = nullptr;
 //! true while the current thread runs a dispatcher item that the module cleanup counts
-thread_local bool qore_module_cleanup_counted_item_running = false;
+thread_local constinit bool qore_module_cleanup_counted_item_running = false;
 
 int qore_set_module_cleanup_handover_grace(int64 grace_ms) {
     if (grace_ms < 0) {
@@ -9258,7 +9258,7 @@ uint64_t qore_module_entry_refusals() {
     return td ? td->module_entry_refusals : 0;
 }
 
-thread_local bool qore_module_cleanup_task_running = false;
+thread_local constinit bool qore_module_cleanup_task_running = false;
 
 bool qore_module_cleanup_handed_over_work() {
     if (module_programs_closed_tid.load(std::memory_order_seq_cst) < 0) {
@@ -21441,7 +21441,7 @@ int q_remove_thread_local_data(int key, q_user_tld& data, bool run_destructor) {
 // --- Thread Cancellation API ---
 
 #ifdef DEBUG
-thread_local std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
+thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish = nullptr;
 #endif
 
 //! returns true if a cancellation request with the given scope applies to the code of a background thread's Program
@@ -22266,8 +22266,8 @@ void QoreThreadList::wakeCondWaiter(int tid, bool limit) {
 
 #ifndef NDEBUG
 namespace qore_fast_route_guard {
-    thread_local int depth = 0;
-    thread_local int* probe = nullptr;
+    thread_local constinit int depth = 0;
+    thread_local constinit int* probe = nullptr;
 
     void violation(const char* where) {
         if (probe) {

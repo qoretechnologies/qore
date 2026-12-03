@@ -2336,7 +2336,7 @@ void qore_dbg_sandbox_seen_clear(bool exempt) {
 #endif
 
 #ifdef DEBUG
-thread_local void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
+thread_local constinit void (*qore_sandbox_interrupt_request_hook)(QoreSandboxManager* sm) = nullptr;
 #endif
 
 void QoreSandboxManager::requestInterrupt() {

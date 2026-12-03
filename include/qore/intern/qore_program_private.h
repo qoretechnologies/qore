@@ -2708,7 +2708,7 @@ private:
     //! the next hold of the thread
     QoreForkCountedHold* next = nullptr;
     //! the last hold of the thread
-    DLLLOCAL static thread_local QoreForkCountedHold* top;
+    DLLLOCAL static thread_local constinit QoreForkCountedHold* top;
 
     QoreForkCountedHold(const QoreForkCountedHold&) = delete;
     QoreForkCountedHold& operator=(const QoreForkCountedHold&) = delete;
@@ -3049,7 +3049,7 @@ public:
 
     //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
     //! used yet, or nullptr
-    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+    DLLLOCAL static thread_local constinit const CallerCreationRestrictions* precomputed_cr;
 
     //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
     /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
