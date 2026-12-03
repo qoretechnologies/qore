@@ -66,6 +66,8 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
 
         #! the execution modes of the children
         const ExecModes = ("ast", "ir", "jit", "tiered");
+        #! the environment variable that makes HttpServerHandlerPoolOutlivesController.qtest run its cases itself
+        const ChildEnv = "QORE_TEST_POOL_OUTLIVES_CONTROLLER_CHILD";
 
         #! the report of an unhandled exception in the own thread of a ThreadPool, which runs no Qore code
         const PoolThreadReport = " at <builtin>:-1 \\(Qore builtin code\\)$";
@@ -91,8 +93,9 @@ class HttpServerHandlerPoolDeletedControllerTaskTest inherits QUnit::Test {
         foreach string mode in (ExecModes) {
             TmpFile err("qore-handler-pool-deleted-controller-", ".err");
             int rc;
-            string out = backquote(sprintf("%s --enable-debug --exec-mode=%s %s --include='%s' 2>%s", qore_bin, mode,
-                script, test_case, err.path), \rc);
+            # the variable makes the test run its cases itself, instead of in a child process of its own
+            string out = backquote(sprintf("%s=1 %s --enable-debug --exec-mode=%s %s --include='%s' 2>%s",
+                ChildEnv, qore_bin, mode, script, test_case, err.path), \rc);
             string err_text = ReadOnlyFile::readTextFile(err.path) ?? "";
             assertEq(0, rc, sprintf("%s: the child succeeds: %s%s", mode, out, err_text));
             assertRegex("Ran [0-9]+ test cases, 1 succeeded, [0-9]+ skipped", out,
