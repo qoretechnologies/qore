@@ -8,7 +8,7 @@
           "message": "ZeyOS 인스턴스의 REST API에 연결합니다"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
+          "source": "ZeyOS connection",
           "message": "ZeyOS 연결"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.desc": {

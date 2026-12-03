@@ -8,7 +8,7 @@
           "message": "Połączenie z lokalnym środowiskiem uruchomieniowym [Ollama](https://ollama.com) obsługującym otwarte modele językowe z lokalnego komputera.\n\nOllama działa domyślnie lokalnie pod adresem `http://localhost:11434`. Dla lokalnych wdrożeń nie wymagana jest autoryzacja; podaj `apikey` tylko w przypadku wdrożeń Ollama Cloud lub wdrożeń z odwrotnym serwerem proxy.\n\nPołączenie używa schematu `ollama://` dla zwykłego HTTP i `ollamas://` dla serwerów zabezpieczonych przez TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Połączenie lokalne z LLM Ollama"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

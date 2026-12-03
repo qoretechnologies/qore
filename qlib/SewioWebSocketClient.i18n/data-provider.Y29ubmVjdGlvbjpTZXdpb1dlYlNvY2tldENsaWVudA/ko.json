@@ -8,7 +8,7 @@
           "message": "Sewio 웹소켓 서비스에 연결합니다"
         },
         "connection.U2V3aW9XZWJTb2NrZXRDbGllbnQ.scheme.U2V3aW9XZWJTb2NrZXRDb25uZWN0aW9u.display_name": {
-          "source": "Sewio WebSocket Connection",
+          "source": "Sewio WebSocket connection",
           "message": "Sewio 웹소켓 연결"
         },
         "connection.U2V3aW9XZWJTb2NrZXRDbGllbnQ.scheme.U2V3aW9XZWJTb2NrZXRDb25uZWN0aW9u.option.YXBpa2V5.desc": {

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
-          "message": "Ollama Local LLM Connection"
+          "source": "Ollama local LLM connection",
+          "message": "Ollama local LLM connection"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a local Ollama runtime",

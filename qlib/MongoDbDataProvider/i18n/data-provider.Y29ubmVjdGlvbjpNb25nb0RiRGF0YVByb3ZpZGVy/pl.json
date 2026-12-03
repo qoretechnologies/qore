@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem [MongoDB](https://www.mongodb.com) lub klastrem [MongoDB Atlas](https://www.mongodb.com/atlas), do przechowywania, pobierania, agregowania dokumentów oraz wyszukiwania wektorowego w Atlas.\n\nUżyj adresu URL `mongodb://` dla serwera lub zestawu replik, których hosty są znane, oraz adresu URL `mongodb+srv://` dla Atlas, gdzie hosty są odkrywane przez DNS, a TLS jest domyślne. Adres połączenia Atlas ma postać `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nDane uwierzytelniające podaj jako opcje `username` i `password`, a nie w adresie URL: są one przechowywane jako opcje połączenia — hasło jako hasło — i kodowane w formacie URL podczas tworzenia klienta, więc hasło zawierające `@`, `:` lub `/` działa bez konieczności kodowania przez wywołującego."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Połączenie z MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

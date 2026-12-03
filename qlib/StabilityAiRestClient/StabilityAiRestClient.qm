@@ -345,7 +345,7 @@ public class StabilityAiRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("StabilityAiRestClient",
             "StabilityAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Stability AI Connection",
+            "display_name": "Stability AI connection",
             "short_desc": "Authenticated access to Stability AI media services",
             "desc": "A connection to the [Stability AI](https://stability.ai) "
                 "REST API for image generation and editing, audio, and 3D assets.\n\n"

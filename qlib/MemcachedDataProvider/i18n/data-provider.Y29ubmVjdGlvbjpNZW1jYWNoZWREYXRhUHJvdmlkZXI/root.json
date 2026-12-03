@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.display_name": {
-          "source": "Memcached Connection",
-          "message": "Memcached Connection"
+          "source": "Memcached connection",
+          "message": "Memcached connection"
         },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.short_desc": {
           "source": "Connection to a memcached server",

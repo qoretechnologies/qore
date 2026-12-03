@@ -8,7 +8,7 @@
           "message": "Spojenie s [Stability AI](https://stability.ai) REST rozhraním pre generovanie a úpravu obrázkov, zvuk a 3D objekty.\n\nVyžaduje API kľúč pre overenie typu Bearer. Získajte svoj API kľúč z [dashboardu Stability AI](https://platform.stability.ai)."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Spojenie Stability AI"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

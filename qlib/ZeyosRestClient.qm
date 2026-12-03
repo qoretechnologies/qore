@@ -289,7 +289,7 @@ public class ZeyosRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ZeyosRestClient",
             "ZeyosRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ZeyOS Connection",
+            "display_name": "ZeyOS connection",
             "short_desc": "A connection to a ZeyOS instance with the REST API",
             "desc": "A connection to a ZeyOS instance with the REST API",
             "cls": Class::forName("ZeyosRestConnection"),

@@ -6920,7 +6920,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WebSocketClient",
             "WebSocketConnectionObject", "en", <ConnectionSchemeInfo>{
-            "display_name": "WebSocket Connection",
+            "display_name": "WebSocket connection",
             "short_desc": "A connection to a WebSocket server service",
             "desc": "A connection to a WebSocket server service",
             "cls": Class::forName("WebSocketConnectionObject"),

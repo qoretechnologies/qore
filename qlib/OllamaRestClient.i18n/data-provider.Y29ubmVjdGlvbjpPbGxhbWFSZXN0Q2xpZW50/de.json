@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einer lokalen [Ollama](https://ollama.com) Laufzeit, die offene Gewichts-LLMs von der lokalen Maschine bereitstellt.\n\nOllama läuft standardmäßig lokal unter `http://localhost:11434`. Für lokale Bereitstellungen ist keine Authentifizierung erforderlich; übergeben Sie nur ein `apikey` für gehostete Ollama Cloud- oder umgeleitete Bereitstellungen.\n\nDie Verbindung verwendet das `ollama://`-Protokoll für reinen HTTP und `ollamas://` für Server hinter TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Ollama Lokale LLM-Verbindung"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {

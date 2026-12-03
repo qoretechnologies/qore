@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires yaml
+%requires ConnectionProvider
 %requires QUnit
 %requires HttpServer
 %requires Logger
@@ -289,6 +290,10 @@ public class YamlRpcClientIoTest inherits QUnit::Test {
     }
 
     testConnectionSchemeInfo() {
+        foreach string scheme in ("yamlrpcio", "yamlrpcios") {
+            assertEq("YAML-RPC (async I/O) connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         hash<ConnectionSchemeInfo> scheme_info = YamlRpcIoConnection::ConnectionScheme;
 
         assertTrue(exists scheme_info.display_name, "should have display_name");

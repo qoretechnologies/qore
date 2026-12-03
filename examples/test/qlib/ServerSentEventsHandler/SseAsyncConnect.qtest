@@ -177,6 +177,10 @@ public class SseAsyncConnectTest inherits QUnit::Test {
     }
 
     connectionPollingApiTest() {
+        foreach string scheme in ("sse", "sses") {
+            assertEq("ServerSentEvent connection",
+                ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme).display_name);
+        }
         # test via ServerSentEventConnection
         ServerSentEventConnection conn("test-sse", "test SSE connection",
             "sse://127.0.0.1:" + port);
