@@ -70,7 +70,15 @@ public class DgcCollectHandoffRaceTest inherits QUnit::Test {
         second.push(obj);
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     lifetimeTest() {
+        requireGc();
         Queue first();
         Queue second();
         DgcCollectHandoffRaceTest::makeCycle(first, second);

@@ -155,8 +155,16 @@ public class DgcConcurrentRefsTest inherits QUnit::Test {
             "each object is destroyed exactly once, after the last call");
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Every thread builds two-object cycles and drops them, while the other threads do the same
     concurrentCycles() {
+        requireGc();
         int before = Counted::destroyed.getCount();
         Counter done(Threads);
         for (int i = 0; i < Threads; ++i) {

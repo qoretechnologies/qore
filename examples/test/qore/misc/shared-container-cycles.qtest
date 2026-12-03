@@ -146,7 +146,15 @@ class SharedContainerCycleTest inherits QUnit::Test {
         return w;
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     private sharedHashTest() {
+        requireGc();
         Counted::reset();
         {
             Wrapper w = makeSharedHash();
@@ -179,6 +187,7 @@ class SharedContainerCycleTest inherits QUnit::Test {
     }
 
     private sharedListTest() {
+        requireGc();
         Counted::reset();
         {
             Wrapper w = makeSharedList();
@@ -211,6 +220,7 @@ class SharedContainerCycleTest inherits QUnit::Test {
     }
 
     private nestedContainerTest() {
+        requireGc();
         Counted::reset();
         {
             Wrapper w = makeNested();
@@ -221,6 +231,7 @@ class SharedContainerCycleTest inherits QUnit::Test {
     #! A container holds one reference per contained object however many cycle members reference the container;
     #! counting it once per edge pushes rcount past references, which asserts in debug builds
     private sharedInsideCycleTest() {
+        requireGc();
         Counted::reset();
         {
             Hub hub(); Twin one(); Twin two(); Held held(); Leaf leaf();
@@ -253,6 +264,7 @@ class SharedContainerCycleTest inherits QUnit::Test {
         what leaves the first cycle holding a snapshot that no longer describes the graph.
     */
     private blockingCycleTest() {
+        requireGc();
         Counted::reset();
         {
             Context ctx();
@@ -287,6 +299,7 @@ class SharedContainerCycleTest inherits QUnit::Test {
 
     #! Negative case: a reference that outlives the graph must still keep the cycle alive
     private externalHolderTest() {
+        requireGc();
         Counted::reset();
         Wrapper keep;
         {

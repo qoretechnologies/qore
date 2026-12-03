@@ -80,7 +80,15 @@ class SharedContainerDenseCyclesTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     denseGraphs() {
+        requireGc();
         foreach bool ownerFirst in ((True, False)) {
             foreach string shape in (Shapes) {
                 string label = sprintf("%s, %s first", shape, ownerFirst ? "owner" : "neighbors");
@@ -101,6 +109,7 @@ class SharedContainerDenseCyclesTest inherits QUnit::Test {
     }
 
     nodeReference() {
+        requireGc();
         foreach string shape in (Shapes) {
             resetCounts();
             {
@@ -119,6 +128,7 @@ class SharedContainerDenseCyclesTest inherits QUnit::Test {
     }
 
     joinedGraphs() {
+        requireGc();
         foreach string shape in (Shapes) {
             resetCounts();
             {
@@ -140,6 +150,7 @@ class SharedContainerDenseCyclesTest inherits QUnit::Test {
     }
 
     linkedGraphs() {
+        requireGc();
         foreach string shape in (Shapes) {
             resetCounts();
             {
@@ -159,6 +170,7 @@ class SharedContainerDenseCyclesTest inherits QUnit::Test {
     }
 
     concurrentChurn() {
+        requireGc();
         const int Threads = 4;
         const int Iterations = 200;
         foreach string shape in (Shapes) {

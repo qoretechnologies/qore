@@ -148,6 +148,13 @@ public class ConcurrentCycleScanTest inherits QUnit::Test {
         }
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Scans that only read the graph must not keep a scan that has to change it out of the rsection
     /** A scan that changes nothing takes the rsection of every object it enters in shared mode, so such
         scans run at the same time.  A scan that has to assign a recursive set takes the rsection to itself
@@ -155,6 +162,7 @@ public class ConcurrentCycleScanTest inherits QUnit::Test {
         stream of read-only scans cannot starve it.  Starvation shows up here as a test that never returns.
     */
     private sharedScanTest() {
+        requireGc();
         Counted::dc = 0;
         {
             Hub h(GraphSize);
@@ -180,6 +188,7 @@ public class ConcurrentCycleScanTest inherits QUnit::Test {
     }
 
     private concurrentScanTest() {
+        requireGc();
         Counted::dc = 0;
         {
             Hub h(GraphSize);

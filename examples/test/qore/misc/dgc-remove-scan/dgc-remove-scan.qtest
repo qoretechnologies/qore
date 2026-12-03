@@ -123,14 +123,23 @@ class DgcRemoveScanTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     testScanCountsInProgram() {
         if (!DgcRemoveScanChecks::have_scan_count()) {
             testSkip("scan counts require a debug build");
         }
+        requireGc();
         checkResults("in-program", ExpectedScanCounts, DgcRemoveScanChecks::get_scan_counts());
     }
 
     testCyclesInProgram() {
+        requireGc();
         checkResults("in-program", getExpectedCycleResults(), DgcRemoveScanChecks::get_cycle_results());
     }
 

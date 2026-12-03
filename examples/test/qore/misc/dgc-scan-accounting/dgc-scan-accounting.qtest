@@ -81,7 +81,15 @@ class DgcScanAccountingTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     enabled() {
+        requireGc();
         TmpDir tmp("qore-scan-accounting-");
         string base = tmp.path + DirSep + "stats";
         hash<auto> rv = runWorker(base);
@@ -97,6 +105,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
     }
 
     filePerProcess() {
+        requireGc();
         TmpDir tmp("qore-scan-accounting-");
         string base = tmp.path + DirSep + "stats";
         int pid1 = runWorker(base).pid;
@@ -107,6 +116,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
     }
 
     disabled() {
+        requireGc();
         TmpDir tmp("qore-scan-accounting-");
         hash<auto> rv = runWorker();
         assertEq({}, rv.accounting, "no accounting without QORE_SCAN_STATS");
@@ -115,6 +125,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
 
     #! more distinct scan roots than the table has rows: every scan is still counted, the excess under "<other>"
     overflow() {
+        requireGc();
         TmpDir tmp("qore-scan-accounting-");
         hash<auto> rv = runWorker(tmp.path + DirSep + "stats", "many-roots 1100");
         hash<string, int> rows = rv.accounting.AcctManyRoots;
@@ -126,6 +137,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
 
     #! a scan does not enter a current closed region, which changes the nodes it enters but not its unsealed nodes
     regions() {
+        requireGc();
         TmpDir tmp("qore-scan-accounting-");
         hash<auto> rv = runWorker(tmp.path + DirSep + "stats", "regions");
         hash<string, int> first = rv.accounting.AcctRegionFirst;
@@ -141,6 +153,7 @@ class DgcScanAccountingTest inherits QUnit::Test {
 
     #! one thread holds an object's lock; a scan in another thread that needs it waits and is reported
     scanWait() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that make the wait deterministic are only in debug builds");
         }
