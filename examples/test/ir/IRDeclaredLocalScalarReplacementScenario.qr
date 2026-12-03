@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# the scenario of IRDeclaredLocalScalarReplacement.qtest: locals declared without a value and assigned later
+
+%modern
+
+# a hash and its key declared at the function's scope and assigned in a loop (qore#8348)
+int sub rootLoop(int count, int seed) {
+    int sum = 0;
+    hash<string, int> pair;
+    string key;
+    for (int i = 0; i < count; ++i) {
+        seed = (seed * 33 + 17) & 65535;
+        pair = {"left": seed, "right": seed + 1};
+        key = seed & 1 ? "right" : "left";
+        sum += pair{key};
+    }
+    return sum;
+}
+
+# the same without a loop
+int sub rootStraight(int seed) {
+    hash<string, int> pair;
+    string key;
+    pair = {"left": seed, "right": seed + 1};
+    key = seed & 1 ? "right" : "left";
+    return pair{key};
+}
+
+# a hash declared in the loop's block and assigned in a statement of its own
+int sub blockAssigned(int count, int seed) {
+    int sum = 0;
+    for (int i = 0; i < count; ++i) {
+        seed = (seed * 33 + 17) & 65535;
+        hash<string, int> pair;
+        pair = {"left": seed, "right": seed + 1};
+        string key = seed & 1 ? "right" : "left";
+        sum += pair{key};
+    }
+    return sum;
+}
+
+# a list declared at the function's scope and assigned in a loop
+int sub rootList(int count, int seed) {
+    int sum = 0;
+    list<int> values;
+    for (int i = 0; i < count; ++i) {
+        seed = (seed * 33 + 17) & 65535;
+        values = (seed, seed + 1);
+        sum += values[seed & 1];
+    }
+    return sum;
+}
+
+# the hash is read without a value on one path: it must stay
+int sub readUnassigned(int seed) {
+    hash<string, int> pair;
+    if (seed & 1) {
+        pair = {"left": seed, "right": seed + 1};
+    }
+    return pair{"left"} ?? -1;
+}
+
+# the declaration's value is read before the assignment: it must stay
+string sub readBeforeAssigned(int seed) {
+    hash<string, int> pair;
+    string before = exists pair ? "set" : "unset";
+    pair = {"left": seed, "right": seed + 1};
+    return sprintf("%s:%d", before, pair{"right"});
+}
+
+# a declaration in a loop's block has no value at the start of each iteration
+string sub reentered(int count) {
+    list<string> seen = ();
+    for (int i = 0; i < count; ++i) {
+        hash<string, int> pair;
+        push seen, exists pair ? "set" : "unset";
+        pair = {"left": i, "right": i + 1};
+        push seen, string(pair{"right"});
+    }
+    return seen.join(",");
+}
+
+# a declaration that constructs its object is not only a declaration
+class Holder {
+    public { int value; }
+    constructor(int v) {
+        value = v;
+    }
+}
+
+int sub constructed(int v) {
+    Holder c(v);
+    return c.value;
+}
+
+# a list that a handler declares and fills in a loop with closures, on a normal exit (lowered inline) and on an exception (run as a
+# function of its own)
+string sub handlerLocal(bool fail) {
+    list<string> log;
+    try {
+        code c = sub () {
+            on_exit {
+                list<code> values;
+                for (int i = 0; i < 3; ++i) {
+                    int v = i * 10;
+                    values += int sub () { return v; };
+                }
+                log += sprintf("%y", (map $1(), values));
+            }
+            if (fail) {
+                throw "H";
+            }
+        };
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        log += ex.err;
+    }
+    return log.join(";");
+}
+
+# a top-level local that only a function uses: its declaration is its only reference in the top-level code, which
+# instantiates it
+*int shared;
+
+int sub useShared(int v) {
+    shared = v;
+    return shared + 1;
+}
+
+printf("rootLoop=%d\n", rootLoop(100, 7));
+printf("rootStraight=%d,%d\n", rootStraight(6), rootStraight(7));
+printf("blockAssigned=%d\n", blockAssigned(100, 7));
+printf("rootList=%d\n", rootList(100, 7));
+printf("readUnassigned=%d,%d\n", readUnassigned(6), readUnassigned(7));
+printf("readBeforeAssigned=%s\n", readBeforeAssigned(7));
+printf("reentered=%s\n", reentered(3));
+printf("constructed=%d\n", constructed(5));
+printf("topLevel=%d\n", useShared(4));
+printf("handlerLocal=%s,%s\n", handlerLocal(False), handlerLocal(True));

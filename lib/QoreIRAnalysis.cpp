@@ -4337,8 +4337,13 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                     "IR fixed-aggregate constant-local load analysis")) {
                 return {};
             }
-            if (access.inst->opcode == QoreIROpcode::LoadLocal
-                    && !dominates(*store, access, true)) {
+            if (access.inst->opcode != QoreIROpcode::LoadLocal || dominates(*store, access, true)) {
+                continue;
+            }
+            // a load whose value nothing uses, such as the load of a statement that only declares the local
+            // (string key;), reads no value: the store need not dominate it (qore#8348)
+            auto load_uses = access.inst->result.isValid() ? uses.find(access.inst->result.id) : uses.end();
+            if (access.inst->exception_target || (load_uses != uses.end() && !load_uses->second.empty())) {
                 valid = false;
                 break;
             }
@@ -4570,6 +4575,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
 
         const InstructionPosition* store_pos = nullptr;
         std::vector<const InstructionPosition*> load_positions;
+        // the loads whose value nothing uses, such as the load of a statement that only declares the local
+        // (hash<string, int> h;): they read no value that the replacement must give, so no store has to dominate them,
+        // and they are removed with the local's other accesses (qore#8348)
+        std::vector<const QoreIRInstruction*> unused_loads;
         std::vector<const QoreIRInstruction*> local_cleanup;
         bool invalid = false;
         for (const InstructionPosition& position : accesses) {
@@ -4584,7 +4593,13 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 }
                 store_pos = &position;
             } else if (position.inst->opcode == QoreIROpcode::LoadLocal) {
-                load_positions.push_back(&position);
+                auto load_uses = position.inst->result.isValid() ? uses.find(position.inst->result.id) : uses.end();
+                if (!position.inst->exception_target
+                        && (load_uses == uses.end() || load_uses->second.empty())) {
+                    unused_loads.push_back(position.inst);
+                } else {
+                    load_positions.push_back(&position);
+                }
             } else if (position.inst->opcode == QoreIROpcode::UninstantiateLocal) {
                 local_cleanup.push_back(position.inst);
             } else {
@@ -6475,6 +6490,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         for (const InstructionPosition* load_pos : load_positions) {
             eliminated.insert(load_pos->inst);
         }
+        eliminated.insert(unused_loads.begin(), unused_loads.end());
         eliminated.insert(reads.begin(), reads.end());
         replacements.insert(candidate_replacements.begin(), candidate_replacements.end());
         scalarized_path_operations.insert(candidate_path_operations.begin(),
