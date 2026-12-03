@@ -166,9 +166,11 @@ Sites that create a **host-chosen** target for sandboxed code:
   loaded lazily in the calling code's context, so a datasource that library code creates there for a sandboxed caller
   records that caller, and a proof created then would record it too.  The proof comes from the host instead: the
   DatasourceProvider module creates it when it is initialized (`DatasourceProviderProgramLoader::proof`, a
-  `private:internal` static member, never returned), and only if it could create its trusted build capability, which
-  no code that a restricting sandbox governs can; so a module initialized first by sandboxed code has no proof, and
-  provider-resolved names stay the caller's choice there (fail closed).  `get_ds_string_ex()` returns
+  `private:internal` static member, never returned), with its trusted build capability: module initialization runs
+  behind the module initialization barrier, which no sandbox governs, also when sandboxed code loads the module first
+  (tested), so the proof is the library's own whoever loads it; what keeps the bound target the host's is the binding
+  condition below, which sandboxed code cannot influence (the module list read at startup, the process-wide module
+  path).  `get_ds_string_ex()` returns
   `hash<DatasourceStringInfo>` (`ds`, `*object snapshot`): the snapshot is a `DatasourceCreatorSnapshot` that the proof
   makes with `DatasourceCreatorProof::newSnapshot()` (the snapshot gets the proof's record instead of the running
   code's), which creates datasources only for its configuration and shows none; it is given only for an identifier
@@ -179,7 +181,7 @@ Sites that create a **host-chosen** target for sandboxed code:
   returns for the caller's identifier.  Tested with the real `checkSymbol()` path in
   `examples/test/module-cpp-api/datasource-sandbox-targets/datasource-raw-provider.qtest`: a host-initialized module
   (the snapshot opens under a denying sandbox, the string does not; no snapshot for a driver string or a module
-  configured by its path) and a sandbox-initialized module (no snapshot; the path fails closed).
+  configured by its path) and a module that sandboxed code loads first (the same results).
 
 Sites that take a target chosen by the sandboxed code are refused, as intended: `AbstractDatabase::getDatabase(string|
 hash)`, `AbstractTable::getTable(string|hash)`, `DbDataProviderBase::getDatasource(string)` (the DSN case).  SqlUtil's

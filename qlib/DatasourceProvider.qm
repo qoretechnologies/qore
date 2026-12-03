@@ -118,8 +118,9 @@ public bool sub get_mod_caller_scoped() {
     - the identifier has no driver (a datasource string with a driver is always the caller's choice)
     - a datasource provider module resolved it that \c QORE_DATASOURCE_PROVIDERS named by its module name when the
       process started, and that is library code: the host chose the module
-    - the %DatasourceProvider module was initialized by code that no restricting sandbox governs (the host, which
-      loads it before any sandboxed code does): the host's proof is created then, and never by sandboxed code
+
+    The proof that makes the snapshot is created when the %DatasourceProvider module is initialized, which no sandbox
+    governs whatever code loads it first (see @ref sandbox_module_init); it is kept in the module and never returned.
 
     @warning a provider module whose targets are given to sandboxed code this way must be authoritative for them: it
     must resolve an identifier only to a datasource of its own configuration, never build a target from the
@@ -259,8 +260,7 @@ Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(i
 
         @note the snapshot is given only for an identifier without a driver (a string with a driver is the caller's
         choice) that a datasource provider module resolved, when the module is one that \c QORE_DATASOURCE_PROVIDERS
-        named when the process started, it is library code, and the module was initialized by code that no restricting
-        sandbox governs (the host); otherwise \c snapshot is not set
+        named when the process started, and it is library code; otherwise \c snapshot is not set
 
         @since DatasourceProvider 1.2 (qore#8361)
     */

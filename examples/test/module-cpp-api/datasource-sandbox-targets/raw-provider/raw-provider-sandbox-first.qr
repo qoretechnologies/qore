@@ -3,10 +3,9 @@
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# A worker of datasource-raw-provider.qtest (qore#8361): as raw-provider-worker.qr, but the DatasourceProvider module
-# is initialized first by sandboxed code, so that the module has no proof of the host: no caller gets a snapshot, and
-# a provider-resolved datasource stays the caller's choice (it fails closed under a sandbox that does not allow raw
-# datasources)
+# A worker of datasource-raw-provider.qtest (qore#8361): as raw-provider-worker.qr, but sandboxed code loads the
+# DatasourceProvider module first: module initialization runs behind the module initialization barrier, which no
+# sandbox governs, so the module's proof is the library's own whichever code loads it, and the results are the same
 
 %no-child-restrictions
 %new-style

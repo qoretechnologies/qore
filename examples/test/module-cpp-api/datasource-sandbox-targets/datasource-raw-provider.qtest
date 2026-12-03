@@ -29,18 +29,20 @@
     test driver (raw-provider/DbitargetprobeSqlUtil.qm), which opens it.
 
     The snapshot is given only when the host chose the module (configured by its module name when the process started)
-    and the DatasourceProvider module was initialized by code that no restricting sandbox governs, never for a string
-    with a driver; otherwise the path fails closed as before.
+    and it is library code, never for a string with a driver; otherwise the path fails closed as before.  The proof
+    of the module is created in its initialization, which no sandbox governs, also when sandboxed code loads the
+    module first.
 
     The provider modules read the environment that the process started with, so the checks are in workers that are
     run in each execution mode in an environment that names the test's provider modules: raw-provider-worker.qr
-    (the host loads the DatasourceProvider module first) and raw-provider-sandbox-first.qr (sandboxed code does)
+    (the host loads the DatasourceProvider module first) and raw-provider-sandbox-first.qr (sandboxed code does, with
+    the same results)
 */
 public class DatasourceRawProviderTest inherits QUnit::Test {
     #! the environment variables passed on to the worker
     const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
 
-    #! the result of every probe of every caller when the host initializes the DatasourceProvider module
+    #! the result of every probe of every caller, whichever code loads the DatasourceProvider module first
     const Expected = {
         "trusted.resolve": "resolved",
         "trusted.own-open": "opened",
@@ -65,34 +67,10 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         "allowed.driver-snapshot": "none",
     };
 
-    #! the result of every probe of every caller when sandboxed code initializes the DatasourceProvider module: no
-    #! proof of the host, so no snapshot, and the path fails closed
-    const ExpectedSandboxFirst = {
-        "trusted.resolve": "resolved",
-        "trusted.own-open": "opened",
-        "trusted.bound-open": "no-snapshot",
-        "trusted.library-open": "opened",
-        "trusted.dataprovider-open": "opened",
-        "trusted.driver-snapshot": "none",
-        "trusted.path-snapshot": "none",
-        "denied.resolve": "resolved",
-        "denied.own-open": "DATASOURCE-ACCESS-DENIED",
-        "denied.bound-open": "no-snapshot",
-        "denied.library-open": "DATASOURCE-ACCESS-DENIED",
-        "denied.dataprovider-open": "DATASOURCE-ACCESS-DENIED",
-        "denied.driver-snapshot": "none",
-        "allowed.resolve": "resolved",
-        "allowed.own-open": "opened",
-        "allowed.bound-open": "no-snapshot",
-        "allowed.library-open": "opened",
-        "allowed.dataprovider-open": "opened",
-        "allowed.driver-snapshot": "none",
-    };
-
     #! the workers and their expected results
     const Workers = {
         "raw-provider-worker.qr": Expected,
-        "raw-provider-sandbox-first.qr": ExpectedSandboxFirst,
+        "raw-provider-sandbox-first.qr": Expected,
     };
 
     private {
