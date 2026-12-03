@@ -16470,9 +16470,16 @@ void QoreIRToLLVM::emitNativeMethodBinding(llvm::Module& module, llvm::Function*
     }
     const AbstractQoreFunctionVariant* variant = current_ir_func->source_variant;
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    const BatchCalleeInfo* info = variant ? getBatchCallee(variant) : nullptr;
-    if (!info || !method_variant || method_variant->method()->isStatic()
-            || !method_variant->isStaticallyFastMethodCallEligible() || !info->approach_b_eligible
+    if (!method_variant || method_variant->method()->isStatic()
+            || !method_variant->isStaticallyFastMethodCallEligible()) {
+        return;
+    }
+    // the entry of the code's own function, read without getBatchCallee(), which records the body contract of a
+    // callee as a dependency of the code: a function's own body is none, and a compile that exports no contract for
+    // it (a partial compile of one file) would require one that no object provides
+    auto found = batch_callees->find(variant);
+    const BatchCalleeInfo* info = found != batch_callees->end() ? &found->second : nullptr;
+    if (!info || !info->approach_b_eligible
             || !info->implicit_self_method || !info->context_independent_fast_entry || info->preloaded_fast_entry
             || info->generic_specialized_fast_entry || info->cross_module || info->num_params != 1) {
         return;
