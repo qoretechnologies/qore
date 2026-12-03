@@ -153,6 +153,12 @@
     %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
+    @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
+    When the resources of a thread on which an HTTP handler is persistent are released, the handler's close
+    notification is called (see
+    @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
+    before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -3575,6 +3581,10 @@
       reads of binary integers return the end of a named pipe whose last writer has closed it instead of
       sometimes waiting forever
       (@ref file_fifo_end; <a href="https://github.com/qoretechnologies/qore/issues/8008">issue 8008</a>)
+    - @ref httpserverintro "HttpServer" module: a persistent session gets only the requests of its connection that are
+      routed to its own handler; the other requests go to their own handlers, on threads of their own (see
+      @ref HttpServer::AbstractHttpRequestHandler::setPersistent() "AbstractHttpRequestHandler::setPersistent()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
     - an appender whose @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" object was deleted no longer
       uses its freed queue: the appender processes its events synchronously, and the queue's consumers return
       (<a href="https://github.com/qoretechnologies/qore/issues/7881">issue 7881</a>)

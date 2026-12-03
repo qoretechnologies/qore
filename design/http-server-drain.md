@@ -466,13 +466,27 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   (`ThreadPool::submit()`'s third argument, which the pool keeps in C++ with the task): the callback calls
   `HttpHandlerHandoff::abortDispatch()`, which takes the work item and calls the body with `aborting_dispatch` set,
   in that thread only, so a body that a task runs never takes it for an abort: the body ends the dispatch as for a
-  failed `saveDispatchContext()` (the request is not handled and its connection is closed). The callback calls no
-  task: another task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is
-  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
-  when the run took the work item, it ended the dispatch, the abort finds nothing, and the exception is raised again;
-  when it did not, its runner could not call the controller, which was deleted, the abort ends the dispatch, and the
-  `OBJECT-ALREADY-DELETED` of that call is not raised again, as it is no error of the task (it was an unhandled
-  exception of the pool's thread, qore#8088). The abort takes no lock of
+  failed `saveDispatchContext()` (the request is not handled and its connection is closed). `submitToHandlerPool()`
+  gives its handoff as the cancel data too (qore#7011): the callback runs its work item with
+  `HttpHandlerHandoff::runAborted()`, without the pool (whose object can have been deleted, so without its active
+  count), as for a task whose controller was deleted (below): an HTTP/2 or HTTP/3 request cancels its preparation and
+  releases its stream without running its handler, and any other body, code that must run once, runs. The callback
+  calls no task: a task that a subclass of the controller submitted itself, with no handoff, is released with nothing
+  done. The controller's own stops never cancel: they stop the pool with `stopWait()`, which runs the queued tasks.
+  The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
+  when the run took the work item, it ended the dispatch, the abort finds nothing and the exception is raised again;
+  when it did not, its runner could not call the controller, which was deleted: the abort ends the dispatch, and the
+  `OBJECT-ALREADY-DELETED` exception of the call, the expected end of such a task, is not raised as an unhandled
+  exception of the pool's thread (any other exception is). The runner of a task of `submitToHandlerPool()`
+  (`handlerTaskRunner()`) does the same with `HttpHandlerHandoff::runAborted()` (qore#7011): a work item that the run
+  did not take runs without the controller, with the pool's active count and the target's dispatch context, and with
+  the thread-local `aborting_task` set in that thread only. The body of an HTTP/2 or HTTP/3 request reads it after
+  its cleanup block is armed and calls the static `abortMultiplexedRequest()`: the request's handler does not run,
+  the target's preparation of the request is canceled (`cancelPreparedHttpRequest()`, which every successful
+  preparation is paired with), the connection of an HTTP/2 request is closed (no controller serves it any more), and
+  the cleanup block releases the stream. Any other body is code that must run once (the end of a stream, the result of
+  a response's transmission, a WebSocket drainer) and runs as it is; dropped, it left its stream's end unreported.
+  The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
   debug build, ir mode): no destructor (a work item class whose destructor ended the dispatch of a task that never

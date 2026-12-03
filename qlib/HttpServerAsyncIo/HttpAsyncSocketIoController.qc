@@ -320,7 +320,7 @@ public class HttpAsyncSocketIoController {
         /** Kept out of the listeners' registrations and the connections' entries, which are copied on every request: a
             connection's listener is found by its \c listener member on the paths of a drain (see
             stateOfListenerUnlocked()), and the dispatch Counter of a request by its listener
-            (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter")
+            (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()")
         */
         hash<string, HttpListenerDrainState> listener_states = {};
 
@@ -474,6 +474,11 @@ public class HttpAsyncSocketIoController {
     constructor(AsyncSocketIoController controller, *LoggerInterface logger,
             hash<auto> opts = {}) {
         @assert(controller, "controller cannot be null");
+        # the creator of the controller gets its internal calls; they are not kept in the options (qore#7011)
+        *code internal_calls_receiver = remove opts.internal_calls_receiver;
+        if (internal_calls_receiver) {
+            internal_calls_receiver(getDispatchLoanCalls());
+        }
         self.controller = controller;
         self.logger = logger;
         self.pool_opts = opts;
@@ -2446,6 +2451,16 @@ public class HttpAsyncSocketIoController {
         Exceptions raised by \a body are not caught here; callers may add their
         own try/catch inside \a body for dispatch-specific error handling.
 
+        A task that runs after the controller was deleted (its pool outlived it: the controller was stopped in a task
+        of its own pool, and the thread that stops the pool could not be started) still runs \a body once, in the
+        same way but without the controller, as \a body can be code that must run (the end of a stream); the body of
+        an HTTP/2 or HTTP/3 request that the controller submitted then cancels the request's preparation instead of
+        running its handler (qore#7011).  A task that the pool cancels (the pool is deleted, or stopped with
+        @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()", which the controller does not do: it stops its
+        pool with @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()", which runs the queued tasks) does
+        the same in the pool's own thread, with the context of the submission: \a body runs once, without the pool's
+        active count, and the body of an HTTP/2 or HTTP/3 request cancels the request's preparation.
+
         The controller submits the requests that it dispatches to the handler pool itself: an HTTP/1.1 request with
         a private submission of its own, which ends the request's dispatch if its target's saveDispatchContext()
         raises an exception (qore#7769), so a subclass that overrides this method does not see those requests; the
@@ -2474,7 +2489,9 @@ public class HttpAsyncSocketIoController {
         # worker drops its last reference inside its active count, not this thread when the worker ended first
         # (qore#7792); if the submission fails, the handoff releases it here without running it
         Priv::HttpHandlerHandoff handoff(target, remove body);
-        submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
+        # the handoff is the task's cancel data, with which the pool's task cancel callback runs the work item of a task
+        # that the pool cancels (qore#7011)
+        submitHandlerTask(pool, handlerTaskRunner(pool, handoff), handoff);
     }
 
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
@@ -2533,7 +2550,7 @@ public class HttpAsyncSocketIoController {
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
         # the body is handed over, as in submitToHandlerPool() (qore#7792)
-        Priv::HttpHandlerHandoff handoff(target, remove body);
+        Priv::HttpHandlerHandoff handoff(target, remove body, True);
         # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
         # that the pool cancels (qore#7784)
         submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
@@ -2577,26 +2594,204 @@ public class HttpAsyncSocketIoController {
         return pool ? pool.detachCurrentThread() : False;
     }
 
+    #! Returns the calls that lend the HTTP/1.1 dispatch of a thread to another thread (qore#7011)
+    /** They are given only to the creator of a controller (the \c internal_calls_receiver option of the constructor,
+        which the HTTP server gives), never to code that has a controller or a server: a loan that is not given back
+        would leave a dispatch counted, so that a drain of the controller waits for it.  The calls are bound to this
+        controller: each refuses (raising \c HTTP-DISPATCH-LOAN-ERROR and changing nothing) to lend a dispatch that this
+        controller does not count, or to act on a loan that another controller made, so that the calls of a controller
+        that any code can create never touch the counts of another controller.  See lendDispatch()
+    */
+    private:internal hash<auto> getDispatchLoanCalls() {
+        return {
+            "lend": \self.lendDispatch(),
+            "borrow": \self.borrowDispatch(),
+            "end_borrow": \self.endBorrowedDispatch(),
+            "give_back": \self.returnDispatch(),
+        };
+    }
+
+    #! Returns @ref True "True" if the given Counter counts the HTTP/1.1 dispatches of this controller (qore#7011)
+    private:internal bool countsDispatches(Counter c) {
+        if (c === dispatch_count) {
+            return True;
+        }
+        AutoReadLock al(m);
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.dispatch_count === c) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the given loan if this controller made it (qore#7011)
+    /** @throw HTTP-DISPATCH-LOAN-ERROR the object is not a loan of this controller
+    */
+    private:internal Priv::HttpDispatchLoan ownLoan(object loan) {
+        if (!(loan instanceof Priv::HttpDispatchLoan) || cast<Priv::HttpDispatchLoan>(loan).owner !== self) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan was not made by this controller";
+        }
+        return cast<Priv::HttpDispatchLoan>(loan);
+    }
+
+    #! Lends the HTTP/1.1 dispatch that the calling thread runs to another thread that runs its work (qore#7011)
+    /** For a thread that waits while another thread runs a request for it (the thread of a persistent HTTP/1.x session
+        whose connection has a request for another handler): the dispatch that the calling thread runs, which a drain
+        in the other thread then ends as its own (see waitDrain(), waitListenerDrain()), the calling thread's share of
+        the active tasks of the handler pool, which it does not hold while it only waits, so that a stop of the pool in
+        the other thread does not wait for it, and the pool that the calling thread works for, whose worker the other
+        thread is for the loan.  The other thread takes the loan with borrowDispatch() and gives it back with
+        endBorrowedDispatch(); the calling thread then takes back what is left of it with returnDispatch(), on every
+        path
+
+        @return the loan
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the calling thread runs no dispatch of this controller, or its share of the
+        active tasks of a handler pool is not that of its pool; nothing is changed
+    */
+    private:internal object lendDispatch() {
+        *Counter dispatch = Priv::running_dispatch;
+        if (!dispatch || !countsDispatches(dispatch)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the calling thread runs no HTTP/1.1 dispatch of this controller";
+        }
+        *Counter pool_count = Priv::handler_task_count;
+        *ThreadPool pool = Priv::running_handler_pool;
+        if (pool_count && (!(pool instanceof Priv::HttpHandlerPool)
+                || cast<Priv::HttpHandlerPool>(pool).active !== pool_count)) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the share of the calling thread is not that of its handler pool";
+        }
+        Priv::HttpDispatchLoan loan();
+        loan.owner = self;
+        loan.dispatch = dispatch;
+        Priv::running_dispatch = NOTHING;
+        # the pool is recorded in every loan, so that the loan is given back to the pool that it came from
+        loan.pool = pool;
+        if (pool_count) {
+            Priv::handler_task_count = NOTHING;
+            loan.pool_count = pool_count;
+            pool_count.dec();
+        }
+        return loan;
+    }
+
+    #! Takes a loan of lendDispatch() in the thread that runs the work of the lending thread (qore#7011)
+    /** The dispatch of the loan is the one that this thread runs until endBorrowedDispatch(), and this thread runs it
+        as a worker of the lending thread's handler pool: a stop of the controller in this thread stops the pool in a
+        thread of its own and waits for the pool's other workers, as in a worker of the pool (the lending thread gave
+        up its share)
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is taken already; nothing is
+        changed
+    */
+    private:internal borrowDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is taken already";
+        }
+        l.borrowed = True;
+        l.borrower_dispatch = Priv::running_dispatch;
+        Priv::running_dispatch = l.dispatch;
+        l.borrower_pool = Priv::running_handler_pool;
+        if (l.pool) {
+            Priv::running_handler_pool = l.pool;
+        }
+    }
+
+    #! Gives back a loan of lendDispatch() in the thread that took it with borrowDispatch() (qore#7011)
+    /** A dispatch that a drain in this thread ended is not given back
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, or is not taken; nothing is changed
+    */
+    private:internal endBorrowedDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (!l.borrowed) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", "the loan is not taken";
+        }
+        l.borrowed = False;
+        if (Priv::running_dispatch !== l.dispatch) {
+            remove l.dispatch;
+        }
+        Priv::running_dispatch = remove l.borrower_dispatch;
+        Priv::running_handler_pool = remove l.borrower_pool;
+    }
+
+    #! Takes back a loan of lendDispatch() in the thread that lent it (qore#7011)
+    /** The calling thread runs the dispatch of the loan again (unless a drain in the borrowing thread ended it), works
+        for its pool again, and has its share of the active tasks of the handler pool again; a loan is given back once
+
+        @throw HTTP-DISPATCH-LOAN-ERROR the loan was not made by this controller, is still taken, or was given back
+        already; nothing is changed
+    */
+    private:internal returnDispatch(object loan) {
+        Priv::HttpDispatchLoan l = ownLoan(loan);
+        if (l.borrowed || l.returned) {
+            throw "HTTP-DISPATCH-LOAN-ERROR", l.borrowed
+                ? "the loan is still taken"
+                : "the loan was given back already";
+        }
+        l.returned = True;
+        Priv::running_dispatch = remove l.dispatch;
+        Priv::running_handler_pool = remove l.pool;
+        *Counter pool_count = remove l.pool_count;
+        if (pool_count) {
+            pool_count.inc();
+            Priv::handler_task_count = pool_count;
+        }
+    }
+
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
     #! are released when the worker's task ends, not with the closure.
-    /** A run that cannot call the controller, which was deleted (the pool outlived it, qore#7784), takes no work item:
-        the item (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
-        nothing done, as the pool's task cancel callback releases it (see Priv::HttpHandlerPool::cancelTask()), and the
-        \c OBJECT-ALREADY-DELETED of the call is not raised again: it was an unhandled exception of the pool's thread
-        (see dispatchTaskRunner(), qore#8088).  The exception of a run that took the work item is raised again
+    /** A run that raises an exception before it took the work item (it could not call the controller, which was
+        deleted: the pool outlived it) runs the work item without the controller
+        (Priv::HttpHandlerHandoff::runAborted(), qore#7011): the body of an HTTP/2 or HTTP/3 request then cancels the
+        request's preparation and releases its stream without running its handler, and any other body is code that
+        must run once (the end of a stream, the result of a response's transmission), which runs as it is.  The
+        \c OBJECT-ALREADY-DELETED exception of such a run is not raised as an unhandled exception of the pool's
+        thread; any other exception, and one raised after the run took the work item, is raised again.
     */
     private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         return sub () {
             try {
                 runHandlerPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED" && handoff.take()) {
+                if (handoff.runAborted(pool) && ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the controller was deleted before the run could take the work item, which ran without it
                     return;
                 }
                 rethrow;
             }
         };
+    }
+
+    #! Ends an HTTP/2 or HTTP/3 request whose task could not call the controller, which was deleted (qore#7011)
+    /** Called by the body of the request's task when it runs without the controller (Priv::aborting_task, see
+        Priv::HttpHandlerHandoff::runAborted()): the request's handler does not run; the target's preparation of the
+        request is canceled, and the connection of an HTTP/2 request is closed, as no controller serves it any more
+        (that of an HTTP/3 request is the listener's socket, which all its sessions share).  The body's cleanup block
+        releases the request's stream.  Static: it refers to no controller.
+
+        @param target the request's target
+        @param info the information that the target was given in its preparation of the request
+        @param sock the connection of an HTTP/2 request
+
+        @throw any exception of the target's
+        @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest() "cancelPreparedHttpRequest()"; the
+        connection is closed then too
+    */
+    private:internal static abortMultiplexedRequest(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
+            *Socket sock) {
+        on_exit {
+            if (sock) {
+                try {
+                    sock.close();
+                } catch () {
+                    # closed already
+                }
+            }
+        }
+        target.cancelPreparedHttpRequest(info);
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
@@ -2606,10 +2801,9 @@ public class HttpAsyncSocketIoController {
         cancels ends its dispatch in the pool's task cancel callback, which gets the task's handoff as its cancel data
         (Priv::HttpHandlerPool::cancelTask())
 
-        The error of a run that could not call the deleted controller (\c OBJECT-ALREADY-DELETED before the work item
-        was taken) is not raised again: the abort ended the dispatch, as the design of a pool that outlives its
-        controller expects, and the task has no error of its own; it was an unhandled exception of the pool's thread
-        (qore#8088).  The exception of a run that took the work item is raised again
+        The \c OBJECT-ALREADY-DELETED exception of a run that could not call the deleted controller is the expected end
+        of such a task, whose dispatch the abort ended: it is not raised as an unhandled exception of the pool's
+        thread.  Any other exception, and one raised after the run took the work item, is raised again.
     */
     private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         return sub () {
@@ -2617,6 +2811,7 @@ public class HttpAsyncSocketIoController {
                 runDispatchPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
                 if (handoff.abortDispatch() && ex.err == "OBJECT-ALREADY-DELETED") {
+                    # the controller was deleted before the run could take the work item; the abort ended the dispatch
                     return;
                 }
                 rethrow;
@@ -3311,7 +3506,7 @@ public class HttpAsyncSocketIoController {
     private HttpListenerDrainState newDrainState(object listener_obj, *HttpServer::HttpListenerInterface http_listener) {
         HttpListenerDrainState lds();
         lds.listener_obj = listener_obj;
-        lds.dispatch_count = (http_listener ? http_listener.dispatch_counter : NOTHING) ?? dispatch_count;
+        lds.dispatch_count = (http_listener ? http_listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
         return lds;
     }
 
@@ -4299,7 +4494,10 @@ public class HttpAsyncSocketIoController {
         connection has been accepted (or the accept failed). This method:
         -# Decrements the outstanding accept count for the listener
         -# If the operation was canceled (shutdown in progress), returns immediately
-        -# Replenishes the accept operation pool so the listener stays ready for new connections
+        -# Replenishes the accept operation pool so the listener stays ready for new connections, unless the accept
+           failed because the listener's socket is not open: it can accept no connection then, and an accept that
+           is submitted again fails at once, which would make a loop that takes the callback dispatcher's workers
+           from the other operations of the process (qore#7011)
         -# On accept error, logs the error and returns
         -# On success, retrieves the accepted socket and delegates to @ref handleAcceptComplete()
            for SSL handshake, HTTP/2 negotiation, and connection tracking
@@ -4331,6 +4529,14 @@ public class HttpAsyncSocketIoController {
         # the configuration of the listener registration that the result is for, taken in the same critical section
         # that decides the match, so that the connection is handed off with that registration's configuration
         *hash<HttpListenerInfo> matched;
+
+        # an accept that failed on a listener socket that is not open is not submitted again: it would fail at once,
+        # in a loop (qore#7011)
+        if (result.ex && !listener.isOpen()) {
+            log(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no connections: %s: %s",
+                owner, result.ex.err, result.ex.desc);
+            return;
+        }
 
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
@@ -5340,6 +5546,12 @@ public class HttpAsyncSocketIoController {
                         } catch () {}
                     }
                     remove request_hold;
+                }
+                if (Priv::aborting_task) {
+                    # the controller was deleted before the task could run the request (qore#7011); the stream is
+                    # released by the cleanup block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(target, conn_info);
+                    return;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = target.onHttpRequest(conn_info);
@@ -7183,7 +7395,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -7682,7 +7894,7 @@ public class HttpAsyncSocketIoController {
             }
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
             # not from the locals that the request's closure captures, whose access costs more
-            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
+            dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
@@ -8897,6 +9109,12 @@ public class HttpAsyncSocketIoController {
                     cleanup_stream();
                     remove request_hold;
                 }
+                if (Priv::aborting_task) {
+                    # the controller was deleted before the task could run the request (qore#7011); the stream is
+                    # released by the cleanup block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
+                    return;
+                }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
                     request_hold = result.request_hold;
@@ -9187,6 +9405,12 @@ public class HttpAsyncSocketIoController {
                 on_exit {
                     on_exit Priv::running_stream_conn = NOTHING;
                     cleanup_stream();
+                }
+                if (Priv::aborting_task) {
+                    # the controller was deleted before the task could run the request (qore#7011); the stream is
+                    # released by the cleanup block above
+                    HttpAsyncSocketIoController::abortMultiplexedRequest(dispatch_target, conn_info, dispatch_sock);
+                    return;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
@@ -9620,19 +9844,29 @@ class HttpHandlerPool inherits ThreadPool {
     /** The pool cancels the tasks that are still queued when it is stopped with ThreadPool::stop() or deleted (also
         when it outlived the controller: the controller was stopped in a task of its own pool and the thread that
         stops the pool could not be started).  The task of an HTTP/1.1 dispatch has its handoff as its cancel data:
-        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  No task is called: another
-        task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
-        nothing done, as by a pool without the callback.  This runs in the pool's own thread after the pool has
+        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  A task of
+        HttpAsyncSocketIoController::submitToHandlerPool() has its handoff as its cancel data too: its work item runs
+        as for a task whose controller was deleted (HttpHandlerHandoff::runAborted(), qore#7011): the body of an
+        HTTP/2 or HTTP/3 request cancels the request's preparation and releases its stream without running its
+        handler, and any other body, which is code that must run once, runs.  No task is called: a task that a
+        subclass of the controller submitted itself, with no handoff, is released with nothing done, as by a pool
+        without the callback.  This runs in the pool's own thread after the pool has
         stopped, which can be after the controller was deleted, with the context of the task's submission (its
         sandbox scope, run-time parse options and caller Program), as the task would have run; see
         @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"
 
         @param task the callable of the canceled task
-        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch
+        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch or of a task of
+        HttpAsyncSocketIoController::submitToHandlerPool()
     */
     static cancelTask(code task, auto cancel_data) {
         if (cancel_data instanceof HttpHandlerHandoff) {
-            cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
+            HttpHandlerHandoff handoff = cast<HttpHandlerHandoff>(cancel_data);
+            if (!handoff.dispatch) {
+                handoff.runAborted();
+                return;
+            }
+            handoff.abortDispatch();
         }
     }
 }
@@ -9679,17 +9913,46 @@ class HttpPoolStopWait {
     }
 }
 
+#! A loan of the HTTP/1.1 dispatch and the handler-pool share of a thread (see
+#! HttpAsyncSocketIoController::lendDispatch(); qore#7011)
+class HttpDispatchLoan {
+    public {
+        #! the dispatch that the lending thread ran, while it is lent
+        *Counter dispatch;
+        #! the dispatch that the borrowing thread ran before it took the loan
+        *Counter borrower_dispatch;
+        #! the pool of the borrowing thread before it took the loan
+        *ThreadPool borrower_pool;
+        #! the controller that made the loan
+        *object owner;
+        #! True while another thread has taken the loan
+        bool borrowed;
+        #! True once the loan was given back
+        bool returned;
+        #! the active-task counter of the lending thread's pool, whose share the lending thread gave up
+        *Counter pool_count;
+        #! the pool of the lending thread
+        *ThreadPool pool;
+    }
+}
+
 #! The work item of one submission to the handler pool, which only the worker of that submission takes (qore#7494)
 /** A task of the pool runs with the context (sandbox restrictions and provenance) of the code that submitted it: the
     work item is handed to the worker of its own submission, never to a worker submitted by other code
 */
 class HttpHandlerHandoff {
+    public {
+        #! True for the work item of an HTTP/1.1 dispatch (HttpAsyncSocketIoController::submitDispatchToHandlerPool())
+        bool dispatch;
+    }
+
     private {
         *hash<auto> task;
     }
 
-    constructor(object target, code body) {
+    constructor(object target, code body, bool dispatch = False) {
         task = {"target": target, "body": body};
+        self.dispatch = dispatch;
     }
 
 
@@ -9697,6 +9960,58 @@ class HttpHandlerHandoff {
     *hash<auto> take() {
         *hash<auto> rv = remove task;
         return rv;
+    }
+
+    #! Runs the work item of a task of HttpAsyncSocketIoController::submitToHandlerPool() whose runner could not call
+    #! the controller, which was deleted (qore#7011)
+    /** Called by the task's runner (HttpAsyncSocketIoController::handlerTaskRunner()) when its run raised an exception;
+        before the work item was taken, that means that the runner could not call the controller (the pool outlived
+        it).  A work item that a run took is not here any more, and nothing is done.
+
+        The body runs as the runner would run it, with the pool's active count and the target's dispatch context, but
+        without the controller, and with \c aborting_task set, in this thread only: the body of an HTTP/2 or HTTP/3
+        request reads it and does not run the request's handler (it cancels the request's preparation and releases
+        its stream, see @ref HttpServerAsyncIo::HttpAsyncTarget::cancelPreparedHttpRequest()
+        "HttpAsyncTarget::cancelPreparedHttpRequest()"); any other body is code that must run once (the end of a
+        stream, the result of a response's transmission), which runs as it is.  An exception of the body is raised.
+
+        Also called by the pool's task cancel callback (HttpHandlerPool::cancelTask()) for a task that the pool
+        canceled, in the pool's own thread, without the pool: the work item runs without the pool's active count (the
+        pool has stopped, and its object can have been deleted).
+
+        @param pool the pool whose worker runs the task, or @ref nothing for a task that the pool canceled
+
+        @return True if the work item was still here and has run, False if a run took it
+    */
+    bool runAborted(*HttpHandlerPool pool) {
+        *hash<auto> t = remove task;
+        if (!t.body) {
+            return False;
+        }
+        *Counter count;
+        if (pool) {
+            running_handler_pool = pool;
+            count = pool.active;
+            count.inc();
+            handler_task_count = count;
+        }
+        on_exit {
+            if (count && handler_task_count) {
+                handler_task_count = NOTHING;
+                count.dec();
+            }
+        }
+        HttpAsyncTarget target = t.target;
+        code<nothing()> body = t.body;
+        auto save = target.saveDispatchContext();
+        on_exit {
+            running_dispatch = NOTHING;
+            target.restoreDispatchContext(save);
+        }
+        aborting_task = True;
+        on_exit aborting_task = NOTHING;
+        body();
+        return True;
     }
 
     #! Ends the HTTP/1.1 dispatch of a task that cannot take the work item (qore#7784)
@@ -9808,6 +10123,10 @@ thread_local *list<Counter> submitting_conn_counts;
 #! HttpAsyncSocketIoController::releaseThreadSubmissions()): a submission whose count was released while code that it
 #! called ran checks the controller again (HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
 thread_local *int submission_releases;
+#! Set while the body of a task of HttpAsyncSocketIoController::submitToHandlerPool() runs without the controller,
+#! which was deleted before the task could call it (see HttpHandlerHandoff::runAborted(), qore#7011): the body of an
+#! HTTP/2 or HTTP/3 request does not run the request's handler then; set in the calling thread only around that call
+thread_local *bool aborting_task;
 
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
@@ -9910,7 +10229,7 @@ class HttpDrainToken {
 #! The state of the drain of a listener whose stop has started (qore#7692)
 /** Created for every listener that the controller registers (HttpAsyncSocketIoController::listener_states), and found
     by its listener object on the paths of a drain; a request's dispatch is counted by the Counter of its listener
-    (HttpListenerInterface::dispatch_counter), so that the connections' entries, which are copied on every request,
+    (HttpListenerInterface::getDispatchCounter()), so that the connections' entries, which are copied on every request,
     carry nothing for it.  Its fields are written with the controller's lock held
 */
 class HttpListenerDrainState {
@@ -9920,7 +10239,7 @@ class HttpListenerDrainState {
 
         #! Counts the HTTP/1.1 requests of the listener that are dispatched to a handler: such a connection has no
         #! entry until the request's result has been handled; the Counter of the listener
-        #! (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter"),
+        #! (@ref HttpServer::HttpListenerInterface::getDispatchCounter() "HttpListenerInterface::getDispatchCounter()"),
         #! or the controller's own one
         Counter dispatch_count;
 
