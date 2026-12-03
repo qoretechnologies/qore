@@ -38093,6 +38093,61 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && facts->never_nothing;
                 bool native_specialization =
                     !QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH");
+                // an exact int to a list<int>: the element and the value must be the builtin int type itself, as a
+                // scalar base-type match also accepts an enum element (#5578)
+                if (native_specialization && assigned_native
+                        && facts->representation == QoreIRValueRepresentation::NativeInt
+                        && facts->type_info == bigIntTypeInfo
+                        && inst->element_type == bigIntTypeInfo
+                        && val->getType() == i64_type) {
+                    // NativeInt facts can still describe a NaN-boxed snapshot: its box is shared, not unboxed and
+                    // allocated again
+                    const bool boxed = nanboxed_values.count(inst->operands[1].id);
+                    auto helper = module.getOrInsertFunction(
+                        boxed ? "qore_rt_list_push_int_bits_in_place_unchecked_v1"
+                            : "qore_rt_list_push_int_in_place_unchecked_v1",
+                        llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
+                    // AOT native code references the helper weakly, so that an image reaches the AOT runtime identity
+                    // check with immediate binding on a runtime without it (the declaration is an identity source),
+                    // and strongly in an executable linked statically with libqore (qcc -S), where a weak reference
+                    // would not take its object out of the archive; without the helper, the push takes the generic
+                    // in-place path
+                    if (!aot_mode || qore_aot_compile_static_link()) {
+                        values[inst->result.id] = builder->CreateCall(helper, {list_boxed, val},
+                            "list_push_int_in_place");
+                        nanboxed_values.insert(inst->result.id);
+                        return true;
+                    }
+                    auto* helper_fn = llvm::cast<llvm::Function>(helper.getCallee());
+                    helper_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+                    llvm::BasicBlock* native_bb = llvm::BasicBlock::Create(ctx, "list_push_int_native", llvm_func);
+                    llvm::BasicBlock* generic_bb = llvm::BasicBlock::Create(ctx, "list_push_int_generic", llvm_func);
+                    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "list_push_int_done", llvm_func);
+                    builder->CreateCondBr(builder->CreateIsNotNull(helper_fn), native_bb, generic_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(2000, 1));
+                    builder->SetInsertPoint(native_bb);
+                    llvm::Value* native_result = builder->CreateCall(helper, {list_boxed, val},
+                        "list_push_int_in_place");
+                    builder->CreateBr(done_bb);
+                    builder->SetInsertPoint(generic_bb);
+                    llvm::Value* val_boxed = boxValue(val, inst->operands[1].id);
+                    auto push_ft = llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false);
+                    auto push_fn = module.getOrInsertFunction("qore_rt_list_push_in_place", push_ft);
+                    auto push_fn_throwing = module.getOrInsertFunction("qore_rt_list_push_in_place_throwing",
+                        push_ft);
+                    llvm::Value* generic_result = emitMaybeInvoke(push_fn, push_fn_throwing,
+                        {list_boxed, val_boxed, xsink_arg}, module, llvm_func, inst);
+                    emitExceptionCheck(module, llvm_func, inst);
+                    llvm::BasicBlock* generic_end = builder->GetInsertBlock();
+                    builder->CreateBr(done_bb);
+                    builder->SetInsertPoint(done_bb);
+                    llvm::PHINode* result = builder->CreatePHI(i64_type, 2, "list_push_int_result");
+                    result->addIncoming(native_result, native_bb);
+                    result->addIncoming(generic_result, generic_end);
+                    values[inst->result.id] = result;
+                    nanboxed_values.insert(inst->result.id);
+                    return true;
+                }
                 if (native_specialization && assigned_native
                         && facts->representation == QoreIRValueRepresentation::NativeFloat
                         && QoreTypeInfo::parseReturnsPlain(inst->element_type, NT_FLOAT)
