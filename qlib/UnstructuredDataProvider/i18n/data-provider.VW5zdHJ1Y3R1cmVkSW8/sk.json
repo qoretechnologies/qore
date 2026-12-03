@@ -388,7 +388,7 @@
           "message": "Názov nahlásený službe Unstructured pre tento dokument a vrátený v `metadata.filename`.  Predvolene základný názov z `file_path`, alebo `document`, ak sa použije `file_data`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "Rozložiť ligatúry v texte"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Nespracovaný textový obsah dokumentu na rozdelenie.\n\nNastavte `content_type`, ak text nesie štruktúru — Markdown, HTML alebo CSV — inak sa odošle ako čistý text a jeho značky sa neanalyzujú."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "Rozložiť ligatúry v texte"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {

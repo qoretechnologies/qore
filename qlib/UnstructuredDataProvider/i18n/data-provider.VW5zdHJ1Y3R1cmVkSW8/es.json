@@ -388,7 +388,7 @@
           "message": "Nombre comunicado a Unstructured para el documento y devuelto en `metadata.filename`.  De forma predeterminada, el nombre base de `file_path`, o `document` cuando se usa `file_data`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "Descomponer ligaduras en el texto"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
@@ -804,7 +804,7 @@
           "message": "Contenido de texto en bruto del documento que se va a particionar.\n\nIndique `content_type` cuando el texto tenga estructura (Markdown, HTML o CSV); de lo contrario se envía como texto plano y su marcado no se analiza."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "Descomponer ligaduras en el texto"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {

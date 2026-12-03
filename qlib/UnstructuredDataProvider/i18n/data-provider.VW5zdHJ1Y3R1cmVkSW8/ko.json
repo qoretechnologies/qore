@@ -388,7 +388,7 @@
           "message": "이 문서에 대해 Unstructured에 보고되고 `metadata.filename`으로 반환되는 이름입니다. 기본값은 `file_path`의 기본 이름이며, `file_data`를 사용하는 경우 `document`입니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "텍스트의 합자 분해"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
@@ -804,7 +804,7 @@
           "message": "분할할 문서의 원본 텍스트 내용입니다.\n\n텍스트가 구조(Markdown, HTML, CSV)를 가진 경우 `content_type`을 설정하십시오. 설정하지 않으면 일반 텍스트로 전송되며 마크업이 구문 분석되지 않습니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
-          "source": "Expand Text Ligatures",
+          "source": "Expand text ligatures",
           "message": "텍스트의 합자 분해"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
