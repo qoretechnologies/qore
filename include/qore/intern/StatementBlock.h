@@ -47,6 +47,7 @@
 #include "qore/intern/LocalVar.h"
 #include <typeinfo>
 #include "qore/intern/QoreDeferredRelease.h"
+#include "qore/intern/QoreRetryableOnce.h"
 
 // all definitions in this file are private to the library and subject to change
 class BCAList;
@@ -550,7 +551,8 @@ protected:
 
     // Cached IR for top-level code (avoids re-lowering on repeat calls)
     mutable QoreIRFunction* cached_toplevel_ir = nullptr;
-    mutable std::once_flag toplevel_ir_once;
+    //! the lowering of the code to IR, once, unless a request pending for its thread stops it (qore#8321)
+    mutable QoreRetryableOnce toplevel_ir_once;
     mutable bool toplevel_ir_failed = false;
     //! the parse options of the code of \a cached_toplevel_ir, which it runs with (see toplevelCodeParseOptions())
     mutable QoreParseOptions cached_toplevel_ir_po;
