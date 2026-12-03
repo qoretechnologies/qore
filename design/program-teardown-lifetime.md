@@ -418,7 +418,10 @@ Fast entries and exits allocate nothing and cannot throw; an entry is left by th
 (`QoreReferenceProgramHelper`, `QoreLValueReferencePrograms`, `QoreNativeCallProgramPin`, ...), as before, also when a
 C++ exception or a cancellation unwinds the thread.  A thread whose data is deleted has no record left (an assertion;
 a release build clears one without calling its Program, which nothing keeps allocated any more,
-`QoreFastProgramEntries::unregisterThread()`).  A thread that deletes a Program while it holds a fast entry into it and
+`QoreFastProgramEntries::unregisterThread()`).  That fallback wakes no waiter of the Program, as waking one would mean
+touching a Program that may have been freed: a teardown that waits for such a stray record (a bug that the assertion
+reports in a debug build) is not woken by its clear and can wait for ever, which is chosen over the risk of a
+use-after-free.  A thread that deletes a Program while it holds a fast entry into it and
 cannot count the entry (out of memory, `deferDerefIfRunning()`) keeps its reference: the Program is leaked, not cleared
 under the thread.
 

@@ -4419,7 +4419,9 @@ public:
             } catch (std::bad_alloc&) {
                 // the entry cannot be counted (out of memory): the reference is kept, and the Program is left
                 // allocated with its data, which the thread still uses; it is never cleared (a leak, not a teardown
-                // under the thread)
+                // under the thread); the caller then returns without deleting the Program, so a delete of the
+                // Program is a silent no-op in this case (QoreProgram::waitForTerminationAndDeref()): the Program
+                // leaks, with no exception raised
                 return true;
             }
         }
