@@ -51,6 +51,22 @@ string sub url_without_auth(string url) {
 #! A local ShipStation API server that records requests
 class FakeShipStationHandler inherits AbstractHttpRequestHandler {
     public {
+        #! Two entries from the ShipStation List Services example response
+        const Services = (
+            {"carrierCode": "fedex", "code": "fedex_ground", "name": "FedEx Ground®",
+                "domestic": True, "international": False},
+            {"carrierCode": "fedex", "code": "fedex_ground_international", "name": "FedEx Ground® International",
+                "domestic": False, "international": True},
+        );
+
+        #! Two entries from the ShipStation List Packages example response
+        const Packages = (
+            {"carrierCode": "express_1", "code": "cubic", "name": "Cubic",
+                "domestic": True, "international": False},
+            {"carrierCode": "express_1", "code": "dvd_flat_rate_box", "name": "DVD Flat Rate Box",
+                "domestic": False, "international": True},
+        );
+
         #! the requests received
         list<hash<auto>> requests = ();
         #! the rate-limit headers for requests still to be answered with 429 Too Many Requests
@@ -70,6 +86,20 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "code": 429,
                 "hdr": {"Content-Type": MimeTypeJson} + rate_limit_hdr,
                 "body": make_json({"Message": "Too Many Requests"}),
+            };
+        }
+        if (hdr.path == "carriers/listservices?carrierCode=fedex") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Services),
+            };
+        }
+        if (hdr.path == "carriers/listpackages?carrierCode=express_1") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Packages),
             };
         }
         if (hdr.path =~ /orders\/404$/) {
@@ -1153,30 +1183,24 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
 
         # Test list-services
         AbstractDataProvider listServicesProvider = prov.getChildProvider("list-services");
-        auto servicesResult = listServicesProvider.doRequest({"carrierCode": testCarrierCode});
-
-        if (servicesResult.typeCode() == NT_LIST) {
-            if (m_options.verbose) {
-                printf("  Found %d services for carrier %s\n", elements servicesResult, testCarrierCode);
-            }
-            if (elements servicesResult > 0) {
-                assertTrue(servicesResult[0].hasKey("code") || servicesResult[0].hasKey("serviceCode"),
-                    "Service should have code or serviceCode");
-            }
+        list<auto> services = listServicesProvider.doRequest({"carrierCode": testCarrierCode}).services;
+        if (m_options.verbose) {
+            printf("  Found %d services for carrier %s\n", services.size(), testCarrierCode);
+        }
+        if (services.size()) {
+            assertTrue(services[0].hasKey("code") || services[0].hasKey("serviceCode"),
+                "Service should have code or serviceCode");
         }
 
         # Test list-packages
         AbstractDataProvider listPackagesProvider = prov.getChildProvider("list-packages");
-        auto packagesResult = listPackagesProvider.doRequest({"carrierCode": testCarrierCode});
-
-        if (packagesResult.typeCode() == NT_LIST) {
-            if (m_options.verbose) {
-                printf("  Found %d packages for carrier %s\n", elements packagesResult, testCarrierCode);
-            }
-            if (elements packagesResult > 0) {
-                assertTrue(packagesResult[0].hasKey("code") || packagesResult[0].hasKey("packageCode"),
-                    "Package should have code or packageCode");
-            }
+        list<auto> packages = listPackagesProvider.doRequest({"carrierCode": testCarrierCode}).packages;
+        if (m_options.verbose) {
+            printf("  Found %d packages for carrier %s\n", packages.size(), testCarrierCode);
+        }
+        if (packages.size()) {
+            assertTrue(packages[0].hasKey("code") || packages[0].hasKey("packageCode"),
+                "Package should have code or packageCode");
         }
 
         if (m_options.verbose) {
@@ -2197,6 +2221,22 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertEq("orders/addtag", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
         assertEq({"orderId": 1, "tagId": 2}, handler.requests[0].body);
+
+        # the list-services action wraps the carrier's service list in its declared output field
+        handler.requests = ();
+        auto services = provider.getChildProviderEx("list-services").doRequest({"carrierCode": "fedex"});
+        assertEq({"services": FakeShipStationHandler::Services}, services);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertEq("carriers/listservices?carrierCode=fedex", handler.requests[0].path);
+
+        # the list-packages action wraps the carrier's package list in its declared output field
+        handler.requests = ();
+        auto packages = provider.getChildProviderEx("list-packages").doRequest({"carrierCode": "express_1"});
+        assertEq({"packages": FakeShipStationHandler::Packages}, packages);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertEq("carriers/listpackages?carrierCode=express_1", handler.requests[0].path);
 
         # rate-limited requests are retried after the time given by the server in either header
         handler.requests = ();

@@ -109,7 +109,7 @@ public class ShipStationListPackagesDataProvider inherits ShipStationDataProvide
         string carrierCode = req.carrierCode;
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: listing packages for carrier %s", carrierCode));
 
-        hash<auto> response = doGet("/carriers/listpackages", {"carrierCode": carrierCode});
+        auto response = doGet("/carriers/listpackages", {"carrierCode": carrierCode});
         # Response is a list, wrap it
         return {"packages": response.typeCode() == NT_LIST ? response : ()};
     }
