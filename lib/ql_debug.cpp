@@ -74,6 +74,7 @@
 #include "qore/intern/qore_list_private.h"
 
 #include <bit>
+#include <deque>
 #include <map>
 #include <memory>
 #include "qore/intern/QC_Counter.h"
@@ -32311,18 +32312,60 @@ public:
         return !creating_.empty();
     }
 
+    //! Returns the owner token of the creation slot of the unit-test origin's key, or nullptr if it is free
+    //! (qore#8364)
+    DLLLOCAL const void* creatingOwner() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        auto i = creating_.find(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        return i == creating_.end() ? nullptr : i->second;
+    }
+
+    //! The owner token of a creation that the test takes itself
+    DLLLOCAL const void* testOwner() const {
+        return &test_owner;
+    }
+
     //! Takes the creation of the unit-test origin's key, as a thread that creates its connection does (qore#8307)
     DLLLOCAL void beginCreating() {
         std::lock_guard<std::mutex> cl(create_lock_);
-        creating_.insert(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        creating_.emplace(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false), testOwner());
     }
 
-    //! Ends the creation of the unit-test origin's key and wakes its waiters, as its creator does (qore#8307)
-    DLLLOCAL void endCreating() {
+    //! Ends the creation of the unit-test origin's key and wakes its waiters, as its creator does: only while the
+    //! test still owns it (qore#8307, qore#8364)
+    /** @return true if the test owned the creation and ended it
+    */
+    DLLLOCAL bool endCreating() {
         std::lock_guard<std::mutex> cl(create_lock_);
-        creating_.erase(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        auto i = creating_.find(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        if (i == creating_.end() || i->second != testOwner()) {
+            return false;
+        }
+        creating_.erase(i);
         create_cond_.notify_all();
+        return true;
     }
+
+    //! Takes over the creation of the unit-test origin's key as a waiter does: replaces its owner with the other test
+    //! owner token and wakes the waiters (qore#8364)
+    /** @return the new owner token, or nullptr if the creation was not taken
+    */
+    DLLLOCAL const void* takeOverCreating() {
+        std::lock_guard<std::mutex> cl(create_lock_);
+        auto i = creating_.find(qore_http_manager_ops(this).poolKey("unit-test.invalid", 80, false));
+        if (i == creating_.end()) {
+            return nullptr;
+        }
+        i->second = i->second == testOwner() ? &test_owner2 : testOwner();
+        create_cond_.notify_all();
+        return i->second;
+    }
+
+private:
+    //! its address is the owner token of the creation that the test takes itself
+    char test_owner = 0;
+    //! the owner token of a test's takeover of its own creation
+    char test_owner2 = 0;
 };
 
 //! What the pool-hit hooks saw, and the connection that the pool-miss hook pools (qore#8278)
@@ -33057,6 +33100,695 @@ static void ut_manager_create_wait_covers_creator_grace(UnitTestCounters& c, int
     xsink.clear();
 }
 
+// --- qore#8364: the creation slot of a pool key has an owner; a takeover replaces it ---
+
+//! A connection with no I/O for the creation takeover tests, with a given stream limit, that counts its destruction
+class UtTakeoverConnection : public UtNotifiedConnection {
+public:
+    DLLLOCAL UtTakeoverConnection(std::atomic<int>* destroyed, int max_streams)
+            : UtNotifiedConnection(destroyed), max_streams(max_streams) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return max_streams;
+    }
+
+    //! Closes the connection, as its peer or the I/O thread can while it is pooled
+    DLLLOCAL void markClosed() {
+        setClosed();
+    }
+
+private:
+    int max_streams;
+};
+
+//! What a test makes a held connection creation do
+enum class UtCreateAction {
+    Pending,
+    Succeed,
+    Fail,
+};
+
+//! A creation of a connection by the takeover test manager
+struct UtCreateCall {
+    //! the owner token of the key's creation slot when the creation started
+    const void* owner = nullptr;
+    //! what the test lets the creation do
+    UtCreateAction action = UtCreateAction::Pending;
+    //! the connection created, which its creator's caller holds (not referenced here)
+    HttpClientConnectionBase* conn = nullptr;
+};
+
+//! A manager whose connection creations are held until a test lets each one succeed or fail; a creation that is
+//! held is a cancellable wait, so that the thread can be cancelled in it (qore#8364)
+class UtTakeoverManager : public UtPoolHitManager {
+public:
+    //! the number of connections created by the manager that have been destroyed
+    std::atomic<int> destroyed{0};
+
+    DLLLOCAL UtTakeoverManager(const Options& opts, ExceptionSink* xsink) : UtPoolHitManager(opts, xsink) {
+    }
+
+    DLLLOCAL HttpClientConnectionBase* createConnection(const std::string& key, const char* host, int port,
+            bool ssl_required, ExceptionSink* xsink, bool wait_for_ready = true) override {
+        const void* owner;
+        {
+            std::lock_guard<std::mutex> cl(create_lock_);
+            auto i = creating_.find(key);
+            owner = i == creating_.end() ? nullptr : i->second;
+        }
+        std::unique_lock<std::mutex> l(m);
+        size_t idx = calls.size();
+        calls.emplace_back();
+        calls[idx].owner = owner;
+        cond.notify_all();
+        while (calls[idx].action == UtCreateAction::Pending) {
+            if (qore_cond_wait_cancellable(cond, l, nullptr, xsink, "unit test connection creation")
+                    == QORE_COND_RESULT_INTERRUPTED) {
+                return nullptr;
+            }
+        }
+        if (calls[idx].action == UtCreateAction::Fail) {
+            xsink->raiseException("UNIT-TEST-CONNECT-ERROR", "creation %d fails", (int)idx);
+            return nullptr;
+        }
+        UtTakeoverConnection* conn = new UtTakeoverConnection(&destroyed, 4);
+        conn->setManager(this);
+        conn->markReady();
+        calls[idx].conn = conn;
+        return conn;
+    }
+
+    //! Waits until @a n creations have started (a hang guard only)
+    DLLLOCAL bool waitForCalls(size_t n) {
+        std::unique_lock<std::mutex> l(m);
+        return cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+            [this, n]() { return calls.size() >= n; });
+    }
+
+    //! Lets creation @a idx end with @a action
+    /** @return false if creation @a idx has not started (a test failure, which the caller reports)
+    */
+    DLLLOCAL bool complete(size_t idx, UtCreateAction action) {
+        std::lock_guard<std::mutex> l(m);
+        if (idx >= calls.size()) {
+            return false;
+        }
+        calls[idx].action = action;
+        cond.notify_all();
+        return true;
+    }
+
+    //! Fails every creation that is still held, so that no thread stays blocked in one
+    DLLLOCAL void failPending() {
+        std::lock_guard<std::mutex> l(m);
+        for (UtCreateCall& call : calls) {
+            if (call.action == UtCreateAction::Pending) {
+                call.action = UtCreateAction::Fail;
+            }
+        }
+        cond.notify_all();
+    }
+
+    DLLLOCAL size_t callCount() {
+        std::lock_guard<std::mutex> l(m);
+        return calls.size();
+    }
+
+    DLLLOCAL UtCreateCall getCall(size_t idx) {
+        std::lock_guard<std::mutex> l(m);
+        return idx < calls.size() ? calls[idx] : UtCreateCall();
+    }
+
+    //! Returns the number of pooled connections of the unit-test origin
+    DLLLOCAL int poolCount() {
+        return getConnectionCount("unit-test.invalid", 80, false);
+    }
+
+private:
+    std::mutex m;
+    std::condition_variable cond;
+    std::deque<UtCreateCall> calls;
+};
+
+//! Sets the grace of the creation wait of a manager with a positive connect timeout for a test, and restores the
+//! default on every exit
+class UtCreateWaitGrace {
+public:
+    DLLLOCAL UtCreateWaitGrace(int ms) {
+        set(ms);
+    }
+
+    DLLLOCAL ~UtCreateWaitGrace() {
+        set(-1);
+    }
+
+    DLLLOCAL void set(int ms) {
+        qore_http_manager_create_wait_grace_ms.store(ms, std::memory_order_relaxed);
+    }
+};
+
+//! The grace of a waiter that must not take over in a test; its wait is ended by the creation's end
+constexpr int UT_TAKEOVER_NO_TAKEOVER_GRACE_MS = 600000;
+
+//! Starts an acquisition on a thread of its own
+static bool ut_takeover_start(UnitTestCounters& c, UtPoolHitState& st, UtPoolHitAcquire& a, UtTakeoverManager* mgr,
+        const std::string& what) {
+    a.mgr = mgr;
+    a.st = &st;
+    ExceptionSink xsink;
+    a.tid = q_start_thread(&xsink, ut_pool_hit_acquire_thread, &a);
+    if (a.tid < 0) {
+        xsink.clear();
+        UT_ASSERT(c, false, ("the thread of " + what + " starts").c_str());
+        a.done = true;
+        return false;
+    }
+    return true;
+}
+
+//! Waits until the acquisition has returned; the limit is a hang guard only
+static bool ut_takeover_wait_done(UtPoolHitState& st, UtPoolHitAcquire& a) {
+    std::unique_lock<std::mutex> l(st.m);
+    return st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS), [&a]() { return a.done; });
+}
+
+//! How the creator whose creation was taken over ends
+enum class UtOldCreatorEnd {
+    Succeeds,
+    Fails,
+    Cancelled,
+};
+
+static const char* ut_old_creator_end_str(UtOldCreatorEnd e) {
+    switch (e) {
+        case UtOldCreatorEnd::Succeeds: return "succeeds";
+        case UtOldCreatorEnd::Fails: return "fails";
+        case UtOldCreatorEnd::Cancelled: return "is cancelled";
+    }
+    return "?";
+}
+
+// A waiter whose wait bound for another thread's creation of the connection to its origin has passed takes the
+// creation over explicitly: the slot's owner becomes the waiter.  The creator that was taken over neither ends the
+// slot nor wakes its waiters when it completes, whether it succeeds, fails or is cancelled, and whether it completes
+// before or after the new owner: a waiter keeps waiting until the current owner ends the creation, each owner creates
+// exactly one connection, and a late connection of the old creator is pooled; the reservations and connections
+// balance (qore#8364)
+static void ut_manager_create_takeover(UnitTestCounters& c, UtOldCreatorEnd old_end, bool old_first) {
+    std::string when = std::string(" (takeover, the old creator ") + ut_old_creator_end_str(old_end)
+        + (old_first ? " first)" : " after the new owner)");
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    // a positive connect timeout, whose wait bound the test sets with the grace: 1 ms for the waiter that takes over
+    opts.connect_timeout_ms = 1;
+    ReferenceHolder<UtTakeoverManager> mgr(new UtTakeoverManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    UtCreateWaitGrace grace(0);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    // A: the creator, held in its creation
+    UtPoolHitAcquire a_old;
+    UtPoolHitAcquire a_new;
+    UtPoolHitAcquire a_wait;
+    bool started_new = false;
+    bool started_wait = false;
+    if (ut_takeover_start(c, st, a_old, *mgr, "the first creator" + when)) {
+        UT_ASSERT(c, mgr->waitForCalls(1), ("the first creator creates its connection" + when).c_str());
+        const void* old_owner = mgr->getCall(0).owner;
+        UT_ASSERT(c, old_owner && old_owner == mgr->creatingOwner(), ("the first creator owns the creation slot"
+            + when).c_str());
+
+        // B: its wait bound (1 ms) passes, and it takes over the creation
+        started_new = ut_takeover_start(c, st, a_new, *mgr, "the waiter that takes over" + when);
+        if (started_new) {
+            UT_ASSERT(c, mgr->waitForCalls(2), ("the waiter takes over and creates its connection" + when).c_str());
+        }
+        const void* new_owner = mgr->getCall(1).owner;
+        UT_ASSERT(c, new_owner && new_owner != old_owner, ("the takeover replaces the owner of the creation slot"
+            + when).c_str());
+        UT_ASSERT(c, mgr->creatingOwner() == new_owner, ("the new owner holds the creation slot" + when).c_str());
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT_EQ(c, 1, st.create_waits, ("the waiter that took over waited once" + when).c_str());
+            UT_ASSERT_EQ(c, (int64_t)1, st.last_create_wait_ms, ("the waiter's bound was 1 ms" + when).c_str());
+        }
+
+        // C: a waiter whose bound does not pass during the test
+        grace.set(UT_TAKEOVER_NO_TAKEOVER_GRACE_MS);
+        started_wait = ut_takeover_start(c, st, a_wait, *mgr, "the waiter" + when);
+        if (started_wait) {
+            {
+                std::unique_lock<std::mutex> l(st.m);
+                st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                    [&st, &a_wait]() { return st.create_waits > 1 || a_wait.done; });
+            }
+            UT_ASSERT(c, q_wait_for_cancellable_wait(a_wait.tid, UT_POOL_HIT_HANG_GUARD_MS),
+                ("the waiter blocks in its wait for the creation" + when).c_str());
+        }
+
+        auto end_old = [&]() {
+            if (old_end == UtOldCreatorEnd::Cancelled) {
+                UT_ASSERT(c, q_cancel_in_cancellable_wait(a_old.tid, "takeover test", UT_POOL_HIT_HANG_GUARD_MS),
+                    ("the old creator is cancelled in its creation" + when).c_str());
+            } else {
+                mgr->complete(0, old_end == UtOldCreatorEnd::Succeeds ? UtCreateAction::Succeed
+                    : UtCreateAction::Fail);
+            }
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_old), ("the old creator returns" + when).c_str());
+            if (old_end == UtOldCreatorEnd::Succeeds) {
+                UT_ASSERT(c, a_old.conn && a_old.conn == mgr->getCall(0).conn && a_old.err.empty(),
+                    ("the old creator gets its connection: " + a_old.err + when).c_str());
+            } else {
+                UT_ASSERT(c, !a_old.conn, ("the old creator gets no connection" + when).c_str());
+                const char* err = old_end == UtOldCreatorEnd::Fails ? "UNIT-TEST-CONNECT-ERROR" : "THREAD-CANCELLED";
+                UT_ASSERT(c, a_old.err == err, ("the old creator gets its error: " + a_old.err + when).c_str());
+            }
+        };
+
+        if (old_first) {
+            int create_waits_before;
+            {
+                std::lock_guard<std::mutex> l(st.m);
+                create_waits_before = st.create_waits;
+            }
+            end_old();
+            // the old creator ended nothing: the slot is the new owner's, and the waiter still waits for it
+            UT_ASSERT(c, mgr->creatingOwner() == new_owner, ("the completion of the old creator leaves the slot to "
+                "the new owner" + when).c_str());
+            {
+                // a waiter that left its wait and waited again, or that restarted its bound, would have been
+                // reported again by the create-wait hook
+                std::lock_guard<std::mutex> l(st.m);
+                UT_ASSERT_EQ(c, create_waits_before, st.create_waits, ("the waiter neither left its wait nor "
+                    "restarted it when the old creator completed" + when).c_str());
+            }
+            if (started_wait) {
+                UT_ASSERT(c, !ut_create_wait_done(st, a_wait), ("the waiter is not woken by the old creator" + when)
+                    .c_str());
+                UT_ASSERT(c, q_wait_for_cancellable_wait(a_wait.tid, UT_POOL_HIT_HANG_GUARD_MS),
+                    ("the waiter still waits for the creation" + when).c_str());
+            }
+            UT_ASSERT_EQ(c, old_end == UtOldCreatorEnd::Succeeds ? 1 : 0, mgr->poolCount(),
+                ("a connection of the old creator is pooled" + when).c_str());
+
+            // the new owner ends the creation, and the waiter is woken
+            mgr->complete(1, UtCreateAction::Succeed);
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_new), ("the new owner returns" + when).c_str());
+            UT_ASSERT(c, !mgr->creatingOwner(), ("the new owner ends the creation" + when).c_str());
+        } else {
+            // the new owner ends the creation, and the waiter is woken
+            mgr->complete(1, UtCreateAction::Succeed);
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_new), ("the new owner returns" + when).c_str());
+            UT_ASSERT(c, !mgr->creatingOwner(), ("the new owner ends the creation" + when).c_str());
+            if (started_wait) {
+                UT_ASSERT(c, ut_takeover_wait_done(st, a_wait), ("the waiter is woken by the new owner" + when)
+                    .c_str());
+            }
+            // another creation of the key begins (owned by the test); the late old creator must not end it
+            mgr->beginCreating();
+            end_old();
+            UT_ASSERT(c, mgr->creatingOwner() == mgr->testOwner(), ("the late completion of the old creator leaves "
+                "the creation of the current owner" + when).c_str());
+            UT_ASSERT(c, mgr->endCreating(), ("the current owner ends its creation" + when).c_str());
+        }
+        UT_ASSERT(c, a_new.conn && a_new.conn == mgr->getCall(1).conn && a_new.err.empty(),
+            ("the new owner gets its own connection: " + a_new.err + when).c_str());
+        if (started_wait) {
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_wait), ("the waiter returns" + when).c_str());
+            UT_ASSERT(c, a_wait.conn && a_wait.err.empty(), ("the waiter gets a pooled connection: " + a_wait.err
+                + when).c_str());
+            UT_ASSERT(c, a_wait.conn == a_new.conn || (a_wait.conn == a_old.conn && a_old.conn),
+                ("the waiter reuses a connection that was created" + when).c_str());
+        }
+        // exactly one connection per owner, and no more: the waiter reused one
+        UT_ASSERT_EQ(c, (size_t)2, mgr->callCount(), ("each creator created one connection" + when).c_str());
+        const int created = old_end == UtOldCreatorEnd::Succeeds ? 2 : 1;
+        UT_ASSERT_EQ(c, created, mgr->poolCount(), ("every connection created is pooled" + when).c_str());
+        UT_ASSERT_EQ(c, created, mgr->getAttachedConnectionCount(), ("the pooled connections notify the manager"
+            + when).c_str());
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT_EQ(c, 2, st.create_waits, ("two acquisitions found the creation taken" + when).c_str());
+        }
+        // the reservations balance: one per acquisition that got a connection
+        int pending = 0;
+        for (HttpClientConnectionBase* conn : {a_old.conn, a_new.conn}) {
+            if (conn) {
+                pending += conn->getPendingStreamCount();
+            }
+        }
+        UT_ASSERT_EQ(c, created + (a_wait.conn ? 1 : 0), pending, ("each acquisition holds one reservation" + when)
+            .c_str());
+    }
+
+    // nothing stays blocked: held creations fail, and the closing of the manager ends any wait for a creation
+    mgr->failPending();
+    // true if a thread had to be ended by closing the manager (a failure): the pool's references are released then,
+    // so the connections created are not read below, as the callers' releases can destroy them
+    bool closed_early = false;
+    if (!ut_takeover_wait_done(st, a_old) || (started_new && !ut_takeover_wait_done(st, a_new))
+            || (started_wait && !ut_takeover_wait_done(st, a_wait))) {
+        UT_ASSERT(c, false, ("every acquisition returns" + when).c_str());
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        closed_early = true;
+    }
+    ut_pool_hit_join(st, a_old);
+    ut_pool_hit_join(st, a_new);
+    ut_pool_hit_join(st, a_wait);
+    ut_pool_hit_release(a_old.conn, false);
+    ut_pool_hit_release(a_new.conn, false);
+    ut_pool_hit_release(a_wait.conn, false);
+    if (!closed_early) {
+        // the pool holds the connections created
+        for (size_t i = 0, e = mgr->callCount(); i < e; ++i) {
+            if (HttpClientConnectionBase* conn = mgr->getCall(i).conn) {
+                UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+            }
+        }
+    }
+    const int created = mgr->getCall(0).conn ? 2 : (mgr->getCall(1).conn ? 1 : 0);
+    mgr->closeAll(&xsink);
+    xsink.clear();
+    UT_ASSERT_EQ(c, created, mgr->destroyed.load(), ("every connection created is released" + when).c_str());
+    UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("no connection notifies the closed manager" + when)
+        .c_str());
+}
+
+// Two creators of the connection to an origin (one took over the creation of the other) that complete while the pool
+// has room for one more connection (max_connections_per_host - 1): the first to complete pools its connection; the
+// second finds the pool full, and its connection is handed to its caller, which holds its reservation, without being
+// pooled: the pool never exceeds max_connections_per_host, the surplus connection does not notify the manager, and it
+// is closed when its caller releases it; the waiter that takes over acquires synchronously or asynchronously.  When
+// the pooled connection that filled the pool closes while both creations run, it is evicted before the limit is
+// checked again, and both new connections are pooled (qore#8364)
+static void ut_manager_create_takeover_over_limit(UnitTestCounters& c, bool old_first, bool async_new,
+        bool busy_closes) {
+    std::string when = std::string(" (takeover over the connection limit, ") + (old_first ? "the old creator first"
+        : "the new owner first") + (async_new ? ", asynchronous" : "") + (busy_closes ? ", the pooled one closes)"
+        : ")");
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    opts.connect_timeout_ms = 1;
+    opts.max_connections_per_host = 2;
+    ReferenceHolder<UtTakeoverManager> mgr(new UtTakeoverManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    // a pooled connection that has no free stream, so that the pool has room for exactly one more connection
+    std::atomic<int> busy_destroyed{0};
+    ReferenceHolder<UtTakeoverConnection> busy(new UtTakeoverConnection(&busy_destroyed, 1), &xsink);
+    busy->markReady();
+    mgr->addPooledForOrigin(*busy, "unit-test.invalid", 80, false);
+    UT_ASSERT(c, busy->tryReserveStream(), ("the stream of the pooled connection is taken" + when).c_str());
+
+    UtCreateWaitGrace grace(0);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a_old;
+    UtPoolHitAcquire a_new;
+    bool started_new = false;
+    if (ut_takeover_start(c, st, a_old, *mgr, "the first creator" + when)) {
+        UT_ASSERT(c, mgr->waitForCalls(1), ("the first creator creates its connection" + when).c_str());
+        a_new.async_acquire = async_new;
+        started_new = ut_takeover_start(c, st, a_new, *mgr, "the waiter that takes over" + when);
+        if (started_new) {
+            UT_ASSERT(c, mgr->waitForCalls(2), ("the waiter takes over and creates its connection" + when).c_str());
+        }
+        UT_ASSERT_EQ(c, 1, mgr->poolCount(), ("both creators passed the capacity check with room for one"
+            + when).c_str());
+        if (busy_closes) {
+            // its close notification is queued for the next acquisition, which drains the queue when it starts: the
+            // creators have started, so only the eviction under the pool lock in their step 5 removes it
+            busy->markClosed();
+        }
+
+        const size_t first = old_first ? 0 : 1;
+        const size_t second = old_first ? 1 : 0;
+        UtPoolHitAcquire& a_first = old_first ? a_old : a_new;
+        UtPoolHitAcquire& a_second = old_first ? a_new : a_old;
+        mgr->complete(first, UtCreateAction::Succeed);
+        UT_ASSERT(c, ut_takeover_wait_done(st, a_first), ("the first creator to complete returns" + when).c_str());
+        UT_ASSERT(c, a_first.conn && a_first.conn == mgr->getCall(first).conn && a_first.err.empty(),
+            ("the first creator to complete gets its connection: " + a_first.err + when).c_str());
+        // the closed connection, if any, was evicted by the first creator's step 5
+        UT_ASSERT_EQ(c, busy_closes ? 1 : 2, mgr->poolCount(), ("the first connection to complete is pooled" + when)
+            .c_str());
+
+        if (busy_closes) {
+            mgr->complete(second, UtCreateAction::Succeed);
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_second), ("the second creator to complete returns" + when)
+                .c_str());
+            UT_ASSERT(c, a_second.conn && a_second.conn == mgr->getCall(second).conn && a_second.err.empty(),
+                ("the second creator to complete gets its connection: " + a_second.err + when).c_str());
+            UT_ASSERT_EQ(c, 2, mgr->poolCount(), ("both new connections are pooled" + when).c_str());
+            UT_ASSERT(c, a_second.conn && !a_second.conn->getPoolKey().empty(), ("the second new connection is "
+                "pooled, not surplus" + when).c_str());
+            UT_ASSERT_EQ(c, 2, mgr->getAttachedConnectionCount(), ("the pooled connections notify the manager"
+                + when).c_str());
+            UT_ASSERT_EQ(c, 0, mgr->destroyed.load(), ("no new connection is released" + when).c_str());
+            UT_ASSERT_EQ(c, 1, busy->reference_count(), ("the pool released the closed connection" + when).c_str());
+            UT_ASSERT_EQ(c, (size_t)2, mgr->callCount(), ("each creator created one connection" + when).c_str());
+        } else {
+            mgr->complete(second, UtCreateAction::Succeed);
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_second), ("the second creator to complete returns" + when)
+                .c_str());
+            HttpClientConnectionBase* surplus = mgr->getCall(second).conn;
+            UT_ASSERT(c, a_second.conn && a_second.conn == surplus && a_second.err.empty(),
+                ("the surplus connection is handed to its caller: " + a_second.err + when).c_str());
+            UT_ASSERT_EQ(c, 2, mgr->poolCount(), ("the pool does not exceed max_connections_per_host" + when).c_str());
+            UT_ASSERT_EQ(c, 2, mgr->getAttachedConnectionCount(), ("the surplus connection does not notify the manager"
+                + when).c_str());
+            UT_ASSERT(c, !mgr->creatingOwner(), ("no creation of the key is left" + when).c_str());
+            if (surplus) {
+                UT_ASSERT(c, surplus->getPoolKey().empty(), ("the surplus connection has no pool key" + when).c_str());
+                UT_ASSERT_EQ(c, 1, surplus->getPendingStreamCount(), ("the caller holds the surplus connection's "
+                    "reservation" + when).c_str());
+                UT_ASSERT_EQ(c, 1, surplus->reference_count(), ("the caller holds the only reference of the surplus "
+                    "connection" + when).c_str());
+            }
+            // the caller is done with the surplus connection: it is closed (released), the pooled ones are kept
+            ut_pool_hit_release(a_second.conn, false);
+            a_second.conn = nullptr;
+            UT_ASSERT_EQ(c, 1, mgr->destroyed.load(), ("the surplus connection is closed when its caller releases it"
+                + when).c_str());
+            UT_ASSERT_EQ(c, 2, mgr->poolCount(), ("the pooled connections stay" + when).c_str());
+            UT_ASSERT_EQ(c, (size_t)2, mgr->callCount(), ("each creator created one connection" + when).c_str());
+        }
+    }
+
+    mgr->failPending();
+    if (!ut_takeover_wait_done(st, a_old) || (started_new && !ut_takeover_wait_done(st, a_new))) {
+        UT_ASSERT(c, false, ("every acquisition returns" + when).c_str());
+        mgr->closeAll(&xsink);
+        xsink.clear();
+    }
+    ut_pool_hit_join(st, a_old);
+    ut_pool_hit_join(st, a_new);
+    ut_pool_hit_release(a_old.conn, false);
+    ut_pool_hit_release(a_new.conn, false);
+    busy->releaseStreamReservation();
+    mgr->closeAll(&xsink);
+    xsink.clear();
+    UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("no connection notifies the closed manager" + when)
+        .c_str());
+    UT_ASSERT_EQ(c, (int)mgr->callCount(), mgr->destroyed.load(), ("every connection created is released" + when)
+        .c_str());
+}
+
+// A waiter for another thread's creation of the connection to its origin starts its bound again when the creation is
+// taken over, so that each owner has the whole bound before it is taken over and the waiters behind one creator do
+// not take over from each other in turn; the restarted bound is the current one, and the waiter takes over when the
+// bound of the current owner has passed (qore#8364)
+static void ut_manager_create_wait_restarts_for_new_owner(UnitTestCounters& c) {
+    std::string when = " (the wait restarts for a new owner)";
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    opts.connect_timeout_ms = 1;
+    ReferenceHolder<UtTakeoverManager> mgr(new UtTakeoverManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    // the test creates the connection, and the waiter's bound does not pass during the test
+    mgr->beginCreating();
+    UtCreateWaitGrace grace(UT_TAKEOVER_NO_TAKEOVER_GRACE_MS);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    auto wait_for_create_waits = [&st](int n) -> bool {
+        std::unique_lock<std::mutex> l(st.m);
+        return st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+            [&st, n]() { return st.create_waits >= n; });
+    };
+
+    UtPoolHitAcquire a;
+    if (ut_takeover_start(c, st, a, *mgr, "the waiter" + when)) {
+        UT_ASSERT(c, wait_for_create_waits(1), ("the waiter waits for the creation" + when).c_str());
+        UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
+            ("the waiter blocks in its wait" + when).c_str());
+
+        // another thread (the test) takes the creation over: the waiter starts the bound again for the new owner
+        const void* owner = mgr->takeOverCreating();
+        UT_ASSERT(c, owner && owner != mgr->testOwner(), ("the test takes over its creation" + when).c_str());
+        UT_ASSERT(c, wait_for_create_waits(2), ("the waiter starts its bound again for the new owner" + when)
+            .c_str());
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT_EQ(c, (int64_t)1 + UT_TAKEOVER_NO_TAKEOVER_GRACE_MS, st.last_create_wait_ms,
+                ("the restarted bound is the whole bound" + when).c_str());
+        }
+        UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
+            ("the waiter waits for the new owner" + when).c_str());
+        UT_ASSERT(c, !ut_create_wait_done(st, a) && !mgr->callCount() && mgr->creatingOwner() == owner,
+            ("the waiter does not take over from the new owner" + when).c_str());
+
+        // the creation is taken over again, with a bound of 1 ms: the waiter takes over when it has passed
+        grace.set(0);
+        const void* owner2 = mgr->takeOverCreating();
+        UT_ASSERT(c, owner2 == mgr->testOwner(), ("the test takes over its creation again" + when).c_str());
+        UT_ASSERT(c, mgr->waitForCalls(1), ("the waiter takes over after the bound of the current owner" + when)
+            .c_str());
+        const void* waiter_owner = mgr->getCall(0).owner;
+        UT_ASSERT(c, waiter_owner && waiter_owner != owner && waiter_owner != owner2,
+            ("the waiter owns the creation" + when).c_str());
+        {
+            std::lock_guard<std::mutex> l(st.m);
+            UT_ASSERT_EQ(c, 3, st.create_waits, ("the waiter started its bound once per owner" + when).c_str());
+            UT_ASSERT_EQ(c, (int64_t)1, st.last_create_wait_ms, ("the last bound was the current one" + when)
+                .c_str());
+        }
+        UT_ASSERT(c, !mgr->endCreating(), ("the test cannot end a creation that was taken over" + when).c_str());
+        UT_ASSERT(c, mgr->complete(0, UtCreateAction::Succeed), ("the waiter's creation has started" + when)
+            .c_str());
+        UT_ASSERT(c, ut_takeover_wait_done(st, a), ("the waiter returns" + when).c_str());
+        UT_ASSERT(c, a.conn && a.conn == mgr->getCall(0).conn && a.err.empty(), ("the waiter gets its connection: "
+            + a.err + when).c_str());
+        UT_ASSERT(c, !mgr->creatingOwner(), ("the waiter ends its creation" + when).c_str());
+        UT_ASSERT_EQ(c, 1, mgr->poolCount(), ("the waiter's connection is pooled" + when).c_str());
+    }
+
+    mgr->failPending();
+    bool closed_early = false;
+    if (!ut_takeover_wait_done(st, a)) {
+        UT_ASSERT(c, false, ("the waiter returns" + when).c_str());
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        closed_early = true;
+    }
+    ut_pool_hit_join(st, a);
+    ut_pool_hit_release(a.conn, false);
+    if (!closed_early && mgr->getCall(0).conn) {
+        UT_ASSERT_EQ(c, 0, mgr->getCall(0).conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    }
+    const int created = mgr->getCall(0).conn ? 1 : 0;
+    mgr->closeAll(&xsink);
+    xsink.clear();
+    UT_ASSERT_EQ(c, created, mgr->destroyed.load(), ("every connection created is released" + when).c_str());
+    UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("no connection notifies the closed manager" + when)
+        .c_str());
+}
+
+// The manager is closed while a creator that was taken over and the new owner create their connections and another
+// acquisition waits: the closing ends every creation slot and the wait, neither creator ends anything when it
+// completes, both get HTTPCLIENT-SHUTDOWN, and their connections are closed and released (qore#8364)
+static void ut_manager_create_takeover_close_all(UnitTestCounters& c) {
+    std::string when = " (takeover, the manager is closed)";
+    ExceptionSink xsink;
+    HttpClientConnectionManagerBase::Options opts;
+    opts.protocol = HttpClientProtocol::H1;
+    opts.connect_timeout_ms = 1;
+    ReferenceHolder<UtTakeoverManager> mgr(new UtTakeoverManager(opts, &xsink), &xsink);
+    UT_ASSERT(c, !xsink, ("the manager constructs" + when).c_str());
+    if (xsink || !mgr) {
+        xsink.clear();
+        return;
+    }
+    UtCreateWaitGrace grace(0);
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a_old;
+    UtPoolHitAcquire a_new;
+    UtPoolHitAcquire a_wait;
+    bool started_new = false;
+    bool started_wait = false;
+    if (ut_takeover_start(c, st, a_old, *mgr, "the first creator" + when)) {
+        UT_ASSERT(c, mgr->waitForCalls(1), ("the first creator creates its connection" + when).c_str());
+        started_new = ut_takeover_start(c, st, a_new, *mgr, "the waiter that takes over" + when);
+        if (started_new) {
+            UT_ASSERT(c, mgr->waitForCalls(2), ("the waiter takes over and creates its connection" + when).c_str());
+        }
+        grace.set(UT_TAKEOVER_NO_TAKEOVER_GRACE_MS);
+        started_wait = ut_takeover_start(c, st, a_wait, *mgr, "the waiter" + when);
+        if (started_wait) {
+            {
+                std::unique_lock<std::mutex> l(st.m);
+                st.cond.wait_for(l, std::chrono::milliseconds(UT_POOL_HIT_HANG_GUARD_MS),
+                    [&st, &a_wait]() { return st.create_waits > 1 || a_wait.done; });
+            }
+            UT_ASSERT(c, q_wait_for_cancellable_wait(a_wait.tid, UT_POOL_HIT_HANG_GUARD_MS),
+                ("the waiter blocks in its wait for the creation" + when).c_str());
+        }
+
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        UT_ASSERT(c, !mgr->creatingOwner(), ("the closing ends the creation slot" + when).c_str());
+        if (started_wait) {
+            UT_ASSERT(c, ut_takeover_wait_done(st, a_wait), ("the closing ends the wait" + when).c_str());
+            UT_ASSERT(c, !a_wait.conn && a_wait.err == "HTTPCLIENT-SHUTDOWN", ("the waiter gets "
+                "HTTPCLIENT-SHUTDOWN: " + a_wait.err + when).c_str());
+        }
+        for (size_t i : {(size_t)0, (size_t)1}) {
+            mgr->complete(i, UtCreateAction::Succeed);
+        }
+        UT_ASSERT(c, ut_takeover_wait_done(st, a_old), ("the old creator returns" + when).c_str());
+        UT_ASSERT(c, ut_takeover_wait_done(st, a_new), ("the new owner returns" + when).c_str());
+        UT_ASSERT(c, !a_old.conn && a_old.err == "HTTPCLIENT-SHUTDOWN", ("the old creator gets HTTPCLIENT-SHUTDOWN: "
+            + a_old.err + when).c_str());
+        UT_ASSERT(c, !a_new.conn && a_new.err == "HTTPCLIENT-SHUTDOWN", ("the new owner gets HTTPCLIENT-SHUTDOWN: "
+            + a_new.err + when).c_str());
+        UT_ASSERT(c, !mgr->creatingOwner(), ("no creator ends anything after the closing" + when).c_str());
+        UT_ASSERT_EQ(c, 2, mgr->destroyed.load(), ("both connections created are closed and released" + when)
+            .c_str());
+        UT_ASSERT_EQ(c, 0, mgr->poolCount(), ("nothing is pooled" + when).c_str());
+        UT_ASSERT_EQ(c, (size_t)2, mgr->callCount(), ("each creator created one connection" + when).c_str());
+    }
+
+    mgr->failPending();
+    if (!ut_takeover_wait_done(st, a_old) || (started_new && !ut_takeover_wait_done(st, a_new))
+            || (started_wait && !ut_takeover_wait_done(st, a_wait))) {
+        UT_ASSERT(c, false, ("every acquisition returns" + when).c_str());
+        mgr->closeAll(&xsink);
+        xsink.clear();
+    }
+    ut_pool_hit_join(st, a_old);
+    ut_pool_hit_join(st, a_new);
+    ut_pool_hit_join(st, a_wait);
+    ut_pool_hit_release(a_old.conn, false);
+    ut_pool_hit_release(a_new.conn, false);
+    ut_pool_hit_release(a_wait.conn, false);
+    UT_ASSERT_EQ(c, 0, mgr->getAttachedConnectionCount(), ("no connection notifies the closed manager" + when)
+        .c_str());
+}
+
 //! Debug-only: runs the unit tests of the readiness of the connections that a connection manager takes from its pool
 //! (qore#8278)
 static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* params, RuntimeConfig& rc,
@@ -33083,6 +33815,20 @@ static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* par
     ut_manager_create_wait_timeout(c, 0);
     // shorten ConnectWaitGraceMs to 5 ms so positive-timeout takeover is exercised without a 30 s wait
     ut_manager_create_wait_timeout(c, 1, 5);
+    // the owner of the creation of the connection to the origin, and its takeover (qore#8364)
+    for (UtOldCreatorEnd old_end : {UtOldCreatorEnd::Succeeds, UtOldCreatorEnd::Fails, UtOldCreatorEnd::Cancelled}) {
+        for (bool old_first : {true, false}) {
+            ut_manager_create_takeover(c, old_end, old_first);
+        }
+    }
+    for (bool old_first : {true, false}) {
+        for (bool async_new : {false, true}) {
+            ut_manager_create_takeover_over_limit(c, old_first, async_new, false);
+        }
+        ut_manager_create_takeover_over_limit(c, old_first, false, true);
+    }
+    ut_manager_create_wait_restarts_for_new_owner(c);
+    ut_manager_create_takeover_close_all(c);
     return make_unit_test_result(c, xsink);
 }
 

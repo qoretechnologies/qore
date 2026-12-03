@@ -711,8 +711,42 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   and the caller's reservation and reference are released as on the other
   failures.  So is the wait of an acquisition for another thread's creation
   of the connection to the same origin (`create_cond_`), which reserves
-  nothing (qore#8307); it waits for up to the connect timeout (without a
-  limit for a negative one) and then takes the creation over.
+  nothing (qore#8307); it waits for up to `getConnectWaitTimeoutMs()` (the
+  connect timeout plus the creator's grace, without a limit for a negative
+  one; qore#8335) and then takes the creation over.
+
+- **The creation of a key has one owner** (qore#8364).  `creating_` maps a
+  pool key to the owner token of the thread creating its connection: the
+  address of the acquisition's `CreatingGuard`, which is unique among the
+  guards alive at the same time, and every token in the map belongs to a
+  live guard.  A waiter whose bound has passed takes the creation over
+  explicitly by replacing the token with its own, and wakes the other
+  waiters: a waiter that finds a new owner starts the bound again for it,
+  so each owner has the whole bound and the waiters behind one creator do
+  not take over from each other in turn.  A guard ends the
+  creation (erases the key and notifies `create_cond_`) only while the
+  token is still its own, so a creator that was taken over ends nothing
+  when it completes (success, error, cancellation or exception): the
+  waiters keep waiting for the current owner, and a creation of the key
+  begun after the owner ended its own is not ended by a late creator.
+  `closeAll()` and `retire()` clear every slot.  A late creator's
+  connection is pooled like any other new connection, unless the pool
+  has reached `max_connections_per_host` by then: step 5 evicts the
+  connections that have closed or reached `max_age` since step 3 and
+  checks the limit again under the pool's write lock (step 3 does not
+  count connections being created), and a surplus connection is handed to
+  its caller, who
+  holds its stream reservation, with no pool key and no manager
+  back-pointer: it is not counted against the pool, sends no close
+  notification, and is closed when the caller releases its last
+  reference (the destructors of the H1, H2 and H3 connections call
+  `closeConnection()`), as the concrete
+  connection of a hand-over that could not be pooled is; its protocol is
+  recorded in `observed_protocols_` as a pooled one's is.  The type of `creating_` changed from
+  `std::unordered_set<std::string>` within module API 2.4 (no binary
+  module uses the class, whose only subclass is in the library, and the
+  member's size and alignment are unchanged, which a `static_assert`
+  checks).
 
 - **No in-band stale-detect timer** in `Http1ClientPollOperationPriv`.
   An earlier design had a 500ms (later 5s) `STALE_DETECT_TIMEOUT_MS` in
