@@ -6203,7 +6203,7 @@ QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const Qor
     } release_helper;
 
     // read while the thread is parked with the location published
-    ReferenceHolder<QoreHashNode> stacks(getAllCallStacks(), xsink);
+    ReferenceHolder<QoreHashNode> stacks(getAllCallStacks(xsink), xsink);
     if (*xsink) {
         return nullptr;
     }
